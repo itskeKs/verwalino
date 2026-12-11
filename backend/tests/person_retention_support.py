@@ -1,4 +1,4 @@
-"""Synthetic repayment recipients with no contractual or other binding."""
+"""Synthetic records for personal retention checks."""
 
 
 async def repayment_recipient(api, property_id, *, role='tenant', value_date='2026-02-01', book=True):
@@ -41,3 +41,18 @@ async def manual_cost_recipient(api, property_id, *, invoice_year=2020, service_
     confirmed = await api.post(f"/api/cost-entries/{cost['id']}/confirm")
     assert confirmed.status_code == 200, confirmed.text
     return person, confirmed.json()
+
+
+async def issued_unscoped_notice(api, source, *, period_start, period_end, issue_date):
+    bank = await api.post('/api/bank-accounts', json={'property_id': str(source['property']),
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Synthetic reminder account'})
+    assert bank.status_code == 201, bank.text
+    draft = await api.post('/api/dunning/tenant', json={'tenant_profile_id': str(source['tenant']),
+        'lease_agreement_id': str(source['lease']), 'period_start': period_start, 'period_end': period_end,
+        'reference_date': issue_date})
+    assert draft.status_code == 201, draft.text
+    issued = await api.post(f"/api/dunning/{draft.json()['id']}/issue")
+    assert issued.status_code == 200, issued.text
+    notice = issued.json()
+    assert (notice['issue_date'], notice['status'], notice['accounting_scope_id']) == (issue_date, 'issued', None)
+    return notice

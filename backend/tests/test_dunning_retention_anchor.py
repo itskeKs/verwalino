@@ -1,0 +1,89 @@
+"""The issue year governs unscoped notices in both retention readers (#1345)."""
+from datetime import date
+
+import pytest
+import pytest_asyncio
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+
+from tests.person_retention_support import issued_unscoped_notice
+from tests.test_retention_german_time import base_until, migrator
+from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
+
+
+@pytest_asyncio.fixture(params=[
+    pytest.param(('2026-12-01', '2026-12-31', '2027-01-01'), id='next-year'),
+    pytest.param(('2027-06-01', '2027-06-30', '2027-12-31'), id='same-year'),
+])
+async def notice(rent_world, request):
+    start, end, issue = request.param
+    async with api_client(rent_world) as api:
+        return await issued_unscoped_notice(api, rent_world, period_start=start, period_end=end, issue_date=issue)
+
+
+async def test_person_deletion_status_keeps_the_notice_for_the_issue_year_plus_eight(rent_world, notice):
+    async with api_client(rent_world) as api:
+        response = await api.get(f"/api/dsgvo/persons/{rent_world['person']}/status")
+    assert response.status_code == 200, response.text
+    assert response.json()['bindings'] == [{'kind': 'DUNNING', 'entity_type': 'dunning_notice',
+        'entity_id': notice['id'], 'retention_until': '2035-12-31'}]
+
+
+async def test_organization_retention_plan_keeps_the_notice_for_the_issue_year_plus_eight(rent_world, rent_db, notice):
+    until = await rent_db.scalar(text("""SELECT retention_until FROM organization_retention_plan(:org)
+        WHERE entity='dunning_notice' AND identity->>'id'=:notice"""),
+        {'org': rent_world['org'], 'notice': notice['id']})
+    assert until == date(2035, 12, 31)
+
+
+# ADR-0012 §2. Cost uses the later of invoice and service end; payments and originals store an end.
+@pytest.mark.parametrize('entity,anchor,value,until', [
+    ('dunning_notice', 'issue_date', '2027-01-01', date(2035, 12, 31)),
+    ('settlement_run', 'period_end', '2027-12-31', date(2035, 12, 31)),
+    ('economic_plan', 'period_end', '2027-12-31', date(2035, 12, 31)),
+    ('cost_entry', 'invoice_date', '2027-06-30', date(2035, 12, 31)),
+    ('cost_entry', 'service_period_to', '2029-12-31', date(2037, 12, 31)),
+    ('payment', 'retention_until', '2035-06-30', date(2035, 6, 30)),
+    ('invoice_document', 'retention_until', '2035-06-30', date(2035, 6, 30)),
+    ('settlement_run_resolution', 'resolution_date', '2027-04-20', date(2035, 12, 31)),
+    ('resolution_register_entry', 'created_at', '2027-01-05T09:00:00+01:00', date(2035, 12, 31)),
+    ('financial_computation_receipt', 'recorded_at', '2026-12-31T23:30:00+00:00', date(2035, 12, 31)),
+])
+def test_adr_anchors_win_when_every_date_in_the_retained_table_is_present(seed_data, entity, anchor, value, until):
+    # Read columns from the schema so a newly added date also competes with the ADR anchor.
+    with migrator() as connection:
+        columns = dict(connection.execute(text("""SELECT c.column_name, c.data_type FROM information_schema.columns c
+            JOIN organization_retention_catalog() r ON r.entity=c.table_name
+            WHERE c.table_schema='public' AND c.table_name=:entity AND r.disposition IN ('retain', 'conditional')
+              AND c.data_type IN ('date', 'timestamp with time zone', 'timestamp without time zone')"""),
+            {'entity': entity}).tuples().all())
+        assert anchor in columns, entity
+        for year in (2021, 2031):
+            item = {column: f'{year}-06-01' if kind == 'date' else f'{year}-06-01T10:00:00+00:00'
+                    for column, kind in columns.items()}
+            if entity == 'cost_entry':
+                # The earlier of the two allowed anchors must be below the winner in both cases.
+                item.update(invoice_date='2026-06-30', service_period_to='2026-12-31')
+            item[anchor] = value
+            assert base_until(connection, item) == until
+
+
+def test_downgrade_restores_the_period_deadline_and_upgrade_restores_the_issue_deadline(seed_data):
+    revision = ScriptDirectory('migrations').get_revision('0238').module
+    item = {'issue_date': '2027-01-01', 'period_end': '2026-12-31'}
+    catalog = text("""SELECT pg_get_functiondef(oid), prosecdef, provolatile, proconfig, proacl::text, proowner
+        FROM pg_proc WHERE oid='public.retention_base_until(jsonb)'::regprocedure""")
+    with migrator() as connection, Operations.context(MigrationContext.configure(connection)):
+        head = connection.execute(catalog).one()
+        assert base_until(connection, item) == date(2035, 12, 31)
+        revision.downgrade()
+        parent = connection.execute(catalog).one()
+        assert parent[1:] == head[1:]
+        assert base_until(connection, item) == date(2034, 12, 31)
+        revision.upgrade()
+        assert connection.execute(catalog).one() == head
+        assert base_until(connection, item) == date(2035, 12, 31)
+        revision.downgrade()
+        assert connection.execute(catalog).one() == parent

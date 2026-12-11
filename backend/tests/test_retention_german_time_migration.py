@@ -38,7 +38,8 @@ class Rehearsal:
         self.operations.__enter__()
         self.migration = importlib.import_module(MODULE)
         self.connection.execute(text("SET LOCAL row_security=off"))
-        # The rehearsal describes the texts of 0232: peel off what 0235 (the resolution date) added.
+        # Rehearse the original 0232 functions before the subsequent date changes.
+        importlib.import_module("migrations.versions.0238_dunning_retention_anchor").downgrade()
         importlib.import_module("migrations.versions.0235_retention_resolution_date").downgrade()
         return self
 

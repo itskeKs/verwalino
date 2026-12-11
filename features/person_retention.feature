@@ -20,3 +20,13 @@ Feature: Person retention
     Then individual and organization previews retain the supplier through 2028
     When the administrator requests erasure of the supplier
     Then the supplier is restricted and the confirmed invoice is unchanged
+
+  Scenario Outline: An unscoped rental reminder is retained from the year it was issued
+    Given a tenant was issued an unscoped reminder on <issue> for arrears from <start> through <end>
+    When the administrator reviews that person's erasure
+    Then the person and organization deletion previews retain the reminder through 2035-12-31
+
+    Examples:
+      | issue      | start      | end        |
+      | 2027-01-01 | 2026-12-01 | 2026-12-31 |
+      | 2027-12-31 | 2027-06-01 | 2027-06-30 |
