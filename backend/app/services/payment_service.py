@@ -1357,48 +1357,85 @@ class PaymentService:
         for number in sorted(windows):
             rows = windows[number]
             window = rows[0]
-            if any(row.credit is not None for row in rows):
-                results = [self._frozen_lease_end_credit(row, last_day) for row in rows]
-                if 'changed' in results:
-                    return window.window_start, window.window_end, False
-                if 'incomplete' in results:
-                    return window.window_start, window.window_end, True
-                continue
-
-            # A legacy statement records its total but cannot corroborate the individual buckets. Apply the same
-            # missing-history rule as advance derivation when the retained bookings cannot establish its past share.
-            if window.span_incomplete:
+            minor = window.engine_minor
+            if minor is None:
                 return window.window_start, window.window_end, True
-            pairs = []
-            for row in rows:
-                if row.period_year is not None:
-                    replay = self._lease_end_replay(row)
-                    pairs.append((replay(row.lease_end), replay(last_day)))
-            old_total = sum((old[0] for old, _ in pairs), Decimal('0.00'))
-            if old_total == window.legacy_total and all(not (row.incomplete or row.prior_incomplete) for row in rows):
-                if any(old != new for old, new in pairs):
-                    return window.window_start, window.window_end, False
+            if minor < 5:
+                bases = ((True, 'gross'),)
+            elif minor == 5:
+                bases = ((False, 'attributed'), (True, 'attributed'))
+                # Both signing standalone refunds and separating component attributions first shipped as m3.5.0.
+                if not window.attribution_recorded:
+                    bases += ((True, 'gross'), (True, 'signed'))
             else:
-                return window.window_start, window.window_end, True
+                bases = ((False, 'attributed'),)
+            outcomes = {self._lease_end_basis([row for row in rows if row.scoped_basis == scoped], last_day, credit_format)
+                        for scoped, credit_format in bases} - {'contradicted'}
+            if outcomes != {'unchanged'}:
+                return window.window_start, window.window_end, outcomes != {'changed'}
         return None
 
+    @classmethod
+    def _lease_end_basis(cls, rows, last_day, credit_format):
+        # Both advance components used the same reader. Either can contradict a basis for the entire statement.
+        components = {}
+        for row in rows:
+            components.setdefault(row.payment_type, []).append(row)
+        results = set()
+        for component in components.values():
+            if component[0].credit is None:
+                results.add(cls._legacy_lease_end_credit(component, last_day, credit_format))
+            else:
+                results.update(cls._frozen_lease_end_credit(row, last_day, credit_format) for row in component)
+        for outcome in ('contradicted', 'changed', 'incomplete'):
+            if outcome in results:
+                return outcome
+        return 'unchanged'
+
+    @classmethod
+    def _legacy_lease_end_credit(cls, rows, last_day, credit_format):
+        # Legacy statements only recorded the net total. Retained bookings can disprove a whole basis, but
+        # comparing the edited buckets also requires the original lease span and complete booking evidence.
+        window = rows[0]
+        if window.span_incomplete or any(cls._lease_end_evidence_incomplete(row, credit_format) for row in rows):
+            return 'incomplete'
+        pairs = []
+        for row in rows:
+            if row.period_year is not None:
+                replay = cls._lease_end_replay(row, credit_format)
+                pairs.append((replay(row.lease_end), replay(last_day)))
+        if sum((old[0] for old, _ in pairs), Decimal('0.00')) != window.legacy_total:
+            return 'contradicted'
+        return 'changed' if any(old != new for old, new in pairs) else 'unchanged'
+
     @staticmethod
-    def _lease_end_replay(row):
+    def _lease_end_evidence_incomplete(row, credit_format):
+        return row.incomplete or row.prior_incomplete or (credit_format == 'attributed' and row.mode_incomplete)
+
+    @staticmethod
+    def _lease_end_replay(row, credit_format):
         """Apply the existing cent allocation to the retained bookings and earlier frozen contributions."""
         start, end = row.window_start, row.window_end
         year, month = row.period_year, row.period_month
-        payments = [PaymentInput(None, row.payment_type, direction, Decimal(amount), year, month,
-                        combined_advance=mode == 'combined', unallocated_advance=mode == 'unallocated')
+        attributed = credit_format == 'attributed'
+        payments = [PaymentInput(None, row.payment_type, 'IN' if credit_format == 'gross' else direction,
+                        Decimal(amount), year, month, combined_advance=attributed and mode == 'combined',
+                        unallocated_advance=attributed and mode == 'unallocated')
                     for direction, mode, amount in row.bookings]
         prior = tuple(AdvanceCredit(year, month, date.fromisoformat(left), date.fromisoformat(right),
                       Decimal(amount), Decimal(combined), Decimal(unallocated))
-                      for left, right, amount, combined, unallocated in row.prior_credits)
-        windows = tuple({(bucket.period_start, bucket.period_end) for bucket in prior})
+                      for left, right, amount, combined, unallocated, recorded in row.prior_credits if recorded)
+        # m3.5 and m3.6 reconciled omitted buckets only for signed credits. m3.7 made a recorded window's
+        # zero persistent for later bookings too. m3.6 began taking reversed credits back from later runs.
+        windows = tuple({(date.fromisoformat(left), date.fromisoformat(right))
+                        for left, right, *_ in row.prior_credits}) if (
+            row.engine_minor >= 7 or (year, month) in tenant_refund_buckets(payments, list(prior))) else ()
         filt = AdvanceFilter(frozenset({row.payment_type}), year)
 
         def replay(lease_end):
             result = derive_advance_credits_for_period(payments, filt, start, end, lease_start=row.lease_start,
-                lease_end=lease_end, finalized_credits=prior, finalized_windows=windows)
+                lease_end=lease_end, finalized_credits=prior, finalized_windows=windows,
+                reconcile_reversals=row.engine_minor >= 6)
             bucket = next((credit for credit in result if credit.month == month), None)
             if bucket is None:
                 return (Decimal('0.00'),) * 3
@@ -1407,13 +1444,13 @@ class PaymentService:
         return replay
 
     @classmethod
-    def _frozen_lease_end_credit(cls, row, last_day):
+    def _frozen_lease_end_credit(cls, row, last_day, credit_format):
         frozen = tuple(Decimal(amount) for amount in row.credit)
         if row.withdrawn:
             return 'changed' if any(frozen) else 'unchanged'
-        if row.incomplete or row.prior_incomplete:
+        if cls._lease_end_evidence_incomplete(row, credit_format):
             return 'incomplete'
-        replay = cls._lease_end_replay(row)
+        replay = cls._lease_end_replay(row, credit_format)
         proposed = replay(last_day)
         if row.span_incomplete:
             if proposed == frozen:
@@ -1426,9 +1463,9 @@ class PaymentService:
             earliest = max(row.lease_start.toordinal(), first.toordinal() - 1)
             if any(replay(date.fromordinal(day)) == frozen for day in range(earliest, last.toordinal() + 1)):
                 return 'changed'
-            return 'incomplete'
+            return 'contradicted'
         if replay(row.lease_end) != frozen:
-            return 'incomplete'
+            return 'contradicted'
         return 'changed' if proposed != frozen else 'unchanged'
 
     async def derive_nk_advance_total_for_period(

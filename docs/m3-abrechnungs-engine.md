@@ -299,7 +299,22 @@ share before reading historical booking amounts. A frozen credit for a wholly
 covered assignment can establish that its amount stays the same even when the
 original lease end is missing. Where proration matters, the guard compares the
 frozen credit with the existing cumulative-cent calculation. If necessary, it
-tests possible original end dates within the assigned month or year.
+tests possible original end dates within the assigned month or year. A legacy
+total can also be preserved from the dates alone when every retained assignment
+and applicable earlier window has the same share. For annual assignments this
+includes a shorter tail within the same last month when each window covers it
+in full or misses it entirely. A zero legacy total with neither a retained
+assignment nor a possibly applicable earlier window needs no booking history.
+
+Versions before m3.5.0 used only the statement's accounting scope. The switch
+to all scopes (#805) also ran as m3.5.0. For that version the guard considers
+both bases for the whole statement, including the gross, signed and attributed
+formats. It discards a basis when complete retained evidence contradicts the
+frozen operating or heating credits. The edit can proceed if every viable basis
+preserves the credits. A possible but unresolved change produces the
+incomplete-booking-history explanation. The replay uses the reversal and omitted
+bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
+precede lease-dependent advance proration, which shipped with the bucket arrays.
 
 A recorded zero is replayed since a shorter occupied month can move a rounded
 share from zero to one cent. A later reversal leaves the original booking

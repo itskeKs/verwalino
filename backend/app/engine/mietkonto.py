@@ -1059,6 +1059,7 @@ def derive_advance_credits_for_period(
     *, lease_start: date | None = None, lease_end: date | None = None,
     finalized_credits: tuple[AdvanceCredit, ...] = (),
     finalized_windows: tuple[tuple[date, date], ...] = (),
+    reconcile_reversals: bool = True,
 ) -> tuple[AdvanceCredit, ...]:
     """Select stable month shares, substituting already frozen credits after edits.
 
@@ -1105,7 +1106,7 @@ def derive_advance_credits_for_period(
         # A reversal removes the payment and its Storno from `active`, so the bucket shows no sign of it: what
         # finalized statements credited more than the bucket nets to is the trace.
         credited = sum((credit.amount for credit in frozen if credit.month == month), Decimal("0.00"))
-        signed = (filt.year, month) in signed_buckets or (tenant and credited > total)
+        signed = (filt.year, month) in signed_buckets or (reconcile_reversals and tenant and credited > total)
         if not total and not signed:
             continue
         combined = _sum_advances([p for p in bucket if p.combined_advance])
