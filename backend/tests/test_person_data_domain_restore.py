@@ -600,7 +600,7 @@ async def test_an_archive_whose_grant_has_no_valid_grantor_or_grantee_is_refused
             {'entity': 'user', 'source_ids': [value], 'count': 1}]
     else:
         assert answer.json()['detail'] == {
-            'message': 'Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.',
+            'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
             'code': 'IMPORT_INTEGRITY_REFUSAL', 'entity': 'person_data_grant', 'source_ids': [grant['id']], 'count': 1}
     for table in ('person_data_domain', 'person_data_grant'):
         assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0, table

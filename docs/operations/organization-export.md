@@ -466,15 +466,24 @@ below). In practice:
   overlapping statements of one scope, or one scope and one unclassified
   statement, are restored in any row order.
 
-On a refusal the administrator sees the German message "Die Daten können unter
-den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the
-technical details (code `IMPORT_INTEGRITY_REFUSAL`, entity such as
-`accounting_scope`, `scope_grant`, `dunning_scope_context` or `attachment`,
-source IDs, count). Nothing is written: rows, files and the destination
-organization stay as they were. To restore an archive whose scopes were created
-by the archived administrator, delete the source organization first and import
-as the administrator who carries the archived address. Cloning an organization with its scopes beside
-the living original is not supported (owner decision on issue #134).
+When a database write is refused, the administrator sees "Ein Datensatz aus dem
+Archiv konnte nicht geschrieben werden." or a message naming the operation,
+with code `IMPORT_INTEGRITY_REFUSAL`. The details identify the archived record
+when its key identifies one row. A rejected dunning context insert names the
+archived notice ID. A rejected property creation or CSV receipt names the
+archived request key and includes the archived actor ID when several actors
+reused that request key. A frozen statement recipient is identified by its
+statement, unit, and owner IDs together. These details identify the attempted
+write. If the final integrity check fails, the administrator sees "Die
+abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen." with the
+same code. The final check, session setup, and completion event provide no
+source ID or count. Database diagnostics stay private. A refusal rolls back the
+rows and discards new files.
+
+To restore an archive whose scopes were created by the archived administrator,
+delete the source organization first and import as the administrator who carries
+the archived address. Cloning an organization with its scopes beside the living
+original is not supported (owner decision on issue #134).
 
 **Who is the reviewer of a restored scope binding.** The archived reviewer stays
 the reviewer. `accounting_scope_binding.reviewed_by` is the account the import

@@ -51,11 +51,71 @@ ARCHIVED_ACTOR_MARKERS = {
 # is named, because a grant by the importing administrator may still be a grant to a placeholder, revoked, or expired.
 # Table: the further columns its setting names, by key.
 ARCHIVED_ROW_MARKERS = {'person_data_grant': {'user_id': 'user_id'}}
+
+# Archive-facing keys for restored entities that do not have an id column.
+ARCHIVE_WRITE_KEYS = {
+    'accounting_scope_unit': ('scope_id', 'unit_id'),
+    'dunning_batch': ('actor_user_id', 'request_id'),
+    'dunning_scope_context': ('dunning_notice_id',),
+    'dunning_settings': ('organization_id',),
+    'master_import_batch': ('actor_user_id', 'request_key'),
+    'property_creation_receipt': ('actor_user_id', 'request_key'),
+    'settlement_run_recipient': ('settlement_run_id', 'unit_id', 'owner_profile_id'),
+    'settlement_run_resolution': ('settlement_run_id',),
+    'special_levy_allocation_supersession': ('allocation_id',),
+}
+WRITE_REFUSAL = 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.'
+IMPORT_REFUSAL = 'Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.'
 logger = logging.getLogger(__name__)
 
 
 def refuse(message, **details):
     raise HTTPException(422, {'message': message, **details})
+
+
+def archive_uuid(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def archive_write_identity(entity, original, archived_rows):
+    """Find a unique source key in the archive before remapping."""
+    columns = ARCHIVE_WRITE_KEYS.get(entity, ('id',))
+    key = tuple(archive_uuid(original.get(column)) for column in columns)
+    if None in key:
+        return None
+    if entity not in ARCHIVE_WRITE_KEYS:
+        return original['id']  # Simple IDs are checked for duplicates during archive validation.
+
+    # Only the rejected write needs this scan. A receipt's request key suffices if no other row uses it.
+    request_key = archive_uuid(original.get('request_key')) if 'request_key' in columns else None
+    matching_keys = matching_requests = 0
+    for row in archived_rows:
+        candidate = tuple(archive_uuid(row.get(column)) for column in columns)
+        matching_keys += candidate == key
+        if request_key is not None:
+            matching_requests += archive_uuid(row.get('request_key')) == request_key
+    if matching_keys != 1:
+        return None
+    if matching_requests == 1:
+        return str(request_key)
+    return ' / '.join(map(str, key))
+
+
+@contextmanager
+def refuse_database_error(message, entity=None, original=None, archived_rows=()):
+    try:
+        yield
+    except DBAPIError as exc:
+        # Structured driver codes only. Do not expose SQL, destination keys or database values.
+        logger.warning('organization import rejected by database sqlstate=%s', getattr(exc.orig, 'sqlstate', None))
+        identity = archive_write_identity(entity, original, archived_rows) if original is not None else None
+        details = {'entity': entity, 'source_ids': [identity], 'count': 1} if identity is not None else {}
+        refuse(message, code='IMPORT_INTEGRITY_REFUSAL', **details)
 
 
 def archived_actor_marker(name, row, importer):
@@ -691,17 +751,17 @@ async def import_organization(db, auth, source):
         projection = ','.join(f'(v)."{c}"' for c in organization)
         # Keep one result key per archive entity, counting only writes of archived rows.
         counts = dict.fromkeys(entities, 0)
-        try:
+        with refuse_database_error('Die Organisationsdaten aus dem Archiv konnten nicht übernommen werden.',
+                                   'organization', entities['organization'][0]):
             updated = await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
-            counts['organization'] = updated.rowcount
-        except DBAPIError:
-            refuse('Die Organisationsdaten im Archiv sind ungültig.', entity='organization', source_ids=[source_org], count=1)
+        counts['organization'] = updated.rowcount
         if entities.get('dunning_settings'):
             # Saved settings do not make an organization non-empty (0236); the archived dunning policy replaces one an
             # administrator saved before the import, in this transaction. Without an archived policy the saved one stays.
-            await db.execute(text('DELETE FROM dunning_settings WHERE organization_id=:org'), {'org': auth.organization_id})
+            with refuse_database_error(IMPORT_REFUSAL):
+                await db.execute(text('DELETE FROM dunning_settings WHERE organization_id=:org'), {'org': auth.organization_id})
         for name, rows in entities.items():
             if name in {'organization', 'cost_category', 'organization_deletion'}:
                 continue
@@ -791,8 +851,9 @@ async def import_organization(db, auth, source):
             kind = row['source_kind']
             registrations.setdefault(kind, {})[flat[row[kind + '_id']]] = {
                 'id': flat[row['id']]}
-        await db.execute(text("SELECT set_config('app.organization_import_registrations',:registrations,true)"),
-                         {'registrations': json.dumps(registrations)})
+        with refuse_database_error(IMPORT_REFUSAL):
+            await db.execute(text("SELECT set_config('app.organization_import_registrations',:registrations,true)"),
+                             {'registrations': json.dumps(registrations)})
         # Each row's dependencies depend on archive data only: computed once, through indexes, and the order follows
         # in time that grows with rows and dependencies, not with their square (#1333). Before, every pass re-read every
         # waiting row and scanned every grant, rule and foreign key for it: rows squared for a chain listed child first.
@@ -860,7 +921,7 @@ async def import_organization(db, auth, source):
                 stored[member] = await put_document_from_path(db, auth.organization_id, path, digest, content_type=content_type)
             return stored[member]
 
-        try:
+        with refuse_database_error(IMPORT_REFUSAL):
             for position in order:
                 name, original = pending[position]
                 if name == 'document_ref':
@@ -941,9 +1002,10 @@ async def import_organization(db, auth, source):
                 if marker:
                     await db.execute(text('SELECT set_config(:setting,:marker,true)'),
                                      {'setting': marker[0], 'marker': marker[1]})
-                written = await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
-                    f'FROM json_populate_record(NULL::public."{name}",CAST(:row AS json)) v'),
-                    {'row': json_bytes(row).decode()})
+                with refuse_database_error(WRITE_REFUSAL, name, original, entities[name]):
+                    written = await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
+                        f'FROM json_populate_record(NULL::public."{name}",CAST(:row AS json)) v'),
+                        {'row': json_bytes(row).decode()})
                 counts[name] += written.rowcount
                 if marker:
                     await db.execute(text("SELECT set_config(:setting,'',true)"), {'setting': marker[0]})
@@ -952,25 +1014,25 @@ async def import_organization(db, auth, source):
                         {'scope': previous_scope or ''})
                 if name == 'payment' and original.get('id') in reversals:
                     # The one change the payment immutability trigger allows on a booked row.
-                    linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
-                        'WHERE organization_id=:org AND id=:original'),
-                        {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[reversals[original['id']]]),
-                         'org': auth.organization_id})
+                    archived_payment_id = reversals[original['id']]
+                    with refuse_database_error('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
+                                               name, {'id': archived_payment_id}):
+                        linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
+                            'WHERE organization_id=:org AND id=:original'),
+                            {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[archived_payment_id]),
+                             'org': auth.organization_id})
                     if linked.rowcount != 1:
                         refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
                                code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
-            if unresolved:
-                refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
-                          for name, rows in entities.items() if name in id_map}
+        if unresolved:
+            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
+                      for name, rows in entities.items() if name in id_map}
+        with refuse_database_error('Der Abschluss des Archivimports konnte nicht protokolliert werden.'):
             await db.execute(text('''INSERT INTO audit_event(organization_id,actor_user_id,entity_type,entity_id,action,payload_diff,occurred_at)
               VALUES (:org,:actor,'organization',:org,'organization.import.completed',CAST(:payload AS jsonb),clock_timestamp())'''),
               {'org': auth.organization_id, 'actor': auth.user_id, 'payload': json_bytes({'source_ids': source_ids, 'row_counts': counts}).decode()})
-            # Resolve deferred integrity failures while admission still excludes other writers.
+        # Resolve deferred integrity failures while admission still excludes other writers.
+        with refuse_database_error('Die abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen.'):
             await db.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
-            return {'row_counts': counts, 'id_map': id_map}
-        except DBAPIError as exc:
-            # Structured driver codes only; no SQL, target identities or values.
-            code = getattr(exc.orig, 'sqlstate', None)
-            logger.warning('organization import rejected by database sqlstate=%s', code)
-            refuse('Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.', code='IMPORT_INTEGRITY_REFUSAL', entity=name, source_ids=[original.get('id', original.get('request_key'))], count=1)
+        return {'row_counts': counts, 'id_map': id_map}
