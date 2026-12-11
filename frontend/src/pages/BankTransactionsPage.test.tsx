@@ -894,3 +894,37 @@ it("leaves the server-side permission check out of the Aufteilen dialog text", a
   expect(dialog).toHaveAccessibleDescription(/Splitbeträge immer positiv, z\. B\. 700,00\.$/);
   expect(dialog).not.toHaveTextContent(/serverseitig|Buchungsberechtigung/);
 });
+
+it("keeps assignment success and names each affected split payment", async () => {
+  assignmentSetup(warm, "OWNER_ADMIN", async () => json({ id: "tx", status: "ZUGEORDNET", payments: [
+    { id: "deposit", payment_type: "KAUTION", status: "booked", amount: "700.00", account_type_warning: "DEPOSIT_ACCOUNT_TYPE_MISMATCH" },
+    { id: "reserve", payment_type: "RUECKLAGENANTEIL", status: "booked", amount: "100.00", account_type_warning: "RESERVE_ACCOUNT_TYPE_MISMATCH" },
+    { id: "rent", payment_type: "KALTMIETE", status: "booked", amount: "50.00" },
+  ] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
+  const outcome = await screen.findByText("Umsatz zugeordnet.");
+  const region = outcome.closest('[role="status"]') as HTMLElement;
+  expect(region).toHaveTextContent("Kautionszahlungen gehören auf ein Kautionskonto.");
+  expect(region).toHaveTextContent("Rücklagenzahlungen gehören auf ein Rücklagenkonto.");
+  expect(within(region).getByRole("link", { name: "Kaution · 700,00 €" })).toHaveAttribute("href", "/zahlungen/deposit");
+  expect(within(region).getByRole("link", { name: "Rücklagenanteil · 100,00 €" })).toHaveAttribute("href", "/zahlungen/reserve");
+  expect(within(region).getAllByRole("link")).toHaveLength(2);
+});
+
+it("keeps the assignment confirmation but clears payment amounts when account access is lost", async () => {
+  let assigned = false;
+  setup(async (url, options) => {
+    if (url === "/api/bank-transactions/tx/assign" && options?.method === "POST") {
+      assigned = true;
+      return json({ id: "tx", status: "ZUGEORDNET", payments: [
+        { id: "deposit", payment_type: "KAUTION", status: "booked", amount: "850.00", account_type_warning: "DEPOSIT_ACCOUNT_TYPE_MISMATCH" },
+      ] });
+    }
+    if (isTransactionList(url)) return assigned ? json({ detail: "Kein Zugriff" }, 403) : json({ items: [warm], next_offset: null });
+    return fallback(url);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
+  expect(screen.getByRole("status")).toHaveTextContent("Umsatz zugeordnet.");
+  expect(screen.queryByRole("link", { name: "Kaution · 850,00 €" })).not.toBeInTheDocument();
+});

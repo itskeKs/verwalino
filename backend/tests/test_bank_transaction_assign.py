@@ -1,6 +1,8 @@
 """T21: real bank matching and atomic, tenant-safe payment booking."""
 import asyncio
+import re
 import uuid
+from pathlib import Path
 from decimal import Decimal
 from datetime import date
 
@@ -17,7 +19,7 @@ from app.core.config import settings
 from app.core.security import create_session_token
 from app.main import app
 from app.services.payment_service import PaymentService
-from tests.financial_coverage_helpers import attest_fixture
+from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 from tests.test_financial_scope_boundary import scope_seed as scope_seed
 from tests.test_scoped_account_statements import statement_fixture, client as scope_client
@@ -134,6 +136,101 @@ async def existing_cost(api, db, ids, amount='120.00', *, property_key='property
         response = await api.post(f'/api/cost-entries/{cost_id}/confirm')
         assert response.status_code == 200, response.text
     return cost_id
+
+
+PAYMENT_ACCOUNT_CASES = (
+    ('KAUTION', 'KAUTION', 'DEPOSIT_ACCOUNT_TYPE_MISMATCH'),
+    ('RUECKLAGENANTEIL', 'RUECKLAGE', 'RESERVE_ACCOUNT_TYPE_MISMATCH'),
+    ('RUECKLAGENENTNAHME', 'RUECKLAGE', 'RESERVE_ACCOUNT_TYPE_MISMATCH'),
+)
+
+
+@pytest.mark.no_db
+async def test_every_documented_payment_account_pair_is_covered_on_all_three_routes():
+    adr = Path(__file__).resolve().parents[2] / 'docs/adr/0010-segregation-of-funds-payments.md'
+    documented = set(re.findall(r'^   \| `([A-Z_]+)` \| `([A-Z_]+)` \|$', adr.read_text(), re.MULTILINE))
+    assert documented == {(payment_type, account_type) for payment_type, account_type, _ in PAYMENT_ACCOUNT_CASES}
+
+
+async def assert_payment_matches_get(api, payment, warning):
+    response = await api.get(f"/api/payments/{payment['id']}")
+    assert response.status_code == 200, response.text
+    stored = response.json()
+    assert 'account_type_warning' not in stored
+    assert stored['note'] is None
+    if warning is not None:
+        stored['account_type_warning'] = warning
+    assert payment == stored
+
+
+@pytest.mark.parametrize('payment_type, matching_account_type, mismatch_warning', PAYMENT_ACCOUNT_CASES)
+@pytest.mark.parametrize('matches', [False, True])
+async def test_payment_account_warning_follows_each_mutation(
+        bank_seed, bank_db, payment_type, matching_account_type, mismatch_warning, matches):
+    api, ids = bank_seed
+    account_type = matching_account_type if matches else 'LAUFEND'
+    await bank_db.execute(text('UPDATE bank_account SET account_type = :kind WHERE id = :id'),
+                          {'kind': account_type, 'id': ids['bank']})
+    await bank_db.commit()
+    payout = payment_type == 'RUECKLAGENENTNAHME'
+    direction = 'OUT' if payout else 'IN'
+    amount = '40.00'
+    line = {'payment_type': payment_type, 'amount': amount, 'period_year': 2025, 'period_month': 6}
+    evidence = {}
+    if payout:
+        cost = await existing_cost(api, bank_db, ids)
+        evidence = await reserve_evidence(api, {'property': str(ids['property']), 'ce_garten': cost})
+    elif payment_type == 'KAUTION':
+        line.update(lease_agreement_id=str(ids['lease']), tenant_profile_id=str(ids['tenant']))
+    else:
+        line['owner_profile_id'] = str(ids['owner'])
+    warning = None if matches else mismatch_warning
+
+    created = await api.post('/api/payments', json={**line, **evidence, 'direction': direction,
+        'bank_account_id': str(ids['bank']), 'value_date': '2025-06-03'})
+    assert created.status_code == 201, created.text
+    draft = created.json()
+    assert draft['status'] == 'draft'
+    await assert_payment_matches_get(api, draft, warning)
+
+    booked = await api.post(f"/api/payments/{draft['id']}/book")
+    assert booked.status_code == 200, booked.text
+    assert booked.json()['status'] == 'booked'
+    await assert_payment_matches_get(api, booked.json(), warning)
+
+    tid = await transaction(bank_db, ids, amount=f'-{amount}' if payout else amount)
+    assigned = await api.post(f'{BASE}/{tid}/assign', json={'lines': [line]})
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()['status'] == 'ZUGEORDNET'
+    payment, = assigned.json()['payments']
+    assert (payment['status'], payment['direction'], Decimal(payment['amount'])) == (
+        'draft' if payout else 'booked', direction, Decimal('40.00'))
+    await assert_payment_matches_get(api, payment, warning)
+
+    if payout:
+        tid = await transaction(bank_db, ids, amount=f'-{amount}', purpose='Repair withdrawal with evidence')
+        assigned = await api.post(f'{BASE}/{tid}/assign', json={'lines': [{**line, **evidence}]})
+        assert assigned.status_code == 200, assigned.text
+        assert assigned.json()['status'] == 'ZUGEORDNET'
+        payment, = assigned.json()['payments']
+        assert payment['status'] == 'booked'
+        await assert_payment_matches_get(api, payment, warning)
+
+
+async def test_another_propertys_bank_account_refuses_deposit_creation_and_assignment(bank_seed, bank_db):
+    api, ids = bank_seed
+    line = {**split(ids)['lines'][0], 'payment_type': 'KAUTION', 'amount': '1500.00'}
+    created = await api.post('/api/payments', json={**line, 'direction': 'IN', 'value_date': '2025-06-03',
+        'bank_account_id': str(ids['other_bank'])})
+    assert created.status_code == 422, created.text
+    assert created.json()['detail'] == 'Deposit lease, tenant and account must belong together'
+
+    tid = await transaction(bank_db, ids, bank='other_bank', amount='1500.00', purpose='Deposit from unrelated property')
+    assigned = await api.post(f'{BASE}/{tid}/assign', json={'lines': [line]})
+    assert assigned.status_code == 422, assigned.text
+    assert assigned.json()['detail'] == 'Lease, tenant and bank account must belong to the same target'
+    assert await bank_db.scalar(text("SELECT status FROM bank_transaction WHERE id = :id"), {'id': uuid.UUID(tid)}) == 'NEU'
+    assert (await api.get('/api/payments', params={'bank_account_id': str(ids['other_bank'])})).json() == []
 
 
 async def cost_open(api, cost_id):

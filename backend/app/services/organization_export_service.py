@@ -31,6 +31,14 @@ from app.services.organization_archive import (
 EXPORT_LIFETIME = timedelta(hours=24)
 EXPORT_INTERVAL = timedelta(minutes=1)
 SPOOL_BYTES = 8 * 1024**2
+ASSENT_DOCUMENT_LABELS = {
+    "TERMS": "Nutzungsbedingungen",
+    "AV": "Auftragsverarbeitungsvertrag",
+}
+
+
+def labeled_assent(row):
+    return {**row, "document_label": ASSENT_DOCUMENT_LABELS[row["document"]]}
 
 
 def export_store():
@@ -393,6 +401,8 @@ async def create_export(db, auth, *, app_version):
                 if excluded:
                     manifest["excluded_columns"][name] = excluded
                 rows = snapshot[name]
+                if name == "legal_document_assent":
+                    rows = [labeled_assent(row) for row in rows]
                 manifest["entity_order"].append(name)
                 manifest["row_counts"][name] = len(rows)
                 if name == "organization":
@@ -497,6 +507,9 @@ async def download_export(db, auth, export_id):
             # Full values, not only IDs: a changed/restricted row invalidates the
             # old download. The administrator can request a current export.
             available = {json_bytes(row) for row in visible}
+            if name == "legal_document_assent":
+                # Both the original row shape and the labeled shape may be on disk.
+                available.update(json_bytes(labeled_assent(row)) for row in visible)
             if any(json_bytes({k: v for k, v in row.items() if k != "source_id"}) not in available for row in expected):
                 raise HTTPException(404, "Export nicht mehr verfügbar. Bitte erstellen Sie einen neuen Export.")
         members = archive.getmembers()
