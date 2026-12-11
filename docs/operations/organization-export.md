@@ -469,9 +469,10 @@ below). In practice:
 When a database write is refused, the administrator sees "Ein Datensatz aus dem
 Archiv konnte nicht geschrieben werden." or a message naming the operation,
 with code `IMPORT_INTEGRITY_REFUSAL`. The details identify the archived record
-when its key identifies one row. A rejected dunning context insert names the
-archived notice ID. A rejected property creation or CSV receipt names the
-archived request key and includes the archived actor ID when several actors
+when its key uses the standard hyphenated UUID spelling and identifies a single
+row in the archive. A rejected dunning context insert names the archived notice
+ID. A rejected property creation or CSV receipt names the archived request key
+and includes the archived actor ID when several actors
 reused that request key. A frozen statement recipient is identified by its
 statement, unit, and owner IDs together. These details identify the attempted
 write. If the final integrity check fails, the administrator sees "Die

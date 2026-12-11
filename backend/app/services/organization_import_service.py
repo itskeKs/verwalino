@@ -82,28 +82,29 @@ def archive_uuid(value):
         return None
 
 
-def archive_write_identity(entity, original, archived_rows):
-    """Find a unique source key in the archive before remapping."""
+def archive_write_details(entity, original, archived_rows):
+    """Find a single archived row by its UUID key before remapping."""
+    if original is None:
+        return {}
     columns = ARCHIVE_WRITE_KEYS.get(entity, ('id',))
-    key = tuple(archive_uuid(original.get(column)) for column in columns)
-    if None in key:
-        return None
-    if entity not in ARCHIVE_WRITE_KEYS:
-        return original['id']  # Simple IDs are checked for duplicates during archive validation.
+    parts = tuple(original.get(column) for column in columns)
+    key = tuple(archive_uuid(part) for part in parts)
+    if any(value is None or part.lower() != str(value) for part, value in zip(parts, key, strict=True)):
+        return {}
 
     # Only the rejected write needs this scan. A receipt's request key suffices if no other row uses it.
     request_key = archive_uuid(original.get('request_key')) if 'request_key' in columns else None
     matching_keys = matching_requests = 0
     for row in archived_rows:
+        # Compare UUIDs so alternate spellings accepted by the archive reader still count as aliases.
         candidate = tuple(archive_uuid(row.get(column)) for column in columns)
         matching_keys += candidate == key
         if request_key is not None:
             matching_requests += archive_uuid(row.get('request_key')) == request_key
     if matching_keys != 1:
-        return None
-    if matching_requests == 1:
-        return str(request_key)
-    return ' / '.join(map(str, key))
+        return {}
+    source_id = original['request_key'] if matching_requests == 1 else ' / '.join(parts)
+    return {'entity': entity, 'source_ids': [source_id], 'count': 1}
 
 
 @contextmanager
@@ -113,9 +114,7 @@ def refuse_database_error(message, entity=None, original=None, archived_rows=())
     except DBAPIError as exc:
         # Structured driver codes only. Do not expose SQL, destination keys or database values.
         logger.warning('organization import rejected by database sqlstate=%s', getattr(exc.orig, 'sqlstate', None))
-        identity = archive_write_identity(entity, original, archived_rows) if original is not None else None
-        details = {'entity': entity, 'source_ids': [identity], 'count': 1} if identity is not None else {}
-        refuse(message, code='IMPORT_INTEGRITY_REFUSAL', **details)
+        refuse(message, code='IMPORT_INTEGRITY_REFUSAL', **archive_write_details(entity, original, archived_rows))
 
 
 def archived_actor_marker(name, row, importer):
@@ -752,7 +751,7 @@ async def import_organization(db, auth, source):
         # Keep one result key per archive entity, counting only writes of archived rows.
         counts = dict.fromkeys(entities, 0)
         with refuse_database_error('Die Organisationsdaten aus dem Archiv konnten nicht übernommen werden.',
-                                   'organization', entities['organization'][0]):
+                                   'organization', entities['organization'][0], entities['organization']):
             updated = await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
@@ -1016,14 +1015,15 @@ async def import_organization(db, auth, source):
                     # The one change the payment immutability trigger allows on a booked row.
                     archived_payment_id = reversals[original['id']]
                     with refuse_database_error('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
-                                               name, {'id': archived_payment_id}):
+                                               name, {'id': archived_payment_id}, entities[name]):
                         linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
                             'WHERE organization_id=:org AND id=:original'),
                             {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[archived_payment_id]),
                              'org': auth.organization_id})
                     if linked.rowcount != 1:
                         refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
-                               code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
+                               code='IMPORT_PAYMENT_REVERSAL_CHAIN',
+                               **archive_write_details(name, original, entities[name]))
         if unresolved:
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}

@@ -44,6 +44,11 @@ def archive_with_user_email(files, user_id, email):
     return {**files, 'entities/user.jsonl': b''.join(rows)}
 
 
+def another_uuid_spelling(identity):
+    uppercase = identity.upper()
+    return uppercase if uppercase != identity else uuid.UUID(identity).hex
+
+
 @pytest.fixture
 async def import_target(rent_db, rent_world, confirmed_second_factor):
     target = {'org': uuid.uuid4(), 'admin': uuid.uuid4(), 'email': f"target-{uuid.uuid4().hex}@rent-change.invalid"}
@@ -662,19 +667,44 @@ async def test_import_refuses_a_scope_created_by_an_account_whose_address_the_so
     await rent_db.rollback()
 
 
+@pytest.mark.parametrize('malformed', [False, True])
 async def test_import_names_the_archived_organization_if_its_update_is_refused(
-    rent_world, import_target, rent_db, export_store,
+    rent_world, import_target, rent_db, export_store, malformed,
 ):
     files = unpack(await exported(rent_world))
+    if malformed:
+        source_id = str(rent_world['org']).encode()
+        files = {path: data.replace(source_id, b'0x' + b'a' * 30) for path, data in files.items()}
     broken = archive_with_entity_rows(files, 'organization', lambda rows: [{**rows[0], 'name': None}])
     async with api_client(import_target) as api:
         refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
     assert refused.status_code == 422, refused.text
-    assert refused.json()['detail'] == {
+    expected = {
         'message': 'Die Organisationsdaten aus dem Archiv konnten nicht übernommen werden.',
-        'code': 'IMPORT_INTEGRITY_REFUSAL', 'entity': 'organization', 'source_ids': [str(rent_world['org'])], 'count': 1}
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if not malformed:
+        expected.update(entity='organization', source_ids=[str(rent_world['org'])], count=1)
+    assert refused.json()['detail'] == expected
     assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), import_target) == 'Empty target'
     await rent_db.rollback()
+
+
+async def test_import_omits_a_refused_property_key_shared_by_two_archived_rows(rent_world, import_target, export_store):
+    files = unpack(await exported(rent_world))
+    property_id = str(rent_world['property'])
+
+    def broken_properties(rows):
+        affected = next(row for row in rows if row['id'] == property_id)
+        return [{**affected, 'name': None}, *[row for row in rows if row is not affected],
+                {**affected, 'id': another_uuid_spelling(property_id)}]
+
+    broken = archive_with_entity_rows(files, 'property', broken_properties)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {
+        'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
 
 
 async def test_imported_account_with_globally_taken_address_is_inactive_placeholder(rent_world, import_target, rent_db, export_store):
@@ -1180,21 +1210,15 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
     await rent_db.rollback()
 
 
-@pytest.mark.parametrize('stage', ['write', 'final_check'])
-async def test_import_names_the_notice_only_when_its_context_write_is_refused(
-    levy_db, scope_seed, import_target, rent_db, export_store, caplog, stage,
-):
-    ids, _notices, _statements, archive = await levy_notice_archive(levy_db, scope_seed)
+def levy_notice_refusal_archive(archive, stage):
+    """Keep the original dependencies and corrupt one context for the selected refusal stage."""
     files = unpack(archive)
     contexts = [json.loads(line) for line in files['entities/dunning_scope_context.jsonl'].splitlines()]
     assert len(contexts) == 2
-    expected = {'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    affected_notice = contexts[0]['dunning_notice_id']
     if stage == 'write':
         # Without its preparer the native BEFORE INSERT guard refuses this write (42501).
         contexts[0]['created_by'] = None
-        expected.update(message='Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
-                        entity='dunning_scope_context', source_ids=[contexts[0]['dunning_notice_id']], count=1)
-        sqlstate = '42501'
     else:
         # The context inserts but the frozen levies do not back it. The other notice follows
         # the affected one after both contexts have been written.
@@ -1205,10 +1229,25 @@ async def test_import_names_the_notice_only_when_its_context_write_is_refused(
             manifest['entity_order'].append(entity)
         files['manifest.json'] = json.dumps(manifest).encode()
         files = unpack(archive_with_entity_rows(files, 'dunning_notice', lambda rows: sorted(
-            rows, key=lambda row: row['id'] != contexts[0]['dunning_notice_id'])))
+            rows, key=lambda row: row['id'] != affected_notice)))
+    broken = archive_with_entity_rows(files, 'dunning_scope_context', lambda _rows: contexts)
+    return affected_notice, broken
+
+
+@pytest.mark.parametrize('stage', ['write', 'final_check'])
+async def test_import_names_the_notice_only_when_its_context_write_is_refused(
+    levy_db, scope_seed, import_target, rent_db, export_store, caplog, stage,
+):
+    ids, _notices, _statements, archive = await levy_notice_archive(levy_db, scope_seed)
+    affected_notice, broken = levy_notice_refusal_archive(archive, stage)
+    expected = {'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if stage == 'write':
+        expected.update(message='Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+                        entity='dunning_scope_context', source_ids=[affected_notice], count=1)
+        sqlstate = '42501'
+    else:
         expected.update(message='Die abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen.')
         sqlstate = '23514'
-    broken = archive_with_entity_rows(files, 'dunning_scope_context', lambda _rows: contexts)
     await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
     async with api_client(import_target) as api:
         refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
@@ -1956,17 +1995,29 @@ async def test_import_refuses_a_payment_whose_unit_does_not_fit_and_writes_nothi
     await rent_db.rollback()
 
 
+@pytest.mark.parametrize('ambiguous', [False, True])
 @pytest.mark.parametrize('database_error', [False, True])
 async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes_nothing(
-    rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch, database_error,
+    rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch, database_error, ambiguous,
 ):
     from sqlalchemy.exc import DBAPIError
     from sqlalchemy.ext.asyncio import AsyncSession
 
     async with api_client(rent_world) as api:
-        pairs, _ = await reversed_payment_world(api, rent_world, payment_clock)
+        pairs, open_id = await reversed_payment_world(api, rent_world, payment_clock)
         archive = await api.post('/api/organizations/export')
         assert archive.status_code == 200, archive.text
+    original, storno = pairs[0]
+    source_id = original['id'] if database_error else storno['id']
+    content = archive.content
+    if ambiguous:
+        # A separate, unlinked payment has a different spelling of the refused operation's source ID.
+        def ambiguous_payments(rows):
+            by_id = {row['id']: row for row in rows}
+            return [by_id[original['id']], by_id[storno['id']], by_id[open_id],
+                    {**by_id[open_id], 'id': another_uuid_spelling(source_id)}]
+
+        content = archive_with_entity_rows(unpack(content), 'payment', ambiguous_payments)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     execute = AsyncSession.execute
 
@@ -1985,14 +2036,15 @@ async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes
 
     monkeypatch.setattr(AsyncSession, 'execute', refused_link)
     async with api_client(import_target) as api:
-        answer = await api.post('/api/organizations/import', files={'file': ('unlinked.tar.gz', archive.content)})
+        answer = await api.post('/api/organizations/import', files={'file': ('unlinked.tar.gz', content)})
     monkeypatch.undo()
     assert answer.status_code == 422, answer.text
-    original, storno = pairs[0]
-    assert answer.json()['detail'] == {
+    expected = {
         'message': 'Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
-        'code': 'IMPORT_INTEGRITY_REFUSAL' if database_error else 'IMPORT_PAYMENT_REVERSAL_CHAIN',
-        'entity': 'payment', 'source_ids': [original['id'] if database_error else storno['id']], 'count': 1}
+        'code': 'IMPORT_INTEGRITY_REFUSAL' if database_error else 'IMPORT_PAYMENT_REVERSAL_CHAIN'}
+    if not ambiguous:
+        expected.update(entity='payment', source_ids=[source_id], count=1)
+    assert answer.json()['detail'] == expected
     assert await rent_db.scalar(text('SELECT count(*) FROM payment WHERE organization_id=:org'), import_target) == 0
     await rent_db.rollback()
 
@@ -2141,11 +2193,12 @@ async def test_import_restores_an_organization_whose_master_data_came_from_the_c
     await rent_db.rollback()
 
 
-@pytest.mark.parametrize('entity, valid_key', [
-    ('property_creation_receipt', True), ('master_import_batch', True), ('property_creation_receipt', False),
+@pytest.mark.parametrize('entity, key_form', [
+    ('property_creation_receipt', 'valid'), ('master_import_batch', 'valid'),
+    ('property_creation_receipt', 'missing'), ('property_creation_receipt', 'malformed'),
 ])
 async def test_import_names_the_archived_request_key_of_a_refused_receipt(
-    rent_world, import_target, export_store, entity, valid_key,
+    rent_world, import_target, export_store, entity, key_form,
 ):
     from tests.test_master_import import apply, body, preview
 
@@ -2156,7 +2209,7 @@ async def test_import_names_the_archived_request_key_of_a_refused_receipt(
         assert applied.status_code == 201, applied.text
     files = unpack(await exported(rent_world))
     receipt = json.loads(files[f'entities/{entity}.jsonl'])
-    request_key = receipt['request_key'] if valid_key else None
+    request_key = {'valid': receipt['request_key'], 'missing': None, 'malformed': '0x' + 'a' * 30}[key_form]
     broken = archive_with_entity_rows(files, entity, lambda rows: [
         {**rows[0], 'request_digest': 'invalid', 'request_key': request_key}])
     async with api_client(import_target) as api:
@@ -2165,7 +2218,7 @@ async def test_import_names_the_archived_request_key_of_a_refused_receipt(
     expected = {
         'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
         'code': 'IMPORT_INTEGRITY_REFUSAL'}
-    if valid_key:
+    if key_form == 'valid':
         expected.update(entity=entity, source_ids=[request_key], count=1)
     assert refused.json()['detail'] == expected
 
