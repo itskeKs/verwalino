@@ -23,6 +23,14 @@ Feature: Self service signup
     And both assent versions are recorded for the organization and the administrator
     And the settings show both assents with version, time and administrator
 
+  Scenario: The organization archive identifies both documents accepted at sign-up
+    Given a hosted signup form with a test mailbox
+    When the administrator registers a new organization with assent to both documents
+    Then the test mailbox receives a confirmation email with the correct recipient, sender, subject and token link
+    When the administrator confirms the emailed link with the chosen password
+    And the administrator downloads the organization archive after sign-up
+    Then the archive names both documents alongside their original codes, versions and administrator identifier
+
   Scenario: A public registration cannot claim an existing organization
     Given the organizations "Verwaltung Alpha" and "Verwaltung Beta"
     And an administrator of "Verwaltung Alpha" is signed in
