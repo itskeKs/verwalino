@@ -278,10 +278,14 @@ async def update_lease(
         if last_day is not None and exclusive_end != existing.valid_to:
             period = await PaymentService(db, auth.organization_id, auth.user_id).lease_end_conflict_period(existing, last_day)
             if period is not None:
-                start, end = period
-                raise HTTPException(409, {"code": "lease_end_conflicts_finalized_statement",
-                    "message": (f"Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom "
-                                f"{start:%d.%m.%Y} bis {end:%d.%m.%Y} ändern.")})
+                start, end, incomplete = period
+                statement = f"der finalisierten Abrechnung vom {start:%d.%m.%Y} bis {end:%d.%m.%Y}"
+                if incomplete:
+                    message = (f"Die Buchungshistorie {statement} ist unvollständig. Änderungen der Vorauszahlungen "
+                               "lassen sich daher nicht sicher prüfen.")
+                else:
+                    message = f"Das Mietende würde Vorauszahlungen {statement} ändern."
+                raise HTTPException(409, {"code": "lease_end_conflicts_finalized_statement", "message": message})
         existing.valid_to = exclusive_end
     if body.notes is not None:
         existing.notes = body.notes

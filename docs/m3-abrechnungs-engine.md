@@ -285,18 +285,26 @@ non-identical periods across scopes.
 `PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
 last occupied day falls before an active finalized DERIVED statement's last day
-and changes one of its operating or heating advance-credit buckets. This includes
-statements and payments in accounting scopes that the lease editor cannot read,
-as well as unscoped records. The refusal identifies the affected period and the
-lease keeps its previous end date. The guard allows an end equal to the
-statement's last day and skips MANUAL and superseded statements.
+and changes one of its operating or heating advance-credit buckets, or when the
+retained booking history cannot establish that the edit preserves its credits.
+This covers all accounting scopes and unscoped records. The refusal gives the
+affected period and the previous lease end stays saved. The guard allows an end
+equal to the statement's last day and skips MANUAL and superseded statements.
 
 Revision 0242 gives the lease edit a dedicated reader because the frozen-credit
 reader used to prepare a statement requires a valid accounting-scope context.
 `lease_end_credit_inputs` checks the caller's live organization role and lease
-read and prepare access. Its result for `app_rw` is limited to candidate
-periods and net booked advance buckets by type and assigned year/month. The API
-returns the period of the first conflict. The lease edit, settlement
+read and prepare access. Its evidence is limited to candidate periods, affected
+snapshot buckets, and the historical booking aggregates and earlier credits
+needed to compare those buckets. The guard uses the recorded lease span and
+existing cumulative cent rules where proration could change. It replays a
+recorded zero, since a shorter occupied month can move a rounded share from
+zero to one cent. A later reversal leaves the original booking available for
+the comparison. A bucket absent from the complete snapshot credited zero,
+including when a payment was booked afterwards. A
+legacy statement's total is checked against retained booking evidence when it
+lacks a breakdown. If the evidence cannot establish the outcome, the edit is
+refused with an incomplete-booking-history explanation. The lease edit, settlement
 finalization, and payment booking serialize on the same financial-inputs lock.
 
 If a statement boundary splits a month, that

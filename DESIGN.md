@@ -2248,6 +2248,10 @@ When a proposed lease end would change finalized advance credits, the unit's
 lease form keeps the entered date and displays the statement period in its
 inline error. For example, “Das Mietende würde Vorauszahlungen der finalisierten
 Abrechnung vom 01.01.2026 bis 31.12.2026 ändern.”
+If the available booking history cannot establish the effect, the same alert
+reads “Die Buchungshistorie der finalisierten Abrechnung vom 02.10.2025 bis
+16.10.2025 ist unvollständig. Änderungen der Vorauszahlungen lassen sich daher
+nicht sicher prüfen.”
 
 | View | Desktop before / after | 360 px before / after |
 |---|---|---|

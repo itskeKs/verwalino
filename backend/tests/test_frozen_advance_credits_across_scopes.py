@@ -32,7 +32,7 @@ COLUMNS = ('lease_id', 'window_start', 'window_end', 'credits', 'legacy_lease_en
 
 
 async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='finalized', superseded=False,
-                           source='DERIVED', lease='lease', breakdown=True, payload=None):
+                           source='DERIVED', lease='lease', breakdown=True, lease_end='2025-06-30', payload=None):
     """A tenant statement of the lease bound to `scope`, finalized and active unless said otherwise.
 
     `credits` maps (year, month) to the amount the statement froze. `breakdown=False` leaves it out of the snapshot,
@@ -43,7 +43,7 @@ async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='
     prefix = 'heating_' if kind == HK else ''
     total = sum((Decimal(amount) for amount in credits.values()), Decimal('0.00'))
     inputs = {prefix + 'advance_payments_source': source,
-              'lease_periods': [{'lease_agreement_id': str(ids[lease]), 'from': '2024-01-01', 'to': '2025-06-30'}]}
+              'lease_periods': [{'lease_agreement_id': str(ids[lease]), 'from': '2024-01-01', 'to': lease_end}]}
     if breakdown:
         inputs[prefix + 'advance_payment_credits'] = [
             {'year': year, 'month': month, 'amount': amount} for (year, month), amount in credits.items()]

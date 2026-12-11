@@ -70,8 +70,10 @@ it("keeps unit panels mounted while a saved lease refreshes", async () => {
   await act(async () => finish({ id: "unit", number: "1" } as never));
 });
 
-it("shows the finalized statement period and retains the refused lease end", async () => {
-  const message = "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.";
+it.each([
+  "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.",
+  "Die Buchungshistorie der finalisierten Abrechnung vom 02.10.2025 bis 16.10.2025 ist unvollständig. Änderungen der Vorauszahlungen lassen sich daher nicht sicher prüfen.",
+])("shows the finalized statement period and retains the refused lease end for %s", async (message) => {
   vi.mocked(endpoints.patchLease).mockRejectedValueOnce(new ApiError(409, message, "lease_end_conflicts_finalized_statement"));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));

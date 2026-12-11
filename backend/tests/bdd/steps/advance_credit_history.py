@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pytest_bdd import given, then, when
+from pytest_bdd import given, parsers, then, when
 
 from tests.bdd.steps.settlement_period import finalize_derived_statement
 from tests.settlement_period_support import booked, create, period_property, statement
@@ -84,3 +84,59 @@ def finalized_statement_unchanged(world):
     assert shown.status_code == 200, world.describe_response()
     assert shown.json() == second_half
     assert Decimal(shown.json()["advance_payments_total"]) == Decimal("600.00")
+
+
+@given("a calendar-year lease ending on 31 December 2025")
+def credit_edit_lease(world, period_data_cleanup):
+    data = world.run(period_property(world.actor, month=1))
+    response = world.act("PATCH", f"/api/leases/{data['lease']['id']}", json={"valid_to": "2025-12-31"})
+    assert response.status_code == 200, world.describe_response()
+    world.data["advance_credit_history"] = data
+
+
+@given(parsers.parse("the annual statement was finalized with an October advance of {frozen:d} euros"))
+def finalize_october_credit(world, frozen):
+    data = world.data["advance_credit_history"]
+    if frozen:
+        data["october"] = world.run(booked(world.actor, data, 2025, 10))
+    data["before_edit"] = finalize_derived_statement(world, data, "2025-01-01", "2025-12-31")
+    assert Decimal(data["before_edit"]["advance_payments_total"]) == frozen
+
+
+@when(parsers.parse("the manager {booking_change} the October advance"))
+def change_october_credit(world, booking_change):
+    data = world.data["advance_credit_history"]
+    if booking_change == "reverses":
+        answer = world.act("POST", f"/api/payments/{data['october']['id']}/reverse")
+        assert answer.status_code == 201, world.describe_response()
+    else:
+        assert booking_change == "books"
+        world.run(booked(world.actor, data, 2025, 10))
+
+
+@when("the manager tries to shorten that lease to 30 September 2025")
+def shorten_credit_lease(world):
+    lease = world.data["advance_credit_history"]["lease"]
+    world.act("PATCH", f"/api/leases/{lease['id']}", json={"valid_to": "2025-09-30"})
+
+
+@then(parsers.parse("the lease end change is {outcome}"))
+def confirm_credit_lease_end(world, outcome):
+    data = world.data["advance_credit_history"]
+    if outcome == "refused":
+        assert world.response.status_code == 409, world.describe_response()
+        assert world.response.json()["detail"] == {
+            "code": "lease_end_conflicts_finalized_statement",
+            "message": "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.",
+        }
+        stored_end = "2025-12-31"
+    else:
+        assert outcome == "accepted"
+        assert world.response.status_code == 200, world.describe_response()
+        stored_end = "2025-09-30"
+    leases = world.act("GET", "/api/leases", params={"unit_id": data["unit"]["id"]})
+    assert leases.status_code == 200, world.describe_response()
+    lease, = leases.json()
+    assert lease["valid_to"] == stored_end
+    statement = world.act("GET", f"/api/settlements/{data['before_edit']['id']}")
+    assert statement.json() == data["before_edit"]

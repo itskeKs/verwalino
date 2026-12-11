@@ -1349,23 +1349,89 @@ class PaymentService:
 
         return buckets(old_end) != buckets(new_end)
 
-    async def lease_end_conflict_period(self, lease: LeaseAgreement, last_day: date) -> tuple[date, date] | None:
-        """Return the earliest finalized period whose derived credit changes with the proposed end."""
-        windows: dict[tuple[date, date, str], list[PaymentInput]] = {}
+    async def lease_end_conflict_period(self, lease: LeaseAgreement, last_day: date) -> tuple[date, date, bool] | None:
+        """Return the first affected period and whether its booking evidence is incomplete."""
+        windows = {}
         for row in await self._leases.end_credit_inputs(lease.id, last_day):
-            window = (row.window_start, row.window_end, row.payment_type)
-            # Only the net matters for the date comparison. A zero-net bucket has identical credit on both spans.
-            windows.setdefault(window, []).append(PaymentInput(
-                payment_id=None, payment_type=row.payment_type, direction='IN' if row.amount > 0 else 'OUT',
-                amount=abs(row.amount), period_year=row.period_year, period_month=row.period_month,
-                lease_agreement_id=lease.id,
-            ))
-        old_end = db_exclusive_to_engine_inclusive(lease.valid_to)
-        for start, end, payment_type in sorted(windows):
-            if self._nk_credit_buckets_change(
-                    lease, windows[start, end, payment_type], start, end, old_end, last_day, payment_type):
-                return start, end
+            windows.setdefault(row.window_number, []).append(row)
+        for number in sorted(windows):
+            rows = windows[number]
+            window = rows[0]
+            if any(row.credit is not None for row in rows):
+                results = [self._frozen_lease_end_credit(row, last_day) for row in rows]
+                if 'changed' in results:
+                    return window.window_start, window.window_end, False
+                if 'incomplete' in results:
+                    return window.window_start, window.window_end, True
+                continue
+
+            # A legacy statement records its total but cannot corroborate the individual buckets. Apply the same
+            # missing-history rule as advance derivation when the retained bookings cannot establish its past share.
+            if window.span_incomplete:
+                return window.window_start, window.window_end, True
+            pairs = [(row, self._lease_end_replay(row, last_day)) for row in rows if row.period_year is not None]
+            old_total = sum((old[0] for _, (old, _) in pairs), Decimal('0.00'))
+            if old_total == window.legacy_total and all(not (row.incomplete or row.prior_incomplete) for row in rows):
+                if any(old != new for _, (old, new) in pairs):
+                    return window.window_start, window.window_end, False
+            else:
+                return window.window_start, window.window_end, True
         return None
+
+    @staticmethod
+    def _lease_end_replay(row, last_day):
+        """Apply the existing cent allocation to the retained bookings and earlier frozen contributions."""
+        start, end = row.window_start, row.window_end
+        year, month = row.period_year, row.period_month
+        payments = [PaymentInput(None, row.payment_type, direction, Decimal(amount), year, month,
+                        combined_advance=mode == 'combined', unallocated_advance=mode == 'unallocated')
+                    for direction, mode, amount in row.bookings]
+        prior = tuple(AdvanceCredit(year, month, date.fromisoformat(left), date.fromisoformat(right),
+                      Decimal(amount), Decimal(combined), Decimal(unallocated))
+                      for left, right, amount, combined, unallocated in row.prior_credits)
+        windows = tuple({(bucket.period_start, bucket.period_end) for bucket in prior})
+        filt = AdvanceFilter(frozenset({row.payment_type}), year)
+
+        def replay(lease_end):
+            result = derive_advance_credits_for_period(payments, filt, start, end, lease_start=row.lease_start,
+                lease_end=lease_end, finalized_credits=prior, finalized_windows=windows)
+            bucket = next((credit for credit in result if credit.month == month), None)
+            if bucket is None:
+                return (Decimal('0.00'),) * 3
+            return bucket.amount, bucket.combined_amount, bucket.unallocated_amount
+
+        return replay(row.lease_end), replay(last_day)
+
+    @classmethod
+    def _frozen_lease_end_credit(cls, row, last_day):
+        year, month = row.period_year, row.period_month
+        first = date(year, month or 1, 1)
+        last = date(year, month, monthrange(year, month)[1]) if month else date(year, 12, 31)
+        start = max(first, row.lease_start)
+        old_end, new_end = min(last, row.lease_end or date.max), min(last, last_day)
+
+        def share_shape(left, right, end):
+            if max(start, left) > min(end, right):
+                return 'empty'
+            if left <= start and end <= right:
+                return 'whole'
+            return end
+
+        windows = [(row.window_start, row.window_end),
+                   *((date.fromisoformat(prior[0]), date.fromisoformat(prior[1])) for prior in row.prior_credits)]
+        frozen = tuple(Decimal(amount) for amount in row.credit)
+        if not row.prior_credits and not row.prior_incomplete and share_shape(*windows[0], new_end) == 'empty':
+            return 'changed' if any(frozen) else 'unchanged'
+        if row.span_incomplete:
+            return 'incomplete'
+        if old_end == new_end or (not row.prior_incomplete and all(
+                share_shape(left, right, old_end) == share_shape(left, right, new_end) for left, right in windows)):
+            return 'unchanged'
+
+        old, new = cls._lease_end_replay(row, last_day)
+        if row.incomplete or row.prior_incomplete or old != frozen:
+            return 'incomplete'
+        return 'changed' if old != new else 'unchanged'
 
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,

@@ -74,10 +74,9 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
         return await self._session.scalar(stmt) is not None
 
     async def end_credit_inputs(self, lease_id: uuid.UUID, last_day: date):
-        """Candidate finalized periods and booked net buckets across all accounting scopes."""
+        """Finalized credit evidence for the proposed edit, including historical booking aggregates."""
         rows = await self._session.execute(text(
-            'SELECT window_start,window_end,payment_type,period_year,period_month,amount '
-            'FROM public.lease_end_credit_inputs(:org,:lease,:last_day)'),
+            'SELECT * FROM public.lease_end_credit_inputs(:org,:lease,:last_day)'),
             {'org': self._org_id, 'lease': lease_id, 'last_day': last_day})
         return rows.all()
 

@@ -8,7 +8,6 @@ the clerk gets a 409 whose body is the scope-required text instead of the refusa
 """
 import asyncio
 from datetime import date
-from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
@@ -17,6 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from tests.conftest import APP_RW_URL, MIGRATOR_URL
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_frozen_advance_credits_across_scopes import HK, NK, freeze_statement, frozen
+from tests.test_property_source_enforcement import synthetic_enforcement
 from tests.test_reversed_advance_frozen_months import months, paid
 from tests.test_scoped_account_statements import client, fetch, mutate
 from tests.test_weg_finalize_previous_correction_draft import hold_lock, wait_for
@@ -32,7 +32,8 @@ async def world(session, seed, frozen_in, *, kind=NK, changes=None, frozen_amoun
     ids = await paid(session, seed, kind, changes)
     await mutate(text('UPDATE lease_agreement SET valid_to=:end WHERE id=:lease'), {**ids, 'end': date(2026, 1, 1)})
     await freeze_statement(ids, frozen_in, '2025-01-01', '2025-12-31',
-                           months(1, 12) if frozen_amounts is None else frozen_amounts, kind=kind, **run)
+                           months(1, 12) if frozen_amounts is None else frozen_amounts,
+                           kind=kind, lease_end='2025-12-31', **run)
     return ids
 
 
@@ -103,6 +104,50 @@ async def test_offsetting_months_cannot_hide_changes_to_finalized_buckets(migrat
     assert await lease_end(ids) == '2026-01-01'
 
 
+@pytest.mark.parametrize('attribution', ['combined_amount', 'unallocated_amount'])
+async def test_offsetting_attributions_cannot_hide_a_finalized_october_credit(migrator_session, scope_seed, attribution):
+    # A 100 euro advance offsets an operating refund inside one bucket. The finalized breakdown still has
+    # +100 euros of combined or unallocated credit and -100 euros of operating credit to protect.
+    ids = await paid(migrator_session, scope_seed, NK, {10: [('100.00', None), ('100.00', 'refund')], 11: [], 12: []})
+    await mutate(text("UPDATE lease_agreement SET valid_to='2026-01-01' WHERE id=:lease"), ids)
+    await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-12-31', {(2025, 10): '0.00'}, payload={'inputs': {
+        'advance_payments_source': 'DERIVED',
+        'lease_periods': [{'lease_agreement_id': str(ids['lease']), 'from': '2024-01-01', 'to': '2025-12-31'}],
+        'advance_payment_credits': [{'year': 2025, 'month': 10, 'amount': '0.00', attribution: '100.00'}],
+    }})
+    answer = await patch_end(ids, 'actor', '2025-09-30')
+    assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
+    assert await lease_end(ids) == '2026-01-01'
+
+
+async def test_an_ambiguous_partial_month_names_the_period_and_missing_booking_history(migrator_session, scope_seed):
+    # These retained records have no booking timestamps. October 2–16 could have frozen one cent with either
+    # two or three cents already booked. October 2 alone preserves one cent in the former case only.
+    ids = await paid(migrator_session, scope_seed, NK, {10: [('0.02', None), ('0.01', None)]})
+    await mutate(text("UPDATE lease_agreement SET valid_to='2026-01-01' WHERE id=:lease"), ids)
+    await freeze_statement(ids, 'second_scope', '2025-10-02', '2025-10-16', {(2025, 10): '0.01'}, lease_end='2025-12-31')
+    response = await patch_end(ids, 'actor', '2025-10-02')
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == {'code': 'lease_end_conflicts_finalized_statement', 'message':
+        'Die Buchungshistorie der finalisierten Abrechnung vom 02.10.2025 bis 16.10.2025 ist unvollständig. '
+        'Änderungen der Vorauszahlungen lassen sich daher nicht sicher prüfen.'}
+    assert await lease_end(ids) == '2026-01-01'
+
+
+async def test_an_absent_frozen_lease_span_cannot_be_substituted_with_the_live_end(migrator_session, scope_seed):
+    ids = await paid(migrator_session, scope_seed, NK, {10: [('0.02', None)]})
+    await mutate(text("UPDATE lease_agreement SET valid_to='2025-10-03' WHERE id=:lease"), ids)
+    # A previous edit left the current end on October 2. Treating that as the original lease span would make both
+    # ends seem fully covered. Only the October 1–16 credit survives, so the guard cannot establish that.
+    await freeze_statement(ids, 'second_scope', '2025-10-01', '2025-10-16', {(2025, 10): '0.01'}, payload={'inputs': {
+        'advance_payments_source': 'DERIVED', 'advance_payment_credits': [{'year': 2025, 'month': 10, 'amount': '0.01'}],
+    }})
+    answer = await patch_end(ids, 'actor', '2025-10-01')
+    assert answer.status_code == 409, answer.text
+    assert 'vom 01.10.2025 bis 16.10.2025 ist unvollständig' in answer.json()['detail']['message']
+    assert await lease_end(ids) == '2025-10-03'
+
+
 @pytest.mark.parametrize('run', [{'superseded': True}, {'source': 'MANUAL'}, {'status': 'draft'}])
 async def test_an_inactive_or_manual_statement_does_not_block_the_lease_end(migrator_session, scope_seed, run):
     ids = await world(migrator_session, scope_seed, 'second_scope', **run)
@@ -135,12 +180,14 @@ async def test_the_period_and_aggregate_reader_requires_live_write_access_to_the
 
             await context(ids['org'], ids['actor'])
             result = await inputs()
-            assert tuple(result.keys()) == ('window_start', 'window_end', 'payment_type', 'period_year', 'period_month', 'amount')
+            assert tuple(result.keys()) == ('window_number', 'window_start', 'window_end', 'payment_type', 'lease_start',
+                'lease_end', 'period_year', 'period_month', 'credit', 'legacy_total', 'bookings', 'prior_credits',
+                'incomplete', 'prior_incomplete', 'span_incomplete')
             rows = result.all()
-            assert len(rows) == 12
-            assert {row[:3] for row in rows} == {(date(2025, 1, 1), date(2025, 12, 31), NK)}
-            assert {row.period_month: row.amount for row in rows} == {
-                month: Decimal('60.00' if month == 10 else '100.00') for month in range(1, 13)}
+            assert {(row.window_start, row.window_end, row.payment_type) for row in rows} == {
+                (date(2025, 1, 1), date(2025, 12, 31), NK)}
+            assert {row.period_month for row in rows} == {10, 11, 12}
+            assert all(row.legacy_total is None for row in rows)
             assert (await inputs(lease=ids['excluded_lease'])).all() == []
 
             await context(seed_data['org_b_id'], seed_data['user_b_admin_id'])
@@ -156,6 +203,26 @@ async def test_the_period_and_aggregate_reader_requires_live_write_access_to_the
         await engine.dispose()
 
 
+async def test_the_reader_hides_a_qualifying_lease_without_source_access(migrator_session, scope_seed):
+    ids = await world(migrator_session, scope_seed, 'second_scope')
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async def inputs():
+            async with engine.begin() as connection:
+                await connection.execute(text("SELECT set_config('app.current_org_id',:org,true), "
+                                              "set_config('app.current_user_id',:actor,true)"),
+                                         {key: str(ids[key]) for key in ('org', 'actor')})
+                return (await connection.execute(text("SELECT * FROM lease_end_credit_inputs(:org,:lease,DATE '2025-09-30')"), ids)).all()
+
+        assert await inputs()
+        async with synthetic_enforcement(scope_seed):
+            assert await inputs() == []
+            assert (await patch_end(ids, 'actor', '2025-09-30')).status_code == 404
+        assert await lease_end(ids) == '2026-01-01'
+    finally:
+        await engine.dispose()
+
+
 async def test_a_lease_end_waits_for_a_concurrent_statement_to_finalize(migrator_session, scope_seed):
     ids = await paid(migrator_session, scope_seed, NK)
     engine = create_async_engine(MIGRATOR_URL)
@@ -167,7 +234,7 @@ async def test_a_lease_end_waits_for_a_concurrent_statement_to_finalize(migrator
             await wait_for(holder, blocker, 1)
             # Insert the same finalized row under the shared lock that a finalizer holds. The PATCH must read it
             # after that lock releases, even when the caller has no scope grant.
-            await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-12-31', months(1, 12))
+            await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-12-31', months(1, 12), lease_end=None)
         answer = await asyncio.wait_for(task, timeout=10)
         assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
         assert await lease_end(ids) is None
