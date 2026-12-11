@@ -121,10 +121,14 @@ class AdvancePaymentsUpdate(BaseModel):
         return self
 
 
+# The contract of every money input of this API (cost_entries.CostAmount, commercial_amount below): finite, whole cents.
+DirectAmount = Annotated[Decimal, Field(max_digits=14, decimal_places=2, allow_inf_nan=False)]
+
+
 class ExternalAmountIn(BaseModel):
     cost_entry_id: str
     unit_id: str
-    tenant_amount: str
+    tenant_amount: DirectAmount
     period_from: date | None = None
     period_to: date | None = None
 
@@ -132,7 +136,7 @@ class ExternalAmountIn(BaseModel):
 class ManualAmountIn(BaseModel):
     cost_entry_id: str
     unit_id: str
-    amount: str
+    amount: DirectAmount
 
 
 class UnitMetricIn(BaseModel):
