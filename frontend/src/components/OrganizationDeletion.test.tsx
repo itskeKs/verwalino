@@ -14,7 +14,7 @@ async function openPreview(retained: Retained, persons: number) {
     status: "requested", organization_name: "Verwaltung Nord GmbH", notice: "Hinweis.",
     retention: { retained, erased: { person: persons }, erased_fields: ["Ungebundene Namen"] },
   });
-  render(<OrganizationDeletion changed={vi.fn()} download={vi.fn()} exporting={false} exceeded={null} />);
+  render(<OrganizationDeletion changed={vi.fn()} download={vi.fn()} exporting={false} exportFeedback={null} exceeded={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog");
   return within(dialog);

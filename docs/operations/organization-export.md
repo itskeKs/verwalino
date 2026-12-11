@@ -7,7 +7,13 @@ They contain personal data and originals. Store and transfer them privately.
 ## Delivery boundary
 
 Owner-administrators can export, import into an empty organization, and request
-organization erasure. **What the admin may see is what is exported.** Export
+organization erasure. From “Einstellungen”, “Organisationsdaten exportieren”
+leads to “Organisationsdaten” on “Benutzer”. Both export actions announce
+preparation and handoff to the browser download. A successful import clears the
+selected archive, shows a completion block, and disables another import for the
+rest of that visit. The server checks that the target is empty on every import.
+
+**What the admin may see is what is exported.** Export
 uses administrator RLS and column privileges; there is no full-transfer definer.
 Missing private provenance can therefore make an archive non-importable. The
 importer refuses missing dependencies with a German explanation and a collapsed
@@ -472,8 +478,8 @@ with code `IMPORT_INTEGRITY_REFUSAL`. The details identify the archived record
 when its key uses the standard hyphenated UUID spelling and identifies a single
 row in the archive. A rejected dunning context insert names the archived notice
 ID. A rejected property creation or CSV receipt names the archived request key
-and includes the archived actor ID when several actors
-reused that request key. A frozen statement recipient is identified by its
+and includes the archived actor ID when several actors reused that request key.
+A frozen statement recipient is identified by its
 statement, unit, and owner IDs together. These details identify the attempted
 write. If the final integrity check fails, the administrator sees "Die
 abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen." with the
@@ -481,10 +487,13 @@ same code. The final check, session setup, and completion event provide no
 source ID or count. Database diagnostics stay private. A refusal rolls back the
 rows and discards new files.
 
-To restore an archive whose scopes were created by the archived administrator,
-delete the source organization first and import as the administrator who carries
-the archived address. Cloning an organization with its scopes beside the living
-original is not supported (owner decision on issue #134).
+If the source was already erased and the archive
+meets the scope rules above, restore into an empty organization using the
+administrator's matching sign-in address. On self-hosted installations, the
+operator provisions the empty target and administrator through the
+[self-host setup](../../DEPLOY.md#portable-docker-first-installation); self-registration is
+unavailable. Cloning an organization with its scopes beside the living original
+is not supported (owner decision on issue #134).
 
 **Who is the reviewer of a restored scope binding.** The archived reviewer stays
 the reviewer. `accounting_scope_binding.reviewed_by` is the account the import

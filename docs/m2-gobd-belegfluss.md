@@ -341,7 +341,7 @@ The original remains physically and in the DB (8-year retention, §7) — a corr
 
 The choice of the DB-level mechanism is made in **[ADR-0003](adr/0003-gobd-immutability-mechanism.md)**: a **status-aware `BEFORE UPDATE/DELETE` trigger** as the primary enforcement (because immutability here is *status-dependent*: editable until release, frozen afterwards) **+ a revoked DELETE grant** on `invoice_document` as the second line (voucher files are never deleted). Short version of the trigger rules:
 - `invoice_document`: if `released_at IS NOT NULL`, the trigger blocks any UPDATE change to `content_sha256`/`storage_uri`/`storage_version`/`version`/`released_at`/`released_by`/`content_byte_size`; permits **only** `active→superseded` (+ `superseded_at`). DELETE of released rows is always forbidden.
-- `cost_entry`: if `status = 'confirmed'`, the trigger blocks any content column change; permits only setting `superseded_by_id` (correction chaining). DELETE of a `confirmed` row is forbidden; drafts/`rejected` can be deleted.
+- `cost_entry`: once confirmed, the trigger freezes the identifier (revision `0239`, #1377) and the existing content columns. Correction chaining still sets `superseded_by_id`, and technical updates can change `updated_at`. DELETE of a confirmed row is forbidden. Drafts remain editable and drafts or rejected rows can be deleted.
 
 ---
 
