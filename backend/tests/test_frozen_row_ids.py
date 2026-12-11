@@ -328,6 +328,68 @@ def _property_document(db, values):
     """), values)
 
 
+def _applied_declaration(db, values):
+    # Keep the import unreferenced so the context trigger is decisive.
+    with _runtime(db, values["org"], values["user_id"]):
+        return db.scalar(text("""
+            INSERT INTO declaration_import (organization_id, mode, status, target_property_id,
+                applied_property_id, initiated_by, approved_by, approved_at, approval_idempotency_key,
+                approval_result_json, approval_request_digest, max_cost_usd)
+            VALUES (:org, 'EXISTING_PROPERTY', 'APPLIED', :property, :property, :user_id,
+                :user_id, now(), 'id-probe', jsonb_build_object('property_id', CAST(:property AS uuid)),
+                repeat('d', 64), 1) RETURNING id
+        """), values)
+
+
+def _declaration_source_link(db, values, *, published):
+    with _runtime(db, values["org"], values["user_id"]):
+        domain = db.scalar(text("""
+            INSERT INTO property_data_domain (organization_id, property_id, label, reason, created_by, request_key)
+            VALUES (:org, :property, 'ID probe audience', 'ID probe', :user_id, gen_random_uuid()) RETURNING id
+        """), values)
+        grant = db.scalar(text("""
+            INSERT INTO property_data_grant (organization_id, domain_id, user_id, capabilities,
+                reason, granted_by, request_key)
+            VALUES (:org, :domain, :user_id, ARRAY['read','prepare','approve'], 'ID probe', :user_id,
+                gen_random_uuid()) RETURNING id
+        """), {**values, "domain": domain})
+        document = _property_document(db, {**values, "property": None})
+        declaration = db.scalar(text("""
+            INSERT INTO declaration_import (organization_id, mode, status, initiated_by, max_cost_usd)
+            VALUES (:org, 'NEW_PROPERTY', 'NEEDS_REVIEW', :user_id, 1) RETURNING id
+        """), values)
+        values = {**values, "declaration": declaration, "document": document}
+        link = db.scalar(text("""
+            INSERT INTO declaration_import_document (organization_id, import_id, document_id,
+                sequence_no, document_role)
+            VALUES (:org, :declaration, :document, 1, 'DECLARATION') RETURNING id
+        """), values)
+        assert _id_change(db, "declaration_import_document", link, link) == (1, None)
+        approval = db.execute(text("""
+            UPDATE declaration_import SET status = 'APPLIED', current_stage = 'applied',
+                applied_property_id = :property, approved_by = :user_id, approved_at = now(),
+                approval_idempotency_key = 'id-probe', approval_request_digest = repeat('d', 64),
+                approval_result_json = jsonb_build_object('property_id', CAST(:property AS uuid)),
+                publication_domain_id = :domain, publication_grant_id = :grant
+            WHERE id = :declaration
+        """), {**values, "domain": domain if published else None, "grant": grant if published else None})
+        assert approval.rowcount == 1
+        assert db.execute(text("""
+            UPDATE property_document SET property_id = :property WHERE id = :document
+        """), values).rowcount == 1
+        if not published:
+            assert db.execute(text("""
+                INSERT INTO property_source_classification (organization_id, document_id, property_id,
+                    domain_id, grant_id, reviewed_by, decision, content_sha256, source_context_digest, reason,
+                    request_key)
+                SELECT :org, :document, context.property_id, context.domain_id, context.grant_id,
+                    :user_id, 'ADMITTED', context.content_sha256, context.source_context_digest, 'ID probe',
+                    gen_random_uuid()
+                FROM property_source_classification_context(:org, :document, false) AS context
+            """), values).rowcount == 1
+        return link
+
+
 def _mandate_document(db, values):
     mandate = db.scalar(text("""
         INSERT INTO management_mandate (organization_id, mandate_type, label, start_date)
@@ -412,6 +474,7 @@ FROZEN_ID_PROBES = {
     "attachment": (_attachment, "P0001"),
     "bank_transaction": (_assigned_bank_transaction, "23514"),
     "commercial_preallocation": (_commercial_preallocation, "23514"),
+    "declaration_import": (_applied_declaration, "P0001"),  # origin-context guard
     "property_document": (_property_document, "P0001"),  # source-context guard
     "mandate_document": (_mandate_document, "23514"),
     "property_knowledge_query_run": (_finalized_knowledge_run, "P0001"),
@@ -427,18 +490,33 @@ PENDING_FROZEN_ID_PROBES = {
 }
 
 
+def _assert_frozen_id(db, table, original, refusal):
+    replacement = uuid4()
+    before = _snapshot(db, table, original)
+    assert before is not None, f"app_rw cannot see the {table} fixture"
+    outcome = _id_change(db, table, original, replacement)
+    assert outcome == (refusal, None), f"{table} ID update outcome: {outcome}"
+    assert _snapshot(db, table, original) == before
+    assert _snapshot(db, table, replacement) is None
+
+
 @pytest.mark.parametrize("table", sorted(FROZEN_ID_PROBES.keys() - {"cost_entry"}))
 def test_frozen_rows_keep_their_ids(probe_db, cost_values, table):
-    db = probe_db
     create, refusal = FROZEN_ID_PROBES[table]
-    original, replacement = create(db, cost_values), uuid4()
-    with _runtime(db, cost_values["org"], cost_values["user_id"]):
-        before = _snapshot(db, table, original)
-        assert before is not None, f"app_rw cannot see the {table} fixture"
-        outcome = _id_change(db, table, original, replacement)
-        assert outcome == (refusal, None), f"{table} ID update outcome: {outcome}"
-        assert _snapshot(db, table, original) == before
-        assert _snapshot(db, table, replacement) is None
+    original = create(probe_db, cost_values)
+    with _runtime(probe_db, cost_values["org"], cost_values["user_id"]):
+        _assert_frozen_id(probe_db, table, original, refusal)
+
+
+@pytest.mark.parametrize("published", [True, False], ids=["published", "classified"])
+def test_frozen_declaration_source_links_keep_their_ids(probe_db, cost_values, published):
+    table = "declaration_import_document"
+    original = _declaration_source_link(probe_db, cost_values, published=published)
+    with _runtime(probe_db, cost_values["org"], cost_values["user_id"]):
+        _assert_frozen_id(probe_db, table, original, "P0001")
+        # An unchanged ID passes the origin-context comparison, so the active
+        # link freeze must still refuse it in both states.
+        assert _id_change(probe_db, table, original, original) == ("P0001", None)
 
 
 @pytest.mark.parametrize("table", PENDING_FROZEN_ID_PROBES)
@@ -483,7 +561,7 @@ NO_ID_COLUMN = set("""
     accounting_scope_unit invoice_upload_admission mandate_legacy_observation
     scope_payment_reconciliation_item dunning_batch dunning_scope_context master_import_batch
     property_creation_receipt special_levy_allocation_supersession settlement_run_resolution
-    settlement_run_recipient
+    settlement_run_recipient organization_deletion
 """.split())
 
 
@@ -519,6 +597,7 @@ def _assert_catalog_coverage(db):
     # whole-row reservation guard. An app_rw login cannot UPDATE any of its rows.
     expected = {
         **dict.fromkeys(FROZEN_ID_PROBES.keys() | PENDING_FROZEN_ID_PROBES.keys(), "writable"),
+        "declaration_import_document": "writable",  # published and classified link probes
         "invoice_model_call": "writable",
         **dict.fromkeys(NO_ID_UPDATE, "no update"),
         **dict.fromkeys(NO_ID_COLUMN, "no id"),
@@ -544,6 +623,12 @@ def test_catalog_requires_a_probe_or_checked_exclusion_for_every_immutable_table
 def test_catalog_rejects_a_new_id_grant_for_read_only_evidence(probe_db, table):
     probe_db.execute(text(f"GRANT UPDATE (id) ON public.{table} TO app_rw"))
     with pytest.raises(AssertionError, match=f"changed ID privileges:.*{table}"):
+        _assert_catalog_coverage(probe_db)
+
+
+def test_catalog_rejects_an_id_column_on_deletion_evidence(probe_db):
+    probe_db.execute(text("ALTER TABLE public.organization_deletion ADD COLUMN id uuid"))
+    with pytest.raises(AssertionError, match="changed ID privileges:.*organization_deletion"):
         _assert_catalog_coverage(probe_db)
 
 

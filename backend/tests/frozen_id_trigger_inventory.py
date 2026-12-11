@@ -20,20 +20,25 @@ def _registrations(entries):
     return registrations
 
 
-# Freezes records or their source evidence, including separately guarded originals.
+# Freezes records, retained decisions, or their source evidence.
 FROZEN_UPDATE_TRIGGERS = _registrations("""
 attachment_original_guard/trg_attachment_original attachment
 guard_approved_fact_source_update approved_fact_source
 guard_audit_event_payload/audit_event_immutable audit_event
 guard_bank_cost_assignment bank_transaction
+guard_classified_source_links declaration_import_document
 guard_commercial_preallocation commercial_preallocation
+guard_declaration_applied_context declaration_import
+guard_declaration_publication_audience declaration_import
 guard_invoice_custody invoice_document
 guard_invoice_model_call/g_guard_invoice_model_call invoice_model_call
 guard_organization_ai_confirmation/organization_ai_confirmation_guard organization_ai_confirmation
+guard_organization_deletion_transition/b_organization_deletion_transition organization_deletion
 guard_property_knowledge_query_run_update property_knowledge_query_run
 guard_property_rule_update property_rule
 guard_property_source_admission_review property_source_admission_review
 guard_property_source_classification property_source_classification
+guard_published_source_links declaration_import_document
 guard_reserve_ledger reserve_ledger_entry
 guard_reserve_payment_evidence payment
 guard_settlement_run_recipient settlement_run_recipient
@@ -132,10 +137,9 @@ trg_settlement_line_immutability settlement_line
 trg_settlement_run_immutability settlement_run
 """)
 
-# Authorization, locks, lifecycle transitions, identity context, auditing,
-# and consistency checks. Published and classified source-link guards govern
-# document relationships. Identity guards can back up a freeze on the same
-# table, such as the meeting source context of a register entry.
+# Authorization, locks, workflow checks, mutable-record identity context, auditing,
+# and consistency checks. An origin-context guard can also protect the ID of a
+# frozen record, such as an applied declaration or a resolution register entry.
 OTHER_UPDATE_TRIGGERS = _registrations("""
 attachment_parent_guard/trg_attachment_parent attachment
 authorize_bound_financial_write:
@@ -145,12 +149,9 @@ authorize_dunning_write/dunning_scope_write dunning_notice
 authorize_invoice_source_update/b_authorize_invoice_source_update invoice_document
 authorize_scoped_invoice_write invoice_document
 erase_person_reserve_reasons/z_erase_person_reserve_reasons person
-guard_classified_source_links declaration_import_document
 guard_cost_contact_reference/z_guard_cost_contact cost_entry
 guard_covered_cost_correction cost_entry
-guard_declaration_applied_context declaration_import
 guard_declaration_issue_review/b_guard_issue_review declaration_candidate_issue
-guard_declaration_publication_audience declaration_import
 guard_declaration_review_command/b_guard_review_command:
     declaration_candidate declaration_import
 guard_declaration_worker_effect/g_guard_worker_effect:
@@ -161,14 +162,12 @@ guard_financial_source_input:
     coverage_declaration economic_plan economic_plan_line settlement_line settlement_run
 guard_knowledge_budget_policy knowledge_budget_policy
 guard_knowledge_principal property_knowledge_query_run
-guard_organization_deletion_transition/b_organization_deletion_transition organization_deletion
 guard_payment_cost_bank payment
 guard_property_source_admission_binding property_document
 guard_property_source_context/a_guard_property_source_context:
     declaration_candidate declaration_candidate_evidence declaration_candidate_issue declaration_extraction_run
     declaration_import declaration_import_document property property_document unit
 guard_property_source_security property_source_security
-guard_published_source_links declaration_import_document
 guard_reviewed_source_destination property_document
 guard_settlement_run_period_overlap settlement_run
 guard_strict_financial_resource/zz_guard_strict_financial_resource:
