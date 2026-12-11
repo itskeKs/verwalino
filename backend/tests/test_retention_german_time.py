@@ -257,7 +257,10 @@ async def test_the_preview_the_privacy_command_and_the_erasure_run_name_the_same
         for zone in ZONES:
             cm, db = await tenant_session_in(zone, w)
             try:
-                preview = await db.scalar(text("SELECT organization_deletion_preview(:org)"), {"org": w["org"]})
+                # The administrator's deletion request answers with the preview (0237 left app_rw no direct call); undone.
+                request = await db.begin_nested()
+                preview = await db.scalar(text("SELECT organization_request_deletion(:org)"), {"org": w["org"]})
+                await request.rollback()
                 assert preview["erased"]["person"] == count - 1, zone
                 assert {name: await privacy_outcome(db, w, person) for name, person in people.items()} == {
                     "kept": "RETAINED", "expired": "ANONYMIZED"}, zone

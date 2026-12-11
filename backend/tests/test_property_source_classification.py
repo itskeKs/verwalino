@@ -66,8 +66,11 @@ async def test_unknown_custody_can_only_be_quarantined_without_original_access(c
         "SELECT :new,organization_id,property_id,doc_type,'Hidden original title','hidden-original.pdf',mime_type,content_byte_size,content_sha256,storage_uri,storage_backend,page_count,NULL FROM property_document WHERE id=:document"),
         {'new':unknown,'document':ids['document']})
     ids={**ids,'document':unknown}
-    await mutate(text("CREATE POLICY test_classification_source ON property_document AS RESTRICTIVE FOR SELECT USING(property_source_classification_content_access(organization_id,id))"),{})
+    # The policy runs the helper with app_rw's rights; no runtime path calls it, so 0237 revoked it: lent for this test.
+    helper='FUNCTION property_source_classification_content_access(uuid,uuid)'
     try:
+        await mutate(text(f'GRANT EXECUTE ON {helper} TO app_rw'),{})
+        await mutate(text("CREATE POLICY test_classification_source ON property_document AS RESTRICTIVE FOR SELECT USING(property_source_classification_content_access(organization_id,id))"),{})
         body=await classification_body(client_a_admin,ids)
         response=await client_a_admin.get('/api/property-source-classifications/pending/page')
         row=next(item for item in response.json()['items'] if item['document_id']==str(unknown))
@@ -78,7 +81,9 @@ async def test_unknown_custody_can_only_be_quarantined_without_original_access(c
         result=await client_a_admin.post('/api/property-source-classifications',headers={'Idempotency-Key':str(uuid.uuid4())},json={**body,'decision':'QUARANTINED'})
         assert result.status_code==201,result.text
         assert result.json()['decision']=='QUARANTINED'
-    finally: await mutate(text('DROP POLICY test_classification_source ON property_document'),{})
+    finally:
+        await mutate(text('DROP POLICY IF EXISTS test_classification_source ON property_document'),{})
+        await mutate(text(f'REVOKE EXECUTE ON {helper} FROM app_rw'),{})
 
 
 @pytest.mark.parametrize('field',['content_sha256','source_context_digest','property_id'])
