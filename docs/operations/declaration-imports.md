@@ -387,7 +387,9 @@ An organization administrator enters the OpenAI key in **Einstellungen**. The ke
 is encrypted at rest using the deployment session secret, never returned by the
 API, and never included in logs, product archives or tickets. Rotating
 `SESSION_SECRET` therefore makes every stored key unreadable until each
-organization re-enters its key (the known 503 message); the declaration import
+organization re-enters its key (the known 503 message; the rotation also ends every
+session and breaks every enrolled second factor, see
+[DEPLOY.md](../../DEPLOY.md#rotating-the-session-secret)); the declaration import
 worker skips such organizations with one `AI_KEY_UNREADABLE` log line per
 organization and keeps claiming for the others instead of stalling their queue. The extraction
 model is used for extraction, escalation, vision recheck and Q&A; a second model reads the pages
