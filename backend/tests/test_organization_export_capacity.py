@@ -130,7 +130,7 @@ async def test_import_and_export_read_one_capacity_table(rent_world, export_stor
     # The export's statement and the import's refusal read the same patched table.
     assert statement(response) == ("false", [{"name": "rows", "figure": rows, "limit": 5}])
     with pytest.raises(HTTPException) as refusal:
-        with import_service.read_archive(io.BytesIO(response.content)):
+        with import_service.read_archive(io.BytesIO(response.content), rent_world["org"]):
             pytest.fail("Expected refusal")
     assert refusal.value.status_code == 422
     assert refusal.value.detail["message"] == "Das Archiv enthält zu viele Datensätze (maximal 5)."
@@ -147,9 +147,9 @@ async def test_the_import_accepts_the_figure_and_refuses_one_less(rent_world, ex
     assert list(exceeded) == NAMES and exceeded == counted(response.content)
     for name, figure in exceeded.items():
         use_capacity(monkeypatch, replace(defaults, **{name: figure}))
-        with import_service.read_archive(io.BytesIO(response.content)) as (manifest, _entities, _members):
+        with import_service.read_archive(io.BytesIO(response.content), rent_world["org"]) as (manifest, _entities, _members):
             assert manifest["organization"]["id"] == str(rent_world["org"]), name
         use_capacity(monkeypatch, replace(defaults, **{name: figure - 1}))
-        with pytest.raises(HTTPException) as refusal, import_service.read_archive(io.BytesIO(response.content)):
+        with pytest.raises(HTTPException) as refusal, import_service.read_archive(io.BytesIO(response.content), rent_world["org"]):
             pytest.fail(f"{name} one below its figure was accepted")
         assert refusal.value.status_code == 422, name

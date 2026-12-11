@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 import re
+import shutil
 import uuid
 from urllib.parse import unquote
 
@@ -15,7 +16,7 @@ from app.core.locking import LockTimeoutError, bound_lock_waits
 from app.core.storage import LocalFsDocumentStore, get_store
 from app.engine.booking_day import booking_date, booking_year
 from app.services.organization_archive import json_bytes
-from app.services.organization_export_service import export_store
+from app.services.organization_export_service import export_store, import_store
 
 NOTICE = ('Nach der Löschung ist keine Anmeldung mehr möglich; aufbewahrungspflichtige '
           'Unterlagen bleiben für mindestens acht Jahre ab dem maßgeblichen Jahresende '
@@ -433,7 +434,12 @@ def erasure_directories(store, org):
     artifacts_store = export_store()
     if (artifacts_store._root / str(org)).is_symlink():
         raise RuntimeError('Unexpected link in organization export storage')
-    directories = (store._resolve_key(str(org)), artifacts_store._resolve_key(str(org)))
+    # The run directories of an import whose process was killed hold extracted organization data (#1333).
+    imports_store = import_store()
+    if (store._root / '.organization-imports').is_symlink() or (imports_store._root / str(org)).is_symlink():
+        raise RuntimeError('Unexpected link in organization import storage')
+    directories = (store._resolve_key(str(org)), artifacts_store._resolve_key(str(org)),
+                   imports_store._resolve_key(str(org)))
     for directory in directories:
         if directory.exists() and any(path.is_symlink() for path in directory.rglob('*')):
             raise RuntimeError('Unexpected link in organization document storage')
@@ -444,7 +450,7 @@ def erase_unretained_files(org, retained_uris):
     store = get_store()
     if not isinstance(store, LocalFsDocumentStore):
         raise RuntimeError('Local document storage required for erasure')
-    directory, artifacts = erasure_directories(store, org)
+    directory, artifacts, imports = erasure_directories(store, org)
     if directory.exists():
         for path in directory.rglob('*'):
             if path.is_symlink():
@@ -455,6 +461,8 @@ def erase_unretained_files(org, retained_uris):
         for path in artifacts.iterdir():
             if path.is_file() and not path.is_symlink():
                 path.unlink()
+    if imports.exists():
+        shutil.rmtree(imports)  # no link in it: `erasure_directories` refused any
 
 
 # A failed database transaction must never erase a file. The CLI also retries
