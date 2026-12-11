@@ -134,7 +134,9 @@ The economic plan is domain-wise **something different** from a settlement and s
 **But: reuse the same cross-cutting mechanics.** `economic_plan`/`economic_plan_line` get the **same** pattern as `settlement_run`/`settlement_line`:
 - `organization_id` + RLS (four policies, fail-closed, pattern `0010`),
 - `status` (`draft`|`finalized`), `snapshot_payload` JSONB + `snapshot_sha256`, `engine_version`, `finalized_at/_by`, `superseded_by_id` (forward pointer, E-4),
-- ADR-0003 trigger (`status='finalized'` → immutable; the only permitted mutation is `superseded_by_id`),
+- ADR-0003 trigger (an already finalized plan keeps its content and snapshot, and since revision `0241`
+  its identifier, even without dependent rows). The trigger permits updates to `superseded_by_id`
+  and `updated_at`.
 - `TENANT_TABLES` coverage test extended.
 
 This gives the plan the **same immutability guarantee** (a resolved economic plan is a document that must stay frozen) without being forced into the settlement envelope.

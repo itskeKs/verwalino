@@ -202,7 +202,7 @@ def _settlement_run(db, values, status="finalized"):
 
 
 @pytest.fixture
-def settlement_probe(seed_data):
+def runtime_probe(seed_data):
     """Log in as the runtime role and roll back the property and all probe rows."""
     engine = create_engine(make_url(APP_RW_URL).set(drivername="postgresql+psycopg2"))
     try:
@@ -216,8 +216,8 @@ def settlement_probe(seed_data):
         engine.dispose()
 
 
-def test_finalized_run_keeps_its_id_in_a_runtime_login(settlement_probe):
-    db, values = settlement_probe
+def test_finalized_run_keeps_its_id_in_a_runtime_login(runtime_probe):
+    db, values = runtime_probe
     with _runtime(db, values["org"], values["user_id"]):
         original, replacement = _settlement_run(db, values), uuid4()
         before = _snapshot(db, "settlement_run", original)
@@ -232,8 +232,8 @@ def test_finalized_run_keeps_its_id_in_a_runtime_login(settlement_probe):
         assert _snapshot(db, "settlement_run", replacement) is None
 
 
-def test_settlement_run_still_allows_draft_edits_and_correction_links(settlement_probe):
-    db, values = settlement_probe
+def test_settlement_run_still_allows_draft_edits_and_correction_links(runtime_probe):
+    db, values = runtime_probe
     with _runtime(db, values["org"], values["user_id"]):
         finalized = _settlement_run(db, values)
         draft = _settlement_run(db, values, status="draft")
@@ -252,8 +252,8 @@ def test_settlement_run_still_allows_draft_edits_and_correction_links(settlement
         assert _snapshot(db, "settlement_run", renamed)["total_cost"] == 125
 
 
-def test_another_organization_cannot_address_the_finalized_run(settlement_probe, seed_data):
-    db, values = settlement_probe
+def test_another_organization_cannot_address_the_finalized_run(runtime_probe, seed_data):
+    db, values = runtime_probe
     with _runtime(db, values["org"], values["user_id"]):
         original = _settlement_run(db, values)
         before = _snapshot(db, "settlement_run", original)
@@ -271,13 +271,78 @@ def _settlement_line(db, values):
     """), {**values, "parent": _settlement_run(db, values)})
 
 
-def _economic_plan(db, values):
+def _economic_plan(db, values, status="finalized"):
     return db.scalar(text("""
         INSERT INTO economic_plan (organization_id, property_id, plan_year, period_start, period_end,
             reserve_contribution_total, status, engine_version)
         VALUES (:org, :property, 2026, '2026-01-01', '2026-12-31', 0,
-            'finalized', 'ID probe') RETURNING id
-    """), values)
+            :status, 'ID probe') RETURNING id
+    """), {**values, "status": status})
+
+
+def test_finalized_plan_keeps_its_id_in_a_runtime_login(runtime_probe):
+    db, values = runtime_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        # A fresh plan with no dependent rows, so no foreign key can mask a missing guard.
+        original = _economic_plan(db, values)
+        assert _snapshot(db, "economic_plan", original)["status"] == "finalized"
+        _assert_frozen_id(db, "economic_plan", original, "P0001")
+
+
+def test_economic_plan_still_allows_draft_edits_and_correction_links(runtime_probe):
+    db, values = runtime_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        original = _economic_plan(db, values)
+        draft = _economic_plan(db, values, status="draft")
+        renamed = uuid4()
+        assert _id_change(db, "economic_plan", draft, renamed) == (1, None)
+        assert db.execute(text("""
+            UPDATE economic_plan SET reserve_contribution_total = 125, status = 'finalized' WHERE id = :id
+        """), {"id": renamed}).rowcount == 1
+        before = _snapshot(db, "economic_plan", original)
+        assert db.execute(text("""
+            UPDATE economic_plan SET id = id, superseded_by_id = :successor, updated_at = '2026-12-01T00:00:00Z'
+            WHERE id = :original
+        """), {"successor": renamed, "original": original}).rowcount == 1
+        assert _snapshot(db, "economic_plan", original) == {
+            **before, "superseded_by_id": str(renamed), "updated_at": "2026-12-01T00:00:00+00:00",
+        }
+        successor = _snapshot(db, "economic_plan", renamed)
+        assert successor["reserve_contribution_total"] == 125
+        assert successor["status"] == "finalized"
+        deletable = _economic_plan(db, values, status="draft")
+        assert db.execute(text("DELETE FROM economic_plan WHERE id = :id"), {"id": deletable}).rowcount == 1
+
+
+@pytest.mark.parametrize("mutation", [
+    "DELETE FROM economic_plan",
+    "UPDATE economic_plan SET reserve_contribution_total = 125",
+    "UPDATE economic_plan SET status = 'draft'",
+    "UPDATE economic_plan SET snapshot_payload = '{}'::jsonb",
+    "UPDATE economic_plan SET snapshot_sha256 = repeat('0', 64)",
+])
+def test_finalized_plan_still_refuses_delete_and_content_edits(runtime_probe, mutation):
+    db, values = runtime_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        original = _economic_plan(db, values)
+        before = _snapshot(db, "economic_plan", original)
+        with pytest.raises(DBAPIError) as error, db.begin_nested():
+            db.execute(text(f"{mutation} WHERE id = :id"), {"id": original})
+        assert error.value.orig.pgcode == "P0001"
+        assert _snapshot(db, "economic_plan", original) == before
+
+
+def test_another_organization_cannot_address_the_finalized_plan(runtime_probe, seed_data):
+    db, values = runtime_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        original = _economic_plan(db, values)
+        before = _snapshot(db, "economic_plan", original)
+    with _runtime(db, seed_data["org_b_id"], seed_data["user_b_admin_id"]):
+        assert _snapshot(db, "economic_plan", original) is None
+        assert _id_change(db, "economic_plan", original, uuid4()) == (0, None)
+        assert db.execute(text("DELETE FROM economic_plan WHERE id = :id"), {"id": original}).rowcount == 0
+    with _runtime(db, values["org"], values["user_id"]):
+        assert _snapshot(db, "economic_plan", original) == before
 
 
 def _economic_plan_line(db, values):
@@ -537,6 +602,7 @@ FROZEN_ID_PROBES = {
     "payment": (_payment, "P0001"),
     "settlement_run": (_settlement_run, "P0001"),
     "settlement_line": (_settlement_line, "P0001"),
+    "economic_plan": (_economic_plan, "P0001"),
     "economic_plan_line": (_economic_plan_line, "P0001"),
     "invoice_document": (_invoice_document, "23514"),  # guard_invoice_custody
     "resolution_register_entry": (_register_entry, "23514"),  # protect_meeting_source_context
@@ -551,13 +617,6 @@ FROZEN_ID_PROBES = {
     "sepa_creditor": (_sepa_creditor_with_active_mandate, "23514"),
     "sepa_mandate": (_revoked_sepa_mandate, "23514"),
 }
-
-# This fixture leaves the finalized plan unreferenced so a foreign key cannot
-# give a false pass. Remove the exception when its migration lands.
-PENDING_FROZEN_ID_PROBES = {
-    "economic_plan": (_economic_plan, 1379),
-}
-
 
 def _assert_frozen_id(db, table, original, refusal):
     replacement = uuid4()
@@ -586,20 +645,6 @@ def test_frozen_declaration_source_links_keep_their_ids(probe_db, cost_values, p
         # An unchanged ID passes the origin-context comparison, so the active
         # link freeze must still refuse it in both states.
         assert _id_change(probe_db, table, original, original) == ("P0001", None)
-
-
-@pytest.mark.parametrize("table", PENDING_FROZEN_ID_PROBES)
-def test_pending_frozen_rows_are_still_writable_until_their_revision(probe_db, cost_values, table):
-    db = probe_db
-    create, issue = PENDING_FROZEN_ID_PROBES[table]
-    original, replacement = create(db, cost_values), uuid4()
-    with _runtime(db, cost_values["org"], cost_values["user_id"]):
-        before = _snapshot(db, table, original)
-        assert before["status"] == "finalized"
-        outcome = _id_change(db, table, original, replacement)
-        assert outcome == (1, None), f"{table} no longer matches the pending gap in #{issue}: {outcome}"
-        assert _snapshot(db, table, original) is None
-        assert _snapshot(db, table, replacement) == {**before, "id": str(replacement)}
 
 
 # #920 sweep. An exception stops being valid if app_rw receives ID UPDATE or
@@ -665,7 +710,7 @@ def _assert_catalog_coverage(db):
     # The model metering ledger has an app_worker-only UPDATE policy and a
     # whole-row reservation guard. An app_rw login cannot UPDATE any of its rows.
     expected = {
-        **dict.fromkeys(FROZEN_ID_PROBES.keys() | PENDING_FROZEN_ID_PROBES.keys(), "writable"),
+        **dict.fromkeys(FROZEN_ID_PROBES, "writable"),
         "declaration_import_document": "writable",  # published and classified link probes
         "invoice_model_call": "writable",
         **dict.fromkeys(NO_ID_UPDATE, "no update"),

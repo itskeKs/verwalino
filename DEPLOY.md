@@ -1932,11 +1932,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0240
+## Migration compatibility: 0029–0241
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0240 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0241 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -2043,19 +2043,21 @@ before that release is declared done.
 | 0237 (accepted source; parent 0236) | The runtime roles execute only the SECURITY DEFINER functions the runtime calls (issue #972). EXECUTE on thirteen definer functions that only other definer functions call, or nothing, is revoked from `app_rw` (so also from `app_worker`); no function, trigger, table or row changes. The 0236 runtime calls none of them directly (sign-in and request checks use the 0138 wrappers). Downgrade grants EXECUTE to `app_rw` again. |
 | 0238 (accepted source; parent 0237) | Dunning notice retention follows `issue_date`, including for an unscoped notice that stores an arrears `period_end` (issue #1345, ADR 0012). A notice issued on 01.01.2027 for a period ending 31.12.2026 is retained through 31.12.2035 in both person bindings and the organization retention plan. The revision changes only the date order in `retention_base_until(jsonb)`, with no stored rows or grants changed. Downgrade restores the prior date order. |
 | 0239 (accepted source; parent 0238) | The GoBD trigger freezes the identifier of an already confirmed cost entry, including a row without dependent foreign keys (#1377). The revision uses a transaction-local NOWAIT lock and replaces the function definition in place. Draft edits, correction links, technical timestamps, RLS and function privileges retain their existing behavior. Downgrade restores the prior function definition. |
-| 0240 (head; parent 0239) | The GoBD trigger freezes the identifier of an already finalized settlement run, including a run without dependent rows (#1378). A transaction-local NOWAIT lock protects replacement of the live function definition. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. The revision preserves function attributes and privileges. Downgrade restores the exact 0239 definition. |
+| 0240 (accepted source; parent 0239) | The GoBD trigger freezes the identifier of an already finalized settlement run, including a run without dependent rows (#1378). A transaction-local NOWAIT lock protects replacement of the live function definition. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. The revision preserves function attributes and privileges. Downgrade restores the exact 0239 definition. |
+| 0241 (head; parent 0240) | The GoBD trigger freezes the identifier of an already finalized economic plan, including a plan without dependent rows (#1379). The migration replaces the live function definition under a transaction-local NOWAIT lock and preserves its attributes and privileges. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. Downgrade restores the exact 0240 definition. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0240 rehearsal compares every old table column/row and retained RLS flags;
-the 0122→0240, 0139→0240 and accepted-source 0140→0240, 0141→0240 and
-0142→0240, 0143→0240, 0144→0240, 0145→0240, 0146→0240, 0147→0240, 0148→0240, 0149→0240, 0150→0240, 0151→0240, 0152→0240, 0153→0240, 0154→0240, 0155→0240, 0159→0240, 0160→0240, 0161→0240, 0162→0240, 0163→0240, 0164→0240, 0165→0240, 0166→0240, 0167→0240, 0168→0240, 0169→0240, 0170→0240, 0171→0240, 0172→0240, 0173→0240, 0174→0240, 0175→0240, 0176→0240, 0177→0240, 0178→0240, 0179→0240, 0180→0240, 0181→0240 and 0182→0240 (accepted sources), 0183→0240, 0184→0240 and 0185→0240 rehearsals, and the 0187→0188 rehearsal of the new tables, also
+0028→0241 rehearsal compares every old table column/row and retained RLS flags;
+the 0122→0241, 0139→0241 and accepted-source 0140→0241, 0141→0241 and
+0142→0241, 0143→0241, 0144→0241, 0145→0241, 0146→0241, 0147→0241, 0148→0241, 0149→0241, 0150→0241, 0151→0241, 0152→0241, 0153→0241, 0154→0241, 0155→0241, 0159→0241, 0160→0241, 0161→0241, 0162→0241, 0163→0241, 0164→0241, 0165→0241, 0166→0241, 0167→0241, 0168→0241, 0169→0241, 0170→0241, 0171→0241, 0172→0241, 0173→0241, 0174→0241, 0175→0241, 0176→0241, 0177→0241, 0178→0241, 0179→0241, 0180→0241, 0181→0241 and 0182→0241 (accepted sources), 0183→0241, 0184→0241 and 0185→0241 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
-The 0239→0240 rehearsal also checks that downgrade restores the prior settlement
-trigger definition and that both directions preserve the trigger and its privileges.
+The 0239→0241 and 0240→0241 rehearsals also check that the settlement and economic
+plan trigger changes, respectively, preserve privileges and restore their prior
+definition on downgrade.
 
 ### Migration 0183: duplicate sign-in addresses
 
@@ -2128,11 +2130,11 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0240**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0241**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0240**,
-**0122 → 0240**, **0139 → 0240**, **0140 → 0240**, **0141 → 0240**, **0142 → 0240**, **0143 → 0240**, **0144 → 0240**, **0145 → 0240**, **0146 → 0240**, **0147 → 0240**, **0148 → 0240**, **0149 → 0240**, **0150 → 0240**, **0151 → 0240**, **0152 → 0240**, **0153 → 0240**, **0154 → 0240**, **0155 → 0240**, **0159 → 0240**, **0160 → 0240**, **0161 → 0240**, **0162 → 0240**, **0163 → 0240**, **0164 → 0240**, **0165 → 0240**, **0166 → 0240** (accepted sources), **0167 → 0240** (accepted source), **0168 → 0240** (accepted source), **0169 → 0240** (accepted source), **0170 → 0240** (accepted source), **0171 → 0240** (accepted source), **0172 → 0240** (accepted source), **0173 → 0240** (accepted source), **0174 → 0240** (accepted source), **0175 → 0240** (accepted source), **0176 → 0240** (accepted source), **0177 → 0240**, **0178 → 0240**, **0179 → 0240**, **0180 → 0240**, **0181 → 0240**, **0182 → 0240**, **0183 → 0240**, **0184 → 0240**, **0185 → 0240**, **0186 → 0240** and subsequent sources in `SUPPORTED` through
-**0239 → 0240**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
+by the migration rehearsals. Those checks accept measured **0028 → 0241**,
+**0122 → 0241**, **0139 → 0241**, **0140 → 0241**, **0141 → 0241**, **0142 → 0241**, **0143 → 0241**, **0144 → 0241**, **0145 → 0241**, **0146 → 0241**, **0147 → 0241**, **0148 → 0241**, **0149 → 0241**, **0150 → 0241**, **0151 → 0241**, **0152 → 0241**, **0153 → 0241**, **0154 → 0241**, **0155 → 0241**, **0159 → 0241**, **0160 → 0241**, **0161 → 0241**, **0162 → 0241**, **0163 → 0241**, **0164 → 0241**, **0165 → 0241**, **0166 → 0241** (accepted sources), **0167 → 0241** (accepted source), **0168 → 0241** (accepted source), **0169 → 0241** (accepted source), **0170 → 0241** (accepted source), **0171 → 0241** (accepted source), **0172 → 0241** (accepted source), **0173 → 0241** (accepted source), **0174 → 0241** (accepted source), **0175 → 0241** (accepted source), **0176 → 0241** (accepted source), **0177 → 0241**, **0178 → 0241**, **0179 → 0241**, **0180 → 0241**, **0181 → 0241**, **0182 → 0241**, **0183 → 0241**, **0184 → 0241**, **0185 → 0241**, **0186 → 0241** and subsequent sources in `SUPPORTED` through
+**0240 → 0241**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
 The portable installer and hosted workflow run the selected image's
@@ -2972,7 +2974,7 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0180 is an accepted source for upgrades to 0240 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0241 alongside the
 previous sources; production moves only through a reviewed release.
 
 ### Document reading and extraction models (0196)
