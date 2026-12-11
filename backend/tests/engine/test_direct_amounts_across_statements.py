@@ -350,6 +350,22 @@ def test_the_actual_charge_uses_the_larger_pending_alternative_and_finalization_
         require_charged_total_across_statements(current, THIS, D("70.01"), replacing, finalizing=True)
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+def test_finalizing_a_zero_replacement_checks_the_remaining_rounded_charges(sign):
+    current = position("MANUELLER_BETRAG", gross=str(40 * sign))
+    pending = {THIS: [D("49.58") * sign], FIRST: [D("50.41") * sign, D("10.00") * sign], SECOND: [D(0)]}
+
+    require_charged_total_across_statements(current, THIS, D(0), pending)
+    require_charged_total_across_statements(current, SECOND, D(0), pending, finalizing=True)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D(0), pending, finalizing=True)
+    assert (refused.value.other_total, refused.value.own_total, refused.value.total) == (
+        D("50.41") * sign, D(0), D("50.41") * sign)
+
+    fits = {**pending, FIRST: [D("40.00") * sign]}
+    require_charged_total_across_statements(current, THIS, D(0), fits, finalizing=True)
+
+
 def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path():
     app = Path(__file__).resolve().parents[2] / "app"
     amount_fields = {"manual_amounts", "external_amounts"}

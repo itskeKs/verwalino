@@ -293,10 +293,11 @@ def require_charged_total_across_statements(
     """Check rounded charges independently of their input amounts or distribution keys."""
     cost_total = direct_amounts_cap(position)
     furthest = max if cost_total >= 0 else min
-    own_original = () if finalizing else others.get(statement_id, ())
-    # A calculation that adds no charge, or a correction draft that leaves its effective charge in force, adds no risk.
-    baseline = furthest((Decimal(0), *own_original))
-    if furthest(baseline, own) == baseline:
+    own_original = others.get(statement_id, ())
+    baseline = Decimal(0) if finalizing else furthest((Decimal(0), *own_original))
+    # Replacing a charged original requires a valid remaining total even if the replacement contributes zero.
+    replacing_charge = finalizing and any(own_original)
+    if not replacing_charge and furthest(baseline, own) == baseline:
         return
     other_total = sum((furthest(versions) for key, versions in others.items() if key != statement_id), Decimal(0))
     total = other_total + own

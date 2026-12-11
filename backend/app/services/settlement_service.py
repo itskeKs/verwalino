@@ -82,6 +82,8 @@ from app.engine.types import (
     HouseholdInput,
 )
 from app.models.audit_event import AuditEvent
+from app.models.cost_category import CostCategory
+from app.models.cost_entry import CostEntry
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
 from app.services.financial_input_policy import FinancialInputPolicy, rental_values
@@ -99,6 +101,33 @@ from app.repositories.settlement_repo import (
 )
 
 ENGINE_VERSION = "m3.9.0"
+
+
+def _cost_position(entry: CostEntry, category: CostCategory | None, **distribution) -> CostPositionInput:
+    code = category.code if category is not None else "UNBEKANNT"
+    return CostPositionInput(
+        cost_entry_id=entry.id,
+        category_id=entry.cost_category_id,
+        category_code=code,
+        label=category.display_label if category is not None else code,
+        gross_amount=entry.gross_amount,
+        service_period_from=entry.service_period_from,
+        service_period_to=entry.service_period_to,
+        tenant_distribution_key=entry.tenant_distribution_key,
+        tenant_apportionable=entry.tenant_apportionable,
+        apportionable_tenant_amount=entry.apportionable_tenant_amount,
+        **distribution,
+    )
+
+
+def _frozen_cost_charges(lines: list[dict] | None) -> dict[uuid.UUID, Decimal]:
+    charges: dict[uuid.UUID, Decimal] = {}
+    for line in lines or ():
+        if line["line_type"] == "COST" and line["cost_entry_id"] is not None:
+            cost_id = uuid.UUID(line["cost_entry_id"])
+            charges[cost_id] = charges.get(cost_id, Decimal(0)) + Decimal(line["amount"])
+    return charges
+
 
 # Why a tenant statement draft cannot be deleted (#556): one table for the route and the detail response. The
 # decision itself is the database function tenant_draft_delete_reason, which the delete trigger asks as well.
@@ -1176,10 +1205,12 @@ class SettlementService:
                 own_charges[line.cost_entry_id] = own_charges.get(line.cost_entry_id, Decimal(0)) + line.amount
 
         positions: dict[uuid.UUID, CostPositionInput] = {}
+        available: dict[uuid.UUID, CostPositionInput] = {}
         own_inputs: dict[uuid.UUID, DirectAmountFacts] = {}
         for part in result.period_inputs or (inp,):
             for position in part.cost_positions:
                 cost_id = position.cost_entry_id
+                available[cost_id] = position
                 if cost_id in positions:
                     continue
                 if (position.tenant_distribution_key in DIRECT_KEYS and position.heating is None
@@ -1190,10 +1221,24 @@ class SettlementService:
                         position, run.id, external_charge=own_charges.get(cost_id, Decimal(0)))
                 if cost_id in own_charges or own_inputs.get(cost_id):
                     positions[cost_id] = position
+
+        costs = CostEntryRepository(self._session, self._org_id)
+        if finalizing:
+            # A correction can drop a charge, including a cost whose current version moved to another period.
+            original = await self._runs.corrected_run(run.id)
+            if original is not None:
+                original_lines = (original.snapshot_payload or {}).get("result", {}).get("lines")
+                charged_ids = {cost_id for cost_id, amount in _frozen_cost_charges(original_lines).items() if amount}
+                counted_ids = await costs.counted_entry_ids(charged_ids - available.keys())
+                current_ids = (charged_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
+                for cost_id in sorted(current_ids & available.keys()):
+                    positions.setdefault(cost_id, available[cost_id])
+                for entry, category in await costs.cost_entries_with_categories(run.property_id, current_ids - available.keys()):
+                    positions[entry.id] = _cost_position(entry, category)
         if not positions:
             return
 
-        cost_members = await CostEntryRepository(self._session, self._org_id).confirmed_chain_members(positions)
+        cost_members = await costs.confirmed_chain_members(positions)
         chains = {cost_id: members for cost_id, members in cost_members.items()
                   if any(member.tenant_distribution_key in DIRECT_KEYS for member in members)}
         versions = [member for chain in chains.values() for member in chain]
@@ -1212,11 +1257,7 @@ class SettlementService:
                                  for old in row.legacy_positions for amount in old.get("manual_amounts", ())]
                 saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
                                                "external_amounts": row.external_amounts})
-            charges: dict[uuid.UUID, Decimal] = {}
-            for line in row.result_lines or ():
-                if line["line_type"] == "COST" and line["cost_entry_id"] is not None:
-                    member_id = uuid.UUID(line["cost_entry_id"])
-                    charges[member_id] = charges.get(member_id, Decimal(0)) + Decimal(line["amount"])
+            charges = _frozen_cost_charges(row.result_lines)
             for cost_id, chain in chains.items():
                 charged = sum((charges.get(member.id, Decimal(0)) for member in chain), Decimal(0))
                 other_charges[cost_id].setdefault(row.statement_id, []).append(charged)
@@ -1410,8 +1451,6 @@ class SettlementService:
         commercial_rules = await CommercialPreallocationRepository(self._session, self._org_id).for_costs([e.id for e, _ in entries])
         commercial_rules.update({rule.cost_entry_id: rule for rule in extras.commercial_preallocations or []})
         for entry, category in entries:
-            code = category.code if category is not None else "UNBEKANNT"
-            label = category.display_label if category is not None else code
             ext = tuple(
                 ExternalAmountInput(
                     unit_id=e.unit_id,
@@ -1437,24 +1476,8 @@ class SettlementService:
                 heating, sources = await HeatingInputService(self._session,self._org_id,self._runs).resolve(
                     run,entry,category,units,heating_configs[entry.id])
                 self._heating_sources.update(sources)
-            position_inputs.append(
-                CostPositionInput(
-                    cost_entry_id=entry.id,
-                    category_id=entry.cost_category_id,
-                    category_code=code,
-                    label=label,
-                    gross_amount=entry.gross_amount,
-                    service_period_from=entry.service_period_from,
-                    service_period_to=entry.service_period_to,
-                    tenant_distribution_key=entry.tenant_distribution_key,
-                    tenant_apportionable=entry.tenant_apportionable,
-                    apportionable_tenant_amount=entry.apportionable_tenant_amount,
-                    external_amounts=ext,
-                    manual_amounts=man,
-                    heating=heating,
-                    **commercial,
-                )
-            )
+            position_inputs.append(_cost_position(
+                entry, category, external_amounts=ext, manual_amounts=man, heating=heating, **commercial))
 
         return SettlementInput(
             period_start=run.period_start,

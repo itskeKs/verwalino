@@ -54,6 +54,17 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         rows = await self._session.execute(counted_statement(), {"org": self._org_id, "ids": list(entry_ids)})
         return {row.id: row.counted_id for row in rows}
 
+    async def cost_entries_with_categories(
+        self, property_id: uuid.UUID, entry_ids: set[uuid.UUID],
+    ) -> list[tuple[CostEntry, CostCategory | None]]:
+        """Visible versions of the property's costs, including versions outside the statement's period."""
+        if not entry_ids:
+            return []
+        stmt = (self._base_query().outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
+                .add_columns(CostCategory).where(CostEntry.property_id == property_id, CostEntry.id.in_(entry_ids))
+                .order_by(CostEntry.id))
+        return [(entry, category) for entry, category in (await self._session.execute(stmt)).all()]
+
     async def confirmed_chain_members(self, entry_ids) -> dict[uuid.UUID, list[CostChainMember]]:
         """The confirmed versions of each visible cost, with their own distribution key and service period."""
         rows = await self._session.execute(members_statement(), {"org": self._org_id, "ids": list(entry_ids)})

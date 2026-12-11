@@ -365,6 +365,47 @@ async def test_a_cost_reduction_keeps_the_previous_manual_amount_for_the_success
     assert "80,00 €" in detail["message"]
 
 
+@pytest.mark.parametrize(("key", "replacement_amounts", "cap", "move_period"), [
+    pytest.param("MANUELLER_BETRAG", [(1, "0.01")], "40.00", False, id="omitted-unit"),
+    pytest.param("EXTERNE_ABRECHNUNG", [(1, "0.01")], "40.00", False, id="empty-facts"),
+    pytest.param("EXTERNE_ABRECHNUNG", [(0, "0.00"), (1, "0.01")], "40.00", False, id="zero-cost-line"),
+    pytest.param("MANUELLER_BETRAG", [(1, "0.01")], "50.41", False, id="remaining-total-fits"),
+    pytest.param("MANUELLER_BETRAG", [], "40.00", True, id="moved-cost"),
+])
+async def test_removing_a_charge_checks_the_remaining_total_when_the_correction_finalizes(
+    client_a_admin, period_data_cleanup, key, replacement_amounts, cap, move_period,
+):
+    api = client_a_admin
+    manual = key == "MANUELLER_BETRAG"
+    house = await flats(api, 100, tenants=(2, 1) if manual else (1, 1), cost_more={"tenant_distribution_key": key})
+    for tenant, amount in ((1, "49.58"), (2, "50.41")):
+        amounts = [(0, "99.99"), (1, "0.01")] if manual else [(tenant - 1, amount)]
+        original = await post(api, house, tenant, "finalize", amounts, key)
+        assert original.status_code == 200 and cost_lines(original.json()) == [Decimal(amount)], original.text
+
+    period = ({"invoice_date": "2026-12-31", "service_period_from": "2026-01-01",
+               "service_period_to": "2026-12-31"} if move_period else {})
+    latest = await correct_cost(api, house["cost"], gross_amount=cap, **period)
+    original_id = house["rows"][0]["run"]["id"]
+    replacement = await create(api, f"/api/settlements/{original_id}/correction", {})
+    await attest_statement(api, replacement)
+    corrected = {**house, "rows": [{"run": replacement}]}
+    originals = [await run_of(api, house, tenant) for tenant in (1, 2)]
+    computed = await post(api, corrected, 1, "compute", replacement_amounts, key, latest)
+    expected_lines = [Decimal(0)] if (0, "0.00") in replacement_amounts else []
+    assert computed.status_code == 200 and cost_lines(computed.json()) == expected_lines, computed.text
+
+    final = await post(api, corrected, 1, "finalize", replacement_amounts, key, latest)
+    if cap == "40.00":
+        assert final.status_code == 422, final.text
+        assert totals(final) == tuple(map(Decimal, ("50.41", "0.00", "50.41", "40.00")))
+        assert (await run_of(api, corrected, 1))["status"] == "draft"
+    else:
+        assert final.status_code == 200 and cost_lines(final.json()) == [], final.text
+        assert (await run_of(api, corrected, 1))["status"] == "finalized"
+    assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
+
+
 async def test_rounding_from_separate_manual_splits_cannot_exceed_the_cost(client_a_admin, period_data_cleanup):
     api = client_a_admin
     house = await flats(api, 90, tenants=(0,), cost_more={
