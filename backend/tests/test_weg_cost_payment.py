@@ -264,13 +264,13 @@ async def test_finalized_statements_freeze_the_charge_and_the_chain_reads_it(cli
     await read_as_app(app_rw_session, m4_seed)
     repo = WegCostPaymentRepository(app_rw_session, m4_seed["org_a_id"])
     current = await repo.current_cost_of(uuid.UUID(m4_seed["property"]))
-    # 2026 sees what 2025 charged: the bank line of 500,00 that it lists and 700,00 declared, 1.200,00 together and no
-    # legacy rule. A statement that lists its lines adds nothing to the sums read for a statement without a list (#1343).
+    # 2026 sees what 2025 charged: 500,00 evidence and 700,00 declared, 1.200,00 together and no legacy rule; the sums stay as
+    # before (they are the reading of a chain that also holds a statement without a list), and 2025 lists its line (#1343).
     frozen = await repo.frozen_charges(uuid.UUID(m4_seed["property"]), None, date(2026, 1, 1), date(2026, 12, 31), current)
     charge = frozen.of(uuid.UUID(cost))
     line = uuid.UUID(position_of(run_id, cost)["evidence_lines"][0]["bank_transaction_id"])
     assert (charge.legacy, charge.charged, charge.declared, charge.reserve_deducted, charge.earlier_evidence, charge.lines) == (
-        False, Decimal("1200.00"), Decimal("700.00"), Decimal("0.00"), Decimal("0.00"), ((line, Decimal("500.00")),))
+        False, Decimal("1200.00"), Decimal("700.00"), Decimal("0.00"), Decimal("500.00"), ((line, Decimal("500.00")),))
     assert frozen.earlier_periods == ((date(2025, 1, 1), date(2025, 12, 31)),)
     # A statement of the same period is not "before" it.
     assert uuid.UUID(cost) not in (await repo.frozen_charges(
@@ -1441,7 +1441,8 @@ async def test_a_statement_of_another_accounting_scope_holds_nothing_of_this_sco
     current = await repo.current_cost_of(uuid.UUID(m4_seed["property"]))
     own = await repo.frozen_charges(uuid.UUID(m4_seed["property"]), None, date(2024, 1, 1), date(2024, 12, 31), current)
     line = uuid.UUID(position_of(runs[2025], cost)["evidence_lines"][0]["bank_transaction_id"])
-    assert (own.of(uuid.UUID(cost)).lines, own.of(uuid.UUID(cost)).later) == (((line, Decimal("1200.00")),), ())
+    assert (own.of(uuid.UUID(cost)).lines, own.of(uuid.UUID(cost)).later) == (
+        ((line, Decimal("1200.00")),), ((date(2025, 1, 1), Decimal("1200.00"), Decimal("1200.00")),))
     sibling = await repo.frozen_charges(uuid.UUID(m4_seed["property"]), uuid.uuid4(), date(2024, 1, 1), date(2024, 12, 31), current)
     assert sibling.by_cost == {} and sibling.earlier_periods == () and sibling.later_periods == ()
 
