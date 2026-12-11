@@ -62,9 +62,11 @@ class FrozenAdvanceWindow:
 
 @dataclass(frozen=True)
 class StandingDirectAmounts:
-    """The amount rows (as `extra_inputs` stores them) one tenant statement states, and the period it covers."""
+    """Saved direct inputs and frozen result lines for one version of a tenant statement."""
 
     statement_id: uuid.UUID
+    unit_id: uuid.UUID | None
+    lease_agreement_id: uuid.UUID | None
     period_start: date
     period_end: date
     manual_amounts: list[dict]
@@ -250,6 +252,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         legacy_positions = case((~has_extras, snapshot["inputs"]["cost_positions"]))
         stmt = (
             select(func.coalesce(SettlementRun.superseded_by_id, SettlementRun.id),
+                   SettlementRun.unit_id, SettlementRun.lease_agreement_id,
                    SettlementRun.period_start, SettlementRun.period_end, extras["manual_amounts"],
                    extras["external_amounts"], result["lines"], legacy_positions)
             .where(SettlementRun.organization_id == self._org_id, SettlementRun.property_id == property_id,
@@ -259,8 +262,11 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
                    or_(SettlementRun.status == "draft", and_(SettlementRun.status == "finalized", ~replaced)))
             .order_by(SettlementRun.period_start, SettlementRun.id)
         )
-        return [StandingDirectAmounts(row[0], row[1], row[2], row[3] or [], row[4] or [], row[5], row[6] or [])
-                for row in (await self._session.execute(stmt)).all()]
+        return [
+            StandingDirectAmounts(chain_id, unit_id, lease_id, start, end, manual or [], external or [], lines, legacy or [])
+            for chain_id, unit_id, lease_id, start, end, manual, external, lines, legacy in
+            (await self._session.execute(stmt)).all()
+        ]
 
     async def units_for_property(self, property_id: uuid.UUID) -> Sequence[Unit]:
         stmt = (

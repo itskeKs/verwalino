@@ -1,14 +1,14 @@
 """The per-unit direct amounts of one cost in ALL standing tenant statements never pass on more than the cost (#1357).
 
 #1344 refuses a sum above the cost inside one statement. A statement carries only the amounts of its own unit, so two
-statements of 80,00 EUR each charge 160,00 EUR on a cost of 100,00 EUR without either one being above it. The rule here
-is a pure function over the current position and the amount facts of each standing statement.
+statements of 80,00 EUR each charge 160,00 EUR on a cost of 100,00 EUR without either one being above it. The
+checks compare reserved inputs and rounded charges over the current position and the standing statement chains.
 
 What is counted, by m3 section 2.5 and 5.2 (every expected value below is written down by hand, none comes from the code):
 - MANUELLER_BETRAG: the amount of a UNIT for the whole service period, split by days between the unit's tenants
   and the vacancy. The statements of the tenants of one unit carry the same unit amount; it is passed on once.
-  Different amounts for one unit: the larger counts (each statement charges a part of its amount, so the larger
-  is the most the unit can pass on).
+  For historical inputs with different amounts for one unit, the larger amount bounds the reservation.
+  The rounded charge check uses the actual amounts of independent statements even if their input is identical.
 - EXTERNE_ABRECHNUNG: the charge selected by the engine is a full amount for a statement, whether dated or undated.
   The charges of independent statements add up. A finalized original and its pending correction are alternatives.
 - A statement that states nothing for the cost, or whose facts the others state in full, adds nothing and is not refused.
@@ -19,6 +19,7 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import ast
 import re
 import uuid
 from dataclasses import replace
@@ -31,6 +32,7 @@ import pytest
 from app.engine.distribution import (
     DirectAmountsAcrossStatementsExceedCostError,
     direct_amount_facts,
+    require_charged_total_across_statements,
     require_direct_total_across_statements,
 )
 from app.engine.rounding import DistributionError
@@ -303,3 +305,80 @@ def test_the_weg_service_states_no_per_unit_direct_amounts_so_no_weg_instance_of
              if re.search(r"\b(external_amounts|manual_amounts|ExternalAmountInput|ManualAmountInput)\b", line)]
     assert not found, (f"weg_settlement_service.py:{found} supplies per-unit direct amounts to the WEG engine: add the "
                        f"rule of #1357 for owner statements (amounts of one cost across statements) and extend this guard")
+
+
+@pytest.mark.parametrize(("cap", "first", "second", "own", "total"), [
+    ("90.05", "50.03", "30.02", "10.01", "90.06"),
+    ("-100.00", "-50.00", "-10.00", "-40.01", "-100.01"),
+    ("0.00", "0.00", "0.00", "0.01", "0.01"),
+])
+def test_actual_rounded_charges_use_the_cost_direction_and_add_across_chains(cap, first, second, own, total):
+    current = position("MANUELLER_BETRAG", gross=cap)
+    others = {FIRST: [D(first)], SECOND: [D(second)]}
+    require_charged_total_across_statements(current, THIS, D(cap) - D(first) - D(second), others)
+    require_charged_total_across_statements(current, THIS, D(0), others)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D(own), others)
+    assert refused.value.total == D(total)
+
+
+def test_the_actual_charge_uses_the_larger_pending_alternative_and_finalization_replaces_the_original():
+    current = position("WOHNFLAECHE")
+    pending = {FIRST: [D("70.00"), D("80.00")]}
+    require_charged_total_across_statements(current, THIS, D("20.00"), pending)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D("20.01"), pending)
+    assert refused.value.other_total == D("80.00")
+
+    replacing = {THIS: [D("80.00")], FIRST: [D("30.00")]}
+    require_charged_total_across_statements(current, THIS, D("70.00"), replacing)
+    require_charged_total_across_statements(current, THIS, D("70.00"), replacing, finalizing=True)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError):
+        require_charged_total_across_statements(current, THIS, D("70.01"), replacing, finalizing=True)
+
+
+def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path():
+    app = Path(__file__).resolve().parents[2] / "app"
+    amount_fields = {"manual_amounts", "external_amounts"}
+    actual_readers = set()
+    engine_callers = set()
+    for path in app.rglob("*.py"):
+        source = path.read_text()
+        if not any(term in source for term in amount_fields | {"compute_bk_settlement"}):
+            continue
+        syntax = list(ast.walk(ast.parse(source)))
+        engine_names = {"compute_bk_settlement"}
+        engine_names.update(node.asname for node in syntax if isinstance(node, ast.alias)
+                            and node.name == "compute_bk_settlement" and node.asname)
+        for function in syntax:
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            location = (path.relative_to(app).as_posix(), function.name)
+            for node in ast.walk(function):
+                if ((isinstance(node, ast.Attribute) and node.attr in amount_fields)
+                        or (isinstance(node, ast.Constant) and node.value in amount_fields)
+                        or (isinstance(node, ast.keyword) and node.arg in amount_fields)):
+                    actual_readers.add(location)
+                if ((isinstance(node, ast.Name) and node.id in engine_names)
+                        or (isinstance(node, ast.Attribute) and node.attr == "compute_bk_settlement")):
+                    engine_callers.add(location)
+
+    # Snapshot functions only freeze inputs. The WEG calculation has no service supplying direct inputs.
+    # The tenant repository, service and engine readers belong to the same guarded calculation path.
+    assert actual_readers == {
+        ("engine/distribution.py", "_direct_items"),
+        ("engine/distribution.py", "distribute_position"),
+        ("engine/distribution.py", "effective_total"),
+        ("engine/snapshot.py", "build_snapshot_payload"),
+        ("engine/snapshot.py", "build_weg_snapshot_payload"),
+        ("engine/weg.py", "_effective_total"),
+        ("engine/weg.py", "_distribute_one_position"),
+        ("repositories/settlement_repo.py", "standing_direct_amounts"),
+        ("services/settlement_service.py", "_load_engine_input"),
+        ("services/settlement_service.py", "_require_direct_amounts_across_statements"),
+        ("services/settlement_service.py", "decode_compute_extras"),
+    }
+    assert engine_callers == {
+        ("engine/settlement.py", "compute_bk_settlement"),
+        ("services/settlement_service.py", "_compute_engine"),
+    }

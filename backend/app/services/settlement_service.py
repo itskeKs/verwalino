@@ -45,9 +45,12 @@ from app.engine.distribution import (
     DirectAmountsAcrossStatementsExceedCostError,
     DirectAmountsExceedCostError,
     DirectAmountFacts,
+    ManualAmountDiffersAcrossStatementsError,
     direct_amount_facts,
     is_billable_to_tenant,
+    require_charged_total_across_statements,
     require_direct_total_across_statements,
+    require_same_manual_unit_amount,
 )
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
 from app.engine.rounding import DistributionError
@@ -1154,7 +1157,7 @@ class SettlementService:
         except MissingHouseholdError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
-                ApportionableAmountExceedsCostError) as exc:
+                ApportionableAmountExceedsCostError, ManualAmountDiffersAcrossStatementsError) as exc:
             raise HTTPException(status_code=422, detail=exc.refusal()) from exc
         except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
             # Escalate fail-loud as a 422 (do not persist a wrong/partial run).
@@ -1166,54 +1169,66 @@ class SettlementService:
     async def _require_direct_amounts_across_statements(
         self, run: SettlementRun, inp: SettlementInput, result: EngineResult, *, finalizing: bool,
     ) -> None:
-        """Check this calculation against saved direct amounts of cost versions in this accounting scope."""
-        own_external: dict[uuid.UUID, Decimal] = {}
+        """Check rounded charges and reserved inputs for costs with a direct version in this scope."""
+        own_charges: dict[uuid.UUID, Decimal] = {}
         for line in result.lines:
-            if (line.line_type == "COST" and line.distribution_key == "EXTERNE_ABRECHNUNG"
-                    and line.cost_entry_id is not None):
-                own_external[line.cost_entry_id] = own_external.get(line.cost_entry_id, Decimal(0)) + line.amount
+            if line.line_type == "COST" and line.cost_entry_id is not None:
+                own_charges[line.cost_entry_id] = own_charges.get(line.cost_entry_id, Decimal(0)) + line.amount
 
-        positions: dict[uuid.UUID, tuple[CostPositionInput, DirectAmountFacts]] = {}
+        positions: dict[uuid.UUID, CostPositionInput] = {}
+        own_inputs: dict[uuid.UUID, DirectAmountFacts] = {}
         for part in result.period_inputs or (inp,):
             for position in part.cost_positions:
                 cost_id = position.cost_entry_id
-                if (position.tenant_distribution_key not in DIRECT_KEYS or cost_id in positions
-                        or position.heating is not None or not is_billable_to_tenant(position)):
+                if cost_id in positions:
                     continue
-                if not (position.service_period_from <= part.period_end and position.service_period_to >= part.period_start):
-                    continue
-                facts = direct_amount_facts(position, run.id, external_charge=own_external.get(cost_id, Decimal(0)))
-                if facts:
-                    positions[cost_id] = (position, facts)
+                if (position.tenant_distribution_key in DIRECT_KEYS and position.heating is None
+                        and is_billable_to_tenant(position)
+                        and position.service_period_from <= part.period_end
+                        and position.service_period_to >= part.period_start):
+                    own_inputs[cost_id] = direct_amount_facts(
+                        position, run.id, external_charge=own_charges.get(cost_id, Decimal(0)))
+                if cost_id in own_charges or own_inputs.get(cost_id):
+                    positions[cost_id] = position
         if not positions:
             return
 
-        chains = await CostEntryRepository(self._session, self._org_id).confirmed_chain_members(positions)
+        cost_members = await CostEntryRepository(self._session, self._org_id).confirmed_chain_members(positions)
+        chains = {cost_id: members for cost_id, members in cost_members.items()
+                  if any(member.tenant_distribution_key in DIRECT_KEYS for member in members)}
         versions = [member for chain in chains.values() for member in chain]
         if not versions:
             return
         standing = await self._runs.standing_direct_amounts(
             run.property_id, run.id,
             min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
-        others: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in positions}
+        other_inputs: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in chains}
+        other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal]]] = {cost_id: {} for cost_id in chains}
         for row in standing:
-            # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
-            legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
-                             for old in row.legacy_positions for amount in old.get("manual_amounts", ())]
-            saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
-                                           "external_amounts": row.external_amounts})
-            charges: dict[str, Decimal] = {}
+            saved = None
+            if own_inputs:
+                # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
+                legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
+                                 for old in row.legacy_positions for amount in old.get("manual_amounts", ())]
+                saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
+                                               "external_amounts": row.external_amounts})
+            charges: dict[uuid.UUID, Decimal] = {}
             for line in row.result_lines or ():
-                if line["line_type"] == "COST" and line["distribution_key"] in DIRECT_KEYS:
-                    charges[line["cost_entry_id"]] = charges.get(line["cost_entry_id"], Decimal(0)) + Decimal(line["amount"])
+                if line["line_type"] == "COST" and line["cost_entry_id"] is not None:
+                    member_id = uuid.UUID(line["cost_entry_id"])
+                    charges[member_id] = charges.get(member_id, Decimal(0)) + Decimal(line["amount"])
             for cost_id, chain in chains.items():
-                position, _ = positions[cost_id]
+                charged = sum((charges.get(member.id, Decimal(0)) for member in chain), Decimal(0))
+                other_charges[cost_id].setdefault(row.statement_id, []).append(charged)
+                if saved is None or cost_id not in own_inputs:
+                    continue
+                position = positions[cost_id]
                 stated: DirectAmountFacts = {}
                 for member in chain:
                     if (member.tenant_distribution_key not in DIRECT_KEYS or member.service_period_from > row.period_end
                             or member.service_period_to < row.period_start):
                         continue
-                    charge = charges.get(str(member.id))
+                    charge = charges.get(member.id)
                     if row.result_lines is not None and charge is None:
                         continue  # saved inputs for a cost version or key the statement did not charge
                     previous = replace(
@@ -1223,13 +1238,20 @@ class SettlementService:
                                              for m in saved.manual_amounts if m.cost_entry_id == member.id),
                         external_amounts=tuple(ExternalAmountInput(e.unit_id, e.tenant_amount, e.period_from, e.period_to)
                                                for e in saved.external_amounts if e.cost_entry_id == member.id))
+                    if (run.unit_id is not None and run.unit_id == row.unit_id
+                            and run.lease_agreement_id != row.lease_agreement_id):
+                        require_same_manual_unit_amount(position, previous, run.unit_id)
                     for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
                         stated[fact] = stated.get(fact, Decimal(0)) + amount
                 if stated:
-                    others[cost_id].setdefault(row.statement_id, []).append(stated)
+                    other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
-        for cost_id, (position, own) in positions.items():
-            require_direct_total_across_statements(position, run.id, own, others[cost_id], finalizing=finalizing)
+        for cost_id in chains:
+            position = positions[cost_id]
+            require_charged_total_across_statements(
+                position, run.id, own_charges.get(cost_id, Decimal(0)), other_charges[cost_id], finalizing=finalizing)
+            require_direct_total_across_statements(
+                position, run.id, own_inputs.get(cost_id, {}), other_inputs[cost_id], finalizing=finalizing)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

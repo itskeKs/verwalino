@@ -18,6 +18,7 @@ from sqlalchemy import text
 from app.engine.types import DIRECT_KEYS
 from app.repositories.settlement_repo import SettlementRunRepository
 from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
+from tests.settlement_period_support import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_settlement_scope_overlap import add_run, overlap_fixture
@@ -270,6 +271,113 @@ async def test_a_cost_version_moved_to_a_different_year_still_counts_the_earlier
     assert totals(refused) == (Decimal("80.00"), Decimal("20.01"), Decimal("100.01"), Decimal("100.00"))
     accepted = await post(api, next_year, 1, "finalize", [(0, "20.00")], key, corrected)
     assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("20.00")], accepted.text
+
+
+@pytest.mark.parametrize("direct_key", sorted(DIRECT_KEYS))
+@pytest.mark.parametrize("weighted_first", [True, False])
+async def test_weighted_and_direct_versions_share_the_cap(client_a_admin, period_data_cleanup, direct_key, weighted_first):
+    api = client_a_admin
+    weighted_key = "WOHNFLAECHE"
+    first_key, second_key = (weighted_key, direct_key) if weighted_first else (direct_key, weighted_key)
+    house = await flats(api, 100, cost_more={"tenant_distribution_key": first_key})
+    first = await api.post(f"/api/settlements/{house['rows'][0]['run']['id']}/finalize", json=(
+        {} if weighted_first else amounts_body(house, [(0, "80.00")], direct_key)))
+    assert first.status_code == 200, first.text
+    frozen = await run_of(api, house, 1)
+
+    latest = await correct_cost(api, house["cost"], tenant_distribution_key=second_key)
+    second = house["rows"][1]["run"]
+    await attest_statement(api, second)
+    refused = await api.post(f"/api/settlements/{second['id']}/finalize", json=(
+        amounts_body(house, [(1, "80.00")], direct_key, latest) if weighted_first else {}))
+    assert refused.status_code == 422, refused.text
+    previous, current = ("50.00", "80.00") if weighted_first else ("80.00", "50.00")
+    assert totals(refused) == tuple(map(Decimal, (previous, current, "130.00", "100.00")))
+    assert await run_of(api, house, 1) == frozen
+    if weighted_first:
+        accepted = await post(api, house, 2, "finalize", [(1, "50.00")], direct_key, latest)
+        assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("50.00")], accepted.text
+
+
+async def test_identical_periods_of_independent_manual_statements_are_both_charged(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(1,))
+    first = await post(api, house, 1, "finalize", [(0, "80.00")])
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal("80.00")], first.text
+    repeat = await statement_for(api, house["home"], house["rows"][0]["lease"])
+    separate = {**house, "rows": [{"run": repeat}]}
+    refused = await post(api, separate, 1, "finalize", [(0, "80.00")])
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == tuple(map(Decimal, ("80.00", "80.00", "160.00", "100.00")))
+    assert (await run_of(api, house, 1))["superseded_by_id"] is None
+
+
+async def test_unchanged_unit_amount_after_cost_reduction_still_checks_the_charged_cents(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(2, 1))
+    first = await post(api, house, 1, "finalize", [(0, "60.00")])
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal("29.75")], first.text
+    third = await post(api, house, 3, "finalize", [(1, "40.00")])
+    assert third.status_code == 200 and cost_lines(third.json()) == [Decimal("40.00")], third.text
+
+    latest = await correct_cost(api, house["cost"], gross_amount="80.00")
+    await attest_statement(api, house["rows"][1]["run"])
+    refused = await post(api, house, 2, "finalize", [(0, "60.00")], cost=latest)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == tuple(map(Decimal, ("69.75", "30.25", "100.00", "80.00")))
+
+
+async def test_a_cost_reduction_keeps_the_previous_manual_amount_for_the_successor_tenant(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(2,))
+    first = await post(api, house, 1, "finalize", [(0, "80.00")])
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal("39.67")], first.text
+    latest = await correct_cost(api, house["cost"], gross_amount="60.00")
+    await attest_statement(api, house["rows"][1]["run"])
+    refused = await post(api, house, 2, "finalize", [(0, "60.00")], cost=latest)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "manual_amount_differs_across_statements"
+    assert "80,00 €" in detail["message"]
+
+
+async def test_rounding_from_separate_manual_splits_cannot_exceed_the_cost(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 90, tenants=(0,), cost_more={
+        "gross_amount": "90.05", "service_period_to": "2025-03-31"})
+    # 90 days with 50, 30 and 10 occupied days, using three independently calculated splits.
+    for index, (start, end) in enumerate((
+            ("2025-01-01", "2025-02-19"), ("2025-02-20", "2025-03-21"), ("2025-03-22", "2025-03-31"))):
+        person = await create(api, "/api/persons", {"last_name": f"Rounding-{index}"})
+        profile = await create(api, "/api/tenant-profiles", {"person_id": person["id"]})
+        lease = await create(api, "/api/leases", {"unit_id": house["units"][0]["id"], "tenant_profile_id": profile["id"],
+            "base_rent": "500.00", "advance_payment": "0.00", "valid_from": start, "valid_to": end})
+        house["rows"].append({"lease": lease})
+    for row in house["rows"]:
+        row["run"] = await statement_for(api, house["home"], row["lease"])
+    for tenant, amount in ((1, "50.03"), (2, "30.02")):
+        answer = await post(api, house, tenant, "finalize", [(0, "90.05")])
+        assert answer.status_code == 200 and cost_lines(answer.json()) == [Decimal(amount)], answer.text
+    refused = await post(api, house, 3, "finalize", [(0, "90.04")])
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "manual_amount_differs_across_statements"
+    assert "90,05 €" in refused.json()["detail"]["message"]
+    accepted = await post(api, house, 3, "finalize", [(0, "90.05")])
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("10.00")], accepted.text
+
+
+async def test_an_unknown_unit_cannot_redistribute_its_manual_amount_to_a_tenant(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100)
+    unknown = {"cost_entry_id": house["cost"]["id"], "unit_id": str(uuid.uuid4()), "amount": "80.00"}
+    for index, row in enumerate(house["rows"]):
+        body = amounts_body(house, [(index, "10.00")])
+        body["manual_amounts"].append(unknown)
+        refused = await api.post(f"/api/settlements/{row['run']['id']}/finalize", json=body)
+        assert refused.status_code == 422, refused.text
+        assert "enthalten eine Einheit, die nicht zur Abrechnung gehört" in refused.json()["detail"]
+        assert unknown["unit_id"] not in refused.json()["detail"]
+        assert cost_lines(await run_of(api, house, index + 1)) == []
 
 
 async def test_the_statements_of_another_property_and_another_organization_never_count(client_a_admin, client_b_admin, period_data_cleanup):

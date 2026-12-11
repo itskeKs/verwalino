@@ -87,12 +87,11 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     When the manager calculates the statement of tenant 2 with 60 euros for flat 1
     Then the two tenants of the first flat owe 60 euros together for the cost, 29.75 euros and 30.25 euros
 
-  Scenario: A larger amount for the same flat counts in full
+  Scenario: Tenants of the same flat must use the same manual amount
     Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
     And the statement of tenant 1 is calculated with 60 euros for flat 1
-    And the statement of tenant 3 is calculated with 40 euros for flat 2
     When the manager calculates the statement of tenant 2 with 80 euros for flat 1
-    Then the calculation is refused: 100 euros in other statements and 80 euros in this one are 120 euros against 100 euros, the amount of a flat counted once
+    Then the calculation is refused and shows the previous amount of 60 euros for the flat
     And the statement of tenant 2 has no cost line and no total
 
   Scenario: A finalized amount still counts when the cost key is corrected
@@ -112,3 +111,11 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     Then the calculation is refused: 80 euros in other statements and 99 euros in this one are 179 euros against 100 euros
     And the statement of tenant 1 is finalized and owes 80 euros for the cost
     And the statement of tenant 2 has no cost line and no total
+
+  Scenario: A separate statement for the same tenant and period also counts toward the cost
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is finalized with 80 euros for flat 1
+    And a separate statement of tenant 1 is created for the same period
+    When the manager finalizes the statement of tenant 1 with 80 euros for flat 1
+    Then the calculation is refused: 80 euros in other statements and 80 euros in this one are 160 euros against 100 euros
+    And the statement of tenant 1 has no cost line and no total

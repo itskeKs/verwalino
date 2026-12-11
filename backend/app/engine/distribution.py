@@ -184,28 +184,23 @@ def _beyond_cost(direct_total: Decimal, cost_total: Decimal) -> bool:
 
 
 class DirectAmountsAcrossStatementsExceedCostError(DistributionError):
-    """The per-unit direct amounts of one cost in all standing tenant statements add up to more than it may pass on (#1357).
-
-    A statement carries only the amounts of its own unit, so the check of one statement (DirectAmountsExceedCostError)
-    cannot see that two statements of 80,00 EUR each charge 160,00 EUR on a cost of 100,00 EUR. Structured like it:
-    `str(exc)` is the German message, `refusal()` the structured 422 detail. `other_total` is what the other statements
-    state, `own_total` what this one states, `total` what the cost would pass on in all (a unit's amount that several
-    statements carry counts once, so it is not always their sum).
-    """
+    """The reserved inputs or rounded charges across tenant statements exceed the cost (#1357)."""
 
     code = "direct_amounts_across_statements_exceed_cost"
 
     def __init__(self, position: CostPositionInput, other_total: Decimal, own_total: Decimal, total: Decimal,
-                 cost_total: Decimal) -> None:
+                 cost_total: Decimal, *, charged: bool = False) -> None:
         self.cost_entry_id = position.cost_entry_id
         self.other_total, self.own_total, self.total, self.cost_total = other_total, own_total, total, cost_total
         once = ("" if total == other_total + own_total else
                 " Der Betrag einer Einheit, den mehrere Abrechnungen derselben Einheit tragen, zählt nur einmal.")
+        action = "berechnet" if charged else "eingetragen"
+        correction = "die Abrechnungen" if charged else "die Beträge je Einheit"
         super().__init__(
             f"Von der Kostenposition „{position.label}“ dürfen höchstens {_german_amount(cost_total)} € umgelegt "
-            f"werden. In anderen Abrechnungen sind dafür schon {_german_amount(other_total)} € eingetragen, in dieser "
+            f"werden. In anderen Abrechnungen sind dafür schon {_german_amount(other_total)} € {action}, in dieser "
             f"Abrechnung {_german_amount(own_total)} €; zusammen sind das {_german_amount(total)} €.{once} "
-            f"Bitte korrigieren Sie die Beträge je Einheit, damit die Summe über alle Abrechnungen diesen Betrag "
+            f"Bitte korrigieren Sie {correction}, damit die Summe über alle Abrechnungen diesen Betrag "
             f"nicht übersteigt."
         )
 
@@ -244,7 +239,7 @@ def direct_amount_facts(
 
 
 def _standing_direct_total(groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal) -> Decimal:
-    """Upper bound on charges across independent statement chains.
+    """Bound the reserved direct inputs across independent statement chains.
 
     Within a chain the effective statement and its draft correction are alternatives. Shared facts count once, at
     the amount furthest in the cost direction. If a correction changes the facts (for example it switches keys),
@@ -289,6 +284,56 @@ def require_direct_total_across_statements(
     if total != other_total and _beyond_cost(total, cost_total):
         raise DirectAmountsAcrossStatementsExceedCostError(
             position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
+
+
+def require_charged_total_across_statements(
+    position: CostPositionInput, statement_id: uuid.UUID, own: Decimal,
+    others: Mapping[uuid.UUID, Sequence[Decimal]], *, finalizing: bool = False,
+) -> None:
+    """Check rounded charges independently of their input amounts or distribution keys."""
+    cost_total = (direct_amounts_cap(position) if position.tenant_distribution_key in DIRECT_KEYS
+                  else effective_total(position))
+    furthest = max if cost_total >= 0 else min
+    own_original = () if finalizing else others.get(statement_id, ())
+    # A calculation that adds no charge, or a correction draft that leaves its effective charge in force, adds no risk.
+    baseline = furthest((Decimal(0), *own_original))
+    if furthest(baseline, own) == baseline:
+        return
+    other_total = sum((furthest(versions) for key, versions in others.items() if key != statement_id), Decimal(0))
+    total = other_total + own
+    if _beyond_cost(total, cost_total):
+        raise DirectAmountsAcrossStatementsExceedCostError(position, other_total, own, total, cost_total, charged=True)
+
+
+class ManualAmountDiffersAcrossStatementsError(DistributionError):
+    """The statements of successive tenants must use the same manual amount for the unit."""
+
+    def __init__(self, position: CostPositionInput, previous: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        super().__init__(
+            f"Für die Kostenposition „{position.label}“ sind für diese Einheit und denselben Leistungszeitraum "
+            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen. "
+            f"Bitte verwenden Sie denselben Betrag."
+        )
+
+    def refusal(self) -> dict:
+        return {"code": "manual_amount_differs_across_statements", "cost_entry_id": str(self.cost_entry_id),
+                "message": str(self)}
+
+
+def require_same_manual_unit_amount(
+    position: CostPositionInput, previous: CostPositionInput, unit_id: uuid.UUID,
+) -> None:
+    """Compare explicit amounts on the same unit and service period, including an explicit zero."""
+    if (position.tenant_distribution_key != "MANUELLER_BETRAG"
+            or previous.tenant_distribution_key != "MANUELLER_BETRAG"
+            or position.service_period_from != previous.service_period_from
+            or position.service_period_to != previous.service_period_to):
+        return
+    own_amount = _direct_per_unit_amounts(position, "MANUELLER_BETRAG").get(unit_id)
+    previous_amount = _direct_per_unit_amounts(previous, "MANUELLER_BETRAG").get(unit_id)
+    if own_amount is not None and previous_amount is not None and own_amount != previous_amount:
+        raise ManualAmountDiffersAcrossStatementsError(position, previous_amount)
 
 
 class ApportionableAmountExceedsCostError(DistributionError):
@@ -448,8 +493,13 @@ def distribute_position(
         # A deliberately clerk-set per-unit amount (Sonderfall). Split it by
         # time across that unit's slices (single-tenant unit -> whole amount
         # to that tenant; a mid-period change splits proportionally by days).
-        _check_direct_sum(position, key)
         per_unit = _direct_per_unit_amounts(position, key)
+        if per_unit.keys() - units_by_id.keys():
+            raise DistributionError(
+                f"Die manuellen Beträge der Kostenposition „{position.label}“ enthalten eine Einheit, "
+                "die nicht zur Abrechnung gehört."
+            )
+        _check_direct_sum(position, key)
         for unit in units:
             amt = per_unit.get(unit.id)
             if amt is None:

@@ -1,10 +1,10 @@
-"""A cost on the key manueller Betrag is never charged above the cost (#1344), through the real API."""
+"""Direct amounts stay within the cost in one statement and across statements (#1344, #1357)."""
 from decimal import Decimal
 from pathlib import Path
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats
+from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/settlement_direct_amounts.feature"))
@@ -159,33 +159,33 @@ def calculate_tenant(world, house, tenant, amount, flat):
     house["answer"] = calculate(world, house, tenant, flat, amount)
 
 
-def refusal_message(label, cost, others, own, total, once):
+def refusal_message(label, cost, others, own, total):
     return (
         f"Von der Kostenposition „{label}“ dürfen höchstens {cost},00 € umgelegt werden. In anderen Abrechnungen sind "
-        f"dafür schon {others},00 € eingetragen, in dieser Abrechnung {own},00 €; zusammen sind das {total},00 €."
-        + (" Der Betrag einer Einheit, den mehrere Abrechnungen derselben Einheit tragen, zählt nur einmal." if once else "")
-        + " Bitte korrigieren Sie die Beträge je Einheit, damit die Summe über alle Abrechnungen diesen Betrag nicht übersteigt.")
-
-
-def assert_refused_across_statements(world, house, others, own, total, cost, once):
-    assert house["answer"].status_code == 422, world.describe_response()
-    detail = house["answer"].json()["detail"]
-    assert detail["code"] == "direct_amounts_across_statements_exceed_cost"
-    assert detail["message"] == refusal_message(house["category"]["label"], cost, others, own, total, once)
-    assert [Decimal(detail[key]) for key in ("other_total", "own_total", "direct_total", "cost_total")] == [
-        Decimal(others), Decimal(own), Decimal(total), Decimal(cost)]
+        f"dafür schon {others},00 € berechnet, in dieser Abrechnung {own},00 €; zusammen sind das {total},00 €. "
+        "Bitte korrigieren Sie die Abrechnungen, damit die Summe über alle Abrechnungen diesen Betrag nicht übersteigt.")
 
 
 @then(parsers.parse("the calculation is refused: {others:d} euros in other statements and {own:d} euros in this one are "
                     "{total:d} euros against {cost:d} euros"))
 def refused_across(world, house, others, own, total, cost):
-    assert_refused_across_statements(world, house, others, own, total, cost, once=False)
+    assert house["answer"].status_code == 422, world.describe_response()
+    detail = house["answer"].json()["detail"]
+    assert detail["code"] == "direct_amounts_across_statements_exceed_cost"
+    assert detail["message"] == refusal_message(house["category"]["label"], cost, others, own, total)
+    assert [Decimal(detail[key]) for key in ("other_total", "own_total", "direct_total", "cost_total")] == [
+        Decimal(others), Decimal(own), Decimal(total), Decimal(cost)]
 
 
-@then(parsers.parse("the calculation is refused: {others:d} euros in other statements and {own:d} euros in this one are "
-                    "{total:d} euros against {cost:d} euros, the amount of a flat counted once"))
-def refused_across_once(world, house, others, own, total, cost):
-    assert_refused_across_statements(world, house, others, own, total, cost, once=True)
+@then(parsers.parse("the calculation is refused and shows the previous amount of {amount:d} euros for the flat"))
+def different_manual_amount(world, house, amount):
+    assert house["answer"].status_code == 422, world.describe_response()
+    detail = house["answer"].json()["detail"]
+    assert detail["code"] == "manual_amount_differs_across_statements"
+    assert detail["message"] == (
+        f"Für die Kostenposition „{house['category']['label']}“ sind für diese Einheit und denselben Leistungszeitraum "
+        f"bereits {amount},00 € als manueller Betrag eingetragen. Bitte verwenden Sie denselben Betrag."
+    )
 
 
 @then(parsers.parse("the statement of tenant {tenant:d} has no cost line and no total"))
@@ -248,3 +248,9 @@ def correction_draft(world, house, amount):
 @when(parsers.parse("the manager finalizes the statement of tenant {tenant:d} with {amount:d} euros for flat {flat:d}"))
 def finalize_tenant(world, house, tenant, amount, flat):
     house["answer"] = calculate(world, house, tenant, flat, amount, "finalize")
+
+
+@given("a separate statement of tenant 1 is created for the same period")
+def separate_statement(world, house):
+    first = house["rows"][0]
+    first["run"] = world.run(statement_for(world.actor, house["home"], first["lease"]))
