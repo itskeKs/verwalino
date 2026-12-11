@@ -2016,6 +2016,8 @@ unchanged. Revision 0160 shares the actual deadline path as well: the private
 `retention_source_until()` combines the governing dates of a voucher and its
 retained sources. A manual cost dated in 2020 for services in 2017 therefore
 binds its supplier through 2028 in both erasure paths, even without a document.
+Since revision 0238 (#1345), both paths anchor an issued dunning notice at its
+`issue_date`, including notices that store the arrears period on the notice row.
 Since revision 0235 (#1038) `retention_base_until()` reads `recorded_at` (German
 time) and then `resolution_date` after every other date and before today, and
 `retention_source_until()` keeps the link of a WEG statement to its resolution

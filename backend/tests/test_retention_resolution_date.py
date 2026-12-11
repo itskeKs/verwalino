@@ -423,6 +423,8 @@ class Rehearsal:
         self.operations.__enter__()
         self.migration = importlib.import_module(MODULE)
         self.connection.execute(text("SET LOCAL row_security=off"))
+        # Rehearse 0235 with its own date order.
+        importlib.import_module("migrations.versions.0238_dunning_retention_anchor").downgrade()
         return self
 
     def __exit__(self, *exc):
