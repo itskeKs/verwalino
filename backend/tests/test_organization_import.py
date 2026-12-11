@@ -419,21 +419,29 @@ async def test_import_restores_originals_and_cleans_files_after_late_failure(ren
         locks_during_cleanup.append(admission_is_free() if get_quota_plan().name == 'unlimited' else storage_lock_is_free())
         discard(key)
     monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_lock_held)
-    original = service.put_document
-    async def write_then_fail(*args, **kwargs):
-        await original(*args, **kwargs)
+    # The archive is extracted into a run directory of the organization on the documents volume (#1333); after a
+    # failure and after the success that follows it, nothing of it remains.
+    imports = export_store._root / '.organization-imports' / str(import_target['org'])
+    original = service.put_document_from_path
+    extracted = []
+    async def write_then_fail(db, organization, source, *args, **kwargs):
+        extracted.append(source.parent.parent)
+        await original(db, organization, source, *args, **kwargs)
         raise RuntimeError('synthetic late failure')
-    monkeypatch.setattr(service, 'put_document', write_then_fail)
+    monkeypatch.setattr(service, 'put_document_from_path', write_then_fail)
     async with api_client(import_target) as api:
         with pytest.raises(RuntimeError, match='synthetic late failure'):
             await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+    assert extracted == [imports]
     assert export_store.exists(key) == preexisting
     assert locks_during_cleanup == ([] if preexisting else [False])
-    monkeypatch.setattr(service, 'put_document', original)
+    assert not imports.exists()
+    monkeypatch.setattr(service, 'put_document_from_path', original)
     async with api_client(import_target) as api:
         response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
         assert response.status_code == 200, response.text
     assert len(list((export_store._root / str(import_target['org'])).rglob('*.bin'))) == 1
+    assert not imports.exists()
 
 
 async def test_import_supports_v1_and_refuses_newer_schema(rent_world, import_target, export_store):
@@ -488,6 +496,7 @@ async def test_deferred_import_refusal_erases_new_files_before_releasing_admissi
         assert answer.status_code == 422, answer.text
         assert answer.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
         assert not list((export_store._root / str(import_target['org'])).rglob('*.bin'))
+        assert not (export_store._root / '.organization-imports' / str(import_target['org'])).exists()
     finally:
         await rent_db.rollback()
         async with rent_db.begin():

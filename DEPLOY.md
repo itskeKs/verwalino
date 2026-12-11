@@ -201,9 +201,21 @@ Product-level organization exports use a separate private artifact directory and
 expire after 24 hours. They are not the paired disaster-recovery backup below.
 Run `python -m app.organization_export cleanup` regularly in the configured app
 environment to remove expired bytes even during periods without export requests.
-No database or original is changed by that command. Hosted operators must keep
+The same command removes the run directories of imports whose process was killed
+(`.organization-imports/`, last changed more than 24 hours ago). No database or
+original is changed by that command. Hosted operators must keep
 archive storage private and include transient archives in their deletion and
-backup-expiry procedures. Organization import and the seven-day deletion workflow
+backup-expiry procedures. An import extracts its archive into a private run
+directory on the documents volume, not into the container's temporary directory:
+each running import needs up to the capacity table's `expanded_bytes` (512 MiB
+today) of free space on that volume and gives it back when it ends; size the
+volume for one such import per organization that imports at the same time.
+Both backups archive the whole documents volume without an exclusion
+(`scripts/server-backup.sh` runs `tar -C /data -cf - .`; `scripts/self-host.sh backup`
+archives every entry with `archive_documents`), so `.organization-imports` and
+the export artifacts are in them and fall under the same backup-expiry
+procedure. The erasure of an organization removes its import run directories.
+Organization import and the seven-day deletion workflow
 are available. Operators execute due erasure explicitly with
 `python -m app.organization_deletion organization-deletion-run`; no deletion worker is started by Compose.
 See [organization export](docs/operations/organization-export.md) for the API,

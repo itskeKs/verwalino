@@ -72,6 +72,23 @@ remove it at once, in the app container and while no export is running (an
 export in progress keeps writing its `.pending`):
 `find "$HV_DOCUMENT_STORAGE_ROOT/.organization-exports" -name '*.pending' -mmin +15 -delete`.
 
+An import extracts the uploaded archive into a private run directory
+`HV_DOCUMENT_STORAGE_ROOT/.organization-imports/<organization UUID>/<run UUID>/`
+(directories of mode 0700 beside the export artifacts), never into the container's
+temporary directory, and removes it after every outcome: success, refusal, an
+exception and a cancelled request; the organization's directory goes with its last
+run. A process that is killed during an import leaves its run directory behind. It
+holds extracted organization data, including personal data, and no process owns it.
+The same 24-hour sweep removes a run directory whose last change is more than 24
+hours old, and `python -m app.organization_export cleanup` prints the expired exports
+and import remnants it removed together. The erasure of an organization removes
+its run directories at once, whatever their age; a link in the import storage
+(the root, the organization's directory or a member) makes the erasure refuse
+instead of following it, as for the export artifacts. Each running import needs up
+to `expanded_bytes` of free space on the documents volume (see the capacity table
+below) until it ends. Both backups archive the whole documents volume without an
+exclusion, so a remnant present at backup time is in the backup.
+
 ## Version-two format (version one remains importable)
 
 The archive contains only regular files. It preserves no host paths, filesystem
@@ -323,6 +340,26 @@ remain untouched. Deferred integrity checks run before the importer returns, so
 their refusals use the same protected cleanup path. Hosted imports retain the
 storage layer's transaction and filesystem locking. Ordinary unlimited storage
 operations do not acquire hosted quota locks or change their cleanup behavior.
+Originals move from the run directory into the store; whatever a failed import
+left in its run directory goes with it, and a failure removes the moved originals
+that were absent before, as above.
+
+**Memory and time of an import.** The importer keeps the decoded metadata rows in
+memory, within the limits above, and never more than 64 KiB of an original: each
+member is written to the run directory in 64 KiB chunks while its SHA-256 is
+computed, and each original then moves into the store by rename after a streamed
+check of that SHA-256 (`put_document_from_path`, with the upload cap, the hosted
+quota lock and the storage admission of an upload). Two rows with the same bytes
+share one stored object. The insertion order is computed once from each row's
+dependencies (`insertion_order`), in time that grows with the rows and their
+dependencies, not with their square; it is the order of the former pass loop: pass
+by pass, within a pass by archive position. Measured on a synthetic archive at
+today's limits (19,979 rows, 19 originals of 25 MiB, 475 MiB expanded): the
+import's peak traced Python allocation was 53.5 MiB (74.2 MiB before #1333, which
+held one whole original), and its 80 to 90 seconds are the database's, one insert
+per row. Ordering 20,000 rows listed child first takes less than 0.1 seconds; the
+former loop needed 3.7 seconds for 4,000 such rows and four times as long for twice
+as many.
 
 Every UUID collision is consistently remapped. Collision-free entity IDs are
 preserved (including on a fresh installation). The organization always maps to
