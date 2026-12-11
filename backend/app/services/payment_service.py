@@ -1369,8 +1369,18 @@ class PaymentService:
                     bases += ((True, 'gross'), (True, 'signed'))
             else:
                 bases = ((False, 'attributed'),)
-            outcomes = {self._lease_end_basis([row for row in rows if row.scoped_basis == scoped], last_day, credit_format)
-                        for scoped, credit_format in bases} - {'contradicted'}
+            viable = {}
+            for scoped, credit_format in bases:
+                outcome = self._lease_end_basis([row for row in rows if row.scoped_basis == scoped], last_day, credit_format)
+                if outcome != 'contradicted':
+                    viable[scoped, credit_format] = outcome
+            outcomes = set(viable.values())
+            if minor == 5 and 'unchanged' in outcomes and len(outcomes) > 1:
+                # Check further evidence only when it can establish that the edit is safe.
+                incompatible = await self._leases.incompatible_end_credit_bases(lease.id, last_day, number, viable)
+                for basis in incompatible:
+                    del viable[basis]
+                outcomes = set(viable.values())
             if outcomes != {'unchanged'}:
                 return window.window_start, window.window_end, outcomes != {'changed'}
         return None

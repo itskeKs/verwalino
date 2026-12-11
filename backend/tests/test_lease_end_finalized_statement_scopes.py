@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from tests.conftest import APP_RW_URL, MIGRATOR_URL
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_frozen_advance_credits_across_scopes import HK, NK, freeze_statement, frozen
@@ -198,7 +199,7 @@ async def test_an_unknown_finalization_time_does_not_exclude_a_possible_prior_wi
     ('m3.6.0', '0.03', '0.01', 'unchanged'),
 ])
 async def test_historical_scope_bases_must_agree_on_whether_the_frozen_cent_changes(
-        migrator_session, scope_seed, engine, receipt, refund, status):
+        migrator_session, scope_seed, monkeypatch, engine, receipt, refund, status):
     ids = await prepared_scopes(migrator_session, scope_seed)
     booking = {'type': NK, 'month': 10, 'value_date': date(2025, 10, 1),
                'booked_at': datetime(2025, 10, 1, tzinfo=timezone.utc)}
@@ -209,6 +210,11 @@ async def test_historical_scope_bases_must_agree_on_whether_the_frozen_cent_chan
     # 3 cents in this scope and 2 cents across scopes both originally credit 1 cent. With October 2 as the end,
     # 3 cents credit 2 cents, while 2 cents still credit 1 cent. A scoped booking of 4 cents would originally
     # credit 2 cents, so in that case the frozen 1 cent establishes the cross-scope basis even on m3.5.0.
+    if status != 'incomplete':
+        async def unneeded(*args, **kwargs):
+            pytest.fail('A conclusive result does not need additional historical evidence')
+
+        monkeypatch.setattr(LeaseAgreementRepository, 'incompatible_end_credit_bases', unneeded)
     answer = await patch_end(ids, 'actor', '2025-10-02')
     assert answer.status_code == (200 if status == 'unchanged' else 409), answer.text
     if status != 'unchanged':
@@ -229,6 +235,79 @@ async def test_heating_and_operating_credits_share_a_historical_scope_basis(migr
                            heating_credits={(2025, 10): '0.01'}, lease_end=None, engine_version='m3.5.0')
     # The heating component could have frozen one cent only on the all-scope basis. The same reader
     # fed the operating component, whose frozen cent alone cannot distinguish the two bases.
+    answer = await patch_end(ids, 'actor', '2025-10-02')
+    assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.parametrize('september_scope', ['outside', 'same', 'unknown_booking'])
+async def test_an_unchanged_month_can_corroborate_a_signed_historical_credit(
+        migrator_session, scope_seed, seed_data, september_scope):
+    ids = await prepared_scopes(migrator_session, scope_seed)
+    booked_at = datetime(2025, 10, 1, tzinfo=timezone.utc)
+    selected = {'bank': ids['bank'], 'scope': ids['scope']}
+    paid_september = {} if september_scope == 'outside' else selected
+    september_booked_at = None if september_scope == 'unknown_booking' else booked_at
+    await add_payments(ids,
+        {**paid_september, 'type': NK, 'amount': '1.00', 'month': 9, 'booked_at': september_booked_at},
+        {**selected, 'type': NK, 'amount': '0.02', 'month': 10, 'direction': 'OUT', 'booked_at': booked_at},
+        {'type': NK, 'amount': '0.01', 'month': 10, 'booked_at': booked_at})
+    if september_scope == 'unknown_booking':
+        # If the uncertain receipt was booked, the scoped total is 1 euro. Otherwise the all-scope total is 1 euro.
+        await add_payments(ids, {'type': NK, 'amount': '1.00', 'month': 9, 'booked_at': booked_at})
+    await freeze_statement(ids, 'scope', '2025-09-01', '2025-10-15', {(2025, 9): '1.00', (2025, 10): '-0.01'},
+                           lease_end=None, engine_version='m3.5.0')
+    # Both signed bases froze -1 cent in October. Shortening would reallocate the selected scope's full refund
+    # (2 cents) but keeps the all-scope net (1 cent). September can establish whether the latter was used.
+    answer = await patch_end(ids, 'actor', '2025-10-02')
+    assert answer.status_code == (200 if september_scope == 'outside' else 409), answer.text
+    if september_scope != 'outside':
+        assert 'vom 01.09.2025 bis 15.10.2025 ist unvollständig' in answer.json()['detail']['message']
+        return
+
+    await mutate(text("UPDATE membership SET role='READ_ONLY' WHERE organization_id=:org AND user_id=:clerk"), ids)
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with engine.begin() as connection:
+            async def context(org, actor):
+                await connection.execute(text("SELECT set_config('app.current_org_id',:org,true), "
+                                              "set_config('app.current_user_id',:actor,true)"),
+                                         {'org': str(org), 'actor': str(actor)})
+
+            async def corroborate(window=1, formats=None):
+                return (await connection.execute(text("SELECT * FROM lease_end_credit_inputs("
+                    ":org,:lease,DATE '2025-10-02',:window,:formats)"),
+                    {**ids, 'window': window, 'formats': formats or
+                     ['all:attributed', 'scoped:attributed', 'scoped:signed']})).mappings().all()
+
+            await context(ids['org'], ids['actor'])
+            direct = (await connection.execute(text("SELECT period_month FROM lease_end_credit_inputs("
+                ":org,:lease,DATE '2025-10-02')"), ids)).scalars().all()
+            assert set(direct) == {10}
+            row, = await corroborate()
+            assert {key: value for key, value in row.items() if value is not None} == {
+                'window_number': 1, 'incompatible_formats': ['scoped:attributed', 'scoped:signed']}
+            assert await corroborate(window=2) == []
+            assert await corroborate(formats=['all:attributed']) == []
+
+            await context(ids['org'], ids['clerk'])
+            assert await corroborate() == []
+            await context(seed_data['org_b_id'], seed_data['user_b_admin_id'])
+            assert await corroborate() == []
+    finally:
+        await engine.dispose()
+
+
+async def test_unchanged_january_heating_can_corroborate_the_october_operating_basis(migrator_session, scope_seed):
+    ids = await prepared_scopes(migrator_session, scope_seed)
+    booked_at = datetime(2025, 10, 1, tzinfo=timezone.utc)
+    selected = {'bank': ids['bank'], 'scope': ids['scope']}
+    await add_payments(ids,
+        {**selected, 'type': HK, 'month': 1, 'amount': '0.04', 'booked_at': booked_at},
+        {'type': HK, 'month': 1, 'amount': '0.02', 'direction': 'OUT', 'booked_at': booked_at},
+        {**selected, 'type': NK, 'month': 10, 'amount': '0.02', 'booked_at': booked_at},
+        {'type': NK, 'month': 10, 'amount': '0.02', 'direction': 'OUT', 'booked_at': booked_at})
+    await freeze_statement(ids, 'scope', '2025-01-01', '2025-10-15', {(2025, 10): '0.00'},
+                           heating_credits={(2025, 1): '0.02'}, lease_end=None, engine_version='m3.5.0')
     answer = await patch_end(ids, 'actor', '2025-10-02')
     assert answer.status_code == 200, answer.text
 
@@ -324,7 +403,7 @@ async def test_the_period_and_aggregate_reader_requires_live_write_access_to_the
             assert tuple(result.keys()) == ('window_number', 'window_start', 'window_end', 'payment_type', 'lease_start',
                 'lease_end', 'period_year', 'period_month', 'credit', 'legacy_total', 'bookings', 'prior_credits',
                 'incomplete', 'prior_incomplete', 'span_incomplete', 'withdrawn', 'engine_minor', 'scoped_basis',
-                'attribution_recorded', 'mode_incomplete')
+                'attribution_recorded', 'mode_incomplete', 'incompatible_formats')
             rows = result.all()
             assert {(row.window_start, row.window_end, row.payment_type) for row in rows} == {
                 (date(2025, 1, 1), date(2025, 12, 31), NK)}

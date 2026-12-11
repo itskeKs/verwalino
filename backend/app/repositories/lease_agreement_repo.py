@@ -80,6 +80,14 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
             {'org': self._org_id, 'lease': lease_id, 'last_day': last_day})
         return rows.all()
 
+    async def incompatible_end_credit_bases(self, lease_id: uuid.UUID, last_day: date, window: int, candidates):
+        """Read format contradictions for a single window without fetching corroborating amounts."""
+        keys = {f"{'scoped' if scoped else 'all'}:{style}": (scoped, style) for scoped, style in candidates}
+        incompatible = await self._session.scalar(text(
+            'SELECT incompatible_formats FROM public.lease_end_credit_inputs(:org,:lease,:last_day,:window,:formats)'),
+            {'org': self._org_id, 'lease': lease_id, 'last_day': last_day, 'window': window, 'formats': list(keys)})
+        return {keys[key] for key in incompatible or ()}
+
     async def matching_targets(self, property_id, period_start, period_end):
         statement = select(LeaseAgreement, Person).join(Unit, and_(
             Unit.id == LeaseAgreement.unit_id, Unit.organization_id == self._org_id,

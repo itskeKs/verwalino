@@ -311,7 +311,12 @@ to all scopes (#805) also ran as m3.5.0. For that version the guard considers
 both bases for the whole statement, including the gross, signed and attributed
 formats. It discards a basis when complete retained evidence contradicts the
 frozen operating or heating credits. The edit can proceed if every viable basis
-preserves the credits. A possible but unresolved change produces the
+preserves the credits. When the remaining bases disagree on whether the edit
+preserves the credits, a whole unchanged assignment in either component can
+contradict one of them. With the original lease dates and no earlier credit to
+reconcile, its frozen total must equal the corresponding booked total. The reader
+returns only the disproved formats for that statement and keeps the corroborating
+amounts inside the database. A possible but unresolved change produces the
 incomplete-booking-history explanation. The replay uses the reversal and omitted
 bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
 precede lease-dependent advance proration, which shipped with the bucket arrays.

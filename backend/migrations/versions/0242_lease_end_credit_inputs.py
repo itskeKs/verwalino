@@ -11,17 +11,18 @@ down_revision = '0241'
 branch_labels = None
 depends_on = None
 
-SIGNATURE = 'public.lease_end_credit_inputs(uuid,uuid,date)'
+SIGNATURE = 'public.lease_end_credit_inputs(uuid,uuid,date,bigint,text[])'
 
 
 def upgrade() -> None:
     op.execute(f"""
-    CREATE FUNCTION public.lease_end_credit_inputs(org uuid,lease uuid,last_day date)
+    CREATE FUNCTION public.lease_end_credit_inputs(org uuid,lease uuid,last_day date,
+      proof_window bigint DEFAULT NULL,formats text[] DEFAULT NULL)
       RETURNS TABLE(window_number bigint,window_start date,window_end date,payment_type varchar,lease_start date,lease_end date,
                     period_year integer,period_month integer,credit jsonb,legacy_total numeric,
                     bookings jsonb,prior_credits jsonb,incomplete boolean,prior_incomplete boolean,span_incomplete boolean,
                     withdrawn boolean,engine_minor integer,scoped_basis boolean,attribution_recorded boolean,
-                    mode_incomplete boolean)
+                    mode_incomplete boolean,incompatible_formats text[])
       LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
     DECLARE target public.lease_agreement;
     BEGIN
@@ -128,6 +129,7 @@ def upgrade() -> None:
           FROM spans w
         ), evaluated AS MATERIALIZED (
           SELECT w.*,COALESCE(prior.credits,'[]') AS prior_credits,COALESCE(prior.unknown,false) AS prior_unknown,
+                 prior.present AS has_prior,
                  prior.present AND prior.unknown AS uncertain_prior,
                  NOT prior.present AND NOT (w.statement_span && w.proposed_span) AS withdrawn,
                  ((COALESCE(prior.may_change,false) OR CASE WHEN w.span_unknown THEN w.statement_span && w.possible_span
@@ -202,19 +204,28 @@ def upgrade() -> None:
                 AND s.snapshot_payload->'inputs'->>(w.prefix||'advance_payments_source')='DERIVED'
             )))
           ))
-        )
-        SELECT dense_rank() OVER (ORDER BY w.number),w.period_start,w.period_end,w.kind,w.start_day,w.end_day,w.year,w.month,
-               CASE WHEN w.frozen IS NOT NULL THEN jsonb_build_array(w.frozen->>'amount',
-                    COALESCE(w.frozen->>'combined_amount','0'),COALESCE(w.frozen->>'unallocated_amount','0')) END,
-               CASE WHEN w.frozen IS NULL THEN w.total END,
-               COALESCE(history.bookings,'[]'),CASE WHEN w.prior_unknown THEN '[]' ELSE w.prior_credits END,
-               w.finalized_at IS NULL OR COALESCE(history.unknown,false)
-                 OR (w.year IS NULL AND w.retained_keys=0),w.prior_unknown,w.span_unknown,w.withdrawn,w.minor,w.scoped,
-               w.attribution_recorded,COALESCE(history.mode_unknown,false)
-        FROM relevant w
-        LEFT JOIN LATERAL (
-          SELECT jsonb_agg(jsonb_build_array(q.direction,q.mode,q.amount::text)) AS bookings,
-                 bool_or(q.unknown) AS unknown,bool_or(q.mode_unknown) AS mode_unknown
+        ), selected AS (
+          SELECT w.* FROM relevant w WHERE proof_window IS NULL
+          UNION ALL
+          -- Only the requested statement can supply a compatibility witness. A whole occupied assignment
+          -- without an earlier contribution credits the booked total in full, independent of its attribution.
+          SELECT w.* FROM evaluated w JOIN (
+            SELECT number,row_number() OVER (ORDER BY number) AS output_number FROM (SELECT DISTINCT number FROM relevant) runs
+          ) target_window ON target_window.number=w.number AND target_window.output_number=proof_window
+          WHERE w.minor=5 AND NOT w.may_change AND w.frozen IS NOT NULL AND NOT w.has_prior AND w.finalized_at IS NOT NULL
+            AND NOT w.span_unknown AND NOT isempty(w.frozen_span) AND w.statement_span @> w.frozen_span
+            AND (NOT w.scoped AND 'all:attributed'=ANY(formats) OR w.scoped AND
+                 formats && ARRAY['scoped:gross','scoped:signed','scoped:attributed'])
+        ), evidence AS MATERIALIZED (
+          SELECT w.*,history.bookings,history.unknown AS booking_unknown,history.mode_unknown,
+                 history.gross,history.net
+          FROM selected w
+          LEFT JOIN LATERAL (
+          SELECT jsonb_agg(jsonb_build_array(q.direction,q.mode,q.amount::text)) FILTER (WHERE proof_window IS NULL) AS bookings,
+                 bool_or(q.unknown) AS unknown,bool_or(q.mode_unknown) AS mode_unknown,
+                 sum(q.amount) FILTER (WHERE proof_window IS NOT NULL) AS gross,
+                 sum(CASE WHEN q.direction='OUT' THEN -q.amount ELSE q.amount END)
+                   FILTER (WHERE proof_window IS NOT NULL) AS net
           FROM (
             SELECT p.direction,m.category AS mode,sum(p.amount) AS amount,
                    bool_or(p.booked_at IS NULL OR p.booked_at=w.finalized_at
@@ -232,7 +243,8 @@ def upgrade() -> None:
               AND b.created_at<=w.finalized_at
             LEFT JOIN LATERAL (
               SELECT a.occurred_at AS booked,
-                CASE WHEN w.kind='NK_VORAUSZAHLUNG' AND jsonb_typeof(a.payload_diff->'assigned_advance_modes')='array'
+                CASE WHEN proof_window IS NULL AND w.kind='NK_VORAUSZAHLUNG'
+                     AND jsonb_typeof(a.payload_diff->'assigned_advance_modes')='array'
                      THEN a.payload_diff->'assigned_advance_modes' END AS value
               FROM public.audit_event a
               WHERE a.organization_id=org AND a.entity_type='payment' AND a.entity_id=p.id AND a.action='payment.booked'
@@ -250,7 +262,7 @@ def upgrade() -> None:
               SELECT GREATEST(w.start_day,make_date(w.year,COALESCE(w.month,1),1)) AS first_day,
                      LEAST(w.end_day,(make_date(w.year,COALESCE(w.month,1),1)
                          + CASE WHEN w.month IS NULL THEN interval '1 year' ELSE interval '1 month' END)::date-1) AS last_day
-            ) span ON w.kind='NK_VORAUSZAHLUNG' AND p.booked_at IS NOT NULL
+            ) span ON proof_window IS NULL AND w.kind='NK_VORAUSZAHLUNG' AND p.booked_at IS NOT NULL
             LEFT JOIN LATERAL (
               SELECT jsonb_agg(DISTINCT modes.value) AS value FROM (
                 SELECT COALESCE((SELECT jsonb_build_array(h.advance_mode) FROM public.lease_rent_change h
@@ -284,7 +296,34 @@ def upgrade() -> None:
               AND (reversal.booked_at IS NULL OR reversal.booked_at>=w.finalized_at)
             GROUP BY p.direction,m.category
           ) q
-        ) history ON w.year IS NOT NULL AND NOT w.uncertain_prior AND (w.frozen IS NULL OR NOT w.withdrawn);
+          ) history ON w.year IS NOT NULL AND NOT w.uncertain_prior AND (w.frozen IS NULL OR NOT w.withdrawn)
+        ), incompatible AS (
+          SELECT array_agg(DISTINCT candidate.key ORDER BY candidate.key) AS keys
+          FROM evidence w
+          CROSS JOIN LATERAL (SELECT (w.frozen->>'amount')::numeric AS amount,
+            COALESCE((w.frozen->>'combined_amount')::numeric,0) AS combined,
+            COALESCE((w.frozen->>'unallocated_amount')::numeric,0) AS unallocated) frozen
+          CROSS JOIN LATERAL (VALUES
+            ('scoped:gross',w.scoped AND (frozen.amount<>COALESCE(w.gross,0) OR frozen.combined<>0 OR frozen.unallocated<>0)),
+            ('scoped:signed',w.scoped AND (frozen.amount<>COALESCE(w.net,0) OR frozen.combined<>0 OR frozen.unallocated<>0)),
+            (CASE WHEN w.scoped THEN 'scoped:attributed' ELSE 'all:attributed' END,
+                frozen.amount<>COALESCE(w.net,0))
+          ) candidate(key,contradicted)
+          WHERE proof_window IS NOT NULL AND NOT COALESCE(w.booking_unknown,false)
+            AND candidate.contradicted AND candidate.key=ANY(formats)
+        )
+        SELECT dense_rank() OVER (ORDER BY w.number),w.period_start,w.period_end,w.kind,w.start_day,w.end_day,w.year,w.month,
+               CASE WHEN w.frozen IS NOT NULL THEN jsonb_build_array(w.frozen->>'amount',
+                    COALESCE(w.frozen->>'combined_amount','0'),COALESCE(w.frozen->>'unallocated_amount','0')) END,
+               CASE WHEN w.frozen IS NULL THEN w.total END,
+               COALESCE(w.bookings,'[]'),CASE WHEN w.prior_unknown THEN '[]' ELSE w.prior_credits END,
+               w.finalized_at IS NULL OR COALESCE(w.booking_unknown,false)
+                 OR (w.year IS NULL AND w.retained_keys=0),w.prior_unknown,w.span_unknown,w.withdrawn,w.minor,w.scoped,
+               w.attribution_recorded,COALESCE(w.mode_unknown,false),NULL::text[]
+        FROM evidence w WHERE proof_window IS NULL
+        UNION ALL
+        SELECT proof_window,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,keys
+        FROM incompatible WHERE keys IS NOT NULL;
     END $$;
 
     REVOKE ALL ON FUNCTION {SIGNATURE} FROM PUBLIC;
