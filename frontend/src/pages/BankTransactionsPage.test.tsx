@@ -899,7 +899,7 @@ it("keeps assignment success and names each affected split payment", async () =>
   assignmentSetup(warm, "OWNER_ADMIN", async () => json({ id: "tx", status: "ZUGEORDNET", payments: [
     { id: "deposit", payment_type: "KAUTION", status: "booked", amount: "700.00", account_type_warning: "DEPOSIT_ACCOUNT_TYPE_MISMATCH" },
     { id: "reserve", payment_type: "RUECKLAGENANTEIL", status: "booked", amount: "100.00", account_type_warning: "RESERVE_ACCOUNT_TYPE_MISMATCH" },
-    { id: "rent", payment_type: "KALTMIETE", status: "booked", amount: "50.00", account_type_warning: null },
+    { id: "rent", payment_type: "KALTMIETE", status: "booked", amount: "50.00" },
   ] }));
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
   const outcome = await screen.findByText("Umsatz zugeordnet.");

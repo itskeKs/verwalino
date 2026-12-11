@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -127,7 +127,7 @@ class PaymentOut(BaseModel):
 
 
 class PaymentMutationOut(PaymentOut):
-    account_type_warning: PaymentAccountWarning | None
+    account_type_warning: PaymentAccountWarning | None = Field(default=None, exclude_if=lambda warning: warning is None)
 
 
 class OpenItemOut(BaseModel):

@@ -1342,7 +1342,7 @@ export interface Payment {
 export type PaymentAccountWarningCode = "DEPOSIT_ACCOUNT_TYPE_MISMATCH" | "RESERVE_ACCOUNT_TYPE_MISMATCH";
 
 export interface PaymentMutationResult extends Payment {
-  account_type_warning: PaymentAccountWarningCode | null;
+  account_type_warning?: PaymentAccountWarningCode;
 }
 
 export interface PaymentCreate {

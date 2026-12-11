@@ -152,6 +152,17 @@ async def test_every_documented_payment_account_pair_is_covered_on_all_three_rou
     assert documented == {(payment_type, account_type) for payment_type, account_type, _ in PAYMENT_ACCOUNT_CASES}
 
 
+async def assert_payment_matches_get(api, payment, warning):
+    response = await api.get(f"/api/payments/{payment['id']}")
+    assert response.status_code == 200, response.text
+    stored = response.json()
+    assert 'account_type_warning' not in stored
+    assert stored['note'] is None
+    if warning is not None:
+        stored['account_type_warning'] = warning
+    assert payment == stored
+
+
 @pytest.mark.parametrize('payment_type, matching_account_type, mismatch_warning', PAYMENT_ACCOUNT_CASES)
 @pytest.mark.parametrize('matches', [False, True])
 async def test_payment_account_warning_follows_each_mutation(
@@ -180,10 +191,12 @@ async def test_payment_account_warning_follows_each_mutation(
     assert created.status_code == 201, created.text
     draft = created.json()
     assert draft['status'] == 'draft'
+    await assert_payment_matches_get(api, draft, warning)
 
     booked = await api.post(f"/api/payments/{draft['id']}/book")
     assert booked.status_code == 200, booked.text
     assert booked.json()['status'] == 'booked'
+    await assert_payment_matches_get(api, booked.json(), warning)
 
     tid = await transaction(bank_db, ids, amount=f'-{amount}' if payout else amount)
     assigned = await api.post(f'{BASE}/{tid}/assign', json={'lines': [line]})
@@ -192,7 +205,7 @@ async def test_payment_account_warning_follows_each_mutation(
     payment, = assigned.json()['payments']
     assert (payment['status'], payment['direction'], Decimal(payment['amount'])) == (
         'draft' if payout else 'booked', direction, Decimal('40.00'))
-    assert [row['account_type_warning'] for row in (draft, booked.json(), payment)] == [warning] * 3
+    await assert_payment_matches_get(api, payment, warning)
 
     if payout:
         tid = await transaction(bank_db, ids, amount=f'-{amount}', purpose='Repair withdrawal with evidence')
@@ -200,7 +213,8 @@ async def test_payment_account_warning_follows_each_mutation(
         assert assigned.status_code == 200, assigned.text
         assert assigned.json()['status'] == 'ZUGEORDNET'
         payment, = assigned.json()['payments']
-        assert (payment['status'], payment['account_type_warning']) == ('booked', warning)
+        assert payment['status'] == 'booked'
+        await assert_payment_matches_get(api, payment, warning)
 
 
 async def test_another_propertys_bank_account_refuses_deposit_creation_and_assignment(bank_seed, bank_db):
