@@ -34,7 +34,7 @@ from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.services.property_master_service import require_property_master
 from app.models.payment import Payment
 from app.repositories.payment_repo import PaymentRepository
-from app.services.payment_service import PaymentService, payment_counterparty_error
+from app.services.payment_service import PaymentAccountWarning, PaymentService, payment_counterparty_error
 from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.financial_scope_service import FinancialScopeService
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
@@ -124,6 +124,10 @@ class PaymentOut(BaseModel):
     note: str | None
 
     model_config = {"from_attributes": True}
+
+
+class PaymentMutationOut(PaymentOut):
+    account_type_warning: PaymentAccountWarning | None
 
 
 class OpenItemOut(BaseModel):
@@ -220,6 +224,10 @@ def _to_out(p: Payment) -> PaymentOut:
         retention_until=p.retention_until,
         note=p.note,
     )
+
+
+def payment_mutation_out(payment: Payment, warning: PaymentAccountWarning | None) -> PaymentMutationOut:
+    return PaymentMutationOut(**_to_out(payment).model_dump(), account_type_warning=warning)
 
 
 def _mietkonto_out(result) -> MietkontoOut:
@@ -521,7 +529,7 @@ async def get_payment(
     return _to_out(payment)
 
 
-@router.post("", response_model=PaymentOut, status_code=201)
+@router.post("", response_model=PaymentMutationOut, status_code=201)
 async def create_payment(
     body: PaymentCreate,
     auth: AuthContext = Depends(require_write_dep),
@@ -554,7 +562,7 @@ async def create_payment(
         }:
             raise payment_counterparty_error(body.payment_type) from exc
         raise
-    return _to_out(payment)
+    return payment_mutation_out(payment, await svc.account_type_warning(payment))
 
 
 @router.patch("/{payment_id}", response_model=PaymentOut)
@@ -582,7 +590,7 @@ async def update_payment(
     return _to_out(payment)
 
 
-@router.post("/{payment_id}/book", response_model=PaymentOut)
+@router.post("/{payment_id}/book", response_model=PaymentMutationOut)
 async def book_payment(
     payment_id: uuid.UUID,
     auth: AuthContext = Depends(require_write_dep),
@@ -590,7 +598,7 @@ async def book_payment(
 ):
     svc = PaymentService(db, auth.organization_id, auth.user_id)
     payment = await svc.book(payment_id)
-    return _to_out(payment)
+    return payment_mutation_out(payment, await svc.account_type_warning(payment))
 
 
 @router.post("/{payment_id}/reverse", response_model=PaymentOut, status_code=201)

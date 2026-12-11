@@ -688,6 +688,27 @@ einem Eigentümer.”
 | Before (generic error) | [Desktop](docs/assets/design/payment-counterparty/before-1280.png) | [Phone](docs/assets/design/payment-counterparty/before-360.png) |
 | After (rent counterparty error) | [Desktop](docs/assets/design/payment-counterparty/after-1280.png) | [Phone](docs/assets/design/payment-counterparty/after-360.png) |
 
+### Payment account type warning (#1347)
+
+Successful draft creation on an unexpected account shows „Zahlung als Entwurf gespeichert.“
+at the form and keeps „Entwurf öffnen“ available. A successful booking shows the warning next
+to the „Gebucht“ result, including when the draft was opened directly. On „Umsätze“, the
+assignment result links to each affected payment by type and amount, including split lines.
+
+The result uses `role="status"` and the amber „Hinweis“ badge with one of two messages.
+`DEPOSIT_ACCOUNT_TYPE_MISMATCH` reads „Kautionszahlungen gehören auf ein Kautionskonto.“
+`RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
+On the expected account, the action follows its usual success flow.
+
+The captures use a synthetic lease with a 1,500.00 EUR deposit and a current account on the shared
+test database. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
+
+| Screen | 1280 px | 360 px |
+| --- | --- | --- |
+| Payment form | [Before](docs/assets/design/payment-account-warnings/payment-form-before-1280.png) · [After](docs/assets/design/payment-account-warnings/payment-form-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/payment-form-before-360.png) · [After](docs/assets/design/payment-account-warnings/payment-form-after-360.png) |
+| Booking result | [Before](docs/assets/design/payment-account-warnings/payment-booking-before-1280.png) · [After](docs/assets/design/payment-account-warnings/payment-booking-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/payment-booking-before-360.png) · [After](docs/assets/design/payment-account-warnings/payment-booking-after-360.png) |
+| Bank assignment result | [Before](docs/assets/design/payment-account-warnings/bank-assignment-before-1280.png) · [After](docs/assets/design/payment-account-warnings/bank-assignment-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/bank-assignment-before-360.png) · [After](docs/assets/design/payment-account-warnings/bank-assignment-after-360.png) |
+
 ### The unit an owner payment pays (#1124)
 
 An owner payment names the unit it pays: the payer decides with the purpose of the transfer which unit a payment is for, and the

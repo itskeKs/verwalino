@@ -36,6 +36,12 @@ With M6, real **money movements** (`payment`) against **accounts** (`bank_accoun
 4. **Organization isolation (I1) unchanged:** All M6 tables carry `organization_id` + RLS (four policies, fail-closed, pattern `0010`/`0014`) like everything else. The asset hardening is an **additional** coherence layer *within* the org, **not** a replacement for RLS.
 5. **Account type consistency (plausibility, no hard constraint in the MVP):** From a domain perspective, security deposit payments belong on the security deposit account, reserve portions on the reserve account. **Decided (F6-2, confirmed with this ADR):** this is carried as a **warning/plausibility** check and not as a **hard** CHECK (`payment.payment_type` ↔ `bank_account.account_type`) in the MVP (real-world data is messy; a hard constraint can block legitimate special cases), but the property↔account coherence (item 2) is **hard**.
 
+   | Payment type | Expected account type |
+   | --- | --- |
+   | `KAUTION` | `KAUTION` |
+   | `RUECKLAGENANTEIL` | `RUECKLAGE` |
+   | `RUECKLAGENENTNAHME` | `RUECKLAGE` |
+
 **Rationale.** Fiduciary/third-party funds segregation tolerates — just like the organization isolation in ADR-0001 — no pure app-layer discipline: a cross-booking is liability-relevant. A **composite FK coherence** makes the segregation a *property of the storage* (the ADR-0001 guiding motif), without the operational overhead and reporting friction of a second RLS axis. Option C (second RLS axis) would be the strongest isolation, but is excessive for an MVP and would stand in the way of the cross-mandate management views (deadline monitor, all open items) that ADR-0001 names as a desired advantage of the shared-DB architecture. Option B hard-secures the concretely endangered scenario (cross-booking of money) and leaves the later upgrade to C open, should an audit demand it.
 
 ## Consequences

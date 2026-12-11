@@ -1260,7 +1260,7 @@ export interface BankMatchingPage {
 export interface BankAssignmentResult {
   id: string;
   status: "ZUGEORDNET";
-  payments: (Payment & { bank_transaction_id: string })[];
+  payments: (PaymentMutationResult & { bank_transaction_id: string })[];
 }
 
 export interface BankImportResult {
@@ -1337,6 +1337,12 @@ export interface Payment {
   note: string | null;
   reserve_cost_entry_id?: string | null;
   reserve_register_entry_id?: string | null;
+}
+
+export type PaymentAccountWarningCode = "DEPOSIT_ACCOUNT_TYPE_MISMATCH" | "RESERVE_ACCOUNT_TYPE_MISMATCH";
+
+export interface PaymentMutationResult extends Payment {
+  account_type_warning: PaymentAccountWarningCode | null;
 }
 
 export interface PaymentCreate {

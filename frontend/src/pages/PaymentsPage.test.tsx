@@ -525,3 +525,24 @@ it("shows the unit a payment names under its counterparty", async () => {
   expect(within(rows[0]).getByText("Einheit: 2")).toBeInTheDocument();
   expect(within(rows[1]).queryByText(/Einheit/)).not.toBeInTheDocument();
 });
+
+it("keeps the successful draft accessible beside the account type warning", async () => {
+  const post = vi.spyOn(api, "post").mockResolvedValue({
+    id: "saved-deposit", status: "draft", account_type_warning: "DEPOSIT_ACCOUNT_TYPE_MISMATCH",
+  });
+  try {
+    await openCreate();
+    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "KAUTION" } });
+    const amount = screen.getByLabelText("Betrag *", { exact: true });
+    fireEvent.change(amount, { target: { value: "1.500,00" } });
+    fireEvent.submit(amount.closest("form")!);
+
+    const warning = await screen.findByText("Kautionszahlungen gehören auf ein Kautionskonto.");
+    expect(warning.closest('[role="status"]')).toHaveTextContent("Zahlung als Entwurf gespeichert.");
+    expect(screen.getByRole("link", { name: "Entwurf öffnen" })).toHaveAttribute("href", "/zahlungen/saved-deposit");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Anlegen" })).not.toBeInTheDocument();
+  } finally {
+    post.mockRestore();
+  }
+});

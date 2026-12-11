@@ -28,6 +28,7 @@ from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from enum import StrEnum
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -98,6 +99,27 @@ from app.repositories.unit_repo import UnitRepository
 # Storno and for input validation messages.
 TENANT_TYPES = frozenset({"KALTMIETE", "NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG", "KAUTION"})
 OWNER_TYPES = frozenset({"HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"})
+
+
+class PaymentAccountWarning(StrEnum):
+    DEPOSIT = "DEPOSIT_ACCOUNT_TYPE_MISMATCH"
+    RESERVE = "RESERVE_ACCOUNT_TYPE_MISMATCH"
+
+
+# ADR-0010 item 5: these pairings are advisory.
+_PAYMENT_ACCOUNT_PAIRS = {
+    "KAUTION": ("KAUTION", PaymentAccountWarning.DEPOSIT),
+    "RUECKLAGENANTEIL": ("RUECKLAGE", PaymentAccountWarning.RESERVE),
+    "RUECKLAGENENTNAHME": ("RUECKLAGE", PaymentAccountWarning.RESERVE),
+}
+
+
+def payment_account_type_warning(payment_type: str, account_type: str) -> PaymentAccountWarning | None:
+    pairing = _PAYMENT_ACCOUNT_PAIRS.get(payment_type)
+    if pairing is None:
+        return None
+    expected, warning = pairing
+    return warning if account_type != expected else None
 
 
 # What a Storno copies unchanged from its original (reverse_payment); direction is the
@@ -297,6 +319,12 @@ class PaymentService:
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
         self._credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None], PropertyCredits] = {}
+
+    async def account_type_warning(self, payment: Payment) -> PaymentAccountWarning | None:
+        if payment.payment_type not in _PAYMENT_ACCOUNT_PAIRS:
+            return None
+        account = await self._accounts.get_by_id(payment.bank_account_id)
+        return payment_account_type_warning(payment.payment_type, account.account_type) if account else None
 
     async def require_payment_unit(
         self, *, payment_type: str, owner_profile_id: uuid.UUID | None, property_id: uuid.UUID, unit_id: uuid.UUID | None,
