@@ -46,7 +46,7 @@ async def browser_save_property(browser_world, name, zip_code, width):
     await browser_world.visit("/objekte")
     await button(page, "+ Neues Objekt").click()
     await field(page, "Name *").fill(name)
-    await field(page, "Strasse").fill("Sonnenweg 5")
+    await field(page, "Straße").fill("Sonnenweg 5")
     await field(page, "PLZ").fill(zip_code)
     await field(page, "Stadt").fill("Teststadt")
     browser_world.world.data["property_name"] = name
@@ -80,7 +80,7 @@ async def browser_refusal(browser_world):
     await expect(plz).to_have_attribute("aria-invalid", "true")
     await expect(plz).to_have_value("abc")
     await expect(field(page, "Name *")).to_have_value(browser_world.world.data["property_name"])
-    await expect(field(page, "Strasse")).to_have_value("Sonnenweg 5")
+    await expect(field(page, "Straße")).to_have_value("Sonnenweg 5")
     await expect(field(page, "Stadt")).to_have_value("Teststadt")
     await expect(page.get_by_role("heading", name="Neues Objekt anlegen", exact=True)).to_be_visible()
 

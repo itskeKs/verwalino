@@ -56,6 +56,13 @@ describe('T14: Password Change Dialog', () => {
     );
   }
 
+  it.each([['OWNER_ADMIN', 'Inhaber/Admin'], ['CLERK', 'Sachbearbeiter:in'], ['READ_ONLY', 'Lesender Benutzer']])(
+    'names the role %s as the users page does', async (role, label) => {
+      mockGetCurrentSession.mockResolvedValue({ ...TEST_SESSION, role } as never);
+      renderWithAuth(<Topbar onToggleSidebar={() => {}} />);
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    });
+
   it('should open password dialog when button is clicked', async () => {
     mockChangePassword.mockResolvedValue(undefined);
 

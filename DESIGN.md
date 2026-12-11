@@ -210,41 +210,104 @@ fallback is 25 MiB while metadata is loading or unavailable.
 
 The admin-only Users page starts with an “Organisationsdaten” kit card. Its muted
 paragraph explains that only released data/originals are included, restricted
-data may be missing, and the archive must be protected. “Daten exportieren” is a
+data may be missing, and the archive must be protected. Owner-administrators see
+“Organisationsdaten exportieren” near the top of “Einstellungen”; the link opens
+the Users page and focuses the “Organisationsdaten” heading. “Daten exportieren” is a
 large outline button. It makes no request on mount, disables while preparing,
-and reads “Export wird vorbereitet …” while busy. Server errors appear unchanged
-in a German `role="alert"`; failure keeps the button available for retry and
+and reads “Export wird vorbereitet …” while busy. An adjacent status also announces preparation.
+Server errors appear unchanged
+in a German `role="alert"`; a creation that fails on the server reads
+„Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
+Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.
+(Request-ID: …)“. Failure keeps the button available for retry and
 starts no download. Changing the organization, account or role cancels an active
-request. Successful responses download `verwalino-organisation.tar.gz`; there is
-no success claim about where the browser saved it. Text wraps at 360 px.
+request. After passing `verwalino-organisation.tar.gz` to the browser's download
+mechanism, the action reports “Das Archiv wurde zum Download an Ihren Browser
+übergeben.” Text wraps at 360 px.
+When the archive exceeds a limit of the import capacity of this installation, a `role="status"` box (bordered,
+`bg-secondary/40`, `text-sm`, wrapping) sits under the button row after the download: „Dieses Archiv kann auf dieser
+Installation nicht wieder importiert werden: Es überschreitet die Importgrenze (Archiv 36 MiB, Grenze 25 MiB). Es bleibt
+gültig für eine Installation mit höherer Kapazität.“ Several limits read „Importgrenzen“ and are listed with „; “, each as
+the name of what is counted, its figure and „Grenze“ (Archiv, Entpackt, Metadaten, Eingelesene Metadaten, Größtes
+Original, Dateien, Datensätze, Größte Datenzeile); sizes use the upload-limit format (two decimals, `36 MiB`), counts the
+German thousands point. The statement is read from the `X-Export-Importable` and `X-Export-Exceeded` headers of the export
+response, replaces the previous one with each export, and is absent while the archive can be imported (no „everything OK“
+text), after a failed export and before the first export.
 The card loads the lightweight organization/lifecycle status to offer
 “Daten importieren” to owner-administrators outside cooling-off. Its copy explains
 that only an empty destination is accepted; the import request checks admission.
 The labelled archive input preserves the file on refusal. German error copy stays
 in the alert; raw entity names, source IDs and counts appear only in a collapsed
-“Technische Details” disclosure with wrapping text. Import reports the processed
-archive row count.
+“Technische Details” disclosure with wrapping text. A successful import clears
+the file field, disables the import controls for the rest of the visit, and
+reports the processed archive row count in a bordered status block beneath the
+import action.
 Structured import refusal codes are read from `ApiError.code` and appear as
 “Fehlercode: …” in that same disclosure, alongside any entity/source diagnostics.
+An `IMPORT_INTEGRITY_REFUSAL` adds conditional guidance for restoring scopes
+after a completed source erasure with the original administrator's sign-in
+address, and explains that a self-host operator provisions the empty target.
 The German alert text and selected archive remain available for retry.
-“Organisation löschen” opens a scrollable kit dialog with retained entity
+“Organisation löschen” sits in a section of its own below export and import (a border
+in the destructive tint, the heading “Organisation löschen” and one line saying that the
+preview comes first and the seven-day revocation period starts only after confirmation), so
+the destructive button never sits beside “Daten exportieren”; export and import stay
+together above it. The button opens a scrollable kit dialog with retained entity
 counts/deadlines, erasure categories, the German no-login/operator-retention
 notice and a prominent fresh-export recommendation/button immediately before
-confirmation. Exact typed organization name enables the destructive confirmation.
+confirmation. „Jetzt frischen Export erstellen“ shows export progress and its
+outcome below that button inside the recommendation box, alongside the same
+capacity statement when applicable. Exact
+typed organization name enables the destructive confirmation.
+Each retention line names what the number counts and until when: “Änderungsnachweise: 6
+Datensätze, aufzubewahren bis 31.12.2034” (“1 Datensatz” for one). Entities without their
+own label are summed into one line per deadline, “Weitere historische Nachweise: 7
+Datensätze, aufzubewahren bis 31.12.2034”, so no two lines read alike. The anonymization
+sentence follows the count: “Keine Person wird …”, “1 Person wird …”, “2 Personen werden …”.
 During the seven-day cooling-off every signed-in page shows a wrapping status
-banner with the earliest execution time (“frühestens ab”); only the owner-admin
-sees “Löschung widerrufen”. Cancellation remains possible until actual execution,
+banner with the earliest execution time (“frühestens ab”). Only the owner-admin sees the
+sentence “Bis zur Durchführung können Sie die Löschung widerrufen.” and “Löschung
+widerrufen”; every other role reads “Nur Inhaber/Admin kann die Löschung widerrufen.” and
+gets no button. “Löschung widerrufen” opens a kit confirm dialog (“Die vorgemerkte Löschung
+wird nicht durchgeführt. Ihre Organisation ist danach wieder bearbeitbar.”, “Abbrechen” and
+“Löschung widerrufen” in the footer); a refusal shows `role="alert"` inside the open dialog.
+After success the banner is replaced by a `role="status"` line “Die Löschung Ihrer
+Organisation wurde widerrufen. Ihre Organisation ist wieder bearbeitbar.” with “Hinweis
+schließen”. Cancellation remains possible until actual execution,
 including when a due operator run has failed.
 Import and new deletion actions are hidden during cooling-off. The export and
-banner cancellation remain available. Dialog/button text wraps at 360 px.
+banner cancellation remain available. On the Objekte list “CSV-Stammdaten importieren”,
+“Teilungserklärung importieren”, “+ Neues Objekt” and every “Bearbeiten” are disabled during
+cooling-off and a muted line under the heading gives the reason (“Ihre Organisation ist während
+der siebentägigen Widerrufsfrist schreibgeschützt.”, the words of the API refusal; the buttons
+carry it as `aria-describedby`). Dialog/button text wraps at 360 px.
 The deletion dialog stays within 90dvh with internal scrolling and a 16 px
 horizontal gutter on phones. It disables CSS transitions so viewport changes
 apply the height/width bounds immediately; resizing cannot temporarily move
 the fresh-export control outside the viewport.
 
+Settings and archive feedback with synthetic organizations on the test database.
+
+| State | Before, 1280 px | After, 1280 px | Before, 360 px | After, 360 px |
+|---|---|---|---|---|
+| Settings entry | [View](docs/assets/design/organization-data-feedback/before-settings-1280.png) | [View](docs/assets/design/organization-data-feedback/after-settings-1280.png) | [View](docs/assets/design/organization-data-feedback/before-settings-360.png) | [View](docs/assets/design/organization-data-feedback/after-settings-360.png) |
+| Card after a browser download | [View](docs/assets/design/organization-data-feedback/before-export-1280.png) | [View](docs/assets/design/organization-data-feedback/after-export-1280.png) | [View](docs/assets/design/organization-data-feedback/before-export-360.png) | [View](docs/assets/design/organization-data-feedback/after-export-360.png) |
+| Successful restore | — | [View](docs/assets/design/organization-data-feedback/after-import-1280.png) | — | [View](docs/assets/design/organization-data-feedback/after-import-360.png) |
+
 ![Organization data controls on a narrow screen](docs/assets/design/organization-export-360.png)
 
 ![Organization data controls on desktop](docs/assets/design/organization-data-desktop.png)
+
+Synthetic organization with three originals of 12 MiB (an archive of 36,02 MiB against the limit of 25 MiB), taken on the
+shared test database. The „before“ captures are the same screens without the statement (before the export, and the state
+every export had before #1332):
+
+| Organisationsdaten and deletion preview | 1280 px | 360 px |
+|---|---|---|
+| Card, before the export | [View](docs/assets/design/organization-import-capacity/card-before-1280.png) | [View](docs/assets/design/organization-import-capacity/card-before-360.png) |
+| Card, statement after the export | [View](docs/assets/design/organization-import-capacity/card-after-1280.png) | [View](docs/assets/design/organization-import-capacity/card-after-360.png) |
+| Deletion preview, before the export | [View](docs/assets/design/organization-import-capacity/dialog-before-1280.png) | [View](docs/assets/design/organization-import-capacity/dialog-before-360.png) |
+| Deletion preview, statement after „Jetzt frischen Export erstellen“ | [View](docs/assets/design/organization-import-capacity/dialog-after-1280.png) | [View](docs/assets/design/organization-import-capacity/dialog-after-360.png) |
 
 ![Deletion preview on desktop](docs/assets/design/organization-deletion-desktop.png)
 
@@ -264,7 +327,7 @@ and `main` (the scroll container; the window itself never scrolls) with centred 
 Klar has a pale 220 px desktop sidebar with grouped disclosures; Warm has petrol
 horizontal desktop navigation with the same grouped links in dropdowns. Topbar right side: role chip (from `sm`), "Meldungen" with
 its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
-(opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade...".
+(opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
 
 Below 768 px, a shortcut row offers Übersicht, Objekte and Posteingang.
 Below 768 px in Klar and 1024 px in Warm, the hamburger opens a modal navigation drawer over a `bg-black/40`
@@ -287,7 +350,7 @@ First-run setup opens when `GET /api/setup` reports `required: true`; the backen
 owns the deployment decision. Required setup takes precedence over login and
 signup without requesting deployment metadata. In `hosted` mode it reports
 `required: false` and `/setup` redirects to login. While setup status loads, the
-existing "Lade..." state applies; if that check fails, login and signed-in pages stay available and setup
+existing "Lade…" state applies; if that check fails, login and signed-in pages stay available and setup
 requires a later successful app load. This changes route availability without
 adding visual elements.
 
@@ -321,7 +384,7 @@ A mistyped confirmation password shows “Passwort nicht korrekt. Bitte versuche
 and keeps the live token for another attempt (422). Invalid/expired/used links and
 throttling return 403 and clear it; success clears it too.
 Hosted login adds the text link “Konto erstellen”; selfhost login has no signup link.
-Login and signup show "Lade..." while metadata loads; metadata errors leave login available.
+Login and signup show "Lade…" while metadata loads; metadata errors leave login available.
 
 Registration uses the shared public-auth card, a wrapping `h1` “Konto erstellen”,
 labelled kit `Input` controls and one full-width large primary button. Fields are “Organisation”, “Name”,
@@ -526,7 +589,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   kit pages use an `ArrowLeft` icon link), `h1` (kit pages put a `Badge` beside it), action buttons, then
   stacked cards, each with an `h2` or `CardTitle`: key-value `info-table` first, then related lists and
   panels, each with its own "+ Neue ..." action. Loading replaces the page only on its first load
-  (`if (loading && !data) return <p>Lade...</p>`). The property, person and unit detail pages retain
+  (`if (loading && !data) return <p>Lade…</p>`). The property, person and unit detail pages retain
   loaded data and mounted panels during a save refresh. These six save surfaces disable browser
   scroll anchoring so closing an inline form does not pull the view to the top. A route
   change starts a fresh detail state; a confirmed loss of access clears protected data. Refresh
@@ -539,7 +602,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   MIET offers them only when an existing unit has a recorded MEA (including zero). Unset MEA
   is not a recorded share. The confirmation card appears only for writers with an unconfirmed
   scale, labelled “Skala noch nicht bestätigt”. Confirmed scales do not prompt again.
-  The unit page's “Eigentuemer-Historie” lists every ownership row, corrected ones included. A
+  The unit page's “Eigentümer-Historie” lists every ownership row, corrected ones included. A
   corrected row is muted, shows the `badge--superseded` badge “Korrigiert” with “am <Datum Uhrzeit> von
   <Name>” under the owner, and has no actions. “Korrigieren” (beside “Eigentum beenden”, also on an
   ended row) opens the dialog “Eintrag korrigieren” with “Eigentum ab” and “MEA-Anteil”; a refusal
@@ -553,7 +616,7 @@ New screens follow these page structures and use a German noun as their `h1`.
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
-  is wrapped in `<fieldset disabled>` and the button label changes ("Speichern..."). Create and edit forms
+  is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
   Selects, checkboxes and file inputs are the native elements.
 
@@ -643,6 +706,27 @@ einem Eigentümer.”
 | Before (generic error) | [Desktop](docs/assets/design/payment-counterparty/before-1280.png) | [Phone](docs/assets/design/payment-counterparty/before-360.png) |
 | After (rent counterparty error) | [Desktop](docs/assets/design/payment-counterparty/after-1280.png) | [Phone](docs/assets/design/payment-counterparty/after-360.png) |
 
+### Payment account type warning (#1347)
+
+Successful draft creation on an unexpected account shows „Zahlung als Entwurf gespeichert.“
+at the form and keeps „Entwurf öffnen“ available. A successful booking shows the warning next
+to the „Gebucht“ result, including when the draft was opened directly. On „Umsätze“, the
+assignment result links to each affected payment by type and amount, including split lines.
+
+The result uses `role="status"` and the amber „Hinweis“ badge with one of two messages.
+`DEPOSIT_ACCOUNT_TYPE_MISMATCH` reads „Kautionszahlungen gehören auf ein Kautionskonto.“
+`RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
+On the expected account, the action follows its usual success flow.
+
+The captures use a synthetic lease with a 1,500.00 EUR deposit and a current account on the shared
+test database. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
+
+| Screen | 1280 px | 360 px |
+| --- | --- | --- |
+| Payment form | [Before](docs/assets/design/payment-account-warnings/payment-form-before-1280.png) · [After](docs/assets/design/payment-account-warnings/payment-form-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/payment-form-before-360.png) · [After](docs/assets/design/payment-account-warnings/payment-form-after-360.png) |
+| Booking result | [Before](docs/assets/design/payment-account-warnings/payment-booking-before-1280.png) · [After](docs/assets/design/payment-account-warnings/payment-booking-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/payment-booking-before-360.png) · [After](docs/assets/design/payment-account-warnings/payment-booking-after-360.png) |
+| Bank assignment result | [Before](docs/assets/design/payment-account-warnings/bank-assignment-before-1280.png) · [After](docs/assets/design/payment-account-warnings/bank-assignment-after-1280.png) | [Before](docs/assets/design/payment-account-warnings/bank-assignment-before-360.png) · [After](docs/assets/design/payment-account-warnings/bank-assignment-after-360.png) |
+
 ### The unit an owner payment pays (#1124)
 
 An owner payment names the unit it pays: the payer decides with the purpose of the transfer which unit a payment is for, and the
@@ -678,7 +762,7 @@ unit, so the refusals answer a request that bypasses the page. The same sentence
 In the unit's new tenancy or ownership card, an empty profile list shows a
 muted `.empty-hint` above the form. A normal `.link` to “Personen” explains the
 next step under “Rollen / Profile”: “Als Mieter kennzeichnen” or
-“Als Eigentuemer kennzeichnen” (matching the existing person-page action).
+“Als Eigentümer kennzeichnen” (matching the existing person-page action).
 The German copy starts “Noch keine Person als Mieter gekennzeichnet.” or
 “Noch keine Person als Eigentümer gekennzeichnet.” It wraps within the card at
 360 px. The hint appears only in the existing write forms and disappears when
@@ -713,7 +797,7 @@ small unit number by accident. Neither writes anything; both open the unit page 
   screen reader.
 
 The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
-or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's
+or, from the unit list, with the owner still to be chosen and the cursor in “Eigentümer *”; the form's
 card is scrolled to the top. The address that asks for this (`?eigentum=neu`, with `&eigentuemer=<id>`) is
 removed once the form is open, so a reload does not bring it back.
 
@@ -731,7 +815,7 @@ shared test database at 1280 × 900 and 360 × 900:
 ### A MEA share typed with a thousands dot
 
 A share like “1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it with the
-sentence quoted under the unit page's “Eigentuemer-Historie” instead of storing 1. The refusal is the
+sentence quoted under the unit page's “Eigentümer-Historie” instead of storing 1. The refusal is the
 `.error-text` line above the form (the correction shows it as `role="alert"` in the dialog); the form keeps what
 was typed. The dialog “Eintrag korrigieren” opens a stored 12.125000 as “12,125”.
 
@@ -1221,6 +1305,57 @@ into view without manual scrolling.
 | Before | [View](docs/assets/design/owner-dunning-no-overdue/before-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/before-360.png) |
 | After | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
 
+**Owner notice per unit (#1127).** An owner notice is made for a unit, not for one owner, because the co-owners of a unit are one
+party with one claim. With „Empfängertyp *“ „Eigentümer“ the form of **Neue Mahnung anlegen** asks for „WEG-Objekt *“ first (it
+moved up from below the period, because the units depend on it) and then „Einheit *“, which replaced „Eigentümer *“, in the
+standard responsive form grid; the form offers no way to choose a single owner. The select lists the units of the chosen property in natural number order (2 before 10) as
+„Einheit 2“, with „ · <Lage>“ where the unit has a location, after the first option „-- Einheit wählen --“. It is disabled
+and empty until a „WEG-Objekt *“ is chosen and is emptied again when the property changes; the other fields are as before. The
+list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
+the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
+a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
+address block and the salutation (at different postal addresses one copy per address, see „One letter per postal address“ below). The refusals use the existing places: the error above the form at creation and the
+„Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
+Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“ and, at issue of a draft made per owner before the change,
+„Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
+neu an.“ The form keeps its inputs after a refusal.
+
+Synthetic WEG of the shared test database: unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, March paid by
+Bernd naming unit 2, January and February unpaid, notice as of 15 April 2026. The „before“ notice names Carla Brandt alone for
+her former share of 20,00 EUR a month (principal 40,00 EUR), a row of the time before the change; the „before“ form is the one of
+the refusal table above („Eigentümer *“). The „after“ pictures come from `features/dunning_owner_unit.feature`
+(`VERWALINO_CAPTURE_DESIGN=1`).
+
+| Owner notice per unit | 1280 px | 360 px |
+|---|---|---|
+| Before, form with „Eigentümer *“ | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
+| After, form with „Einheit *“ filled for unit 2 | [View](docs/assets/design/dunning-unit/after-form-1280.png) | [View](docs/assets/design/dunning-unit/after-form-360.png) |
+| Before, draft of Carla Brandt alone (40,00 EUR) | [View](docs/assets/design/dunning-unit/before-draft-1280.png) | [View](docs/assets/design/dunning-unit/before-draft-360.png) |
+| After, draft of unit 2 (80,00 EUR, Bernd Brandt und Carla Brandt) | [View](docs/assets/design/dunning-unit/after-draft-1280.png) | [View](docs/assets/design/dunning-unit/after-draft-360.png) |
+| After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
+| Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
+| After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
+**One letter per postal address (#1134).** When the owners of a unit live at different postal addresses the one notice is made and
+issued like any other, and its one PDF holds one copy of the letter per distinct address, each copy on a page of its own. The
+header (title, issue date, level), the table of items, the summary rows with principal, fee, interest and total, the interest
+section and the hints are the same on every copy. Only the row „An“ differs: it names the owners who live at the address of the
+copy, with the address below the name in the small grey style of the address line. The salutation on every copy names all owners,
+„Sehr geehrte/r Bernd Brandt und Carla Brandt,“. An owner without a stored address is an address of his own: his copy shows his
+name and no address line. A notice whose owners share one address is one letter as before (the same bytes as a notice of #1127).
+There is no form, list or page change: the refusal of such a notice, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften.
+Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.“, is gone, and the list and the notice page show the owners
+together as before. Carla Brandt lives at „Seeweg 2, 20095 Hamburg“, Bernd Brandt at „Dachweg 1, 10115 Berlin“; the other data are
+those of the table above. The pictures come from `features/dunning_owner_unit.feature` (`VERWALINO_CAPTURE_DESIGN=1`, the
+„before“ one with `VERWALINO_CAPTURE_STATE=before` on the previous code).
+
+| One letter per postal address | 1280 px | 360 px |
+|---|---|---|
+| Before, the form refused (Bernd Brandt and Carla Brandt at different addresses) | [View](docs/assets/design/dunning-unit/before-refusal-1280.png) | [View](docs/assets/design/dunning-unit/before-refusal-360.png) |
+| After, PDF copy to Bernd Brandt (Dachweg 1, 10115 Berlin) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-360.png) |
+| After, PDF copy to Carla Brandt (Seeweg 2, 20095 Hamburg) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-360.png) |
+
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
 and day count. The tenant account shows fees and interest in an **Ausgestellte
@@ -1447,8 +1582,20 @@ imports and on a design token nothing reads.
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
 - **Stat cards.** `StatCard` grid `grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4` (`DashboardPage.tsx`);
   "Fristen überfällig" uses `destructive` above 0, while "Überfällige Posten" uses `warning` above 0.
-  Both use `success` at 0 and `default` when their data is unavailable. The three rent figures in
+  Both use `success` at 0 and `default` when their data is unavailable. "Überfällige Posten" reads the
+  `OFFENE_POSTEN` row of `/api/fristen` by its `status`: `DUE` shows its count with the hint "Mahnwesen
+  prüfen", `OK` shows `0` with the hint "keine offenen Posten" without a scope and in a rental scope
+  (type `MIET`, passed by `AccountingScopeSelector`), and in a WEG scope it shows `—` with "Für diesen
+  Bereich nicht ausgewiesen"; without that row the card shows the same `—`, and while the overview is
+  unavailable it shows `—` with "Nicht verfügbar", never `0`. The three rent figures in
   `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
+
+  | "Überfällige Posten" | Before at 1280 px | After at 1280 px | Before at 360 px | After at 360 px |
+  | --- | --- | --- | --- | --- |
+  | Fresh organization, no scope (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-360.png) |
+  | Rental scope „Gartenhof Miete 2026“ (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-360.png) |
+  | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
+  | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
@@ -1518,12 +1665,12 @@ indicator is the running step of the declaration import status page (a lucide ic
 
 | State | Markup | Copy patterns (German text verbatim; `{...}` is a value) |
 |---|---|---|
-| Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade...", "Lade…" (28 and 6 uses), "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden..." / "Lade…". |
-| Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern..." (about 15), "Speichern…", "Löschung läuft…" |
+| Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade…", "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden…". One ellipsis character `…`, never three dots. |
+| Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
 | Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Noch keine Mandate angelegt." (16 "Noch keine ..."); "Keine fälligen Aufgaben in diesem Zeitraum." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
-| Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind im Nur-Lesen-Modus angemeldet.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
+| Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
 | Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
@@ -1549,16 +1696,38 @@ the affected file.
   "Speichern", "Abbrechen", "Bearbeiten", "Anlegen" (create: "Mandat anlegen", "Benutzer anlegen"),
   "Hochladen", "Löschen", "Schließen", "Erneut laden". Cancel is always "Abbrechen". "Archivieren" means
   keep-and-hide, "Löschen" means remove; copy says which.
-- Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B." and
-  "z.B." both occur; ellipsis `…` and `...` both occur. Technical labels may stay English-derived codes
-  (MEA, GoBD, SEPA, DATEV).
+- Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
+  with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
+  three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).
+- An empty value shows the em dash `—` on every page (a person without a phone, a unit without a
+  location, an amount not yet known); never `-` or `–`. A count agrees with its noun: `countOf` in
+  `lib/format.ts` gives "1 Kontakt", "2 Kontakte", "1 geeigneter Rückstand".
+- A MEA reads in German notation, without the API's six decimals: "600 / 1.000" (`formatLegalMea` in
+  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). Visible text names no
+  developer reference: no id, no ADR number, no bracketed tag such as "[§18]" in a person's GDPR block.
+- Roles have one name each, in `lib/roles.ts`: "Inhaber/Admin", "Sachbearbeiter:in", "Lesender
+  Benutzer". The top bar, the users page and the read-only hint of the dashboard read it.
+- The payment type is called "Zahlungstyp" everywhere (field `payment_type`), never "Zahlungsart".
 - Page titles: each page renders its own `h1`; `document.title` is the static "Hausverwaltung".
 - Spelling: visible copy keeps umlauts and ß ("wählen", "Rücklage", "Eigentümer", "Durchführung");
   enum values such as `UMLAGEFAEHIG`, URL paths and template placeholders stay ASCII.
-  `frontend/src/lib/copyHygiene.test.ts` fails on the transliterated spellings that occurred (a fixed
-  word list; extend it when a new one appears). Deviation: the property, unit, person and cost screens
-  still contain some ("Strasse", "Flaeche", "Eigentuemer"); the test exempts those files until #495
-  replaces them.
+  `frontend/src/lib/copyHygiene.test.ts` fails on the transliterated spellings that occurred (the word
+  list is `frontend/src/lib/transliteratedSpellings.json`; extend it when a new one appears) and on
+  three dots, "z.B.", a hyphen or en dash as the empty value, a role named outside `lib/roles.ts` and
+  "Zahlungsart". The backend source test `backend/tests/test_copy_hygiene.py` reads the same word list
+  for the texts the backend writes: the PDF renderers, the engine and statement labels and the mail
+  templates. Deviation: the WEG annual statement PDF and the WEG engine are exempt there, and the WEG
+  settlement page and the dunning notices page from the punctuation rules, until the open changes that
+  own them have landed; the guard fails on an exemption whose file no longer holds what it is exempt
+  for, so the entry goes with the fix.
+- Cost category labels are stored by migration 0005 partly with ASCII spellings ("Muellbeseitigung",
+  "Entwaesserung / Abwasser"). Every place that shows a label (the cost form, the statement lines and
+  PDF, the reports, the DATEV sources, the previous-plan proposal) reads it through
+  `category_display_label` in `backend/app/models/cost_category.py`, so it shows with umlauts without
+  a data migration. The WEG statement lines still read the stored label.
+- A new cost starts as "Prüfung nötig". Its page says why it needs "Bestätigen": only confirmed
+  positions count in statements, reports and the DATEV export, and a confirmed position can only be
+  corrected.
 - Payment types: `PAYMENT_TYPE_LABELS` in `lib/paymentTypes.ts` names each type once ("Rücklagenanteil",
   "Rücklagenentnahme"); the payment, rent account, open items, dunning and report pages read it; the
   bank assignment list keeps its own map typed by the API's payment type, which also has `NACHZAHLUNG`;
@@ -1668,7 +1837,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
-| Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
+| Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms
@@ -1685,10 +1854,15 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
   field has its own message line.
 - **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
-  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The new
+  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The “Kontostand” of
+  an asset report is not optional: while one account is empty, “Berechnen”, “Finalisieren” and “Datengrundlage
+  speichern” send nothing and name the account at its field (`aria-invalid`, described by the message, `role="alert"`):
+  “Kontostand · Girokonto: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.” The new
   tenancy's “Heizkosten-Vorauszahlung (EUR) *” starts empty with the placeholder `0,00` instead of assuming zero.
 - **Stored amounts open in the same notation:** a field filled from a stored amount shows `600,00` or
-  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; saving it unchanged sends the same decimal, and the
+  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; the “Kontostand” fields of an asset report draft
+  open with what its last saved “Datengrundlage” holds (`12.345,67`, `0,00`, `-250,00`; an account with none stays
+  empty and is never filled with `0,00`); saving it unchanged sends the same decimal, and the
   edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
 - **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
   (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
@@ -1721,6 +1895,12 @@ Synthetic records on the test database, captured by the browser scenarios that r
   `2.400,00` after; the placeholder of “Rücklagen-Anfangsbestand” is `0.00` before and `700,00` after.
 - **Asset report, card “Vermögenswerte erfassen”** (`maintenance_reserve_ledger.feature`, the empty draft): the
   placeholder of “Rücklage Anfangsbestand” is `0.00` before and `700,00` after.
+- **Asset report, card “Vermögenswerte erfassen” after a reload** (`asset_report_kontostand.feature`, #1155): the
+  fields “Kontostand · Girokonto” and “Kontostand · Rücklagenkonto” are empty before although `12.345,67` and `-250,00`
+  were saved with the Datengrundlage, and show `12.345,67` and `-250,00` after. A draft without a saved balance
+  shows both fields empty and, after “Berechnen”, the refusal under “Kontostand · Girokonto” (only the after picture,
+  `asset-report-balances-missing-after-<width>.png`; before, the same click sent an empty value and the page showed
+  “Invalid decimal for balance:” in the error card).
 
 The settlement's external and manual amounts and the new payment have no picture: no browser scenario reaches the
 first, and the one that reaches the payment form (`deposits.feature`) runs at the default desktop width only and types
@@ -1737,11 +1917,13 @@ for a picture.
 | Stored tenancy, edit form | [View](docs/assets/design/german-amount-forms/tenancy-before-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-before-360.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-360.png) |
 | WEG settlement, paid Hausgeld and opening balance | [View](docs/assets/design/german-amount-forms/weg-settlement-before-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-before-360.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-360.png) |
 | Asset report, opening balance | [View](docs/assets/design/german-amount-forms/asset-report-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-360.png) |
+| Asset report, Kontostand after a reload | [View](docs/assets/design/german-amount-forms/asset-report-balances-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-after-360.png) |
+| Asset report, Kontostand missing (after only) | | [View](docs/assets/design/german-amount-forms/asset-report-balances-missing-after-1280.png) | | [View](docs/assets/design/german-amount-forms/asset-report-balances-missing-after-360.png) |
 
 ### Unit areas, dunning fees and bank split amounts
 
-- Unit creation and editing accept `75,50` or `75.50` for “Flaeche (m2)” and
-  “Beheizte Flaeche (m2)”. A rejected area shows the German explanation below the
+- Unit creation and editing accept `75,50` or `75.50` for “Fläche (m²)” and
+  “Beheizte Fläche (m²)”. A rejected area shows the German explanation below the
   affected field and associates it with the input. For example: “Fläche: Bitte eine
   Zahl wie 75,50 mit höchstens zwei Nachkommastellen eingeben.” Editing the location
   preserves the stored area values unless a new area is entered.
@@ -2236,7 +2418,7 @@ and [`issue-52-before-dashboard-kpis-360.png`](docs/assets/design/issue-52-befor
 These images use 1x device scale.
 
 The screenshots show the app as it is, including the deviations named above (legacy table, native file
-button, ASCII "Strasse").
+button, ASCII "Strasse"; spelled „Straße“ since #637).
 
 ### Property year mapping aid
 
@@ -2763,10 +2945,16 @@ or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturent
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
 keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
-draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
-und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
-page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
+draft with entries of its own in the reserve ledger says how to go on (#1137) and names only what the Rücklagenbuch offers on those
+entries, with the labels of its buttons (#1178): „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht
+werden. Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf und finalisieren
+Sie danach den Korrekturentwurf.“ (an Entnahmekorrektur or a Sonstige Korrektur; „Korrektur ändern / löschen“ for a Zuführungskorrektur,
+„… mit „Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf …“ for both); once every entry is taken back „… Finalisieren Sie
+den Korrekturentwurf.“; with the link of a booked payment „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden;
+der Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge
+im Rücklagenbuch mit … auf.“ where other entries still offer a button. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen
+können nicht gelöscht werden.“; the page shows whichever sentence the server sends; a finalized statement shows neither button nor
+sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
@@ -2777,6 +2965,18 @@ shell, so the captures show its top.
 | Before, correction draft (calculated): the refusal sentence | [View](docs/assets/design/weg-correction-draft-delete/before-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/before-draft-360.png) |
 | After, the same draft: „Entwurf löschen“ | [View](docs/assets/design/weg-correction-draft-delete/after-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-draft-360.png) |
 | After the deletion: the corrected statement with the notice | [View](docs/assets/design/weg-correction-draft-delete/after-original-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-original-360.png) |
+
+The sentence of a correction draft with entries of its own (#1178): synthetic correction draft of a Jahresabrechnung 2025 with an
+Entnahmekorrektur of 100,00 €, a Sonstige Korrektur of -50,00 € and one of 30,00 € on the Kostenbeleg „Dachrinne“; „Before“ is the
+sentence of `main`, „After“ this change, taken on the test database by the `@browser` scenario of
+`features/weg_finalize_prior_correction_draft.feature` (`VERWALINO_CAPTURE_DESIGN=1`), which also takes the three entries back with the
+button the sentence names.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before: the sentence names „Stornieren“ | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-360.png) |
+| After: the sentence names „Korrektur zurücknehmen“ | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-360.png) |
+| After: the Rücklagenbuch of that draft, the button on each of the three entries | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-360.png) |
 
 ### WEG annual statement and Vermögensbericht: finalizing waits for the correction draft of the year before (#1117)
 
@@ -2873,6 +3073,103 @@ guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
 | Jahresabrechnung 2027, Rücklagenbuch after a correction of 2025 made after 2026 was finalized | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-360.png) |
 | Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
 | Vermögensbericht 2027 without Jahresabrechnung, „Vermögensaufstellung“ after the same correction of 2025 | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-360.png) |
+
+### WEG annual statement: the credits a Storno took back (#1121)
+
+From engine `m4.19.0` the statement of the year in which a Storno was booked says which credit it took back and which statement
+had credited it. The owner's „Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and before the special levy
+note, one paragraph and one list of the existing paragraph and list styles: „Zurückgenommene Gutschriften: Eine Zahlung, die eine
+abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno
+gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per credit taken back one line:
+„Hausgeld, Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026,
+zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment
+that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
+„in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
+Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
+Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line here: the Storno of a refund gives back what
+the refund charged the owner, so it shows no line of this paragraph (it has its own, see the refunds below; the „Hausgeld gezahlt“ figure
+includes it as before). The
+figures of the balance block are the ones the existing rows show: the take-back is part of „Hausgeld gezahlt“ (or „Sonderumlage
+gezahlt“). The paragraph and the list are shown only for an owner who has a take-back that names the statement that credited it, so
+a statement finalized by an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the
+amount as „600,00 EUR“. No new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
+Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the
+start of this year and the December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 600,00 € and no paragraph
+(the credit of 7.200,00 € of the last year stays, and nothing says which payment was taken back); after: 600,00 €, the paragraph and
+the line of the December payment.
+
+| WEG: the statement names the credit a Storno took back | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
+| After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
+### WEG annual statement: the payments credited for a closed year (#1122)
+
+From engine `m4.19.0` the statement that credits a payment, or the part of a payment, that the finalized statement of its year does not
+contain (booked after that statement was finalized, left to a later year by its engine, or held by it only in part) says so. The owner's
+„Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
+before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
+Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung;
+die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that states only what the key means, that what the closed statement does
+not contain counts once in this one, and so holds for every line: it says nothing of when the payment was booked, because an older statement
+can leave a payment that was booked before its finalization to a later year, such as a prepayment of 20.12.2025 for January, and nothing
+of how much of the payment the closed statement holds, because an assigned-month statement counts the months of a payment that lie in its
+period) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
+the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
+are left out where that statement cannot be read; the amount is what this statement counts of the payment, always positive, and never
+the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
+01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
+15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts
+negative and is a line of the same list (see the refunds below); a payment that is booked late and reversed before the statement is finalized has none. The paragraph and the
+list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
+an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
+new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
+synthetic data on the test database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, eleven payments of 600,00 € for last
+year (November missing, finalized), 1.200,00 € received at the start of this year and the November payment of last year booked after
+that. Before: „Hausgeld gezahlt“ 1.800,00 € and no paragraph (the 600,00 € of November counts and nothing says that it belongs to the
+year that was already closed); after: 1.800,00 €, the paragraph and the line of the November payment.
+
+| WEG: the statement names the payment credited for a closed year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
+| After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
+
+### WEG annual statement: the refunds that touch a finalized year (#1260)
+
+From engine `m4.19.0` the statement that counts a refund (an outgoing payment) that touches a year that was already finalized names it,
+in two cases, with the texts the owner decided on #651. The counting is the one it was (a refund counts once, in the first statement
+that is not finalized); only the naming is new, and no component, row or colour is: the lines wrap inside the owner's „Hausgeld-Abgleich“
+section and need no horizontal scrolling at 360 px.
+
+1. A refund booked after its year was finalized is one more line of the list under „Nachträglich gebuchte Zahlungen“ (above), in the
+   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount negative, written with the minus sign „−“ (U+2212),
+   not the hyphen of the money format: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
+   −100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
+   what this statement counts of it. The paragraph above the lines is the one of the late credits, unchanged.
+2. A refund that a finalized year charged and that is reversed later is given back by the statement of the year of the Storno, which
+   shows, after the credits taken back („Zurückgenommene Gutschriften“) and before „Nachträglich gebuchte Zahlungen“, its own paragraph
+   and list of the existing paragraph and list styles: „Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene
+   Abrechnung belastet hat und die danach storniert wurde, erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde
+   (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per refund one line: „Hausgeld, Rückzahlung vom 10.11.2026,
+   storniert am 14.02.2027, wieder gutgeschrieben 100,00 €“. The date is the value date of the refund, „storniert am“ the Berlin day of
+   the Storno, the amount what the Storno gives back, shown without a sign (the sentence of the paragraph is the mirror of the one of the
+   credits taken back and was not part of the decision).
+
+Both are shown only for an owner who has such a refund whose entry names it in the frozen record, so a statement finalized before the
+keys, an owner without such a refund and a refund that nets with its Storno in the statement look as they did. The PDF carries the same
+paragraphs and lines in the same places, with the amounts as „−100,00 EUR“ and „100,00 EUR“. The captures use synthetic data on the test
+database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for last year and a refund of 120,00 €
+(10 November of last year), finalized (7.080,00 €); 1.200,00 € received at the start of this year; the refund of 120,00 € reversed
+this year; and a refund of 100,00 € dated 20 December of last year booked after the finalization. Before: „Hausgeld gezahlt“ 1.220,00 € and
+neither paragraph nor line (the 120,00 € given back and the 100,00 € refunded are in the figure and nothing names them); after:
+1.220,00 €, the paragraph „Zurückgenommene Rückzahlungen“ with its line and the line of the late refund.
+
+| WEG: the statement names the refunds that touch a finalized year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-refund-lines/before-1280.png) | [view](docs/assets/design/weg-refund-lines/before-360.png) |
+| After | [view](docs/assets/design/weg-refund-lines/after-1280.png) | [view](docs/assets/design/weg-refund-lines/after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 
@@ -3059,6 +3356,21 @@ message wraps inside the field's grid cell at 360 px.
 | Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
 
+The same sentence answers the „Bankkonto bearbeiten“ dialog when its IBAN is emptied on a Laufendes Konto
+(#1311): `PATCH /api/bank-accounts/{id}` applies the rule of create, the dialog stays open as it is (the
+generic `.error-text` `role="alert"` line above „Änderungen speichern“, no field-level wiring in this shared
+dialog), the emptied IBAN field and the other entries stay as typed, and the list keeps the stored IBAN until a
+save succeeds. No frontend code changed: the dialog already showed the message of a refused save. Synthetic
+account „Girokonto Mietobjekt“ (Laufendes Konto, IBAN DE89 3704 0044 0532 0130 00, Bank „Commerzbank“) on the test
+database; the IBAN field emptied and „Änderungen speichern“ pressed. Before: the dialog closes, „Bankkonto
+gespeichert.“ appears and the list shows „—“ in the IBAN column; after: the dialog stays open with the refusal and
+the list shows the IBAN.
+
+| Bank account edit, emptied IBAN | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/bank-account-iban/edit-before-1280.png) | [view](docs/assets/design/bank-account-iban/edit-before-360.png) |
+| After | [view](docs/assets/design/bank-account-iban/edit-after-1280.png) | [view](docs/assets/design/bank-account-iban/edit-after-360.png) |
+
 ### Property form: the PLZ (#611) and deleting a planned meeting (#529)
 
 In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
@@ -3066,7 +3378,7 @@ API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not abov
 Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
 input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
 stays in the open form. Any other refusal of the save keeps its place above the form. The captures use synthetic data
-on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Strasse „Sonnenweg 5“, Stadt „Teststadt“ and the
+on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Straße „Sonnenweg 5“, Stadt „Teststadt“ and the
 PLZ „abc“. Before: the property is saved with the PLZ „abc“ (found in the paged list by its name); after: the form stays open,
 scrolled to its heading, and the refusal sits under „PLZ“. No new component or colour; the message wraps inside the field's grid cell at 360 px.
 
@@ -3395,30 +3707,86 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 | AI settings card of an installation that processes invoices: one switch for declarations and invoices, invoice paragraph | [view](docs/assets/design/invoice-processing/settings-card-before-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-before-360.png) | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) |
 | AI settings card of an installation that processes no invoices (the local stack, as an installation whose operator switched invoice processing off) as of #500: declarations only; the before files are the card above, which named invoices there. Since #501 the card of such an installation names the inbox, see the inbox rows below | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-360.png) |
 
-### Receipt: a new version for the receipt of a confirmed cost item (#436)
+### Receipt: a new version for the receipt of a confirmed cost item (#436, #947)
 
 The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to and the chain of its
 corrections (read with `GET /api/cost-entries/:id`, one item after the other until an item has no correction). A confirmed cost item
 and its receipt are never changed in place (GoBD), so the card guides the person to the end of that chain instead of letting the
-upload fail; the page and the API (`InvoiceDocumentService._correction_end`) apply the same rule, the last item of the chain decides:
+upload fail. The page and the API (`InvoiceDocumentService.create_new_version`, `_correction_end`) apply the same rule: the API starts
+at the receipt's own cost item, follows the corrections to the END of the chain and answers by the end alone, whatever the first item
+is; `versionCard()` computes the same end first and then maps it to the text, the link, the form and the upload target in one place:
 
-- the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
-  (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
-  hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
-  no file field and no button until the correction exists;
-- the cost item is confirmed and its last correction is not: the card says that the new version is attached to the correction of the
-  cost item and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload
-  carries the correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version).
-  With more than one correction the card says „an die letzte Korrektur“ and links „Zur letzten Korrektur der Kostenposition“;
-  the confirmed corrections in between keep no receipt;
-- the last correction of the chain is confirmed (a manual correction needs no receipt to be confirmed): the card says „Die letzte
-  Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere
-  Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere Korrektur der
-  Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no button, as
-  without a correction;
-- a draft cost item, no cost item, or a chain that cannot be read to its end: the card as before (the API's refusal then explains).
+| End of the chain | Another receipt on the end | API | Card |
+|---|---|---|---|
+| confirmed (the receipt's own item or a correction) | not read | 409 `cost_correction_required` | no form, a correction first |
+| rejected, a confirmed item in its chain (`counted_entry_id` or a confirmed item read) | not read | 409 `cost_correction_rejected` | no form, a new correction first |
+| rejected, nothing in its chain was ever confirmed | not read | 409 `cost_correction_rejected` | no form, upload the receipt anew |
+| open, the receipt's own item | none can exist | accepted, no target | the form, no sentence |
+| open, a correction | no | accepted with the end as target (another target: 409 `receipt_destination_mismatch`) | the form, the end as target |
+| open, a correction | yes | 409 `cost_has_active_source` | no form, a link to the other receipt |
 
-A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
+The first item (the receipt's own cost item) decides only what the card may say about it: „bestätigt und unveränderbar (GoBD)“ is said
+of it only when it is confirmed, „verworfen“ only when it is rejected. The states, with the texts as the page shows them:
+
+- the end is the receipt's own cost item and it is confirmed (no correction): the card says „Die Kostenposition dieses Belegs ist
+  bestätigt und unveränderbar (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue
+  Version des Belegs hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts
+  it. There is no file field and no button until the correction exists;
+- the end is a correction and it is confirmed (a manual correction needs no receipt to be confirmed), whatever the first item is: the
+  card says „Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese
+  Korrektur eine weitere Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere
+  Korrektur der Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no
+  button, as without a correction;
+- the end is the receipt's own cost item and it is a rejected correction (a confirmed item counts before it; the receipt got there
+  when the correction was open, and the correction was rejected afterwards; a rejected correction is no cost item): the card says
+  „Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen. Zuerst muss eine neue Korrektur erstellt werden; danach
+  lässt sich hier die neue Version des Belegs hochladen.“ and links „Neue Korrektur der Kostenposition erstellen“ to that correction,
+  where „Neue Korrektur erstellen“ starts it. It does not say „bestätigt und unveränderbar“, which is not true of that item. No file
+  field and no button; once the new correction exists the upload goes to it (a card of the open end below);
+- the end is a rejected correction after other items (the first item is confirmed, or a rejected correction itself): the card says
+  „Die letzte Korrektur der Kostenposition dieses Belegs wurde verworfen. Zuerst muss eine neue Korrektur erstellt werden; danach lässt
+  sich hier die neue Version des Belegs hochladen.“ and links „Neue Korrektur der Kostenposition erstellen“ to that correction, where
+  „Neue Korrektur erstellen“ starts it. No file field and no button; once the new correction exists the upload goes to it;
+- the end is the receipt's own cost item, rejected, and nothing in its chain was ever confirmed (nothing counts, no correction can be
+  made on it, and the API refuses the version with `cost_correction_rejected`): the card says „Die Kostenposition dieses Belegs wurde
+  verworfen und wird nicht gezählt. Eine neue Version des Belegs lässt sich daran nicht anhängen. Wird der Beleg noch gebraucht, muss er
+  unter „Belege“ erneut hochgeladen und aus dem neuen Beleg eine neue Kostenposition erstellt werden.“ and links „Zu den Belegen“ to
+  `/belege`. It names no correction. No file field and no button;
+- the end is a correction, it is open and no other receipt hangs on it: the form, and the upload carries the end as its target (the
+  correction then lists the receipt; the first item keeps its version). With a confirmed first item and one correction the card says
+  „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Die neue Version wird an die Korrektur der Kostenposition
+  angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten.“ and links „Zur Korrektur der Kostenposition“.
+  With a rejected first item (the receipt hangs on a rejected correction and a new correction follows it) it says „Die neue Version
+  wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der verworfenen Kostenposition erhalten.“ with the
+  same link. With more than one correction it says „… wird an die letzte Korrektur der Kostenposition angehängt; …“ and links „Zur
+  letzten Korrektur der Kostenposition“; the confirmed or rejected items in between keep no receipt;
+- the end is a correction, it is open and another receipt hangs on it (an upload with a cost item as its target is allowed on an open
+  correction, and the API allows one active receipt per cost item): the card says „Die Kostenposition dieses Belegs ist bestätigt und
+  unveränderbar (GoBD). An der Korrektur der Kostenposition hängt bereits ein anderer Beleg; die neue Version dieses Belegs kann dort
+  nicht angehängt werden. Eine neue Version jenes Belegs lässt sich auf seiner Seite hochladen.“ („An der letzten Korrektur der
+  Kostenposition hängt bereits …“ with more than one correction) and links „Zum anderen Beleg“, whose page takes a new version of that
+  receipt. With a rejected first item the sentence starts at „An der Korrektur der Kostenposition hängt bereits …“ (no GoBD sentence).
+  No file field and no button. A replaced version of another receipt on the correction does not count;
+- the end is the receipt's own cost item and it is open (a draft or one under review), or the receipt has no cost item: the card as
+  before, „Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue Version in der Belegkette angelegt.“ with the file field
+  and the button, the upload without a target;
+- the receipt shown is itself a version that was replaced („superseded“): the card says „Diese Version des Belegs wurde ersetzt. Eine neue
+  Version lässt sich nur an die aktuelle Version des Belegs hochladen.“ and links „Zur aktuellen Version“ (found among the receipts on the
+  items of its cost chain; no link when it cannot be found). No file field and no button, whatever the chain looks like;
+- the cost item and its corrections, or the receipts on the open end, are still being read: the card promises nothing and offers
+  nothing for a state it does not know. It says only „Lade…“ (`role="status"`), with no sentence about a correction, no link, no file
+  field and no button;
+- one of these two reads failed: the card says, in the error style (`role="alert"`, `.error-text`), „Der Stand der Kostenposition
+  dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version
+  angehängt werden kann, und nennt andernfalls den Grund.“ and says nothing else about the state. The file field and the button stay,
+  because the API decides and explains its refusal in German (below): the upload carries the open end as its target when only the
+  receipts could not be read, and no target when the cost items could not.
+
+The rule is kept by one table-driven unit test (`InvoiceDocumentDetailPage.test.tsx`): every chain of one to three items that the
+backend can produce, each with and without another receipt on its end, against the answer of the API written from its rules.
+
+„Version erstellen“ without a chosen file sends nothing and says „Bitte zuerst die Datei der neuen Version auswählen.“ under the form
+(`role="alert"`, `.error-text`); choosing a file removes the sentence. A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
 viewport, and the chosen file stays. Every 409 of the API for the version upload carries a code and a German text:
 `cost_correction_required` for a chain that ends in a confirmed item (the text names the item and the correction to create),
 `receipt_destination_mismatch` for a target that is not the last item of the chain (for example from a page that was opened before a
@@ -3437,6 +3805,15 @@ frontend the "before" files):
 | Card when the last correction is confirmed (before: the form that sent the upload to the confirmed correction, which the API refused; after: no form, one more correction is needed first) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-360.png) |
 | Card with two corrections, the last one open (before: the card of the row above, which reads only the first correction; after: the upload goes to the last correction) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-360.png) |
 | Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
+| Card when the last correction was rejected (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a new correction is needed first) | [view](docs/assets/design/receipt-version/last-rejected-before-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-before-360.png) | [view](docs/assets/design/receipt-version/last-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-after-360.png) |
+| Card when the open correction has a receipt of its own (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a link to the other receipt) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-receipt-after-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-after-360.png) |
+| Card while the receipts on the open correction are being read (#947; before: the sentence „wird an die Korrektur … angehängt“ and the form, which the upload refused when another receipt hung there; after: only „Lade…“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/loading-after-1280.png) | [view](docs/assets/design/receipt-version/loading-after-360.png) |
+| Card when the receipts on the open correction cannot be read (#947; before: the same promise and form; after: „Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. …“ in the error style, the form stays and the API explains a refusal) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/unreadable-after-1280.png) | [view](docs/assets/design/receipt-version/unreadable-after-360.png) |
+| Card on a cost item that was rejected and never confirmed (#947; before: the form, which the upload refused with „Die letzte Korrektur … wurde verworfen“; after: „Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt. …“, a link to „Zu den Belegen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/rejected-item-after-1280.png) | [view](docs/assets/design/receipt-version/rejected-item-after-360.png) |
+| Card on a receipt that hangs on a rejected correction (#947, round 2; before: the form with the generic sentence „Die bestehende Version bleibt erhalten (GoBD). …“, which the upload refused with `cost_correction_rejected`; after: „Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen. …“, a link „Neue Korrektur der Kostenposition erstellen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-360.png) |
+| The same receipt once a new correction follows the rejected one (#947, round 2; before: the same form without a target, which the upload refused with `receipt_destination_mismatch`; after: „… die bestehende Version bleibt an der verworfenen Kostenposition erhalten.“, the upload goes to the new correction) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-followed-after-1280.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-followed-after-360.png) |
+| Card on a version that was replaced (#947; before: the upload form of the old version; after: no form, a link to the current version) | [view](docs/assets/design/receipt-version/replaced-before-1280.png) | [view](docs/assets/design/receipt-version/replaced-before-360.png) | [view](docs/assets/design/receipt-version/replaced-after-1280.png) | [view](docs/assets/design/receipt-version/replaced-after-360.png) |
+| „Version erstellen“ without a chosen file (#947; before: nothing happened; after: the request for the file) | [view](docs/assets/design/receipt-version/no-file-before-1280.png) | [view](docs/assets/design/receipt-version/no-file-before-360.png) | [view](docs/assets/design/receipt-version/no-file-after-1280.png) | [view](docs/assets/design/receipt-version/no-file-after-360.png) |
 
 ### Cost item: which version of a correction chain counts (#991)
 
@@ -3448,12 +3825,12 @@ and the reports (the last confirmed one; `counted_entry_id` of `GET /api/cost-en
 - a **rejected** correction: „Diese Korrektur wurde verworfen und wird nicht gezählt. Gezählt wird die bestätigte Version über
   100,00 €: Zur bestätigten Version.“ (the link goes to that version; without its amount, when it cannot be read, the sentence
   names the version and the link only). The actions are „Neue Korrektur erstellen“ (only when nothing follows the rejected
-  correction and a confirmed version exists; no „Bestaetigen“, a rejected item is never confirmed). The form „Korrekturversion
+  correction and a confirmed version exists; no „Bestätigen“, a rejected item is never confirmed). The form „Korrekturversion
   erstellen“ then starts from the confirmed version, not from what was rejected, and says so: „Die neue Korrektur geht von der
   bestätigten Version über 100,00 € aus. Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD).“
   If a correction followed the rejected one, the card adds „Danach wurde eine neue Korrektur erstellt.“ with a link;
 - an **open** correction (`needs_review`): „Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die
-  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestaetigen“ and „Verwerfen“;
+  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestätigen“ and „Verwerfen“;
 - the **confirmed** item whose later correction is not confirmed: „Diese Version gilt weiterhin und wird in Abrechnungen, Exporten
   und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction;
 - a **confirmed** item that a confirmed correction replaced: „Diese Position wurde ersetzt. Gezählt wird die bestätigte Version über
@@ -3861,3 +4238,25 @@ Synthetic records on the shared test database, failed save with the save row in 
 | Before (Warm active) | | [view](docs/assets/design/issue-375-save-error/before-warm-360.png) |
 | After (Klar active) | [view](docs/assets/design/issue-375-save-error/after-klar-1280.png) | [view](docs/assets/design/issue-375-save-error/after-klar-360.png) |
 | After (Warm active) | | [view](docs/assets/design/issue-375-save-error/after-warm-360.png) |
+
+### Organization deletion: who can act and what each number counts (#778)
+
+The banner, the deletion dialog and the Objekte list during the seven-day cooling-off say who can act and what a number counts; the
+rules are in the Organization data section above. The captures use synthetic records on the shared test database: the organization
+“Testverwaltung 778” with its administrator, the clerk Clara Klein, the properties „Wohnanlage Am Alten Güterbahnhof, Hinterhaus Süd mit
+Gewerbeeinheiten“, „Sonnenweg 5“ and „Haus Lindenallee“, one attachment and one person without a retention duty. The dialog with many kinds
+of records shows the real preview answer plus eight entities without a label of their own (bank_transaction 12, meeting 1, resolution 2 and
+five more of one record each), added to the answer in the browser because the records that produce them were out of reach on the test stack;
+the “Weitere historische Nachweise” lines are the sum of those eight (20), once per deadline. The export failure is a refused export
+request (HTTP 500) in the browser.
+
+| Screen | Before 1280 px | Before 360 px | After 1280 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| Organisationsdaten after a failed export (before: “Organisation löschen” beside “Daten exportieren”; after: a section of its own below the import) | [view](docs/assets/design/organization-deletion-ui/before-data-card-export-error-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-data-card-export-error-360.png) | [view](docs/assets/design/organization-deletion-ui/after-data-card-export-error-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-data-card-export-error-360.png) |
+| Deletion dialog, retention lines (before: “1 bis 31.12.2034”, “1 Personen”) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-360.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-360.png) |
+| Deletion dialog for an organization with many kinds of records (before: the same “Weitere historische Nachweise” line again and again) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-many-records-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-many-records-360.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-many-records-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-many-records-360.png) |
+| Banner during the cooling-off week, administrator | [view](docs/assets/design/organization-deletion-ui/before-banner-admin-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-banner-admin-360.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-admin-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-admin-360.png) |
+| Banner during the cooling-off week, clerk (before: the revoke sentence without a way to revoke) | [view](docs/assets/design/organization-deletion-ui/before-banner-clerk-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-banner-clerk-360.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-clerk-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-clerk-360.png) |
+| Objekte during the cooling-off week, administrator (before: every control active) | [view](docs/assets/design/organization-deletion-ui/before-objekte-cooling-off-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-objekte-cooling-off-360.png) | [view](docs/assets/design/organization-deletion-ui/after-objekte-cooling-off-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-objekte-cooling-off-360.png) |
+| “Löschung widerrufen” asks first (before: revokes at once) | none | none | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-360.png) |
+| Outcome after the revocation (before: the banner just disappears) | none | none | [view](docs/assets/design/organization-deletion-ui/after-revoke-outcome-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-revoke-outcome-360.png) |

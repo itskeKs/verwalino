@@ -135,6 +135,19 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
     Then linking the resolution to their statement is refused with a German message and the statement is unchanged
 
+  # The owner of the day alone with a MEA-Anteil that is neither empty, 1 nor 100 is refused like on the key date of the
+  # statement (#747): a buyer entered with half a share would bear the whole Spitze (#1219).
+  Scenario: A sole owner with a stale share on the day of the resolution refuses the link until the share is corrected
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027 with a share of 50
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked
+    And linking the resolution to their statement is refused naming Clara Roth, unit 1 and 20.04.2027 and the statement is unchanged
+    When I correct Clara's share of the unit to 100
+    And I link the accepted resolution of the meeting on 20 April 2027 to their statement
+    Then Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none
+
   @browser
   Scenario: The statement page shows the owner on the day of the resolution at desktop width and on a 360 pixel phone
     Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
@@ -236,6 +249,21 @@ Feature: WEG settlement and the owner's Hausgeld balance
     Then Anna's cost share is 500 euros and Bernd's and Carla's are 250 euros each
     And the history of unit 2 shows Carla's two earlier entries as corrected, with who corrected them and when
 
+  Scenario: A gap in the co-owner list that reaches the key date refuses the calculation and names the owner left
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with 1000 euros of costs by MEA
+    When Bernd's ownership of unit 2 ends on 30 November 2026
+    And I try to compute the WEG annual settlement of the co-owned units
+    Then the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026
+
+  Scenario: A sole owner with a share other than 1 or 100 is refused until the share is corrected
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with 1000 euros of costs by MEA
+    When I correct Anna's share of unit 1 to 50
+    And I try to compute the WEG annual settlement of the co-owned units
+    Then the calculation is refused in German, names Anna, unit 1 and the whole year up to the key date 31.12.2026
+    When I correct Anna's share of unit 1 to 100
+    And I compute the WEG annual settlement of the co-owned units
+    Then Anna's cost share is 500 euros and Bernd's and Carla's are 250 euros each
+
   Scenario: Co-owner shares that do not add up refuse the calculation and name the unit
     Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 0.5 and 0.5, both units of 500 MEA with 1000 euros of costs by MEA
     When I correct Bernd's share of unit 2 to 0.6
@@ -254,7 +282,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When I correct Carla's share of unit 2 to 50
     And I compute the Wirtschaftsplan of the co-owned units
     Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
-    And the plan records the plan engine version m4.2.0
+    And the plan records the plan engine version m4.4.0
 
   Scenario: A calculated Wirtschaftsplan is not finalized once the co-owner shares were changed after the calculation
     Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros

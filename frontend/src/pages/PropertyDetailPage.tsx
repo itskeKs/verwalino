@@ -4,6 +4,7 @@
  */
 
 import { settlementPeriodPattern } from "../lib/settlementPeriod";
+import { formatLegalMea } from "../lib/mea";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getProperty, getPropertyKnowledge, listUnits, createUnit, updateUnit, confirmMeaScale, deleteProperty } from "../api/endpoints";
@@ -43,14 +44,6 @@ const EMPTY_UNIT_FORM: UnitFormData = {
   mea: "",
   building_part: "",
 };
-
-function formatLegalMea(mea: string | null, property: Property): string {
-  if (!mea) return "-";
-  if (property.mea_scale_status !== "CONFIRMED" || !Number.isSafeInteger(property.mea_denominator) || !property.mea_denominator) {
-    return `${mea} (Zähler/Skala unbestätigt)`;
-  }
-  return `${mea} / ${new Intl.NumberFormat("de-DE").format(property.mea_denominator)}`;
-}
 
 /** The API returns a unit's MEA with six decimals ("250.000000"); the form takes a whole number, so the pre-fill drops them. */
 function meaPrefill(mea: string | null): string {
@@ -230,7 +223,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     }
   }
 
-  if (loading && !property) return <p>Lade...</p>;
+  if (loading && !property) return <p>Lade…</p>;
   if (error && !property) return <p className="error-text">{error}</p>;
   if (!property) return <p className="error-text">Objekt nicht gefunden.</p>;
 
@@ -255,8 +248,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <table className="info-table">
           <tbody>
             <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{property.management_type}</span></td></tr>
-            <tr><td>Strasse</td><td>{property.street || "-"}</td></tr>
-            <tr><td>PLZ / Stadt</td><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "-"}</td></tr>
+            <tr><td>Straße</td><td>{property.street || "—"}</td></tr>
+            <tr><td>PLZ / Stadt</td><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
             <tr><td>Baujahr</td><td>{property.construction_year ?? "—"}</td></tr>
             <tr><td>Gesamtfläche (m²)</td><td>{property.total_area ?? "—"}</td></tr>
             <tr><td>Beginn des Abrechnungszeitraums</td><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
@@ -273,7 +266,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           <h2>MEA-Skala bestätigen</h2>
           <p>
             Bisheriger Status: <span className="badge badge--warning">Skala noch nicht bestätigt</span>.
-            Bitte geben Sie den Nenner der MEA-Skala ein (z.B. 1000 für 1000 Gesamteinheiten).
+            Bitte geben Sie den Nenner der MEA-Skala ein (z. B. 1000 für 1000 Gesamteinheiten).
           </p>
           <form onSubmit={handleConfirmMeaScale} className="form-grid" style={{ gap: "0.5rem" }}>
             <label>
@@ -284,7 +277,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 min="1"
                 value={meaDenominator}
                 onChange={(e) => setMeaDenominator(e.target.value)}
-                placeholder="z.B. 1000"
+                placeholder="z. B. 1000"
               />
             </label>
             <button 
@@ -292,7 +285,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
               className="btn btn--primary"
               disabled={confirmingMea}
             >
-              {confirmingMea ? "Bestätige..." : "MEA-Skala bestätigen"}
+              {confirmingMea ? "Bestätige…" : "MEA-Skala bestätigen"}
             </button>
           </form>
         </div>
@@ -363,7 +356,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 ))}
               </select>
             </label>
-            {([["area", "Flaeche (m2)"], ["heated_area", "Beheizte Flaeche (m2)"]] as const).map(([field, label]) => {
+            {([["area", "Fläche (m²)"], ["heated_area", "Beheizte Fläche (m²)"]] as const).map(([field, label]) => {
               const message = unitAreaError?.field === field ? unitAreaError.message : null;
               const errorId = `unit-${field}-error`;
               return (
@@ -413,7 +406,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
             </label>
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowUnitForm(false)}>
                 Abbrechen
@@ -433,7 +426,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <th>Nr.</th>
                 <th>Lage</th>
                 <th>Typ</th>
-                <th>Flaeche</th>
+                <th>Fläche</th>
                 <th>Beh. Fl.</th>
                 <th>Gebäudeteil</th>
                 <th>MEA</th>
@@ -448,11 +441,11 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                       {u.number}
                     </Link>
                   </td>
-                  <td>{u.location || "-"}</td>
+                  <td>{u.location || "—"}</td>
                   <td>{u.usage_type}</td>
-                  <td>{u.area ?? "-"}</td>
-                  <td>{u.heated_area ?? "-"}</td>
-                  <td>{u.building_part || "-"}</td>
+                  <td>{u.area ?? "—"}</td>
+                  <td>{u.heated_area ?? "—"}</td>
+                  <td>{u.building_part || "—"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="flex flex-wrap gap-2">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>

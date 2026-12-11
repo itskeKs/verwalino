@@ -22,6 +22,7 @@ from tests.test_property_source_enforcement import synthetic_enforcement
 pytestmark = pytest.mark.asyncio
 HEADER = ['Objekt', 'Jahr', 'Bereich', 'Zahlungstyp', 'Kategorie', 'Umlagefähigkeit', 'Betrag (EUR)']
 ANLAGE_V_CSV = ANLAGE_V + '.csv'
+GRUNDSTEUER = 'Grundsteuer / öffentliche Lasten'  # the seeded label of GRUNDSTEUER as a user reads it (#637)
 
 
 async def export(api, ids, **overrides):
@@ -48,8 +49,8 @@ async def test_exact_csv_contract_json_parity_and_no_writes(migrator_session, sc
         result = await export(api, ids)
         assert rows(result) == [HEADER,
             ['Jahresobjekt', '2026', 'Einnahmen', 'KALTMIETE', '', '', '800,00'],
-            ['Jahresobjekt', '2026', 'Ausgaben', '', category.label, 'NICHT_UMLAGEFAEHIG', '25,00'],
-            ['Jahresobjekt', '2026', 'Ausgaben', '', category.label, 'UMLAGEFAEHIG', '100,00'],
+            ['Jahresobjekt', '2026', 'Ausgaben', '', GRUNDSTEUER, 'NICHT_UMLAGEFAEHIG', '25,00'],
+            ['Jahresobjekt', '2026', 'Ausgaben', '', GRUNDSTEUER, 'UMLAGEFAEHIG', '100,00'],
             ['Jahresobjekt', '2026', 'Einnahmen gesamt', '', '', '', '800,00'],
             ['Jahresobjekt', '2026', 'Ausgaben gesamt', '', '', '', '125,00'],
             ['Jahresobjekt', '2026', 'Saldo', '', '', '', '675,00']]

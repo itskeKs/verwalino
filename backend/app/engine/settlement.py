@@ -423,7 +423,7 @@ def _finish_result(inp, cost_lines, computation, vacancy_attr, heating_costs, to
             note=(
                 "Nachzahlung (Mieter zahlt)"
                 if balance > 0
-                else "Guthaben (Mieter erhaelt zurueck)"
+                else "Guthaben (Mieter erhält zurück)"
                 if balance < 0
                 else "ausgeglichen"
             ),
@@ -459,5 +459,5 @@ def _position_note(pos: CostPositionInput) -> str:
     if pos.tenant_apportionable == "TEILWEISE_PRUEFEN":
         return "nur Mieteranteil (CO2)"
     if pos.tenant_apportionable == "GEMISCHT_PRUEFEN":
-        return "nur umlagefaehiger Anteil"
+        return "nur umlagefähiger Anteil"
     return ""

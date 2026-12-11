@@ -31,7 +31,7 @@ function unresolved(attempt: MailAttempt) {
 
 export function MailDispatch(props: Props) {
   const { session, loading } = useAuth();
-  if (loading) return <p role="status">Lade Versandberechtigung...</p>;
+  if (loading) return <p role="status">Lade Versandberechtigung…</p>;
   if (!session) return null;
   const canSend = session.role === "OWNER_ADMIN" || session.role === "CLERK";
   // A new document/session must never inherit a selection or an idempotency key.
@@ -116,7 +116,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
   return <section className="card" aria-label="E-Mail-Versand" style={{ marginBottom: "1.5rem" }}>
     <h2>E-Mail-Versand</h2>
     <p>Versandversuche werden lokal protokolliert. SMTP-Annahme ist kein Zustellnachweis. Zugang und Fristen sind gesondert zu prüfen.</p>
-    {loading && <p role="status">Lade Versandhistorie...</p>}
+    {loading && <p role="status">Lade Versandhistorie…</p>}
     {loadError && <p role="alert" className="error-text">Versandhistorie konnte nicht geladen werden: {loadError}</p>}
     {data && (loading || loadError) && <p>Die angezeigte Versandhistorie ist möglicherweise veraltet. Versand ist bis zur Aktualisierung gesperrt.</p>}
     {data?.blocker && <BlockerNote blocker={data.blocker} />}
@@ -132,7 +132,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
       {!data.recipients.length && <p>Keine Empfänger für dieses Dokument vorhanden.</p>}
       {blocked && <p>Ausgang unklar – vor erneutem Versand prüfen</p>}
       <button type="button" className="btn btn--primary" disabled={!!disabled} onClick={() => void send()}>
-        {sending ? "Versand läuft..." : pending ? "Denselben Versandversuch wiederholen" : "E-Mail-Versand bestätigen"}
+        {sending ? "Versand läuft…" : pending ? "Denselben Versandversuch wiederholen" : "E-Mail-Versand bestätigen"}
       </button>
     </div>}
     <h3>Versandhistorie</h3>
@@ -141,7 +141,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>
         <td>{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? attempt.person_id}</td>
-        <td>{attempt.email}</td><td>{labels[attempt.status]}</td><td>{formatDateTime(attempt.created_at)}</td><td>{attempt.completed_at ? formatDateTime(attempt.completed_at) : "–"}</td>
+        <td>{attempt.email}</td><td>{labels[attempt.status]}</td><td>{formatDateTime(attempt.created_at)}</td><td>{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
         <td><a className="link" href={`/api/mail/${kind}/${encodeURIComponent(documentId)}/${encodeURIComponent(attempt.id)}/pdf`} target="_blank" rel="noopener">Versand-PDF öffnen</a></td>
       </tr>)}</tbody>
     </table></div>}

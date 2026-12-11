@@ -235,7 +235,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Testweg 50'],
+  for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Testweg 50'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await selectLabel(page, 'Verwaltungsart *', 'Mietobjekt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -252,7 +252,7 @@ let browser;
   assert.equal(new URL(page.url()).pathname, `/objekte/${property.id}`);
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const { json: unit } = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click());
   assert.equal(unit.property_id, property.id);
   await page.getByRole('link', { name: unitName, exact: true }).click();
@@ -262,7 +262,7 @@ let browser;
   await page.goto(`${base}/personen`);
   await button(page, '+ Neue Person').click();
   for (const [label, value] of [['Vorname', firstName], ['Nachname *', lastName],
-    ['Strasse', 'Synthetischer Mieterweg 50'], ['PLZ', '12346'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
+    ['Straße', 'Synthetischer Mieterweg 50'], ['PLZ', '12346'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   assert.equal(await field(page, 'IBAN').count(), 1,
     'BLOCKED: contact IBAN UI field missing; parent must expose it; never bypass via API');
   await field(page, 'IBAN').fill(TEST_IBAN);

@@ -4,7 +4,7 @@ Feature: Readable issued dunning notice
 
   Scenario: Owner drafts open immediately after a July ownership change
     Given Karl Weiß owns unit 2 until June and Lena Roth owns it from July
-    When the manager creates Karl's and Lena's notices for the 2026 plan as of 15 January 2027
+    When the manager creates one notice of unit 2 for Karl's months and one for Lena's months of the 2026 plan as of 15 January 2027
     Then each draft opens immediately with only its six monthly advances and no duplicate
 
   Scenario Outline: An owner notice explains when the July charge is not yet overdue

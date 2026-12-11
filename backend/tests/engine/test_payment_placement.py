@@ -28,6 +28,7 @@ D = Decimal
 OWNER = uuid.UUID(int=7)
 HV, RN, LEVY = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"
 Y25, Y26 = (date(2025, 1, 1), date(2025, 12, 31)), (date(2026, 1, 1), date(2026, 12, 31))
+Y27 = (date(2027, 1, 1), date(2027, 12, 31))
 
 
 def when(text: str) -> datetime:
@@ -171,9 +172,140 @@ def test_the_storno_of_a_payment_that_no_statement_credited_lands_where_the_paym
     unlisted = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00")})
     listed = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00"), OWNER: D("600.00")})
     assert not placement(unlisted, transition, rows=[p, q]).credited_before(p, q)
-    assert placement(unlisted, transition, rows=[p, q]).target(q) == Y25             # with the payment: the correction nets the pair
+    # Nobody credited the payment, so it is carried by the first period after 2025 without a finalized statement (#1164), and its
+    # Storno with it: here 2026, while the transition year of 2026 left both to the year before.
+    open_26 = placement(unlisted, rows=[p, q])
+    assert open_26.target(p) == open_26.target(q) == Y26
+    closed_26 = placement(unlisted, transition, rows=[p, q], period=Y27)
+    assert closed_26.target(p) == closed_26.target(q) == Y27
     assert placement(listed, transition, rows=[p, q]).credited_before(p, q)
     assert placement(listed, transition, rows=[p, q]).target(q) == Y26               # the year credited it: its Storno is booked here
+    assert placement(listed, transition, rows=[p, q]).target(p) == Y25
+
+
+# ------------------------------------------------------------------------ a payment the year before did not credit (#1164)
+@pytest.mark.parametrize("direction", ["IN", "OUT"])
+@pytest.mark.parametrize("version", ["m4.3.0", "m4.4.0", "m4.10.0", "m4.11.0"])
+def test_an_assigned_month_year_leaves_a_payment_it_did_not_credit_to_the_first_period_without_a_statement(version, direction):
+    # Bernd (OWNER) holds the unit from 2026: the roster of 2025 names Anna only, yet it counted and closed his payment of
+    # 20.12.2025 (booked before it was finalized). It credited nothing, so the payment, or a refund to him, is carried by 2026.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12), direction=direction)
+    root = statement(Y25, "2026-01-20", version, paid={OTHER: D("7200.00")})
+    reading = placement(root, rows=[p])
+    assert reading.counts(root, p) and not reading.counts(root, p, credit=True)
+    assert not reading.closes(root, p)
+    assert reading.target(p) == Y26
+    assert reading.late_root(p) is root                                              # the statement that closed the year is named
+
+
+@pytest.mark.parametrize("roster", [None, {OTHER: D("7200.00"), OWNER: D("0.00")}, {OWNER: D("600.00")}],
+                         ids=["unknown", "listed with 0,00", "listed"])
+def test_an_assigned_month_year_that_names_the_owner_or_froze_no_roster_closes_his_payment(roster):
+    # Unknown counts as listed (`paid` None) and so does a roster that names the owner with 0,00: the year credited what it
+    # counted of his payments, so it closes the payment and the later periods carry nothing.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    root = statement(Y25, "2026-01-20", "m4.10.0", paid=roster)
+    reading = placement(root, rows=[p])
+    assert reading.closes(root, p) and reading.target(p) == Y25 and reading.late_root(p) is None
+
+
+@pytest.mark.parametrize("version", ["m4.12.0", "m4.17.0"])
+def test_a_value_date_year_names_every_payer_so_it_closes_the_payment_of_an_owner_off_its_roster(version):
+    p = pay("2025-12-20", "2025-12-20")
+    root = statement(Y25, "2026-01-20", version, paid={OTHER: D("7200.00")})
+    reading = placement(root, rows=[p])
+    assert reading.closes(root, p) and reading.target(p) == Y25
+
+
+@pytest.mark.parametrize("version,carried", [("m4.4.0", False), ("m4.10.0", True), ("m4.11.0", True)])
+def test_a_levy_payment_of_an_owner_the_year_does_not_list_is_carried_only_where_the_year_had_a_levy_block(version, carried):
+    # A year before m4.10.0 credits no Sonderzahlung of anyone and closes them all (row C5); with a levy block it credits the
+    # owners of its roster only, so the levy payment of any other is carried like a payment of his.
+    p = pay("2025-11-20", "2025-11-20", kind=LEVY, assigned=(2025, 11))
+    root = statement(Y25, "2026-01-20", version, paid={OTHER: D("7200.00")})
+    reading = placement(root, rows=[p])
+    assert reading.closes(root, p) is not carried
+    assert reading.target(p) == (Y26 if carried else Y25)
+
+
+@pytest.mark.parametrize("roster,target", [({OTHER: D("7200.00")}, Y25), ({OTHER: D("7200.00"), OWNER: D("600.00")}, Y26)],
+                         ids=["not on the roster", "on the roster"])
+def test_a_later_assigned_month_year_holds_the_payment_of_an_earlier_period_only_where_it_credited_the_owner(roster, target):
+    # A December prepayment of 20.12.2025 assigned to January 2026 is counted by 2026 (m4.10.0), finalized before 2025 is. Where
+    # the roster of 2026 names the owner, 2026 credited it and holds it ("closed there"); where it does not, nobody holds it and
+    # the statement of its own period, 2025, counts it.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2026, 1))
+    later = statement(Y26, "2026-02-20", "m4.10.0", paid=roster)
+    assert placement(later, rows=[p], period=Y25).counts(later, p)
+    assert placement(later, rows=[p], period=Y25).target(p) == target
+
+
+def test_a_payment_the_year_did_not_credit_is_carried_after_a_year_that_left_it_out_too_and_held_once_over_all_statements():
+    # 2025 (m4.10.0, roster of Anna) closed the payment of Bernd without crediting it and 2026 (m4.17.0, a transition year)
+    # left it to the year before: nobody holds it. 2027 carries it, 2025 stays what it was and its correction counts none of it.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    root = Statement(*Y25, when("2026-01-20"), "m4.10.0", paid={OTHER: D("7200.00")}, plan_soll={}, id=uuid.uuid4(), chain=uuid.uuid4())
+    transition = Statement(*Y26, when("2026-12-20"), "m4.17.0", paid={OTHER: D("7200.00")}, plan_soll={}, id=uuid.uuid4(),
+                           chain=uuid.uuid4(), transition=Y25)
+    assert exactly_once([p], [root, transition], settled={p.id}) != []               # the defect: nothing holds the payment
+    record = build_payment_record([p], *Y27, statements=[root, transition])
+    assert [(e.role, str(e.cash), e.closed_by) for e in record.entries] == [(CARRIED, "600.00", root.id)]
+    assert build_payment_record([p], *Y25, statements=[root, transition], chain=root.chain).entries == ()
+    frozen = Statement(*Y27, when("2028-01-20"), "m4.19.0", paid={OWNER: D("600.00")}, id=uuid.uuid4(), chain=uuid.uuid4(),
+                       entries=record.entries)
+    assert exactly_once([p], [root, transition, frozen], settled={p.id}) == []
+
+
+def test_a_statement_of_this_engine_finalized_without_the_payment_is_passed_and_a_correction_that_holds_it_leaves_nothing_to_carry():
+    # Statements finalized before the rule held the payment in no statement (2026 of this engine, no entry) or in the correction
+    # of 2025 (it counted what its root closed). The first holds none, so 2027 carries it; the second holds all of it, so the
+    # cash of the statement after it is 0,00 and it is counted once.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    root = Statement(*Y25, when("2026-01-20"), "m4.10.0", paid={OTHER: D("7200.00")}, plan_soll={}, id=uuid.uuid4(), chain=uuid.uuid4())
+    empty_26 = Statement(*Y26, when("2027-01-20"), "m4.19.0", paid={}, id=uuid.uuid4(), chain=uuid.uuid4(), entries=())
+    assert [(e.role, str(e.cash)) for e in build_payment_record([p], *Y27, statements=[root, empty_26]).entries] == [(CARRIED, "600.00")]
+    correction = Statement(*Y25, when("2026-03-01"), "m4.19.0", paid={OWNER: D("600.00")}, id=uuid.uuid4(), chain=root.chain,
+                           entries=(RecordEntry(OWNER, p.id, HV, RECEIVED, D("600.00"), paid=D("600.00")),))
+    assert build_payment_record([p], *Y26, statements=[root, correction]).entries == ()
+    assert exactly_once([p], [correction], settled={p.id}) == []
+
+
+@pytest.mark.parametrize("first", ["the correction of 2025", "2027"])
+def test_a_payment_no_standing_statement_holds_is_shown_by_two_drafts_and_kept_by_the_one_finalized_first(first):
+    # The history of the review of #1164: 2025 (m4.10.0, roster of Anna only) counted the payment of Bernd (OWNER) of 20.12.2025
+    # and credited it to nobody; 2026 was finalized by m4.19.0 before this rule and holds no entry of it. Nothing holds the 600,00 €
+    # (Σ 0,00 € against the bank's 600,00 €), so the draft of the correction of 2025 (it keeps what its root counted where a later
+    # statement relied on it, `Placement.relied`: `received`) and the draft of 2027 (`carried`, the year that closed it named) both show it. Whichever is finalized first keeps it; the
+    # other shows 0,00 € (no entry), so that the standing statements hold 600,00 € once, never 1.200,00 €.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    root = Statement(*Y25, when("2026-01-20"), "m4.10.0", paid={OTHER: D("7200.00")}, plan_soll={}, id=uuid.uuid4(), chain=uuid.uuid4())
+    empty_26 = Statement(*Y26, when("2027-01-20"), "m4.19.0", paid={}, id=uuid.uuid4(), chain=uuid.uuid4(), entries=())
+    statements = [root, empty_26]
+
+    def correction_of_2025(read):
+        return build_payment_record([p], *Y25, statements=read, chain=root.chain)
+
+    def period_2027(read):
+        return build_payment_record([p], *Y27, statements=read)
+
+    def held(record):
+        return [(e.role, str(e.cash), e.closed_by) for e in record.entries if e.movement_id == p.id]
+
+    assert held(correction_of_2025(statements)) == [(RECEIVED, "600.00", None)]
+    assert held(period_2027(statements)) == [(CARRIED, "600.00", root.id)]
+    assert exactly_once([p], [root, empty_26], settled={p.id}) != []                 # nothing holds it yet
+
+    if first == "2027":
+        final_27 = Statement(*Y27, when("2028-01-20"), "m4.19.0", paid={OWNER: D("600.00")}, id=uuid.uuid4(), chain=uuid.uuid4(),
+                             entries=period_2027(statements).entries)
+        assert held(correction_of_2025([*statements, final_27])) == []                   # the correction shows nothing of it any more
+        standing = [root, empty_26, final_27]
+    else:
+        final_correction = Statement(*Y25, when("2027-01-21"), "m4.19.0", paid={OWNER: D("600.00")}, id=uuid.uuid4(), chain=root.chain,
+                                     entries=correction_of_2025(statements).entries)
+        assert held(period_2027([*statements, final_correction])) == []                  # 2027 carries nothing of it
+        standing = [final_correction, empty_26]
+    assert exactly_once([p], standing, settled={p.id}) == []                         # 600,00 € once = the bank's
 
 
 def test_a_transition_year_after_a_year_that_did_not_list_the_owner_leaves_out_nothing_of_his_payment():

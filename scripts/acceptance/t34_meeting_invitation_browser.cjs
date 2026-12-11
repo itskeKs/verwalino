@@ -163,7 +163,7 @@ function sortedRecords(records) {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   await selectLabel(page, 'Verwaltungsart *', 'WEG');
-  await field(page, 'Strasse').fill('Synthetischer Versammlungsweg 34');
+  await field(page, 'Straße').fill('Synthetischer Versammlungsweg 34');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -190,7 +190,7 @@ function sortedRecords(records) {
     await button(page, '+ Neue Einheit').click();
     const unitName = `${prefix} Wohnung ${i}`;
     await field(page, 'Nummer *').fill(unitName);
-    await field(page, 'Flaeche (m2)').fill('70');
+    await field(page, 'Fläche (m²)').fill('70');
     await field(page, 'MEA (Miteigentumsanteil)').fill('1');
     const { json: unit } = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click());
     assert.equal(unit.property_id, property.id);
@@ -211,7 +211,7 @@ function sortedRecords(records) {
     await page.goto(`${base}/personen`);
     await button(page, '+ Neue Person').click();
     for (const [label, value] of [['Vorname', firstName], ['Nachname *', last],
-      ['Strasse', street], ['PLZ', zip], ['Stadt', city]]) await field(page, label).fill(value);
+      ['Straße', street], ['PLZ', zip], ['Stadt', city]]) await field(page, label).fill(value);
     const { json: person } = await uiWrite('POST', '/api/persons', () => button(page, 'Speichern').click());
     assert.equal(person.first_name, firstName);
     assert.equal(person.last_name, last);
@@ -245,14 +245,14 @@ function sortedRecords(records) {
 
     await page.goto(personUrl);
     const { json: owner } = await uiWrite('POST', '/api/owner-profiles',
-      () => button(page, 'Als Eigentuemer kennzeichnen').click());
+      () => button(page, 'Als Eigentümer kennzeichnen').click());
     assert.equal(owner.person_id, person.id);
-    await page.getByText('Eigentuemer', { exact: true }).waitFor();
+    await page.getByText('Eigentümer', { exact: true }).waitFor();
     await page.goto(units[index].url);
     await button(page, '+ Eigentum').click();
-    await selectLabel(page, 'Eigentuemer *', name);
-    await field(page, 'Gueltig ab *').fill(ownershipStart);
-    await field(page, 'Gueltig bis').fill('');
+    await selectLabel(page, 'Eigentümer *', name);
+    await field(page, 'Gültig ab *').fill(ownershipStart);
+    await field(page, 'Gültig bis').fill('');
     await field(page, 'MEA-Anteil').fill('1');
     const { json: ownership } = await uiWrite('POST', '/api/ownership', () => button(page, 'Speichern').click());
     assert.equal(ownership.unit_id, units[index].id);

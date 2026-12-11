@@ -164,7 +164,7 @@ async def save_instead(browser_world, typed):
 async def lists_unit(browser_world, mea):
     row = browser_world.page.get_by_role("row").filter(has=browser_world.page.get_by_role("link", name="1", exact=True))
     await expect(row).to_have_count(1)
-    await expect(row).to_contain_text(f"{Decimal(mea):.6f}")
+    await expect(row).to_contain_text(f"{mea:,}".replace(",", "."))  # the MEA in German notation, without the stored decimals
 
 
 @when(parsers.parse("I open the edit form of the unit on the property page at {width:d} px"))

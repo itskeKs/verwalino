@@ -39,11 +39,9 @@ Leave Mailpit running for other worktrees. `scripts/test-env.sh` exports
 the inbox UI and API require no authentication. The Make targets source this file.
 
 ```sh
-# One shell owns the shared test database for this run.
-until mkdir /tmp/verwalino-testdb.lock 2>/dev/null; do sleep 10; done
-trap 'rmdir /tmp/verwalino-testdb.lock' EXIT
-source scripts/test-env.sh
-cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q
+# One subshell owns the shared test database for this run (a direct pytest run refuses without the lock).
+( . scripts/testdb-lock.sh bdd-run && . scripts/test-env.sh \
+  && cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q )
 # Add -k "same_statement" to select one API scenario.
 ```
 
@@ -118,7 +116,7 @@ fixtures and Mailpit sit in the pytest process's reach.
 | Where | selfhost | hosted |
 |---|---|---|
 | Developer machine | `make test-bdd`, `make test-browser`, `make test-scenarios-report` | `make test-bdd-hosted` (API scenarios), `HV_DEPLOYMENT_MODE=hosted make test-browser` and `HV_DEPLOYMENT_MODE=hosted make test-scenarios-report` |
-| PR CI (`tests-on-pr.yaml`) | `Backend shard n/6` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
+| PR CI (`tests-on-pr.yaml`) | `Backend shard n/8` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
 | Nightly (`nightly-scenarios.yaml`) | leg `selfhost`: all API and browser features against the installer's stack; `@hosted` scenarios skip by mode and the ones that need local fixtures skip by target (see [external targets](#external-disposable-targets)) | leg `hosted`: all API and browser features through `make test-scenarios-report` on the local stack in hosted mode, with Postgres and Mailpit |
 
 The `save_lifecycle.feature` browser journey saves units, people, profiles, leases and bank
@@ -335,8 +333,9 @@ The `inbox_review_chain.feature` scenarios are in-process-only: they need the
 in-process invoice worker and direct database fixtures, so the external nightly
 run skips them too. The same applies to `organization_deletion.feature` (direct
 database fixtures and the in-process deletion CLI), `organization_export_import.feature`
-(direct database fixtures and in-process archive storage) and `password_reset.feature`
-(the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
+(direct database fixtures and in-process archive storage), `password_reset.feature`
+(the Mailpit test mailbox) and `payment_reversal_retention.feature` (the in-process clock of the booking service).
+`user_invitation.feature` is in the same class: its emailed link
 needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a
@@ -374,6 +373,9 @@ database connection produces, and the sending scenario of `meeting_invitation_mi
 needs a mail server (the installer takes only STARTTLS or TLS, the app takes plain SMTP only on its own
 loopback, so the installation cannot reach the workflow's Mailpit; #580). `test_scenario_target.py` pins
 these four skips.
+The three scenarios of `economic_plan_correction.feature` about a plan frozen without a data basis skip on their
+own too, in their Given step (`pytest.skip`): such a plan is older data that only a direct database connection
+produces, and its siblings run against either target (#1225).
 The nightly installation holds every earlier scenario's records and cannot delete them, and a list shows
 fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
 Personen list therefore loads further pages first, with `list_until_visible` in

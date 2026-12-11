@@ -1077,6 +1077,11 @@ class TestM3ComputeRepeatable:
 # End-to-end M3 EXIT: Mischobjekt with Mieterwechsel -> correct + complete PDF
 # ===========================================================================
 class TestM3ExitEndToEnd:
+    @pytest.fixture
+    def m3_seed(self, seed_data):
+        # Independent examples must not bill the same confirmed heating cost.
+        return _seed_m3(seed_data)
+
     @pytest.mark.asyncio
     async def test_full_bk_settlement_for_tenant_a(self, client_a_admin, m3_seed):
         """Create -> compute -> finalize -> PDF for tenant A (mid-year change).
@@ -1896,7 +1901,8 @@ async def test_batch_clerk_uses_exact_period_not_another_year(client_a_clerk, ba
     assert _batch_rows(batch_seed, [run_id]) == before
 
 @pytest.mark.asyncio
-async def test_advance_proposal_finalized_tenant_cost(client_a_admin, m3_seed):
+async def test_advance_proposal_finalized_tenant_cost(client_a_admin, seed_data):
+    m3_seed = _seed_m3(seed_data)
     run_id = await _create_run(client_a_admin, m3_seed, "lease_a", "600.00")
     finalized = await client_a_admin.post(
         f"/api/settlements/{run_id}/finalize", json=_extras_for_exit(m3_seed)
@@ -3222,7 +3228,7 @@ async def test_degree_day_snapshot_freezes_exact_weights_and_ignores_later_readi
         payload, digest = (await rent_db.execute(text(
             'SELECT snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'),
             {'id': uuid.UUID(w['run'])})).one()
-        assert payload['engine_version'] == 'm3.7.0'
+        assert payload['engine_version'] == 'm3.9.0'
         heat = next(p for p in payload['heating_costs'] if p['kind'] == 'HEATING')
         own = sorted((r for r in heat['rows'] if r['unit_id'] == str(w['unit'])), key=lambda r:r['period_from'])
         assert [r['meter_source']['split'] for r in own] == [

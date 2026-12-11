@@ -10,9 +10,11 @@ import {
 } from "../api/endpoints";
 import type {
   BankAccount, BankImportResult, BankTransactionWithSuggestions, BankTransactionStatus,
-  BankAssignmentLine, BankMatchSuggestion, BankMatchLine, LeaseRecord,
+  BankAssignmentLine, BankMatchSuggestion, BankMatchLine, LeaseRecord, PaymentMutationResult,
   OwnerProfile, TenantProfile, Person, Unit, OwnershipRecord, CostEntry,
 } from "../api/types";
+import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
+import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
@@ -31,7 +33,7 @@ function money(amount: string): string {
 }
 
 function date(value: string | null): string {
-  if (!value) return "–";
+  if (!value) return "—";
   return formatDate(value);
 }
 
@@ -62,7 +64,10 @@ function AccountTransactions({ id }: { id: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<BankImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState<{
+    message: string;
+    warnedPayments: PaymentMutationResult[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<BankTransactionWithSuggestions | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -97,6 +102,7 @@ function AccountTransactions({ id }: { id: string }) {
     setNextOffset(null);
     setFile(null);
     setPreview(null);
+    setSuccess(current => current?.warnedPayments.length ? { ...current, warnedPayments: [] } : current);
     setBusy(false);
     setMutating(false);
     setMutationError(null);
@@ -182,7 +188,7 @@ function AccountTransactions({ id }: { id: string }) {
       } else {
         if (version === fileVersion.current) {
           setPreview(null);
-          setSuccess(`${result.imported_count} neue Umsätze importiert.`);
+          setSuccess({ message: `${result.imported_count} neue Umsätze importiert.`, warnedPayments: [] });
         }
         resetList();
         setOffsets([0]);
@@ -208,9 +214,13 @@ function AccountTransactions({ id }: { id: string }) {
       if (!mounted.current || access !== accessVersion.current) return;
       setEditing(null);
       setItems(current => current.map(row => row.id === item.id ? { ...row, status: result.status, suggestions: [] } : row));
-      setSuccess('payments' in result && result.payments.some(payment => payment.status === 'draft')
-        ? 'Rücklagenentnahme als Entwurf übernommen. Bitte ergänzen Sie in der Zahlung den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.'
-        : lines ? "Umsatz zugeordnet." : "Umsatz ignoriert.");
+      const payments = "payments" in result ? result.payments : [];
+      setSuccess({
+        message: payments.some(payment => payment.status === "draft")
+          ? "Rücklagenentnahme als Entwurf übernommen. Bitte ergänzen Sie in der Zahlung den bestätigten Kostenbeleg und den Beschluss vor dem Buchen."
+          : lines ? "Umsatz zugeordnet." : "Umsatz ignoriert.",
+        warnedPayments: payments.filter(payment => payment.account_type_warning),
+      });
       setListError(null);
       setLoading(true);
       setRevision(value => value + 1);
@@ -266,7 +276,7 @@ function AccountTransactions({ id }: { id: string }) {
           <div className="paged-table"><table className="data-table">
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "–"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "–"}</td><td>{item.purpose ?? "–"}</td><td>{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </table></div>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -274,7 +284,19 @@ function AccountTransactions({ id }: { id: string }) {
       </section>}
 
       {!editing && mutationError && <p role="alert" className="error-text">{mutationError}</p>}
-      {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
+      {success && (
+        <div role="status" className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
+          <p>{success.message}</p>
+          {success.warnedPayments.map(payment => payment.account_type_warning && (
+            <div key={payment.id}>
+              <Link className="link" to={`/zahlungen/${payment.id}`}>
+                {PAYMENT_TYPE_LABELS[payment.payment_type]} · {money(payment.amount)}
+              </Link>
+              <PaymentAccountWarning code={payment.account_type_warning} />
+            </div>
+          ))}
+        </div>
+      )}
       {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError}
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
         onSubmit={lines => void mutate(editing, lines)} />}
@@ -297,7 +319,7 @@ function AccountTransactions({ id }: { id: string }) {
         <table className="data-table">
           <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th>Vorschläge / Aktionen</th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id}>
-            <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "–"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "–"}</td><td>{item.purpose ?? "–"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
             <td>{(item.suggestions ?? []).map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers} />)}
               {canWrite && item.status === "NEU" && <div className="form-actions">
                 {(item.suggestions ?? []).length > 0 && <button className="btn" disabled={mutating} onClick={() => acceptSuggestion(item)}>Vorschlag übernehmen</button>}
@@ -499,7 +521,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         ...(item.payment_type === "RUECKLAGENENTNAHME" ? { reserve_cost_entry_id: item.reserve_cost_entry_id, reserve_register_entry_id: item.reserve_register_entry_id } : lease ? { lease_agreement_id: lease.id, tenant_profile_id: lease.tenant_profile_id } : { owner_profile_id: owner!.id, ...(unit ? { unit_id: unit } : {}) }),
         ...(item.note.trim() ? { note: item.note.trim() } : {}),
       };
-      if (!validLine(line)) { setValidation({ message: "Bitte Zahlungsart, Ziel und gültige Periode prüfen." }); return; }
+      if (!validLine(line)) { setValidation({ message: "Bitte Zahlungstyp, Ziel und gültige Periode prüfen." }); return; }
       lines.push(line);
     }
     if (!coversTransaction(lines, transaction.amount)) { setValidation({ message: "Die Summe der positiven Splitbeträge muss den Umsatz vollständig abdecken." }); return; }
@@ -551,7 +573,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         <fieldset className="contents min-w-0" disabled={busy || !targets}>
           {rows.map((item, index) => <fieldset key={item.key} className={`card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <legend>Splitzeile {index + 1}</legend>
-            <label className="min-w-0">Zahlungsart<select aria-label="Zahlungsart" value={item.payment_type} onChange={event => {
+            <label className="min-w-0">Zahlungstyp<select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];
               const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : item.targetKind;
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });

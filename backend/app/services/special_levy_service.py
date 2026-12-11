@@ -74,15 +74,15 @@ class SpecialLevyService:
                 raise HTTPException(422, "Every unit needs positive MEA and due-date ownership")
             if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
                 raise HTTPException(422, "Co-owners require positive ownership shares")
-            for owner, weight in zip(owners, self._owner_weights(unit.mea, owners), strict=True):
+            for owner, (weight, exact) in zip(owners, self._owner_weights(unit.mea, owners), strict=True):
                 if not await self.db.scalar(text("SELECT profile_source_access(:org,'owner_profile',:owner,'read')"),
                         {"org": self.org, "owner": owner.owner_profile_id}):
                     raise HTTPException(404, "Complete owner sources not accessible")
-                cells.append((unit, owner, weight))
+                cells.append((unit, owner, weight, exact))
         allocations = [SpecialLevyAllocation(id=uuid.uuid4(), organization_id=self.org, property_id=property_id,
             special_levy_id=levy.id, unit_id=unit.id, owner_profile_id=owner.owner_profile_id,
             ownership_history_id=owner.id, mea=weight, amount=share)
-            for (unit, owner, weight), share in zip(cells, distribute_amount(amount, [c[2] for c in cells]), strict=True)]
+            for (unit, owner, weight, _), share in zip(cells, distribute_amount(amount, [c[3] for c in cells]), strict=True)]
         self.db.add(levy)
         await self.db.flush()
         self.db.add_all(allocations)
@@ -105,11 +105,19 @@ class SpecialLevyService:
 
     @staticmethod
     def _owner_weights(unit_weight, owners):
-        """The weight of each owner of one unit: the unit's weight, among co-owners split by their shares."""
+        """The weight of each owner of one unit: the unit's weight, among co-owners split by their shares.
+
+        One pair per owner: the Decimal written on the allocation row and shown in the table, and the exact fraction
+        distribute_amount cuts the cents by. A quotient rounded to Decimal precision (a third of a unit) made the
+        floors of the cells lose cents, so a levy was refused for remainder cents, and rounding noise decided exact
+        ties of the remainders (#1265).
+        """
         if len(owners) == 1:
-            return [unit_weight]
+            return [(unit_weight, Fraction(unit_weight))]
         total = sum((o.mea_share for o in owners), Decimal(0))
-        return [unit_weight * o.mea_share / total for o in owners]
+        exact_total = sum((Fraction(o.mea_share) for o in owners), Fraction(0))
+        return [(unit_weight * o.mea_share / total, Fraction(unit_weight) * Fraction(o.mea_share) / exact_total)
+                for o in owners]
 
     @staticmethod
     def _owner_fractions(owners):
@@ -178,14 +186,14 @@ class SpecialLevyService:
                 raise self._levy_access_refusal()
         unit_amount = sum((row.amount for row in rows), Decimal(0))
         weights = self._owner_weights(sum((row.mea for row in rows), Decimal(0)), owners)
-        amounts = distribute_amount(unit_amount, weights)
+        amounts = distribute_amount(unit_amount, [exact for _, exact in weights])
         self.db.add_all([SpecialLevyAllocationSupersession(allocation_id=row.id, organization_id=self.org,
             superseded_by=self.user) for row in rows])
         await self.db.flush()
         created = [SpecialLevyAllocation(id=uuid.uuid4(), organization_id=self.org, property_id=levy.property_id,
             special_levy_id=levy.id, unit_id=unit_id, owner_profile_id=owner.owner_profile_id,
             ownership_history_id=owner.id, mea=weight, amount=amount)
-            for owner, weight, amount in zip(owners, weights, amounts, strict=True)]
+            for owner, (weight, _), amount in zip(owners, weights, amounts, strict=True)]
         self.db.add_all(created)
         self.db.add(AuditEvent(organization_id=self.org, actor_user_id=self.user, entity_type="special_levy",
             entity_id=levy.id, action="special_levy.allocation_moved", payload_diff={
@@ -255,11 +263,6 @@ class SpecialLevyService:
         if property_id is not None:
             stmt = stmt.where(SpecialLevy.property_id == property_id)
         return stmt
-
-    async def owner_allocations(self, owner_id, start: date, end: date, scope_id, property_id=None):
-        stmt = self._allocations_due(start, end, scope_id, property_id).where(
-            SpecialLevyAllocation.owner_profile_id == owner_id)
-        return (await self.db.execute(stmt.order_by(SpecialLevy.due_date, SpecialLevyAllocation.id))).all()
 
     async def property_allocations(self, property_id, start: date, end: date, scope_id):
         """Every owner's counting share of the property's levies due in the period (the settlement, #405)."""

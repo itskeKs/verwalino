@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tarfile
 import tempfile
 import uuid
 import logging
+from contextlib import contextmanager
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
@@ -17,15 +19,26 @@ from sqlalchemy.orm import Session
 from app.deployment import TARGET
 
 from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key
+from app.core.transfer_capacity import exceeded_limits, get_transfer_capacity
 from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository
+from app.services.master_import_service import KIND_COUNTS
 from app.services.organization_archive import (
-    ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, add_bytes, add_member, json_bytes, without_credentials,
+    ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, ArchiveMeter, add_bytes, add_member, json_bytes,
+    without_credentials,
 )
 
 EXPORT_LIFETIME = timedelta(hours=24)
 EXPORT_INTERVAL = timedelta(minutes=1)
 SPOOL_BYTES = 8 * 1024**2
+ASSENT_DOCUMENT_LABELS = {
+    "TERMS": "Nutzungsbedingungen",
+    "AV": "Auftragsverarbeitungsvertrag",
+}
+
+
+def labeled_assent(row):
+    return {**row, "document_label": ASSENT_DOCUMENT_LABELS[row["document"]]}
 
 
 def export_store():
@@ -35,13 +48,55 @@ def export_store():
     return LocalFsDocumentStore(store._root / ".organization-exports")
 
 
-def cleanup_expired_exports(*, now=None):
-    """Expiry applies to bytes too; only this dedicated artifact root is used."""
-    store = export_store()
-    deadline = ((now or datetime.now(timezone.utc)) - EXPORT_LIFETIME).timestamp()
-    if not store._root.exists():
+def import_store():
+    """The private tree the import extracts an archive into (#1333): on the documents volume beside the export
+    artifacts, never in `/tmp`, so that an original moves into the store by rename. One run directory per import,
+    `<organization UUID>/<run UUID>/`, which the import removes after every outcome."""
+    store = get_store()
+    if not isinstance(store, LocalFsDocumentStore):
+        raise RuntimeError("The organization import extracts its archive on the local document store")
+    return LocalFsDocumentStore(store._root / ".organization-imports")
+
+
+def remove_import_remnants(deadline):
+    """Run directories of imports whose process was killed before its cleanup, last changed before `deadline`.
+
+    They hold extracted organization data, including personal data, and no process owns them any more."""
+    root = import_store()._root
+    if root.is_symlink() or not root.is_dir():
         return 0
     removed = 0
+    for organization in root.iterdir():
+        if organization.is_symlink() or not organization.is_dir() or not is_uuid(organization.name):
+            continue
+        try:
+            # A running import removes its own run directory, and the organization's with its last run, at any moment.
+            runs = [run for run in organization.iterdir() if not run.is_symlink() and run.is_dir() and is_uuid(run.name)
+                    and run.stat().st_mtime <= deadline]
+        except FileNotFoundError:
+            continue
+        for run in runs:
+            shutil.rmtree(run, ignore_errors=True)
+            removed += not run.exists()
+    return removed
+
+
+def is_uuid(name):
+    try:
+        uuid.UUID(name)
+    except ValueError:
+        return False
+    return True
+
+
+def cleanup_expired_exports(*, now=None):
+    """Expiry applies to bytes too; only this dedicated artifact root is used. The run directories of killed imports
+    expire with them (`remove_import_remnants`)."""
+    store = export_store()
+    deadline = ((now or datetime.now(timezone.utc)) - EXPORT_LIFETIME).timestamp()
+    removed = remove_import_remnants(deadline)
+    if not store._root.exists():
+        return removed
     for directory in store._root.iterdir():
         if directory.is_symlink() or not directory.is_dir():
             continue
@@ -143,6 +198,9 @@ def export_predicate(name, columns):
     elif name == "dunning_notice":
         checks.append("dunning_scope_access(:org,t.id,'export',t.tenant_profile_id,t.owner_profile_id)")
         checks.append("dunning_source_access(:org,t.id,'export')")
+        # A unit notice concerns every owner of its unit: the export access of each of them (#1127).
+        checks.append("dunning_notice_contact_access(:org,t.tenant_profile_id,t.owner_profile_id,t.unit_id,t.status,"
+                      "t.frozen_display_names,t.included_items,'export')")
     elif name == "special_levy":
         checks.append("special_levy_sources(:org,t.property_id,t.id,t.resolution_id,'export')")
     elif name in {"owners_meeting", "agenda_item", "resolution", "resolution_register_entry"}:
@@ -187,10 +245,16 @@ def row_query(name, spec):
 async def visible_snapshot(db, org, specs):
     queries = [query for name, spec in specs.items() if (query := row_query(name, spec))]
     result = {name: [] for name in specs}
+    # A creation receipt and a CSV import batch keep the deletion refusal of the records they name, whoever made them, so
+    # the archive carries all of them (#750): their read policies show another member's row only while this setting
+    # names the organization and the signed-in user is its active administrator (migration 0234). Only this snapshot
+    # sets it, for its one statement.
+    await db.execute(text("SELECT set_config('app.organization_export',:org,true)"), {"org": str(org)})
     # One SQL statement means one PostgreSQL snapshot across all entities, even
     # while ordinary master-data writers commit in other transactions.
-    rows = await db.execute(text("SELECT * FROM (" + " UNION ALL ".join(queries)
-                                 + ") snapshot ORDER BY entity,data"), {"org": org})
+    rows = (await db.execute(text("SELECT * FROM (" + " UNION ALL ".join(queries)
+                                  + ") snapshot ORDER BY entity,data"), {"org": org})).all()
+    await db.execute(text("SELECT set_config('app.organization_export','',true)"))
     for name, row in rows:
         result[name].append(without_credentials(json.loads(row, parse_float=Decimal)))
     # A child's readable free text must not circumvent a parent's export grant.
@@ -236,17 +300,33 @@ async def visible_snapshot(db, org, specs):
                     return payload.get("storage_uri") in exported_uris
                 if row["action"] in {"mail_prepared", "mail_completed"} and payload.get("person_id"):
                     return subject_exported("person", payload["person_id"])
-            elif name == "master_import_batch":
-                return all(subject_exported(item["kind"], item["id"]) for item in row["result"]["rows"])
             elif name == "dunning_batch":
                 return all(subject_exported("dunning_notice", item["notice_id"])
                     and subject_exported("lease_agreement", item["lease_agreement_id"]) for item in row["result"])
             return True
-        for name in ("audit_event", "master_import_batch", "dunning_batch"):
+        for name in ("audit_event", "dunning_batch"):
             before = result.get(name, [])
             kept = [row for row in before if semantic_access(name, row)]
             if len(kept) != len(before):
                 result[name], changed = kept, True
+        # A CSV import batch keeps the deletion refusal of every record it names (#750). It is carried with the rows of
+        # the records the archive holds and their counts, so a record outside the export grant neither drops the refusal
+        # of the others nor shows its identity, key or count; a batch none of whose records is exported is left out. The
+        # rows of a cut batch lose their CSV line number, whose gaps would count the rows left out.
+        batches = []
+        for batch in result.get("master_import_batch", []):
+            named = batch["result"]["rows"]
+            held = [item for item in named if subject_exported(item["kind"], item["id"])]
+            if len(held) == len(named):
+                batches.append(batch)
+                continue
+            changed = True
+            held = [{key: value for key, value in item.items() if key != "line"} for item in held]
+            if held:
+                batches.append({**batch, "result": {**batch["result"], "rows": held, "counts": {
+                    plural: sum(item["kind"] == kind for item in held) for kind, plural in KIND_COUNTS.items()}}})
+        if "master_import_batch" in result:
+            result["master_import_batch"] = batches
     return result
 
 
@@ -259,6 +339,27 @@ def source_identity_maps(snapshot):
         for entity, identities in (event.get("payload_diff") or {}).get("source_ids", {}).items():
             result.setdefault(entity, {}).update(identities)
     return result
+
+
+@contextmanager
+def unpublished_artifact(store, organization_id):
+    """Write the archive straight into its artifact on the document volume, never into `/tmp`.
+
+    A hosted container's temporary directory (128 MiB) is far smaller than an organization's
+    originals (#1107). The artifact stays `.pending` until the audit commits; a failure removes it.
+    """
+    export_id = uuid.uuid4()
+    path = store._resolve_key(f"{organization_id}/{export_id}.pending")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store._root.chmod(0o700)
+    path.parent.chmod(0o700)
+    try:
+        with path.open("xb") as output:
+            path.chmod(0o600)
+            yield export_id, path, output
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 async def create_export(db, auth, *, app_version):
@@ -285,8 +386,11 @@ async def create_export(db, auth, *, app_version):
                 "organization": None, "entity_order": [], "row_counts": {}, "sha256": {},
                 "documents": [], "excluded_entities": [], "excluded_columns": {}}
     hashes = manifest["sha256"]
-    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES) as output:
-        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+    meter = ArchiveMeter()
+    with unpublished_artifact(store, auth.organization_id) as (export_id, path, output):
+        # An empty name keeps the artifact's file name out of the gzip header: the import accepts
+        # only a header without flags.
+        with tarfile.open(name="", fileobj=output, mode="w:gz") as archive:
             for name in order:
                 spec = specs[name]
                 readable = set(spec["readable"] or []) - SECRET_COLUMNS
@@ -297,6 +401,8 @@ async def create_export(db, auth, *, app_version):
                 if excluded:
                     manifest["excluded_columns"][name] = excluded
                 rows = snapshot[name]
+                if name == "legal_document_assent":
+                    rows = [labeled_assent(row) for row in rows]
                 manifest["entity_order"].append(name)
                 manifest["row_counts"][name] = len(rows)
                 if name == "organization":
@@ -304,7 +410,10 @@ async def create_export(db, auth, *, app_version):
                         raise HTTPException(404, "Organisation nicht gefunden.")
                     manifest["organization"] = {k: rows[0][k] for k in ("id", "name")}
                 source_ids = source_ids_by_entity.get(name, {})
-                content = b"".join(json_bytes({**row, **({"source_id": source_ids.get(row["id"], row["id"])} if row.get("id") else {})}) + b"\n" for row in rows)
+                lines = [json_bytes({**row, **({"source_id": source_ids.get(row["id"], row["id"])} if row.get("id") else {})}) + b"\n" for row in rows]
+                for line in lines:
+                    meter.row(line, json.loads(line, parse_float=Decimal))
+                content = b"".join(lines)
                 add_bytes(archive, f"entities/{name}.jsonl", content, hashes)
                 for row in rows:
                     if name == "audit_event" and row["action"] == "mail_prepared":
@@ -319,7 +428,9 @@ async def create_export(db, auth, *, app_version):
                     member = f"documents/{row['id']}"
                     if member in hashes:
                         raise HTTPException(409, "Mehrdeutige Dokumentkennung. Bitte prüfen Sie die Quelldaten.")
-                    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES) as original:
+                    # The checksum is verified before the bytes enter the archive. A copy larger than
+                    # the spool spills into an unnamed file next to the artifact, not into `/tmp`.
+                    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=path.parent) as original:
                         sha, size = hashlib.sha256(), 0
                         try:
                             for chunk in get_store().iter_bytes(uri):
@@ -341,7 +452,6 @@ async def create_export(db, auth, *, app_version):
                     from app.api.cost_entries import _render_cost_entries_csv
                     from app.models import Payment, CostEntry
                     from datetime import date
-                    from decimal import Decimal
                     model, render = (Payment, _render_payments_csv) if name == "payment" else (CostEntry, _render_cost_entries_csv)
                     items = []
                     for row in rows:
@@ -357,33 +467,22 @@ async def create_export(db, auth, *, app_version):
                     add_bytes(archive, f"csv/{name}.csv", render(items), hashes)
             add_bytes(archive, "README.md", README.encode(), hashes)
             add_bytes(archive, "manifest.json", json_bytes(manifest), {})
-        output.seek(0)
+        # What the import would count in this archive, against the capacity table it reads: the export is delivered
+        # either way, and a limit it exceeds is stated with the download (#1332).
+        exceeded = exceeded_limits(meter.figures(archive.members, output.tell()), get_transfer_capacity())
         # The response is streamed from disk. The export is separate from originals
         # and never contributes duplicate document bytes to the organization quota.
-        store, export_id = export_store(), uuid.uuid4()
         published = store._resolve_key(f"{auth.organization_id}/{export_id}.tar.gz")
         key = f"{auth.organization_id}/{export_id}.pending"
-        path = store._resolve_key(key)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        store._root.chmod(0o700)
-        path.parent.chmod(0o700)
-        try:
-            with path.open("xb") as target:
-                import shutil
-                shutil.copyfileobj(output, target)
-            path.chmod(0o600)
-            transaction = db.sync_session.get_transaction()
-            db.info.setdefault("uncommitted_storage", []).append((store, key, transaction))
-            db.info["replaced_organization_exports"] = [p for p in path.parent.glob("*.tar.gz") if p != path]
-            db.info["publishing_organization_export"] = (path, published)
-            await AuditRepository(db, auth.organization_id).create(AuditEvent(
-                id=export_id, actor_user_id=auth.user_id, entity_type="organization", entity_id=auth.organization_id,
-                action="organization.export.created", payload_diff={"expires_at": (now + EXPORT_LIFETIME).isoformat()},
-            ))
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return export_id, path
+        transaction = db.sync_session.get_transaction()
+        db.info.setdefault("uncommitted_storage", []).append((store, key, transaction))
+        db.info["replaced_organization_exports"] = [p for p in path.parent.glob("*.tar.gz") if p != path]
+        db.info["publishing_organization_export"] = (path, published)
+        await AuditRepository(db, auth.organization_id).create(AuditEvent(
+            id=export_id, actor_user_id=auth.user_id, entity_type="organization", entity_id=auth.organization_id,
+            action="organization.export.created", payload_diff={"expires_at": (now + EXPORT_LIFETIME).isoformat()},
+        ))
+    return export_id, path, exceeded
 
 
 async def download_export(db, auth, export_id):
@@ -394,16 +493,24 @@ async def download_export(db, auth, export_id):
     # authority from an archive created by a different administrator.
     specs = await inventory(db)
     snapshot = await visible_snapshot(db, auth.organization_id, specs)
+    meter = ArchiveMeter()
     with tarfile.open(path, "r:gz") as archive:
         manifest = json.load(archive.extractfile("manifest.json"))
         if datetime.fromisoformat(manifest["created"]) + EXPORT_LIFETIME <= datetime.now(timezone.utc):
             raise HTTPException(404, "Export nicht gefunden oder abgelaufen.")
         for name in manifest["entity_order"]:
-            expected = [json.loads(line, parse_float=Decimal) for line in archive.extractfile(f"entities/{name}.jsonl")]
+            expected = []
+            for line in archive.extractfile(f"entities/{name}.jsonl"):
+                expected.append(json.loads(line, parse_float=Decimal))
+                meter.row(line, expected[-1])
             visible = snapshot[name]
             # Full values, not only IDs: a changed/restricted row invalidates the
             # old download. The administrator can request a current export.
             available = {json_bytes(row) for row in visible}
+            if name == "legal_document_assent":
+                # Both the original row shape and the labeled shape may be on disk.
+                available.update(json_bytes(labeled_assent(row)) for row in visible)
             if any(json_bytes({k: v for k, v in row.items() if k != "source_id"}) not in available for row in expected):
                 raise HTTPException(404, "Export nicht mehr verfügbar. Bitte erstellen Sie einen neuen Export.")
-    return path
+        members = archive.getmembers()
+    return path, exceeded_limits(meter.figures(members, path.stat().st_size), get_transfer_capacity())

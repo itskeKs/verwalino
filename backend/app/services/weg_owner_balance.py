@@ -1,7 +1,7 @@
 """Read the frozen WEG result for both the page and the PDF; never recalculate money."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -18,17 +18,35 @@ def recipients_of_the_day_apply(payload: dict | None, recipients: Sequence | Non
 
 
 def owner_balance_results(payload: dict | None, recipients: Sequence | None = None,
-                          resolution_date: date | None = None) -> list[dict]:
+                          resolution_date: date | None = None,
+                          takebacks: Mapping[str, Sequence[dict]] | None = None,
+                          late_bookings: Mapping[str, Sequence[dict]] | None = None,
+                          refund_takebacks: Mapping[str, Sequence[dict]] | None = None) -> list[dict]:
     """The owners' figures of a frozen statement.
 
     `recipients` are the owners of each unit on `resolution_date`, the day of the linked resolution, frozen with the link
     (#901, rows with `unit_id`, `owner_profile_id` and the cent-exact `amount`): the Spitze of each unit then belongs to them
     instead of to the owners of the key date. An owner who no longer receives it keeps their own Hausgeld block and
     their Zahlbetrag loses the Spitze; a recipient without a result in the statement (no day in the period) has only the Spitze.
+
+    `takebacks` are the lines that name the credits a Storno took back, per owner (`app.services.weg_takebacks.takeback_lines`,
+    #1121): an owner who has some gets them as `takebacks`; the key exists for no other owner, so a statement without a
+    `credited_by` in its record has the results it always had. `late_bookings` are the lines that name the payments the statement
+    credits for a year that was already closed, per owner (`app.services.weg_late_bookings.late_booking_lines`, #1122), kept the same
+    way under `late_bookings`: a statement without a `closed_by` in its record has the results it always had. `refund_takebacks` are the
+    lines that name the refunds a Storno gave back, per owner (`app.services.weg_takebacks.refund_takeback_lines`, #1260), kept under
+    `refund_takebacks` the same way: a statement without a `charged_by` in its record has the results it always had.
     """
     results = _frozen_results(payload)
     if recipients_of_the_day_apply(payload, recipients, resolution_date):
         _lay_over_the_recipients_of_the_day(payload, results, recipients, resolution_date)
+    for result in results:
+        if takebacks and takebacks.get(result['owner_profile_id']):
+            result['takebacks'] = list(takebacks[result['owner_profile_id']])
+        if late_bookings and late_bookings.get(result['owner_profile_id']):
+            result['late_bookings'] = list(late_bookings[result['owner_profile_id']])
+        if refund_takebacks and refund_takebacks.get(result['owner_profile_id']):
+            result['refund_takebacks'] = list(refund_takebacks[result['owner_profile_id']])
     return results
 
 

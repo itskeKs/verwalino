@@ -1,9 +1,13 @@
 # ADR-0010: Segregation of funds (Vermögenstrennung) for payments — DB constraint hardening now, no second RLS axis
 
-Status: **Proposed** (confirmation by the human pending — no code/commit yet)
+Status: **Accepted** on 2026-12-09 (the owner, a certified property manager, confirmed the recorded answers to the nine questions of [#785](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7547712130) as the specialist confirmation; question 9 found this ADR's separation of funds sufficient)
 Date: 2026-06-02 · Context: M6 (resolves the item explicitly deferred to M6 in M0) · Reference: [0001-organization-isolation-rls.md](0001-organization-isolation-rls.md) (§Delimitation: "DB hardening of the segregation of funds at the earliest with M6") · [../architecture.md](../architecture.md) §2.6, assumption A-4, §9 item 4 · [../m6-zahlungen-mietkonto.md](../m6-zahlungen-mietkonto.md) §4 · [../sdd-property-management-mvp.md](../sdd-property-management-mvp.md) §4 (segregation of funds), §6.3
 
-> M0 (architecture.md A-4, ADR-0001 §Delimitation) explicitly recorded: segregation of funds is, in M0, **only prepared in the model**; the question of **DB hardening** is "to be decided at the earliest with M6, when accounts/payments are real." M6 makes accounts/payments real — this ADR decides it. **[DECISION]** for the human.
+> M0 (architecture.md A-4, ADR-0001 §Delimitation) explicitly recorded: segregation of funds is, in M0, **only prepared in the model**; the question of **DB hardening** is "to be decided at the earliest with M6, when accounts/payments are real." M6 makes accounts/payments real — this ADR decides it.
+
+## Confirmation of 2026-12-09 (#785)
+
+Question 9 of [#785](https://github.com/itskeKs/verwalino/issues/785) asked whether the separation of community funds described here is sufficient. The owner decision of [2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968): it is sufficient, with its own bank accounts and its accounting scope per WEG ([setup](../operations/accounting-scope-setup.md)); a database per community is not built. On 2026-12-09 the owner, a certified property manager (zertifizierter Verwalter), [confirmed the recorded answers](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7547712130) to the nine questions as the specialist confirmation this ADR waited for. ADR-0010, [ADR-0007](0007-weg-settlement-balance-and-economic-plan.md) and [ADR-0008](0008-asset-report-mvp-scope.md) are accepted. Nothing in the rules below changes.
 
 ## Context
 
@@ -24,13 +28,19 @@ With M6, real **money movements** (`payment`) against **accounts** (`bank_accoun
 
 ## Decision
 
-**Option B — DB constraint hardening of the asset coherence; no second RLS axis.** *(Recommendation, [DECISION E6-4])*
+**Option B — DB constraint hardening of the asset coherence; no second RLS axis.** *(Decided and confirmed 2026-12-09, [DECISION E6-4])*
 
 1. **Account anchor remains, becomes the mandatory pivot:** `bank_account` belongs to exactly one `property` (column `property_id` already exists) and optionally to one `management_mandate`. A payment is **always** captured against an account (`payment.bank_account_id NOT NULL`).
 2. **Payment inherits the asset reference from the account, not freely selectable:** `payment.property_id` (and `management_mandate_id`) are derived/mirrored **from the chosen `bank_account`**, not set independently. Secured DB-side via a **composite foreign key**: `payment(organization_id, bank_account_id, property_id)` references `bank_account(organization_id, id, property_id)` (with a matching UNIQUE index on `bank_account`). This makes "payment on account X claims property Y, but account X belongs to property Z" **impossible in the DB** — not just an app convention.
 3. **No cross-booking across mandates/properties:** Since property/mandate of the payment follow from the account and accounts are separated per property, the segregation of funds is enforced as a **coherence invariant** of the table.
 4. **Organization isolation (I1) unchanged:** All M6 tables carry `organization_id` + RLS (four policies, fail-closed, pattern `0010`/`0014`) like everything else. The asset hardening is an **additional** coherence layer *within* the org, **not** a replacement for RLS.
-5. **Account type consistency (plausibility, no hard constraint in the MVP):** From a domain perspective, security deposit payments belong on the security deposit account, reserve portions on the reserve account. **[§18/domain F6-2]** whether this is enforced in the MVP as a **hard** CHECK (`payment.payment_type` ↔ `bank_account.account_type`) or only carried as a **warning**. Recommendation: **warning/plausibility** in the MVP (real-world data is messy; a hard constraint can block legitimate special cases), but the property↔account coherence (item 2) **hard**. Must be domain-reviewed.
+5. **Account type consistency (plausibility, no hard constraint in the MVP):** From a domain perspective, security deposit payments belong on the security deposit account, reserve portions on the reserve account. **Decided (F6-2, confirmed with this ADR):** this is carried as a **warning/plausibility** check and not as a **hard** CHECK (`payment.payment_type` ↔ `bank_account.account_type`) in the MVP (real-world data is messy; a hard constraint can block legitimate special cases), but the property↔account coherence (item 2) is **hard**.
+
+   | Payment type | Expected account type |
+   | --- | --- |
+   | `KAUTION` | `KAUTION` |
+   | `RUECKLAGENANTEIL` | `RUECKLAGE` |
+   | `RUECKLAGENENTNAHME` | `RUECKLAGE` |
 
 **Rationale.** Fiduciary/third-party funds segregation tolerates — just like the organization isolation in ADR-0001 — no pure app-layer discipline: a cross-booking is liability-relevant. A **composite FK coherence** makes the segregation a *property of the storage* (the ADR-0001 guiding motif), without the operational overhead and reporting friction of a second RLS axis. Option C (second RLS axis) would be the strongest isolation, but is excessive for an MVP and would stand in the way of the cross-mandate management views (deadline monitor, all open items) that ADR-0001 names as a desired advantage of the shared-DB architecture. Option B hard-secures the concretely endangered scenario (cross-booking of money) and leaves the later upgrade to C open, should an audit demand it.
 
@@ -44,8 +54,8 @@ With M6, real **money movements** (`payment`) against **accounts** (`bank_accoun
 
 **Negative / to note:**
 - The composite FK requires an additional UNIQUE index `(organization_id, id, property_id)` on `bank_account` and care during migration (m6 §8).
-- The account type ↔ payment type consistency remains soft in the MVP (F6-2) — a deliberately accepted remainder, to be domain-reviewed.
-- A later upgrade to option C (second RLS axis) would remain possible, but would be a separate, deliberate step (tenant context extension) — recorded here, not blocked.
+- The account type ↔ payment type consistency remains soft in the MVP (F6-2) — a deliberately accepted remainder, confirmed with this ADR.
+- A later upgrade to option C (second RLS axis) would remain possible, but would be a separate, deliberate step (tenant context extension) — recorded here, not blocked. A database per community is not built (question 9).
 
 **Non-negotiable (consequences of this ADR):**
 1. A payment is always captured against exactly one `bank_account`; property/mandate of the payment follow from the account and are bound to the account DB-side (composite FK) — cross-booking is impossible.
@@ -53,4 +63,4 @@ With M6, real **money movements** (`payment`) against **accounts** (`bank_accoun
 3. Organization isolation (I1, RLS) remains the primary, org-wide isolation axis, unchanged; the asset hardening complements it *within* the org, does not replace it.
 4. The property↔account coherence is evidenced by a negative test that sees a cross-booking attempt fail DB-side (m6 §7).
 
-> **[§18/domain] No self-certification:** This ADR makes the segregation of funds for payments *transparent and coherent as enforced by the DB* and discloses that the *complete* mandate-bound DB isolation (option C) is deliberately not implemented. Whether the coherence hardening suffices for the fiduciary/third-party funds requirements in the specific operation must be domain-reviewed (tax advisor/specialist attorney, if applicable auditor (Wirtschaftsprüfer)).
+> **Scope of the confirmation:** This ADR makes the segregation of funds for payments *transparent and coherent as enforced by the DB* and discloses that the *complete* mandate-bound DB isolation (option C) is deliberately not implemented. The owner, a certified property manager, found the separation sufficient (question 9, confirmed 2026-12-09). An operation with stricter fiduciary requirements of its own (for example an audit by an auditor (Wirtschaftsprüfer)) is a case for its own check and is not decided here.

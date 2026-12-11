@@ -39,5 +39,9 @@ not re-open the question.
   (no permanent preparation mode) and its admin UI becomes one coherent permissions area instead
   of five menu items (#33; implementation #73).
 - Tenant portal: planned right after the hosted launch, not last (#33, #41).
+- Booking calendar: German time (Europe/Berlin) everywhere. One helper (`app.engine.booking_day`) gives
+  the booking date and the booking year of an instant; every date default, every retention anchor and
+  the erasure run read it, so no UTC date decides a booking year or the end of a retention period.
+  Stored rows are not rewritten (#749).
 - Roadmap order and open domain work: `docs/roadmap.md` and the domain issues define scope and
   flows, never design.

@@ -68,7 +68,8 @@ from app.engine.types import (
 )
 from app.engine.vermoegensbericht import AssetReportResult, build_vermoegensbericht
 from app.engine.weg import (
-    WegCostCapError, WegLevyOwnerError, WegShareSumError, WegValidationError, compute_weg_jahresabrechnung,
+    WegCostCapError, WegLevyOwnerError, WegOwnerOverlapError, WegShareSumError, WegSoleOwnerShareError,
+    WegValidationError, compute_weg_jahresabrechnung,
 )
 from app.models.audit_event import AuditEvent
 from app.services.financial_scope_service import FinancialScopeService
@@ -89,7 +90,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-from app.services.reserve_ledger_service import ReserveLedgerService
+from app.services.reserve_ledger_service import PAYMENT_LINK_STAYS, CorrectionEntries, ReserveLedgerService
 from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPeriodConflict
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
@@ -104,11 +105,26 @@ DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SCOPE_DEPENDENCY': 'Dieser Entwurf besitzt eine unveränderbare Zuordnung zu einem Abrechnungskreis und kann nicht gelöscht werden.',
     'SETTLEMENT_DELETE_HAS_EVIDENCE': 'Dieser Entwurf wird von aufbewahrungspflichtigen Nachweisen verwendet und kann nicht gelöscht werden.',
 }
-# The sentence of the same code for the draft of a correction (#1137): the draft stays, and the way on is taking its entries back
-# (they are never deleted) and finalizing the correction, which then shows the figures of the statement it corrects.
-CORRECTION_DRAFT_LEDGER_MESSAGE = (
-    'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
-    'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.')
+
+
+def correction_draft_ledger_message(entries: CorrectionEntries) -> str:
+    """The sentence of the same code for the draft of a correction (#1137, #1178).
+
+    The draft stays: its entries are never deleted. The way on is taking back the entries the Rücklagenbuch offers a button on, named by
+    the labels of those buttons, and finalizing the correction, which then shows the figures of the statement it corrects. The link of
+    a booked payment is taken back by no button, so a draft that has one can only be finalized with it. Only what the entries offer now
+    is named: once every one is taken back, finalizing is all that is left.
+    """
+    base = 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden.'
+    buttons = ' oder '.join(f'„{label}“' for label in entries.labels)
+    if entries.payment_link:
+        # The refusal of taking a link back, in its own words (`PAYMENT_LINK_STAYS`), and what follows from it.
+        stays = PAYMENT_LINK_STAYS['message'].removesuffix('.') + '; der Korrekturentwurf kann nur mit ihr finalisiert werden.'
+        others = f' Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im Rücklagenbuch mit {buttons} auf.' if buttons else ''
+        return f'{base}{others} {stays}'
+    if buttons:
+        return f'{base} Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit {buttons} auf und finalisieren Sie danach den Korrekturentwurf.'
+    return f'{base} Finalisieren Sie den Korrekturentwurf.'
 
 
 def _share_sum_refusal(exc: WegShareSumError) -> dict:
@@ -124,6 +140,48 @@ def _share_sum_refusal(exc: WegShareSumError) -> dict:
             f'{exc.span_start:%d.%m.%Y} bis {exc.span_end:%d.%m.%Y} zusammen {total.replace(".", ",")} '
             f'statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit „Korrigieren“ in der '
             f'Eigentümer-Historie der Einheit und berechnen Sie die Abrechnung erneut.'),
+    }
+
+
+def _sole_owner_share_refusal(exc: WegSoleOwnerShareError, owner_name: str) -> dict:
+    """The structured 422 of a unit whose only owner on the key date has a share that is neither empty, 1 nor 100 (#747).
+
+    The unit would be charged to that owner whole, which a stale share (a co-owner list with a gap, a buy-out) does not
+    say; the statement names the unit, the owner and the period and leaves the decision to the manager.
+    """
+    share = format(exc.mea_share.normalize(), 'f').replace('.', ',')
+    return {
+        'code': 'weg_sole_owner_share_mismatch',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number, 'owner_profile_id': str(exc.owner_profile_id),
+        'span_start': exc.span_start.isoformat(), 'span_end': exc.span_end.isoformat(),
+        'mea_share': str(exc.mea_share),
+        'message': (
+            f'Laut Eigentümer-Historie ist {owner_name} vom {exc.span_start:%d.%m.%Y} bis zum Stichtag '
+            f'{exc.span_end:%d.%m.%Y} der einzige Eigentümer von Einheit {exc.unit_number}, der MEA-Anteil ist aber '
+            f'mit {share} eingetragen statt leer, 1 oder 100. Damit trüge {owner_name} die ganze Einheit. Bitte prüfen '
+            f'Sie die Eigentümer-Historie der Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie '
+            f'den Eintrag von {owner_name} am Tag vor dem Wechsel und tragen Sie {owner_name} ab dem Wechsel ohne Anteil '
+            f'oder mit 100 neu ein; war der Anteil von Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. '
+            f'Berechnen Sie die Abrechnung danach erneut.'),
+    }
+
+
+def _owner_overlap_refusal(exc: WegOwnerOverlapError, owner_name: str) -> dict:
+    """The structured 422 of a unit whose ownership history holds one owner twice on the same days (#747).
+
+    The database refuses such rows, so this only guards input that bypassed it; the statement names the unit, the
+    owner and the days instead of reporting a co-ownership that does not exist.
+    """
+    return {
+        'code': 'weg_owner_rows_overlap',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number, 'owner_profile_id': str(exc.owner_profile_id),
+        'period_start': exc.period_start.isoformat(), 'period_end': exc.period_end.isoformat(),
+        'message': (
+            f'Laut Eigentümer-Historie ist {owner_name} für Einheit {exc.unit_number} vom {exc.period_start:%d.%m.%Y} '
+            f'bis {exc.period_end:%d.%m.%Y} mehrfach zugleich eingetragen. Ein Eigentümer kann '
+            f'eine Einheit an einem Tag nur einmal besitzen, deshalb kann die Abrechnung nicht berechnet werden. Bitte '
+            f'korrigieren Sie die Einträge in der Eigentümer-Historie der Einheit und berechnen Sie die Abrechnung '
+            f'erneut.'),
     }
 
 
@@ -273,7 +331,8 @@ class WegSettlementService:
             return None
         message = DELETE_MESSAGES[code]
         if code == 'SETTLEMENT_DELETE_HAS_LEDGER' and await self._runs.corrected_run(run_id) is not None:
-            message = CORRECTION_DRAFT_LEDGER_MESSAGE
+            message = correction_draft_ledger_message(
+                await ReserveLedgerService(self._session, self._org_id, self._user_id).correction_entries(run_id))
         return {'code': code, 'message': message}
 
     async def delete_draft(self, run_id: uuid.UUID, *, asset_report=False) -> None:
@@ -683,7 +742,7 @@ class WegSettlementService:
         if run is None:
             raise HTTPException(status_code=404, detail="Settlement run not found")
         if run.run_type != "VERMOEGENSBERICHT":
-            raise HTTPException(status_code=422, detail="Run is not a Vermoegensbericht")
+            raise HTTPException(status_code=422, detail="Run is not a Vermögensbericht")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
@@ -703,9 +762,24 @@ class WegSettlementService:
             raise HTTPException(status_code=422, detail=_levy_owner_refusal(exc)) from exc
         except WegCostCapError as exc:
             raise HTTPException(status_code=422, detail=_cost_cap_refusal(exc)) from exc
+        except WegSoleOwnerShareError as exc:
+            raise HTTPException(
+                status_code=422, detail=_sole_owner_share_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
+            ) from exc
+        except WegOwnerOverlapError as exc:
+            raise HTTPException(
+                status_code=422, detail=_owner_overlap_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
+            ) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht moeglich: {exc}")
+            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht möglich: {exc}")
         return inp, result
+
+    async def _owner_name(self, run: SettlementRun, owner_id: uuid.UUID) -> str:
+        """The name of an owner of the statement's property for a refusal, 'der Eigentümer' when it has none."""
+        for owner, person in await self._runs.owner_profiles_for_property(run.property_id):
+            if owner.id == owner_id and person is not None:
+                return ' '.join(part for part in (person.first_name, person.last_name) if part) or 'der Eigentümer'
+        return 'der Eigentümer'
 
     def _plan_reserve_per_owner(self, rows: list[dict]) -> tuple[OwnerAdvanceInput, ...]:
         """Sum canonical reserve plan rows without another owner distribution (#401).
@@ -990,9 +1064,7 @@ class WegSettlementService:
                     positions.append(WegCostPositionInput(**base))
                 continue
             lines = evidence.get(entry.id, [])
-            in_period = [line for line in lines if start <= line.value_date <= end]
-            paid = sum((line.amount for line in in_period), zero)
-            caught_up, caught_dates = frozen.caught_up(entry.id, lines, start)
+            paid, caught_up, evidence_dates, evidence_lines = frozen.evidence(entry.id, lines, start, end)
             remainder = entry.gross_amount - sum((line.amount for line in lines), zero) - charge.declared
             declared_in, declared_on = zero, None
             # Something is open only on the side of the gross amount; a cost already covered above it is not
@@ -1014,7 +1086,7 @@ class WegSettlementService:
             positions.append(WegCostPositionInput(
                 **base, charge_basis=CHARGE_PAYMENT_YEAR, paid_in_period=paid, declared_in_period=declared_in,
                 caught_up=caught_up, declared_date=declared_on,
-                evidence_dates=tuple(sorted({line.value_date for line in in_period} | set(caught_dates))),
+                evidence_dates=evidence_dates, evidence_lines=evidence_lines,
                 charged_before=charge.charged, reserve_deducted_before=charge.reserve_deducted))
 
         for declaration in extras.cost_payments:
@@ -1092,38 +1164,38 @@ class WegSettlementService:
                 sort += 1
             # Subtotals (umlagefaehig / nicht / reserve) + cost total + plan + Spitze.
             self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
-                                         "Summe umlagefaehige Kosten", owner.subtotal_umlagefaehig,
-                                         sort, note="umlagefaehig + gemischt")); sort += 1
+                                         "Summe umlagefähige Kosten", owner.subtotal_umlagefaehig,
+                                         sort, note="umlagefähig + gemischt")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
-                                         "Summe nicht umlagefaehige Kosten",
+                                         "Summe nicht umlagefähige Kosten",
                                          owner.subtotal_nicht_umlagefaehig, sort,
-                                         note="nicht umlagefaehig")); sort += 1
+                                         note="nicht umlagefähig")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "OWNER_COST_TOTAL",
                                          "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
-                                         sort, note="umlagefaehig + nicht umlagefaehig (ohne Ruecklage)")); sort += 1
+                                         sort, note="umlagefähig + nicht umlagefähig (ohne Rücklage)")); sort += 1
             if owner.plan_reserve_soll != 0:
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_SOLL",
-                                             "Ruecklagenzufuehrung laut Wirtschaftsplan (Soll)",
+                                             "Rücklagenzuführung laut Wirtschaftsplan (Soll)",
                                              owner.plan_reserve_soll, sort,
                                              note="Soll-Position laut Wirtschaftsplan")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
-                                         "Soll-Vorschuesse (Wirtschaftsplan)", owner.plan_advance,
+                                         "Soll-Vorschüsse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
             # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
             # on the key date, 0.00 for an owner who owns none then.
             self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Ruecklage-Soll - "
-                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorlaeufig)")); sort += 1
+                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorläufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
-                                             "Zufuehrung Erhaltungsruecklage (Ihr Anteil)",
+                                             "Zuführung Erhaltungsrücklage (Ihr Anteil)",
                                              owner.subtotal_reserve, sort,
                                              note=owner.reserve_notice or "Vermögensbildung (keine Kostenumlage)")); sort += 1
             if owner.paid_advances is not None:
                 self._session.add(self._line(run, owner.owner_profile_id, "ADVANCE_PAYMENT",
-                                             "(nachrichtlich) geleistete Vorschuesse",
+                                             "(nachrichtlich) geleistete Vorschüsse",
                                              owner.paid_advances, sort,
                                              note="Zahlungsstand, nicht beschlussrelevant")); sort += 1
 
@@ -1133,7 +1205,7 @@ class WegSettlementService:
         # it after the year before was finalized, the note names the difference (a line type of its own would need a migration).
         corrections = Decimal((ledger or {}).get('opening_corrections') or '0.00')
         self._session.add(self._line(run, None, "RESERVE_OPENING",
-                                     "Erhaltungsruecklage Anfangsbestand", dev.opening_balance, sort,
+                                     "Erhaltungsrücklage Anfangsbestand", dev.opening_balance, sort,
                                      note=opening_note(corrections))); sort += 1
         if dev.late_cash_total:
             self._session.add(self._line(run, None, 'RESERVE_LATE_CASH', 'Nachträgliche Buchungen zum abgeschlossenen Jahr',
@@ -1142,13 +1214,13 @@ class WegSettlementService:
             self._session.add(self._line(run, None, 'RESERVE_ADJUSTMENT', 'Begründete Rücklagenkorrekturen',
                                          dev.overrides_total, sort, note='Rücklagenbuch')); sort += 1
         self._session.add(self._line(run, None, "RESERVE_CONTRIBUTION",
-                                     "Zufuehrung Erhaltungsruecklage (gesamt)", dev.contributions_total,
+                                     "Zuführung Erhaltungsrücklage (gesamt)", dev.contributions_total,
                                      sort)); sort += 1
         self._session.add(self._line(run, None, "RESERVE_WITHDRAWAL",
-                                     "Entnahme Erhaltungsruecklage", dev.withdrawals_total, sort,
+                                     "Entnahme Erhaltungsrücklage", dev.withdrawals_total, sort,
                                      note="Entnahme laut Rücklagenbuch")); sort += 1
         self._session.add(self._line(run, None, "RESERVE_CLOSING",
-                                     "Erhaltungsruecklage Endbestand", dev.closing_balance, sort,
+                                     "Erhaltungsrücklage Endbestand", dev.closing_balance, sort,
                                      note="Anfang + Zuführung − Entnahme ± Korrekturen + nachträgliche Buchungen")); sort += 1
         await self._session.flush()
 
@@ -1240,7 +1312,7 @@ class WegSettlementService:
         try:
             result = build_vermoegensbericht(inp)
         except (WegValidationError, DistributionError) as exc:
-            raise HTTPException(status_code=422, detail=f"Vermoegensbericht nicht moeglich: {exc}")
+            raise HTTPException(status_code=422, detail=f"Vermögensbericht nicht möglich: {exc}")
         return inp, result
 
     def _write_report_lines(self, run: SettlementRun, result: AssetReportResult) -> None:

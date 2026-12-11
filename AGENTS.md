@@ -49,10 +49,11 @@ enforcement; every baseline and safety rule here stays in force.
 - A task is a GitHub issue written as a spec: What → Why it happens → Proposed change →
   User check → Acceptance → Out of scope (`.github/ISSUE_TEMPLATE/task.md`). Read it with
   `gh issue view N -R itskeKs/verwalino`. There is no task list file.
-- Scope is the issue's acceptance list: nothing less, nothing unasked. Do not add request or
-  response fields, parameters, configuration keys, endpoints or options the issue does not name,
-  and do not refactor neighbours in passing. One issue, one branch, one PR. `Closes #N` only when
-  every acceptance box is done; otherwise `Refs #N` plus what remains.
+- Scope is the issue's acceptance list: nothing less, nothing unasked; the only exception is a small
+  defect fix under the finding rule below. Do not add features, request or response fields,
+  parameters, configuration keys, endpoints or options the issue does not name, and do not refactor
+  neighbours in passing. One issue, one branch, one PR. `Closes #N` only when every acceptance box
+  is done; otherwise `Refs #N` plus what remains.
 - At the merge the merging session ticks the acceptance boxes of the issue that the PR body
   proves, and reopens the issue when a box has no proof.
 - The merge is a merge commit, never squash; the merging session writes the merge comment:
@@ -62,12 +63,29 @@ enforcement; every baseline and safety rule here stays in force.
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
   the issue and waits for the owner's word only if the cut changes the acceptance.
+- Sweep before coding: when an issue fixes a defect that one mechanism can cause at more than one
+  place, the session searches for all places of that mechanism before the first branch and lists
+  them in the issue. Every place is either an acceptance box or named under "Out of scope" with its
+  reason. A blanket exclusion ("other places", "elsewhere", "the rest") is not a valid
+  "Out of scope" entry.
+- Such an issue carries a guard in its acceptance (test, lint rule or check) that covers every
+  place of the class and fails when a new one appears, or says why none is possible.
+- Places that do not fit the PR (another mechanism, a second migration, a risky area) go into one
+  follow-up issue or the open bundle of the class, created with the list before the first branch,
+  not found by the review.
 - Red first: the scenario and the unit tests fail without the change, then the smallest change
   turns them green, then refactor with the tests still green.
-- A finding outside the scope is recorded, never extra code and not an issue of its own by
-  default. A finding is what a review or an acceptance run saw and the session confirmed against
-  code or logs; a class is a kind of defect that one mechanism fixes at many places. Record it in
-  exactly one place and say in the PR description where:
+- A finding outside the scope is fixed in the same PR, the only exception to "nothing unasked", when
+  all of these hold: it is a confirmed defect (a finding, defined below); it is in a file the PR
+  changes for its own acceptance; all fixes in passing of the PR together are at most about 20
+  changed lines including their tests; it needs no migration and no new route, field, parameter or
+  configuration key; it changes no existing route, API contract or visible behaviour beyond the
+  defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
+  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
+  own by default. A finding is what a review or an acceptance run saw and the session confirmed
+  against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
+  it in exactly one place and say in the PR description where:
   - one comment line on the open bundle of its class (label `bundle`: one open issue per class, one
     acceptance box per place plus a guard);
   - one comment line on the open issue that already covers it;
@@ -90,8 +108,11 @@ enforcement; every baseline and safety rule here stays in force.
   journey that has no class.
 - Triage run: when the inbox holds 15 or more open lines, after five merged PRs, or on the owner's
   word. Every line gets a disposition next to it and is ticked: `issue #n`, `bundle #n` (a new
-  bundle when three or more lines share a class), `covered by #n` or `dismissed: <reason>`. A
-  blocker-category line is never dismissed. The run changes no code.
+  bundle when three or more lines share a class), `covered by #n` or `dismissed: <reason>`.
+  `issue #n` only for a tier 1 or tier 2 line (a blocker category, security, data loss, a step of
+  a core journey a user cannot finish, or something a user must not meet before launch); a tier 3
+  line never becomes an issue of its own. A blocker-category line is never dismissed. The run
+  changes no code.
 - A class is closed only with a guard (test, lint rule or check) that fails when it reappears; a
   bundle's acceptance names the guard or says why none is possible.
 - Pick work by tier and order, not by issue number: labels `tier:1` (launch blocker), `tier:2`
@@ -100,16 +121,19 @@ enforcement; every baseline and safety rule here stays in force.
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A session pushes only its own PR branch and merges only the PR it works on: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
-  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Codex and subagents never push or
-  merge. Never push to `main`. A risky
+  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
+  Never push to `main`. A risky
   PR (migrations, isolation or RLS, money, GoBD, auth, backup and restore) gets a parallel,
   blind cross-review by independent reviewers before the merge (`.coddy/crossreview.json`);
   that is recommended, not a chain.
+- A fresh review covers the PR's diff and the code the diff calls or whose behaviour it changes. A
+  finding outside that is reported only when it is in the four blocker categories, a security or
+  data-loss defect, or a step of a core journey a user cannot finish.
 - Three rounds, then freeze: a round is a fresh review of the open PR plus the push that fixes
   its findings; the implementer's own verifier pass before the PR does not count. After the third
   review the scope is frozen: only findings in the four blocker categories (wrong money amount,
   organization isolation, GoBD immutability, GDPR), red CI, a failed user check and conflicts are
-  still fixed; every other finding is recorded as above, not another round.
+  still fixed; every other finding is recorded as above, not fixed in passing, not another round.
   At most five rounds: a finding that still needs a push after the fifth means no merge. Blind
   acceptance runs at most twice per PR; a repeated run checks only the changed steps
   ([docs/acceptance/README.md](docs/acceptance/README.md#runs-and-rounds-per-pr)).
@@ -190,6 +214,9 @@ Report cleanup in one line in the status/report, never in a repository file.
   finding first fails as a step there, then gets fixed. Expected values come from the domain,
   never from the implementation.
 - Run tests selectively, `make lint` before every push, and `make test` before a merge.
+  A direct pytest run takes `/tmp/verwalino-testdb.lock` with `scripts/testdb-lock.sh` in its own
+  subshell ([CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests)); one that selects any test not marked
+  `no_db` refuses to start without it, before the session set-up migrates and resets the shared database.
 
 ## Gates
 
@@ -269,8 +296,11 @@ gate and the merge itself, and never longer than twice the duration of the whole
 than 30 minutes, is a crash remnant; it is removed atomically (`mv` to a private name, check
 `info`, then `rm -r`). `scripts/merge-pr.sh` takes and releases this lock for its run and removes
 no remnant. An acceptance run on a shared environment holds
-`/tmp/hausverwaltung-acceptance.lock` under the same rules. All sessions of a project run on one
-machine, because these locks and the worktree claims only work there. A maintainer session's
+`/tmp/hausverwaltung-acceptance.lock` and `/tmp/verwalino-testdb.lock` for as long as its instance
+runs, often hours: neither has an age after which it is a crash remnant. Only the session that started
+the instance ends it, with `scripts/acceptance-env.sh stop` (non-zero when there is no lock to act on);
+another session never removes either lock and reports a lock whose app is gone to the owner. All
+sessions of a project run on one machine, because these locks and the worktree claims only work there. A maintainer session's
 review worktree is detached on `origin/<branch>`, because the issue worktree holds the branch.
 
 ## Databases and containers

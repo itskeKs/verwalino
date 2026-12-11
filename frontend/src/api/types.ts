@@ -1260,7 +1260,7 @@ export interface BankMatchingPage {
 export interface BankAssignmentResult {
   id: string;
   status: "ZUGEORDNET";
-  payments: (Payment & { bank_transaction_id: string })[];
+  payments: (PaymentMutationResult & { bank_transaction_id: string })[];
 }
 
 export interface BankImportResult {
@@ -1337,6 +1337,12 @@ export interface Payment {
   note: string | null;
   reserve_cost_entry_id?: string | null;
   reserve_register_entry_id?: string | null;
+}
+
+export type PaymentAccountWarningCode = "DEPOSIT_ACCOUNT_TYPE_MISMATCH" | "RESERVE_ACCOUNT_TYPE_MISMATCH";
+
+export interface PaymentMutationResult extends Payment {
+  account_type_warning?: PaymentAccountWarningCode;
 }
 
 export interface PaymentCreate {
@@ -1429,6 +1435,10 @@ export interface DunningNotice {
   organization_id: string;
   tenant_profile_id: string | null;
   owner_profile_id: string | null;
+  /** The unit an owner notice is made for (#1127); null for a tenant notice and an owner notice made before it. */
+  unit_id: string | null;
+  /** The owners of the unit as the letter names them, „Bernd Brandt und Carla Brandt“ (frozen once issued); null unless the notice is for a unit. */
+  addressee: string | null;
   level: number;
   issue_date: string;
   due_date: string;
@@ -1514,7 +1524,8 @@ export interface DunningCreateTenant {
 
 export interface DunningCreateOwner {
   accounting_scope_id?: string | null;
-  owner_profile_id: string;
+  /** The unit the notice demands: all its owners are one party (#1127). */
+  unit_id: string;
   period_start: string;
   period_end: string;
   economic_plan_id?: string | null;
@@ -1571,7 +1582,45 @@ export interface WegOwnerBalance {
   levy_balance?: string | null;
   /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
   units?: WegOwnerUnitSpitze[] | null;
+  /** The credits of earlier statements that a Storno took back in this statement, one per `taken_back` entry that names the statements that credited it (#1121, engine m4.19.0); absent where there is none, in every statement finalized by an earlier engine. */
+  takebacks?: WegOwnerTakeBack[] | null;
+  /** The payments this statement counts for a year that was already closed, one per `carried` entry that names the statement that closed it (#1122, engine m4.19.0), a refund among them (#1260); absent where there is none, in every statement finalized by an earlier engine. */
+  late_bookings?: WegOwnerLateBooking[] | null;
+  /** The refunds a Storno gave back in this statement, one per `taken_back` entry that names the statements that charged the refund (#1260, engine m4.19.0); absent where there is none, in every statement finalized before the key. */
+  refund_takebacks?: WegOwnerRefundTakeBack[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
+}
+
+export interface WegOwnerTakeBack {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  /** The value date of the payment that was reversed. */
+  value_date: string;
+  /** The Berlin day of the Storno's booking. */
+  reversed_on: string;
+  /** The periods of the statements that credited the payment, in period order; empty where none can be read. */
+  credited: { start: string; end: string }[];
+  /** What the Storno took back (`paid`, for a Sonderzahlung `levy`), never negative. */
+  amount: string;
+}
+
+export interface WegOwnerRefundTakeBack {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  /** The value date of the refund that was reversed. */
+  value_date: string;
+  /** The Berlin day of the Storno's booking. */
+  reversed_on: string;
+  /** What the Storno gave back (`paid`, for a Sonderzahlung `levy`), never negative or zero. */
+  amount: string;
+}
+
+export interface WegOwnerLateBooking {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  /** The value date of the payment, which lies in the closed year. */
+  value_date: string;
+  /** The period of the statement that closed the year without the payment; null where that statement cannot be read. */
+  closed: { start: string; end: string } | null;
+  /** What the statement counts of the payment, never zero: positive for a credit, negative for a refund (#1260). */
+  amount: string;
 }
 
 export interface WegRun {
@@ -1600,6 +1649,8 @@ export interface WegRun {
   delete_restriction: { code: string; message: string } | null;
   /** The finalized statement this draft corrects; the detail of a correction draft and every action answer for it carry it (#1116). */
   corrected_run_id?: string | null;
+  /** The Kontostand of each bank account in the last saved Datengrundlage of a Vermögensbericht draft; the detail of that draft only (#1155). */
+  saved_bank_balances?: { bank_account_id: string; balance: string }[];
 }
 
 export interface WegRunCreate {

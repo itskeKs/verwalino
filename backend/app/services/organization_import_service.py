@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import gzip
 import json
 import logging
-import sys
+import shutil
 import tarfile
-import tempfile
 import uuid
 import zlib
 from contextlib import contextmanager
@@ -19,49 +19,102 @@ from fastapi import HTTPException
 from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
-from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key, put_document
+from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key, put_document_from_path
+from app.core.document_limits import format_upload_limit
 from app.core.quotas import get_quota_plan
-from app.core.uploads import MAX_UPLOAD_BYTES
+from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
-from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes
-from app.services.organization_export_service import inventory
+from app.engine import bank_account_iban
+from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size
+from app.services.organization_export_service import import_store, inventory
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
 from app.services.quota_service import lock_quota, require_counts
 
-# Bounded synchronous product import; larger transfers need a worker increment.
-MAX_ARCHIVE_BYTES = MAX_UPLOAD_BYTES
-MAX_METADATA_BYTES = 32 * 1024**2
-MAX_DOCUMENT_BYTES = 64 * 1024**2
-MAX_EXPANDED_BYTES = 512 * 1024**2
-MAX_MEMBERS = 10_000
-MAX_ROWS = 20_000
-MAX_JSON_ROW_BYTES = 2 * 1024**2
-MAX_DECODED_METADATA_BYTES = 64 * 1024**2
 # Entities the archive carries but the import never writes; docs/operations/organization-export.md
-# says why for each. The first two are evidence this installation collected itself. The other two
-# are retry records whose insert policy binds them to the acting user: the archived actor is an
-# inactive placeholder after the import, and the importing administrator did not make the request.
-NOT_RESTORED_ENTITIES = frozenset({
-    'legal_document_assent', 'organization_ai_confirmation', 'property_creation_receipt', 'master_import_batch'})
+# says why: both are evidence this installation collected itself.
+NOT_RESTORED_ENTITIES = frozenset({'legal_document_assent', 'organization_ai_confirmation'})
 # Rows whose insert guard binds an actor column to the signed-in user, although another user made the row. The archived
 # actor stays (ADR 0016): the insert of that one row names the row and its actor in a transaction-local setting, which only
 # the guard of that table reads, and the setting is reset right after the insert. Table: (setting, actor column, (row
-# column, key) naming the row). A test fails when a setting name appears in any other file under `backend/app`.
+# column, key) naming the row). A creation receipt and a CSV import batch have no `id`: their actor and request key are
+# their primary key in the organization, so the request key names the row. A test fails when a setting name appears in any
+# other file under `backend/app`.
 ARCHIVED_ACTOR_MARKERS = {
     'dunning_scope_context': ('app.organization_import_dunning_context', 'created_by', ('dunning_notice_id', 'notice_id')),
     'accounting_scope_binding': ('app.organization_import_scope_binding', 'reviewed_by', ('id', 'binding_id')),
     'person_data_domain': ('app.organization_import_person_data_domain', 'created_by', ('id', 'domain_id')),
     'person_data_grant': ('app.organization_import_person_data_grant', 'granted_by', ('id', 'grant_id')),
+    'property_creation_receipt': ('app.organization_import_property_creation_receipt', 'actor_user_id', ('request_key', 'request_key')),
+    'master_import_batch': ('app.organization_import_master_import_batch', 'actor_user_id', ('request_key', 'request_key')),
 }
 # A grant is restored as the archive has it (ADR 0016): besides its grantor the setting names its grantee, and every grant
 # is named, because a grant by the importing administrator may still be a grant to a placeholder, revoked, or expired.
 # Table: the further columns its setting names, by key.
 ARCHIVED_ROW_MARKERS = {'person_data_grant': {'user_id': 'user_id'}}
+
+# Archive-facing keys for restored entities that do not have an id column.
+ARCHIVE_WRITE_KEYS = {
+    'accounting_scope_unit': ('scope_id', 'unit_id'),
+    'dunning_batch': ('actor_user_id', 'request_id'),
+    'dunning_scope_context': ('dunning_notice_id',),
+    'dunning_settings': ('organization_id',),
+    'master_import_batch': ('actor_user_id', 'request_key'),
+    'property_creation_receipt': ('actor_user_id', 'request_key'),
+    'settlement_run_recipient': ('settlement_run_id', 'unit_id', 'owner_profile_id'),
+    'settlement_run_resolution': ('settlement_run_id',),
+    'special_levy_allocation_supersession': ('allocation_id',),
+}
+WRITE_REFUSAL = 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.'
+IMPORT_REFUSAL = 'Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.'
 logger = logging.getLogger(__name__)
 
 
 def refuse(message, **details):
     raise HTTPException(422, {'message': message, **details})
+
+
+def archive_uuid(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def archive_write_details(entity, original, archived_rows):
+    """Find a single archived row by its UUID key before remapping."""
+    if original is None:
+        return {}
+    columns = ARCHIVE_WRITE_KEYS.get(entity, ('id',))
+    parts = tuple(original.get(column) for column in columns)
+    key = tuple(archive_uuid(part) for part in parts)
+    if any(value is None or part.lower() != str(value) for part, value in zip(parts, key, strict=True)):
+        return {}
+
+    # Only the rejected write needs this scan. A receipt's request key suffices if no other row uses it.
+    request_key = archive_uuid(original.get('request_key')) if 'request_key' in columns else None
+    matching_keys = matching_requests = 0
+    for row in archived_rows:
+        # Compare UUIDs so alternate spellings accepted by the archive reader still count as aliases.
+        candidate = tuple(archive_uuid(row.get(column)) for column in columns)
+        matching_keys += candidate == key
+        if request_key is not None:
+            matching_requests += archive_uuid(row.get('request_key')) == request_key
+    if matching_keys != 1:
+        return {}
+    source_id = original['request_key'] if matching_requests == 1 else ' / '.join(parts)
+    return {'entity': entity, 'source_ids': [source_id], 'count': 1}
+
+
+@contextmanager
+def refuse_database_error(message, entity=None, original=None, archived_rows=()):
+    try:
+        yield
+    except DBAPIError as exc:
+        # Structured driver codes only. Do not expose SQL, destination keys or database values.
+        logger.warning('organization import rejected by database sqlstate=%s', getattr(exc.orig, 'sqlstate', None))
+        refuse(message, code='IMPORT_INTEGRITY_REFUSAL', **archive_write_details(entity, original, archived_rows))
 
 
 def archived_actor_marker(name, row, importer):
@@ -82,26 +135,46 @@ def archived_actor_marker(name, row, importer):
     return setting, json.dumps(named)
 
 
-def _metadata_size(value):
-    size = sys.getsizeof(value)
-    if isinstance(value, dict):
-        size += sum(_metadata_size(k) + _metadata_size(v) for k, v in value.items())
-    elif isinstance(value, list):
-        size += sum(_metadata_size(item) for item in value)
-    return size
+@contextmanager
+def extraction_directory(organization_id):
+    """A private run directory for one import, `<organization UUID>/<run UUID>/` in `import_store()` on the documents
+    volume (#1333). Never `/tmp`: the hosted temporary directory is a tmpfs, so memory, and far smaller than the
+    expanded archive; on the documents volume an original moves into the store by rename. The directory goes after
+    every outcome (success, refusal, exception, cancellation), with whatever the run left in it; a process killed before
+    this cleanup leaves it to the 24-hour sweep (`remove_import_remnants`)."""
+    root = import_store()._root
+    organization = root / str(uuid.UUID(str(organization_id)))
+    organization.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    organization.chmod(0o700)
+    run = organization / str(uuid.uuid4())
+    run.mkdir(mode=0o700)
+    try:
+        yield run
+    finally:
+        shutil.rmtree(run, ignore_errors=True)
+        if run.exists():
+            logger.warning('organization import could not remove its extraction directory %s', run.name)
+        try:
+            organization.rmdir()
+        except OSError:
+            pass  # Not empty: a remnant of an earlier run, left to the sweep.
 
 
 @contextmanager
-def read_archive(source):
+def read_archive(source, organization_id):
+    # Bounded synchronous product import; the limits are the table the export measures its archive against. Members
+    # are extracted into the organization's run directory on the documents volume, an original never into memory.
+    capacity = get_transfer_capacity()
     source.seek(0, 2)
-    if source.tell() > MAX_ARCHIVE_BYTES:
-        refuse('Das Archiv überschreitet die Importgrenze von 25 MiB.')
+    if source.tell() > capacity.archive_bytes:
+        refuse(f'Das Archiv überschreitet die Importgrenze von {format_upload_limit(capacity.archive_bytes)}.')
     source.seek(0)
     gzip_header = source.read(10)
     if len(gzip_header) != 10 or gzip_header[:3] != b'\x1f\x8b\x08' or gzip_header[3] != 0:
         refuse('Der Komprimierungskopf des Produktarchivs ist ungültig.')
     source.seek(0)
-    with tempfile.TemporaryDirectory(prefix='organization-import-') as directory:
+    with extraction_directory(organization_id) as directory:
         members, total, metadata = {}, 0, 0
         try:
             # Official v1/v2 exports use plain regular headers. Decode each
@@ -117,7 +190,7 @@ def read_archive(source):
                             refuse('Das Archivende ist beschädigt.')
                         while tail := compressed.read(64 * 1024):
                             total += len(tail)
-                            if total > MAX_EXPANDED_BYTES or any(tail):
+                            if total > capacity.expanded_bytes or any(tail):
                                 refuse('Das Archiv enthält unzulässige Nachlaufdaten.')
                         break
                     member = tarfile.TarInfo.frombuf(header, encoding='utf-8', errors='strict')
@@ -126,18 +199,18 @@ def read_archive(source):
                         or member.name in members or path.is_absolute()
                         or any(p in {'', '.', '..'} for p in member.name.split('/')) or '\\' in member.name):
                         refuse('Das Archiv enthält unzulässige Dateieinträge.')
-                    if len(members) >= MAX_MEMBERS:
-                        refuse('Das Archiv enthält zu viele Dateien (maximal 10.000).')
+                    if len(members) >= capacity.members:
+                        refuse(f'Das Archiv enthält zu viele Dateien (maximal {format_count(capacity.members)}).')
                     total += member.size + 512
                     document = member.name.startswith('documents/')
-                    if document and member.size > MAX_DOCUMENT_BYTES:
-                        refuse('Ein Original überschreitet die Importgrenze von 64 MiB.')
+                    if document and member.size > capacity.document_bytes:
+                        refuse(f'Ein Original überschreitet die Importgrenze von {format_upload_limit(capacity.document_bytes)}.')
                     metadata += 0 if document else member.size
-                    if total > MAX_EXPANDED_BYTES or metadata > MAX_METADATA_BYTES:
+                    if total > capacity.expanded_bytes or metadata > capacity.metadata_bytes:
                         refuse('Das entpackte Archiv überschreitet die Importgrenze.')
-                    if member.name == 'manifest.json' and member.size > MAX_JSON_ROW_BYTES:
+                    if member.name == 'manifest.json' and member.size > capacity.row_bytes:
                         refuse('Das Inhaltsverzeichnis überschreitet die Importgrenze.')
-                    destination = Path(directory) / str(len(members))
+                    destination = directory / str(len(members))
                     digest, remaining = hashlib.sha256(), member.size
                     with destination.open('xb') as output:
                         while remaining:
@@ -173,15 +246,15 @@ def read_archive(source):
                     refuse('Das Archiv enthält doppelte Entitäten.')
                 rows = []
                 with members[f'entities/{name}.jsonl'][0].open('rb') as lines:
-                    while line := lines.readline(MAX_JSON_ROW_BYTES + 1):
-                        if len(line) > MAX_JSON_ROW_BYTES:
-                            refuse('Eine Datenzeile überschreitet die Importgrenze von 2 MiB.')
+                    while line := lines.readline(capacity.row_bytes + 1):
+                        if len(line) > capacity.row_bytes:
+                            refuse(f'Eine Datenzeile überschreitet die Importgrenze von {format_upload_limit(capacity.row_bytes)}.')
                         row_count += 1
-                        if row_count > MAX_ROWS:
-                            refuse('Das Archiv enthält zu viele Datensätze (maximal 20.000).')
+                        if row_count > capacity.rows:
+                            refuse(f'Das Archiv enthält zu viele Datensätze (maximal {format_count(capacity.rows)}).')
                         row = json.loads(line, parse_float=Decimal)
-                        decoded_bytes += _metadata_size(row)
-                        if decoded_bytes > MAX_DECODED_METADATA_BYTES:
+                        decoded_bytes += metadata_size(row)
+                        if decoded_bytes > capacity.decoded_metadata_bytes:
                             refuse('Die eingelesenen Metadaten überschreiten die Arbeitsspeichergrenze.')
                         if not isinstance(row, dict):
                             refuse('Eine Archivzeile enthält keinen Datensatz.')
@@ -306,6 +379,35 @@ def refuse_payment_units(entities):
            code='IMPORT_PAYMENT_UNIT_REFUSED', entity='payment', source_ids=ids, count=len(ids))
 
 
+def refuse_laufend_accounts_without_iban(entities):
+    """Refuse an archive in which a Laufendes Konto has no IBAN, before any row is inserted (#980).
+
+    The rule is the one `POST /api/bank-accounts` applies when an account is created (`bank_account_iban.iban_refusal`);
+    the facts come from the archive: the type and the IBAN of each `bank_account` row. An archive written by this
+    application carries such a row for an account saved before that rule (#618) or one whose IBAN was emptied later by
+    an update. Another type without an IBAN is
+    never refused, and no row is changed to make an archive pass. The sentence names the first account by label
+    (alphabetical order) and counts the others; the refused rows are in `source_ids`. A label is cut to the 255
+    characters of its column, so a damaged archive cannot make the answer long.
+    """
+    refused, refusal = {}, None
+    for row in entities.get('bank_account', []):
+        found = bank_account_iban.iban_refusal(row.get('account_type'), row.get('iban'))
+        if found is not None:
+            refused[row['id']], refusal = str(row.get('label') or '')[:255], found
+    if refusal is None:
+        return
+    ids = sorted(refused)
+    label = min(refused.values())
+    named = f'„{label}“' if label.strip() else 'ohne Bezeichnung'
+    if len(ids) == 1:
+        subject = f'Das laufende Konto {named} im Archiv hat keine IBAN.'
+    else:
+        subject = f'Das laufende Konto {named} und {len(ids) - 1} weitere laufende Konten im Archiv haben keine IBAN.'
+    refuse(f'{subject} {refusal.message} Der Import wurde nicht ausgeführt; es wurde nichts geändert.',
+           code='IMPORT_BANK_ACCOUNT_IBAN_REQUIRED', entity='bank_account', source_ids=ids, count=len(ids))
+
+
 def notices_without_context(entities):
     """Archived IDs of the dunning notices that belong to a scope but have no `dunning_scope_context` row.
 
@@ -315,8 +417,9 @@ def notices_without_context(entities):
     unreadable (a bound property) or read as unscoped (a property of a special levy). A notice belongs to a scope when a
     property its tenant or owner concerns is classified, as `property_has_classified_finance` (0034, 0127) says: named by
     an accounting scope binding or a special levy. The tenant concerns the properties of its leases, payments and
-    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A consistent export
-    carries every context, because the export leaves out a notice that is not readable.
+    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A notice of a unit
+    concerns the property of its unit (#1127). A consistent export carries every context, because the export leaves out a
+    notice that is not readable.
     """
     contexts = {row.get('dunning_notice_id') for row in entities.get('dunning_scope_context', [])}
     notices = [row for row in entities.get('dunning_notice', []) if row.get('id') not in contexts]
@@ -346,7 +449,8 @@ def notices_without_context(entities):
         concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
         concerns(owners, row.get('owner_profile_id'), row.get('property_id'))
     return sorted(row['id'] for row in notices if classified & (
-        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())))
+        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())
+        | {property_of['unit'].get(row.get('unit_id'))} - {None}))
 
 
 def refuse_held_addresses(archived_users, accounts, importer):
@@ -399,6 +503,77 @@ def without_generated_columns(row, spec):
     return {k: v for k, v in row.items() if k not in generated}
 
 
+def original_records(documents, entities):
+    """The archived row each original of the manifest belongs to, by `(entity, id)`: one pass over the rows of the
+    entities that have originals, instead of a scan of all rows of its entity for every original (#1333). The first row
+    with an id wins, as the scan found it; a pair the archive does not hold is absent."""
+    records = {}
+    for kind in {kind for kind, _identity in documents}:
+        for row in entities.get(kind, []):
+            records.setdefault((kind, row.get('id')), row)
+    return records
+
+
+def insertion_order(supplies, dependencies, present=frozenset(), groups=None):
+    """The order in which the import inserts its rows, computed from each row's dependencies once (#1333).
+
+    Row `i` supplies the key `supplies[i]` once inserted and waits for the keys `dependencies(i)` returns (called once
+    per row). `present` holds the keys supplied before the first row; a key of `groups` stands for its member keys and
+    is supplied when the last of them is. A row is inserted in the first pass in which every key it waits for was
+    supplied, by an earlier pass or by a row before it in the same pass; within a pass the rows keep their archive
+    position. That is the order of the pass loop this replaces, which re-read every waiting row on every pass (rows
+    squared for a chain listed child first). Here a pass is a heap of the rows that became insertable: O((rows +
+    dependencies) log rows).
+
+    Returns `(order, unresolved)`: the positions in insertion order, and ascending those that never become insertable
+    (a cycle, or a key no row supplies).
+    """
+    groups = groups or {}
+    supplied = set(present)
+    outstanding, member_of = {}, {}
+    for group, members in groups.items():
+        missing = set(members) - supplied
+        outstanding[group] = len(missing)
+        for member in missing:
+            member_of.setdefault(member, []).append(group)
+        if not missing:
+            supplied.add(group)
+    waiting, remaining = {}, []
+    for position in range(len(supplies)):
+        keys = set(dependencies(position)) - supplied
+        remaining.append(len(keys))
+        for key in keys:
+            waiting.setdefault(key, []).append(position)
+    this_pass = [position for position, count in enumerate(remaining) if not count]
+    next_pass, order = [], []
+    while this_pass:
+        heapq.heapify(this_pass)
+        while this_pass:
+            position = heapq.heappop(this_pass)
+            order.append(position)
+            released = [supplies[position]]
+            while released:
+                key = released.pop()
+                if key in supplied:
+                    continue
+                supplied.add(key)
+                for waiter in waiting.pop(key, ()):
+                    remaining[waiter] -= 1
+                    if remaining[waiter]:
+                        continue
+                    if waiter > position:
+                        heapq.heappush(this_pass, waiter)
+                    else:
+                        next_pass.append(waiter)  # The pass already went past it: the next one inserts it.
+                for group in member_of.get(key, ()):
+                    outstanding[group] -= 1
+                    if not outstanding[group]:
+                        released.append(group)
+        this_pass, next_pass = next_pass, []
+    inserted = set(order)
+    return order, [position for position in range(len(supplies)) if position not in inserted]
+
+
 async def import_organization(db, auth, source):
     # ACL exclusive comes first (user relinking), followed by the ordinary quota
     # lock. All emptiness checks, row inserts and audit commit in this transaction.
@@ -406,7 +581,7 @@ async def import_organization(db, auth, source):
     if not state['empty']:
         raise HTTPException(409, 'Daten können nur in eine leere Organisation importiert werden.')
     await lock_quota(db, auth.organization_id)
-    with read_archive(source) as (manifest, entities, members):
+    with read_archive(source, auth.organization_id) as (manifest, entities, members):
         specs = await inventory(db)
         source_org = manifest['organization']['id']
         if entities['organization'][0]['id'] != source_org:
@@ -417,9 +592,12 @@ async def import_organization(db, auth, source):
                     refuse('Das Archiv enthält nicht importierbare Systemdaten.', entity=name)
                 continue
             columns = set(specs[name]['columns'])
+            archive_columns = {'source_id'}
+            if name == 'legal_document_assent':
+                archive_columns.add('document_label')
             ids = set()
             for row in rows:
-                if set(row) - columns - {'source_id'} or set(row) & SECRET_COLUMNS:
+                if set(row) - columns - archive_columns or set(row) & SECRET_COLUMNS:
                     refuse('Das Archiv enthält unzulässige Spalten.', entity=name)
                 if name not in {'organization', 'cost_category'} and row.get('organization_id') != source_org:
                     refuse('Das Archiv enthält Daten einer anderen Organisation.')
@@ -488,6 +666,7 @@ async def import_organization(db, auth, source):
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))
             refuse('Fehlende Abhängigkeiten: Der Export enthält nicht alle benötigten Datensätze.', missing_dependencies=details)
         refuse_payment_units(entities)
+        refuse_laufend_accounts_without_iban(entities)
         if stripped := notices_without_context(entities):
             refuse('Der Kontext einer Mahnung fehlt im Archiv: Sie gehört zu einem Abrechnungskreis, ihr Kontext ist aber nicht enthalten.',
                    code='IMPORT_DUNNING_CONTEXT_MISSING', entity='dunning_notice', source_ids=stripped, count=len(stripped))
@@ -526,8 +705,9 @@ async def import_organization(db, auth, source):
         if len(documents) != len(manifest['documents']):
             refuse('Das Archiv enthält doppelte Originalzuordnungen.')
         storage_map, original_sizes = {}, {}
+        records = original_records(documents, entities)
         for (kind, identity), member in documents.items():
-            record = next((r for r in entities.get(kind, []) if r.get('id') == identity), None)
+            record = records.get((kind, identity))
             if kind == 'audit_event' and record and record.get('action') == 'mail_prepared':
                 record = record.get('payload_diff')
             if not record or member not in members:
@@ -571,12 +751,19 @@ async def import_organization(db, auth, source):
             {k: v for k, v in entities['organization'][0].items() if k not in {'id', 'source_id'}}, specs['organization'])
         columns = ','.join(f'"{c}"' for c in organization)
         projection = ','.join(f'(v)."{c}"' for c in organization)
-        try:
-            await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
+        # Keep one result key per archive entity, counting only writes of archived rows.
+        counts = dict.fromkeys(entities, 0)
+        with refuse_database_error('Die Organisationsdaten aus dem Archiv konnten nicht übernommen werden.',
+                                   'organization', entities['organization'][0], entities['organization']):
+            updated = await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
-        except DBAPIError:
-            refuse('Die Organisationsdaten im Archiv sind ungültig.', entity='organization', source_ids=[source_org], count=1)
+        counts['organization'] = updated.rowcount
+        if entities.get('dunning_settings'):
+            # Saved settings do not make an organization non-empty (0236); the archived dunning policy replaces one an
+            # administrator saved before the import, in this transaction. Without an archived policy the saved one stays.
+            with refuse_database_error(IMPORT_REFUSAL):
+                await db.execute(text('DELETE FROM dunning_settings WHERE organization_id=:org'), {'org': auth.organization_id})
         for name, rows in entities.items():
             if name in {'organization', 'cost_category', 'organization_deletion'}:
                 continue
@@ -585,8 +772,7 @@ async def import_organization(db, auth, source):
                     # Exported for the customer's own portability, but never
                     # imported: an assent or provider confirmation is evidence
                     # this installation collected, and an archive must not be
-                    # able to plant it; a creation receipt or CSV batch is a
-                    # retry record of the archived actor, not of the importer.
+                    # able to plant it.
                     # docs/operations/organization-export.md documents this.
                     continue
                 if name == 'user' and row['id'] in reused_users:
@@ -646,15 +832,16 @@ async def import_organization(db, auth, source):
         # no account binding and adds none, and a Storno is linked to its original before either of them is bound.
         # A payment that has to follow the account binding keeps that order: a released reserve draft waits for its own
         # binding above, and a payment of a bank movement whose classified match waits for the account binding.
+        # The unique index on a binding's bank account (`uq_binding_bank_account`) allows one binding per account, and
+        # only that one (`bank_bindings`) waits: one edge per payment. An archive naming one account in several bindings
+        # would otherwise build bindings times payments edges before the database refuses its second binding (#1333).
         payments_by_account = {}
         for row in entities.get('payment', []):
             if ('payment', row['id']) not in bank_dependencies:
                 payments_by_account.setdefault(row.get('bank_account_id'), []).append(row)
-        for row in bindings:
-            if not row.get('bank_account_id'):
-                continue
-            account_binding = ('accounting_scope_binding', row['id'])
-            for payment in payments_by_account.get(row['bank_account_id'], []):
+        for account, binding in bank_bindings.items():
+            account_binding = ('accounting_scope_binding', binding)
+            for payment in payments_by_account.get(account, []):
                 if account_binding not in bank_dependencies.get(('bank_transaction', payment.get('bank_transaction_id')), ()):
                     bank_dependencies.setdefault(account_binding, []).append(('payment', payment['id']))
         context_notices = {row['dunning_notice_id'] for row in entities.get('dunning_scope_context', [])}
@@ -666,160 +853,190 @@ async def import_organization(db, auth, source):
             kind = row['source_kind']
             registrations.setdefault(kind, {})[flat[row[kind + '_id']]] = {
                 'id': flat[row['id']]}
-        await db.execute(text("SELECT set_config('app.organization_import_registrations',:registrations,true)"),
-                         {'registrations': json.dumps(registrations)})
-        try:
-            while pending:
-                progress = False
-                for name, original in pending[:]:
-                    dependencies = list(bank_dependencies.get((name, original.get('id')), ()))
-                    if name in {'accounting_scope_binding', 'dunning_scope_context'}:
-                        # Native binding and dunning-context admission need the archived live grants.
-                        dependencies.extend(('scope_grant', grant['id']) for grant in entities.get('scope_grant', [])
-                                            if grant['scope_id'] == original['scope_id'])
-                    if name == 'dunning_notice' and original['id'] in context_notices:
-                        # `protect_dunning_context` refuses a context whose notice already exists,
-                        # so the context goes first and the notice waits for it.
-                        dependencies.append(('dunning_scope_context', original['id']))
-                    if name == 'settlement_run':
-                        # Snapshot cost references are not foreign keys. Rules
-                        # must precede finalized runs even after FK retry passes.
-                        dependencies.extend(('commercial_preallocation', rule['id'])
-                            for rule in entities.get('commercial_preallocation', []))
-                    if name == 'settlement_run_recipient':
-                        # A frozen recipient names the resolution link of its statement by (organization_id,
-                        # settlement_run_id), a key without an `id` and so no edge below; its guard refuses a row
-                        # whose link does not exist yet (#901).
-                        dependencies.append(('settlement_run_resolution', original['settlement_run_id']))
-                    for child, parent, child_columns, parent_columns in keys:
-                        if child == name and 'id' in parent_columns and parent not in {'organization', 'cost_category'}:
-                            if name == 'accounting_scope_binding' and parent == 'payment' and original['id'] in early_payment_bindings:
-                                # Its payment FKs and semantic validation are deferred.
-                                continue
-                            if name == 'dunning_scope_context' and parent == 'dunning_notice':
-                                # Reversed edge: see the dependency on the context above.
-                                continue
-                            if name == 'payment' and child_columns[parent_columns.index('id')] == 'reversed_by_id':
-                                # The original and its Storno point at each other; the Storno
-                                # comes first and links the original below.
-                                continue
-                            value = original.get(child_columns[parent_columns.index('id')])
-                            if value is not None:
-                                dependencies.append((parent, value))
-                    if any(edge not in inserted for edge in dependencies):
-                        continue
-                    if name == 'document_ref':
-                        kind = original['source_kind']
-                        if kind not in {'invoice_document', 'property_document', 'mandate_document', 'intake_original'}:
-                            refuse('Unbekannte Originalreferenz.', entity=name)
-                        generated = await db.scalar(text(f'SELECT id FROM document_ref WHERE organization_id=:org AND "{kind}_id"=:source'),
-                                                    {'org': auth.organization_id, 'source': uuid.UUID(flat[original[kind + '_id']])})
-                        if generated is None or str(generated) != flat[original['id']]:
-                            refuse('Die Originalreferenz konnte nicht wiederhergestellt werden.', entity=name)
-                        inserted.add((name, original['id']))
-                        pending.remove((name, original))
-                        progress = True
-                        continue
-                    row = remap(without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
-                                {**flat, **storage_map})
-                    if row.get('snapshot_payload') is not None and row.get('snapshot_sha256'):
-                        from app.engine.canonical import canonical_sha256
-                        if canonical_sha256(original['snapshot_payload']) != original['snapshot_sha256']:
-                            refuse('Die Prüfsumme eines eingefrorenen Datenstands stimmt nicht.', entity=name)
-                        row['snapshot_sha256'] = canonical_sha256(row['snapshot_payload'])
-                    if name == 'payment' and row.get('reversed_by_id'):
-                        row['reversed_by_id'] = None
-                    if name == 'user':
-                        row.update(password_hash='!', is_active=False)
-                        if await db.scalar(text('SELECT public.signup_email_registered(:email)'), {'email': row['email']}):
-                            row['email'] = f"{row['id']}-{auth.organization_id}@imported.archive.invalid"
-                    if name == 'person':
-                        row['created_by'] = str(auth.user_id)
-                    if name == 'task':
-                        # The importer performs the insert: `task_insert` binds the creator to the
-                        # signed-in user, and `task_parent_guard` takes only an active member as
-                        # assignee, which an archived user is not after the import.
-                        row['created_by'] = row['assigned_user_id'] = str(auth.user_id)
-                    member = documents.get((name, original.get('id')))
-                    if row.get('storage_uri') and row.get('content_sha256'):
-                        if member is None or members[member][1] != row['content_sha256']:
-                            refuse('Ein Originaldokument fehlt oder seine Prüfsumme stimmt nicht.', entity=name)
-                        ref = await put_document(db, auth.organization_id, members[member][0].read_bytes(), content_type=row.get('mime_type', 'application/octet-stream'))
-                        row['storage_uri'] = ref.uri
-                        if 'size_bytes' in specs[name]['columns']:
-                            row['size_bytes'] = ref.byte_size
-                        if 'storage_backend' in specs[name]['columns']:
-                            row['storage_backend'] = ref.backend
-                        if 'storage_version' in row:
-                            row['storage_version'] = ref.version
-                    if name == 'audit_event':
-                        if row['action'] == 'organization.import.completed':
-                            row.setdefault('payload_diff', {})['imported_receipt'] = True
-                        if row['action'] == 'mail_prepared':
-                            payload = row.get('payload_diff') or {}
-                            if payload.get('storage_uri'):
-                                if member is None or members[member][1] != payload.get('content_sha256'):
-                                    refuse('Ein Versandoriginal fehlt oder ist beschädigt.', entity=name)
-                                ref = await put_document(db, auth.organization_id, members[member][0].read_bytes(), content_type='application/pdf')
-                                payload['storage_uri'] = ref.uri
-                                payload['bytes'] = ref.byte_size
-                    # PostgreSQL performs exact schema-native type conversion,
-                    # including numeric and nested JSON values, without float loss.
-                    columns = ','.join(f'"{c}"' for c in row)
-                    projection = ','.join(f'(v)."{c}"' for c in row)
-                    # Levy INSERT RLS requires an explicit financial context,
-                    # including for historical null-reference headers, and
-                    # `protect_dunning_context` wants the context's own scope
-                    # selected. Select only this archived scope; native
-                    # source/capability guards still decide whether the
-                    # administrator may restore it.
-                    scope_column = {'special_levy': 'accounting_scope_id', 'dunning_scope_context': 'scope_id'}.get(name)
-                    if scope_column:
-                        previous_scope = await db.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
-                        await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
-                            {'scope': row[scope_column]})
-                    # A context another user prepared, a binding another user reviewed, and a contact data domain or
-                    # grant another user made keep their archived actor (ADR 0016): `protect_dunning_context`,
-                    # `scope_insert` and `protect_person_data_setup` accept it only for an inactive placeholder of this
-                    # organization that the marker names together with this row. A contact data grant also keeps its
-                    # grantee, its revocation and the time it was made, which the marker of that row opens.
-                    marker = archived_actor_marker(name, row, auth.user_id)
-                    if marker:
-                        await db.execute(text('SELECT set_config(:setting,:marker,true)'),
-                                         {'setting': marker[0], 'marker': marker[1]})
-                    await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
+        with refuse_database_error(IMPORT_REFUSAL):
+            await db.execute(text("SELECT set_config('app.organization_import_registrations',:registrations,true)"),
+                             {'registrations': json.dumps(registrations)})
+        # Each row's dependencies depend on archive data only: computed once, through indexes, and the order follows
+        # in time that grows with rows and dependencies, not with their square (#1333). Before, every pass re-read every
+        # waiting row and scanned every grant, rule and foreign key for it: rows squared for a chain listed child first.
+        edges_by_child = {}
+        for child, parent, child_columns, parent_columns in keys:
+            if 'id' not in parent_columns or parent in {'organization', 'cost_category'}:
+                continue
+            column = child_columns[parent_columns.index('id')]
+            if child == 'dunning_scope_context' and parent == 'dunning_notice':
+                # Reversed edge: see the dependency on the context below.
+                continue
+            if child == 'payment' and column == 'reversed_by_id':
+                # The original and its Storno point at each other; the Storno
+                # comes first and links the original below.
+                continue
+            edges_by_child.setdefault(child, []).append((parent, column))
+        # A group stands for all its members: the archived live grants of one scope, all commercial rules. A row waits
+        # for the group instead of each member, so these edges grow with the rows, not with rows times members.
+        scope_grants = {}
+        for grant in entities.get('scope_grant', []):
+            scope_grants.setdefault(('scope_grant', 'of scope', grant['scope_id']), []).append(('scope_grant', grant['id']))
+        all_rules = ('commercial_preallocation', 'all', None)
+        rules = [('commercial_preallocation', rule['id']) for rule in entities.get('commercial_preallocation', [])]
+        groups = {**scope_grants, all_rules: rules}
+
+        def dependencies_of(position):
+            name, original = pending[position]
+            dependencies = list(bank_dependencies.get((name, original.get('id')), ()))
+            if name in {'accounting_scope_binding', 'dunning_scope_context'} and scope_grants:
+                # Native binding and dunning-context admission need the archived live grants.
+                if (grants := ('scope_grant', 'of scope', original['scope_id'])) in scope_grants:
+                    dependencies.append(grants)
+            if name == 'dunning_notice' and original['id'] in context_notices:
+                # `protect_dunning_context` refuses a context whose notice already exists,
+                # so the context goes first and the notice waits for it.
+                dependencies.append(('dunning_scope_context', original['id']))
+            if name == 'settlement_run' and rules:
+                # Snapshot cost references are not foreign keys. Rules
+                # must precede finalized runs even after FK retry passes.
+                dependencies.append(all_rules)
+            if name == 'settlement_run_recipient':
+                # A frozen recipient names the resolution link of its statement by (organization_id,
+                # settlement_run_id), a key without an `id` and so no edge below; its guard refuses a row
+                # whose link does not exist yet (#901).
+                dependencies.append(('settlement_run_resolution', original['settlement_run_id']))
+            for parent, column in edges_by_child.get(name, ()):
+                if name == 'accounting_scope_binding' and parent == 'payment' and original['id'] in early_payment_bindings:
+                    # Its payment FKs and semantic validation are deferred.
+                    continue
+                value = original.get(column)
+                if value is not None:
+                    dependencies.append((parent, value))
+            return dependencies
+
+        supplies = [(name, original.get(hangs_on.get(name, 'id'))) for name, original in pending]
+        order, unresolved = insertion_order(supplies, dependencies_of, inserted, groups)
+        # The identity map no longer changes: merged once, not copied for every row.
+        identities = {**flat, **storage_map}
+        stored = {}
+
+        async def store_original(member, content_type):
+            # An original moves into the store by path, once; a member the manifest names twice shares its reference.
+            if member not in stored:
+                path, digest = members[member]
+                stored[member] = await put_document_from_path(db, auth.organization_id, path, digest, content_type=content_type)
+            return stored[member]
+
+        with refuse_database_error(IMPORT_REFUSAL):
+            for position in order:
+                name, original = pending[position]
+                if name == 'document_ref':
+                    kind = original['source_kind']
+                    if kind not in {'invoice_document', 'property_document', 'mandate_document', 'intake_original'}:
+                        refuse('Unbekannte Originalreferenz.', entity=name)
+                    generated = await db.scalar(text(f'SELECT id FROM document_ref WHERE organization_id=:org AND "{kind}_id"=:source'),
+                                                {'org': auth.organization_id, 'source': uuid.UUID(flat[original[kind + '_id']])})
+                    if generated is None or str(generated) != flat[original['id']]:
+                        refuse('Die Originalreferenz konnte nicht wiederhergestellt werden.', entity=name)
+                    counts[name] += 1
+                    continue
+                row = remap(without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
+                            identities)
+                if row.get('snapshot_payload') is not None and row.get('snapshot_sha256'):
+                    from app.engine.canonical import canonical_sha256
+                    if canonical_sha256(original['snapshot_payload']) != original['snapshot_sha256']:
+                        refuse('Die Prüfsumme eines eingefrorenen Datenstands stimmt nicht.', entity=name)
+                    row['snapshot_sha256'] = canonical_sha256(row['snapshot_payload'])
+                if name == 'payment' and row.get('reversed_by_id'):
+                    row['reversed_by_id'] = None
+                if name == 'user':
+                    row.update(password_hash='!', is_active=False)
+                    if await db.scalar(text('SELECT public.signup_email_registered(:email)'), {'email': row['email']}):
+                        row['email'] = f"{row['id']}-{auth.organization_id}@imported.archive.invalid"
+                if name == 'person':
+                    row['created_by'] = str(auth.user_id)
+                if name == 'task':
+                    # The importer performs the insert: `task_insert` binds the creator to the
+                    # signed-in user, and `task_parent_guard` takes only an active member as
+                    # assignee, which an archived user is not after the import.
+                    row['created_by'] = row['assigned_user_id'] = str(auth.user_id)
+                member = documents.get((name, original.get('id')))
+                if row.get('storage_uri') and row.get('content_sha256'):
+                    if member is None or members[member][1] != row['content_sha256']:
+                        refuse('Ein Originaldokument fehlt oder seine Prüfsumme stimmt nicht.', entity=name)
+                    ref = await store_original(member, row.get('mime_type', 'application/octet-stream'))
+                    row['storage_uri'] = ref.uri
+                    if 'size_bytes' in specs[name]['columns']:
+                        row['size_bytes'] = ref.byte_size
+                    if 'storage_backend' in specs[name]['columns']:
+                        row['storage_backend'] = ref.backend
+                    if 'storage_version' in row:
+                        row['storage_version'] = ref.version
+                if name == 'audit_event':
+                    if row['action'] == 'organization.import.completed':
+                        row.setdefault('payload_diff', {})['imported_receipt'] = True
+                    if row['action'] == 'mail_prepared':
+                        payload = row.get('payload_diff') or {}
+                        if payload.get('storage_uri'):
+                            if member is None or members[member][1] != payload.get('content_sha256'):
+                                refuse('Ein Versandoriginal fehlt oder ist beschädigt.', entity=name)
+                            ref = await store_original(member, 'application/pdf')
+                            payload['storage_uri'] = ref.uri
+                            payload['bytes'] = ref.byte_size
+                # PostgreSQL performs exact schema-native type conversion,
+                # including numeric and nested JSON values, without float loss.
+                columns = ','.join(f'"{c}"' for c in row)
+                projection = ','.join(f'(v)."{c}"' for c in row)
+                # Levy INSERT RLS requires an explicit financial context,
+                # including for historical null-reference headers, and
+                # `protect_dunning_context` wants the context's own scope
+                # selected. Select only this archived scope; native
+                # source/capability guards still decide whether the
+                # administrator may restore it.
+                scope_column = {'special_levy': 'accounting_scope_id', 'dunning_scope_context': 'scope_id'}.get(name)
+                if scope_column:
+                    previous_scope = await db.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+                    await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
+                        {'scope': row[scope_column]})
+                # A context another user prepared, a binding another user reviewed, a contact data domain or grant
+                # another user made, and a creation receipt or CSV import batch of another user's request keep their
+                # archived actor (ADR 0016): `protect_dunning_context`, `scope_insert`, `protect_person_data_setup`,
+                # `property_creation_insert` and `master_import_insert` accept it only for an inactive placeholder of
+                # this organization that the marker names together with this row. A contact data grant also keeps
+                # its grantee, its revocation and the time it was made, which the marker of that row opens.
+                marker = archived_actor_marker(name, row, auth.user_id)
+                if marker:
+                    await db.execute(text('SELECT set_config(:setting,:marker,true)'),
+                                     {'setting': marker[0], 'marker': marker[1]})
+                with refuse_database_error(WRITE_REFUSAL, name, original, entities[name]):
+                    written = await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
                         f'FROM json_populate_record(NULL::public."{name}",CAST(:row AS json)) v'),
                         {'row': json_bytes(row).decode()})
-                    if marker:
-                        await db.execute(text("SELECT set_config(:setting,'',true)"), {'setting': marker[0]})
-                    if scope_column:
-                        await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
-                            {'scope': previous_scope or ''})
-                    if name == 'payment' and original.get('id') in reversals:
-                        # The one change the payment immutability trigger allows on a booked row.
+                counts[name] += written.rowcount
+                if marker:
+                    await db.execute(text("SELECT set_config(:setting,'',true)"), {'setting': marker[0]})
+                if scope_column:
+                    await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
+                        {'scope': previous_scope or ''})
+                if name == 'payment' and original.get('id') in reversals:
+                    # The one change the payment immutability trigger allows on a booked row.
+                    archived_payment_id = reversals[original['id']]
+                    archived_payment = {'id': archived_payment_id}
+                    with refuse_database_error('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
+                                               name, archived_payment, entities[name]):
                         linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
                             'WHERE organization_id=:org AND id=:original'),
-                            {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[reversals[original['id']]]),
+                            {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[archived_payment_id]),
                              'org': auth.organization_id})
-                        if linked.rowcount != 1:
-                            refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
-                                   code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
-                    inserted.add((name, original.get(hangs_on.get(name, 'id'))))
-                    pending.remove((name, original))
-                    progress = True
-                if not progress:
-                    refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            counts = {name: len(rows) for name, rows in entities.items()}
-            source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
-                          for name, rows in entities.items() if name in id_map}
+                    if linked.rowcount != 1:
+                        refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
+                               code='IMPORT_PAYMENT_REVERSAL_CHAIN',
+                               **archive_write_details(name, archived_payment, entities[name]))
+        if unresolved:
+            refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
+        source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
+                      for name, rows in entities.items() if name in id_map}
+        with refuse_database_error('Der Abschluss des Archivimports konnte nicht protokolliert werden.'):
             await db.execute(text('''INSERT INTO audit_event(organization_id,actor_user_id,entity_type,entity_id,action,payload_diff,occurred_at)
               VALUES (:org,:actor,'organization',:org,'organization.import.completed',CAST(:payload AS jsonb),clock_timestamp())'''),
               {'org': auth.organization_id, 'actor': auth.user_id, 'payload': json_bytes({'source_ids': source_ids, 'row_counts': counts}).decode()})
-            # Resolve deferred integrity failures while admission still excludes other writers.
+        # Resolve deferred integrity failures while admission still excludes other writers.
+        with refuse_database_error('Die abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen.'):
             await db.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
-            return {'row_counts': counts, 'id_map': id_map}
-        except DBAPIError as exc:
-            # Structured driver codes only; no SQL, target identities or values.
-            code = getattr(exc.orig, 'sqlstate', None)
-            logger.warning('organization import rejected by database sqlstate=%s', code)
-            refuse('Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.', code='IMPORT_INTEGRITY_REFUSAL', entity=name, source_ids=[original.get('id', original.get('request_key'))], count=1)
+        return {'row_counts': counts, 'id_map': id_map}

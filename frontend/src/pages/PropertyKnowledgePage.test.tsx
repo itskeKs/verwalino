@@ -90,6 +90,17 @@ describe("Dokumente & Wissen", () => {
     expect(screen.getByRole("link", { name: "PDF separat öffnen" })).toHaveAttribute("href", "/api/properties/property-1/documents/document-1/content#page=7");
   });
 
+  it.each([[1, 1, "1 Dokument · 1 Regel", "1 Seite"], [2, 3, "2 Dokumente · 1 Regel", "3 Seiten"]])(
+    "counts %i documents in the right number with their pages", async (documents, pages, counts, pageText) => {
+      vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({
+        ...overview,
+        documents: Array.from({ length: documents }, (_, index) => ({ ...overview.documents[0], id: `document-${index + 1}`, page_count: pages })),
+      });
+      renderPage();
+      expect(await screen.findByText(counts)).toBeVisible();
+      expect(screen.getAllByText(pageText).length).toBe(documents);
+    });
+
   it("uses a dialog viewer that focuses, recovers PDF loading, and returns focus on escape", async () => {
     vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue(overview);
     renderPage();

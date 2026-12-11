@@ -116,6 +116,28 @@ def project_weg_dunning_fees(connection):
         END $$"""))
 
 
+def project_dunning_units(connection):
+    """Delete the unit notices and their scope contexts that the 0230 downgrade refuses to discard (#1127), for a rollback-only projection.
+
+    Schemas before 0230 have no `dunning_notice.unit_id`, and the downgrade refuses while any notice names a unit. Earlier
+    scenarios of a session commit such notices (the tests of owner notices make them through the API); the caller rolls the
+    change back. A context is deleted with its notice; both tables guard their rows with user triggers.
+    """
+    connection.execute(text("""
+        DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
+          PERFORM set_config('row_security', 'off', true);
+          ALTER TABLE public.dunning_notice DISABLE TRIGGER USER;
+          ALTER TABLE public.dunning_scope_context DISABLE TRIGGER USER;
+          DELETE FROM public.dunning_scope_context WHERE dunning_notice_id IN (
+            SELECT id FROM public.dunning_notice WHERE unit_id IS NOT NULL);
+          DELETE FROM public.dunning_notice WHERE unit_id IS NOT NULL;
+          SET CONSTRAINTS ALL IMMEDIATE;
+          ALTER TABLE public.dunning_scope_context ENABLE TRIGGER USER;
+          ALTER TABLE public.dunning_notice ENABLE TRIGGER USER;
+          PERFORM set_config('row_security', previous, true);
+        END $$"""))
+
+
 def project_superseded_levy_allocations(connection):
     """Drop the superseded special levy allocations and their markers for a rollback-only historical projection.
 

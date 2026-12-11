@@ -1,15 +1,17 @@
 """Portable archive validation and transactional, tenant-scoped restoration."""
 import hashlib
+import importlib
 import io
 import json
 import re
 import tarfile
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.core.config import settings
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
@@ -40,6 +42,11 @@ def archive_with_user_email(files, user_id, email):
             row['email'] = email
         rows.append(json.dumps(row).encode() + b'\n')
     return {**files, 'entities/user.jsonl': b''.join(rows)}
+
+
+def another_uuid_spelling(identity):
+    uppercase = identity.upper()
+    return uppercase if uppercase != identity else uuid.UUID(identity).hex
 
 
 @pytest.fixture
@@ -417,21 +424,29 @@ async def test_import_restores_originals_and_cleans_files_after_late_failure(ren
         locks_during_cleanup.append(admission_is_free() if get_quota_plan().name == 'unlimited' else storage_lock_is_free())
         discard(key)
     monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_lock_held)
-    original = service.put_document
-    async def write_then_fail(*args, **kwargs):
-        await original(*args, **kwargs)
+    # The archive is extracted into a run directory of the organization on the documents volume (#1333); after a
+    # failure and after the success that follows it, nothing of it remains.
+    imports = export_store._root / '.organization-imports' / str(import_target['org'])
+    original = service.put_document_from_path
+    extracted = []
+    async def write_then_fail(db, organization, source, *args, **kwargs):
+        extracted.append(source.parent.parent)
+        await original(db, organization, source, *args, **kwargs)
         raise RuntimeError('synthetic late failure')
-    monkeypatch.setattr(service, 'put_document', write_then_fail)
+    monkeypatch.setattr(service, 'put_document_from_path', write_then_fail)
     async with api_client(import_target) as api:
         with pytest.raises(RuntimeError, match='synthetic late failure'):
             await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+    assert extracted == [imports]
     assert export_store.exists(key) == preexisting
     assert locks_during_cleanup == ([] if preexisting else [False])
-    monkeypatch.setattr(service, 'put_document', original)
+    assert not imports.exists()
+    monkeypatch.setattr(service, 'put_document_from_path', original)
     async with api_client(import_target) as api:
         response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
         assert response.status_code == 200, response.text
     assert len(list((export_store._root / str(import_target['org'])).rglob('*.bin'))) == 1
+    assert not imports.exists()
 
 
 async def test_import_supports_v1_and_refuses_newer_schema(rent_world, import_target, export_store):
@@ -473,6 +488,7 @@ async def test_deferred_import_refusal_erases_new_files_before_releasing_admissi
                                   files={'file': ('original.pdf', b'%PDF-1.4\ndeferred original\n%%EOF', 'application/pdf')})
         assert response.status_code == 201, response.text
     archive = await exported(rent_world)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     await rent_db.execute(text(f'''CREATE FUNCTION reject_synthetic_import() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF NEW.organization_id='{import_target['org']}'::uuid THEN
         RAISE EXCEPTION 'Synthetic deferred import refusal' USING ERRCODE='23514';
@@ -484,8 +500,11 @@ async def test_deferred_import_refusal_erases_new_files_before_releasing_admissi
         async with api_client(import_target) as api:
             answer = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
         assert answer.status_code == 422, answer.text
-        assert answer.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
+        assert answer.json()['detail'] == {
+            'message': 'Die abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen.',
+            'code': 'IMPORT_INTEGRITY_REFUSAL'}
         assert not list((export_store._root / str(import_target['org'])).rglob('*.bin'))
+        assert not (export_store._root / '.organization-imports' / str(import_target['org'])).exists()
     finally:
         await rent_db.rollback()
         async with rent_db.begin():
@@ -636,7 +655,7 @@ async def test_import_refuses_a_scope_created_by_an_account_whose_address_the_so
         answer = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
     assert answer.status_code == 422, answer.text
     assert answer.json()['detail'] == {
-        'message': 'Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.',
+        'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
         'code': 'IMPORT_INTEGRITY_REFUSAL', 'entity': 'accounting_scope', 'source_ids': [scope], 'count': 1}
     for table in ('property', 'accounting_scope', 'scope_grant', 'audit_event'):
         assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0, table
@@ -646,6 +665,46 @@ async def test_import_refuses_a_scope_created_by_an_account_whose_address_the_so
     assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), import_target) == 'Empty target'
     assert not list((export_store._root / str(import_target['org'])).rglob('*.bin'))
     await rent_db.rollback()
+
+
+@pytest.mark.parametrize('malformed', [False, True])
+async def test_import_names_the_archived_organization_if_its_update_is_refused(
+    rent_world, import_target, rent_db, export_store, malformed,
+):
+    files = unpack(await exported(rent_world))
+    if malformed:
+        source_id = str(rent_world['org']).encode()
+        files = {path: data.replace(source_id, b'0x' + b'a' * 30) for path, data in files.items()}
+    broken = archive_with_entity_rows(files, 'organization', lambda rows: [{**rows[0], 'name': None}])
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    expected = {
+        'message': 'Die Organisationsdaten aus dem Archiv konnten nicht übernommen werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if not malformed:
+        expected.update(entity='organization', source_ids=[str(rent_world['org'])], count=1)
+    assert refused.json()['detail'] == expected
+    assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), import_target) == 'Empty target'
+    await rent_db.rollback()
+
+
+async def test_import_omits_a_refused_property_key_shared_by_two_archived_rows(rent_world, import_target, export_store):
+    files = unpack(await exported(rent_world))
+    property_id = str(rent_world['property'])
+
+    def broken_properties(rows):
+        affected = next(row for row in rows if row['id'] == property_id)
+        return [{**affected, 'name': None}, *[row for row in rows if row is not affected],
+                {**affected, 'id': another_uuid_spelling(property_id)}]
+
+    broken = archive_with_entity_rows(files, 'property', broken_properties)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {
+        'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
 
 
 async def test_imported_account_with_globally_taken_address_is_inactive_placeholder(rent_world, import_target, rent_db, export_store):
@@ -1043,9 +1102,9 @@ async def levy_notice_source(db, seed):
     return ids
 
 
-def levy_notice_body(ids, owner):
-    """The owner notice form: scope, owner, period and the reference date."""
-    return {'accounting_scope_id': str(ids['scope']), 'owner_profile_id': str(owner),
+def levy_notice_body(ids, unit):
+    """The owner notice form: scope, unit, period and the reference date."""
+    return {'accounting_scope_id': str(ids['scope']), 'unit_id': str(unit),
             'period_start': '2026-03-01', 'period_end': '2026-03-31', 'reference_date': '2026-03-16'}
 
 
@@ -1065,7 +1124,7 @@ async def levy_notice_archive(db, seed):
     Returns the ids, both notices as the API showed them, the owner statements and the archive bytes.
     """
     ids = await levy_notice_source(db, seed)
-    first, _second, third = ids['owners']
+    first, _second, third = ids['units']  # each owner holds one unit alone
     async with levy_client(ids, 'actor') as api:
         # The requests of the UI: the levy form, the owner notice form and the issue button
         # send no Idempotency-Key and no scope header. The levies stay unpaid here; a payment on a
@@ -1131,6 +1190,8 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
             shown = await api.get(f"/api/dunning/{mapping['dunning_notice'][notice['id']]}")
             assert shown.status_code == 200, shown.text
             assert in_target_ids(notice, mapping) == shown.json(), kind
+            # The archive carries the unit the notice was made for (#1127).
+            assert shown.json()['unit_id'] == mapping['unit'][notice['unit_id']] and shown.json()['owner_profile_id'] is None
         listed = await api.get('/api/dunning')
         assert sorted(row['status'] for row in listed.json()) == ['draft', 'issued']
         # The issued notice stays frozen: it is not issued again, renumbered or deleted.
@@ -1149,25 +1210,58 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
     await rent_db.rollback()
 
 
-async def test_import_still_refuses_a_levy_notice_whose_context_names_a_levy_without_the_owners_share(
-    levy_db, scope_seed, import_target, rent_db, export_store, caplog,
-):
-    """The 0128 check runs on the restored rows too: an archive cannot plant a context the allocations do not back."""
-    ids, _notices, _statements, archive = await levy_notice_archive(levy_db, scope_seed)
+def levy_notice_refusal_archive(archive, stage):
+    """Keep the original dependencies and corrupt one context for the selected refusal stage."""
     files = unpack(archive)
-    rows = [json.loads(line) for line in files['entities/dunning_scope_context.jsonl'].splitlines()]
-    rows[0]['special_levy_ids'] = [str(uuid.uuid4())]
-    files['entities/dunning_scope_context.jsonl'] = b''.join(json.dumps(row).encode() + b'\n' for row in rows)
+    contexts = [json.loads(line) for line in files['entities/dunning_scope_context.jsonl'].splitlines()]
+    assert len(contexts) == 2
+    affected_notice = contexts[0]['dunning_notice_id']
+    if stage == 'write':
+        # Without its preparer the native BEFORE INSERT guard refuses this write (42501).
+        contexts[0]['created_by'] = None
+    else:
+        # The context inserts but the frozen levies do not back it. The other notice follows
+        # the affected one after both contexts have been written.
+        contexts[0]['special_levy_ids'] = [str(uuid.uuid4())]
+        manifest = json.loads(files['manifest.json'])
+        for entity in ('dunning_scope_context', 'dunning_notice'):
+            manifest['entity_order'].remove(entity)
+            manifest['entity_order'].append(entity)
+        files['manifest.json'] = json.dumps(manifest).encode()
+        files = unpack(archive_with_entity_rows(files, 'dunning_notice', lambda rows: sorted(
+            rows, key=lambda row: row['id'] != affected_notice)))
+    broken = archive_with_entity_rows(files, 'dunning_scope_context', lambda _rows: contexts)
+    return affected_notice, broken
+
+
+@pytest.mark.parametrize('stage', ['write', 'final_check'])
+async def test_import_names_the_notice_only_when_its_context_write_is_refused(
+    levy_db, scope_seed, import_target, rent_db, export_store, caplog, stage,
+):
+    ids, _notices, _statements, archive = await levy_notice_archive(levy_db, scope_seed)
+    affected_notice, broken = levy_notice_refusal_archive(archive, stage)
+    expected = {'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if stage == 'write':
+        expected.update(message='Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+                        entity='dunning_scope_context', source_ids=[affected_notice], count=1)
+        sqlstate = '42501'
+    else:
+        expected.update(message='Die abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen.')
+        sqlstate = '23514'
     await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
     async with api_client(import_target) as api:
-        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', repack(files))})
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
         assert refused.status_code == 422, refused.text
-        assert refused.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
-    # Check violation of `validate_dunning_context`, not the insert guard (42501) the restore used to hit.
-    assert 'sqlstate=23514' in caplog.text
-    for table in ('dunning_notice', 'dunning_scope_context', 'special_levy'):
+        assert f'sqlstate={sqlstate}' in caplog.text
+        assert refused.json()['detail'] == expected
+    for table in ('dunning_notice', 'dunning_scope_context', 'special_levy', 'audit_event'):
         assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0
+    assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), import_target) == 'Empty target'
     await rent_db.rollback()
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('corrected.tar.gz', archive)})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()['row_counts']['dunning_scope_context'] == 2
 
 
 async def test_import_restores_a_corrected_ownership_row_beside_its_replacement(
@@ -1231,7 +1325,10 @@ async def test_import_accepts_but_does_not_restore_forged_legal_assents(rent_wor
     assert stored == 0
 
 
-async def test_import_keeps_the_signup_assents_of_the_importing_organization(rent_world, import_target, rent_db, export_store):
+@pytest.mark.parametrize('labeled', [False, True], ids=['earlier-archive', 'labeled-archive'])
+async def test_import_keeps_the_signup_assents_of_the_importing_organization(
+    rent_world, import_target, rent_db, export_store, labeled,
+):
     """An organization created by a hosted sign-up keeps exactly its own assent
     records when an archive fills it; the archived assents are not taken over."""
     await rent_db.execute(text('''INSERT INTO legal_document_assent(organization_id,user_id,document,version,assented_at)
@@ -1244,15 +1341,35 @@ async def test_import_keeps_the_signup_assents_of_the_importing_organization(ren
         VALUES (:org,:admin,'TERMS','2026-10-01',:at),(:org,:admin,'AV','2026-10-01',:at)'''),
         {'org': import_target['org'], 'admin': import_target['admin'], 'at': own_at})
     await rent_db.commit()
+    stored_rows = text('SELECT * FROM legal_document_assent WHERE organization_id=:org ORDER BY document')
+    original = (await rent_db.execute(stored_rows, import_target)).all()
+    await rent_db.rollback()
+
+    def set_labels(rows):
+        for row in rows:
+            if labeled:
+                row['document_label'] = 'Forged description'
+            else:
+                row.pop('document_label', None)
+        return rows
+
     files = unpack(await exported(rent_world))
     async with api_client(import_target) as api:
-        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        answer = await api.post('/api/organizations/import', files={
+            'file': ('organization.tar.gz', archive_with_entity_rows(files, 'legal_document_assent', set_labels))})
     assert answer.status_code == 200, answer.text
-    kept = (await rent_db.execute(text(
-        'SELECT document, version, assented_at FROM legal_document_assent WHERE organization_id=:org'),
-        {'org': import_target['org']})).mappings().all()
-    assert {(row['document'], row['version']) for row in kept} == {('TERMS', '2026-10-01'), ('AV', '2026-10-01')}
-    assert all(row['assented_at'] == own_at for row in kept)
+    assert answer.json()['row_counts']['legal_document_assent'] == 0
+    assert (await rent_db.execute(stored_rows, import_target)).all() == original
+
+
+async def test_import_refuses_a_document_label_outside_an_assent(rent_world, import_target, export_store):
+    files = unpack(await exported(rent_world))
+    archive = archive_with_entity_rows(files, 'organization', lambda rows: [
+        {**row, 'document_label': 'Unexpected field'} for row in rows])
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', archive)})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail']['entity'] == 'organization'
 
 
 async def test_import_accepts_but_does_not_restore_forged_ai_confirmations(rent_world, import_target, rent_db, export_store):
@@ -1327,6 +1444,68 @@ async def payment_rows(rent_db, ids):
     rows = (await rent_db.execute(text(f'''SELECT id::text,reverses_id::text,reversed_by_id::text,{','.join(REVERSAL_COLUMNS)}
         FROM payment WHERE id=ANY(CAST(:ids AS uuid[]))'''), {'ids': list(ids)})).mappings().all()
     return {row['id']: dict(row) for row in rows}
+
+
+async def test_import_summary_and_audit_count_only_archived_rows_restored(
+    rent_world, import_target, rent_db, export_store, payment_clock,
+):
+    from app.core.storage import make_storage_key
+    from tests.test_creation_receipt_restore import made_in_the_form_and_by_csv
+
+    original = b'%PDF-1.4\nportable original\n%%EOF'
+    digest = hashlib.sha256(original).hexdigest()
+    uri = make_storage_key(str(rent_world['org']), digest)
+    export_store.put(uri, original, content_type='application/pdf')
+    await rent_db.execute(text("""INSERT INTO property_document(organization_id,property_id,doc_type,title,
+        original_filename,mime_type,content_byte_size,content_sha256,storage_uri,storage_backend,page_count)
+        VALUES (:org,:property,'DECLARATION','Portable original','original.pdf','application/pdf',:size,:digest,:uri,'LOCAL_FS',1)"""),
+        {**rent_world, 'size': len(original), 'digest': digest, 'uri': uri})
+    await rent_db.execute(text("""INSERT INTO legal_document_assent(organization_id,user_id,document,version,assented_at)
+        VALUES (:org,:admin,'TERMS','2026-11-13',now())"""), rent_world)
+    await rent_db.execute(text("""INSERT INTO organization_ai_confirmation
+        (organization_id,confirmed_by_user_id,provider,base_url,text_version)
+        VALUES (:org,:admin,'openai',NULL,'1')"""), rent_world)
+    await rent_db.commit()
+    async with api_client(rent_world) as api:
+        await made_in_the_form_and_by_csv(api, rent_world)
+        await reversed_payment_world(api, rent_world, payment_clock)
+    files = unpack(await exported(rent_world))
+    manifest = json.loads(files['manifest.json'])
+    assert manifest['row_counts']['legal_document_assent'] == manifest['row_counts']['organization_ai_confirmation'] == 1
+    assert manifest['row_counts']['user'] == manifest['row_counts']['membership'] == 3
+    assert manifest['row_counts']['cost_category'] > 0
+
+    # Deletion state is never in a current export. An empty entry remains harmless; a row is refused.
+    assert 'organization_deletion' not in manifest['row_counts']
+    manifest['entity_order'].append('organization_deletion')
+    manifest['row_counts']['organization_deletion'] = 1
+    files['entities/organization_deletion.jsonl'] = json.dumps({'organization_id': str(rent_world['org'])}).encode() + b'\n'
+    files['manifest.json'] = json.dumps(manifest).encode()
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()['detail']['entity'] == 'organization_deletion'
+        manifest['row_counts']['organization_deletion'] = 0
+        files['entities/organization_deletion.jsonl'] = b''
+        files['manifest.json'] = json.dumps(manifest).encode()
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+
+    audits = (await rent_db.execute(text("SELECT action,payload_diff FROM audit_event WHERE organization_id=:org"),
+                                    import_target)).all()
+    completion, = [payload for action, payload in audits if action == 'organization.import.completed']
+    # Each source record appears once. No new completion audit, copy of the reused admin, Storno link update,
+    # or second copy of the trigger-created document reference belongs in the tally.
+    expected = dict.fromkeys(manifest['entity_order'], 0)
+    expected.update(organization=1, user=2, membership=2, property=5, unit=4, person=4, tenant_profile=2,
+                    lease_agreement=2, property_creation_receipt=3, master_import_batch=1, bank_account=1,
+                    payment=3, property_document=1, document_ref=1,
+                    audit_event=len(audits) - 1)
+    assert answer.json()['row_counts'] == expected
+    assert completion['row_counts'] == expected
+    assert await rent_db.scalar(text("SELECT name FROM organization WHERE id=:org"), import_target) == 'T23 synthetic'
+    await rent_db.rollback()
 
 
 @pytest.mark.parametrize('rebooked_reversal', [False, True])
@@ -1839,29 +2018,56 @@ async def test_import_refuses_a_payment_whose_unit_does_not_fit_and_writes_nothi
     await rent_db.rollback()
 
 
+@pytest.mark.parametrize('ambiguous', [False, True])
+@pytest.mark.parametrize('database_error', [False, True])
 async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes_nothing(
-    rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch,
+    rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch, database_error, ambiguous,
 ):
+    from sqlalchemy.exc import DBAPIError
     from sqlalchemy.ext.asyncio import AsyncSession
+
     async with api_client(rent_world) as api:
-        await reversed_payment_world(api, rent_world, payment_clock)
+        pairs, open_id = await reversed_payment_world(api, rent_world, payment_clock)
         archive = await api.post('/api/organizations/export')
         assert archive.status_code == 200, archive.text
+    original, storno = pairs[0]
+    source_id = original['id']
+    content = archive.content
+    if ambiguous:
+        # A separate, unlinked payment has a different spelling of the refused operation's source ID.
+        def ambiguous_payments(rows):
+            by_id = {row['id']: row for row in rows}
+            return [by_id[original['id']], by_id[storno['id']], by_id[open_id],
+                    {**by_id[open_id], 'id': another_uuid_spelling(source_id)}]
+
+        content = archive_with_entity_rows(unpack(content), 'payment', ambiguous_payments)
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     execute = AsyncSession.execute
+
+    class RefusedWrite(Exception):
+        sqlstate = '23514'
 
     class NoRow:
         rowcount = 0
 
-    async def link_matches_no_row(self, statement, *args, **kwargs):
-        return NoRow() if 'SET reversed_by_id' in str(statement) else await execute(self, statement, *args, **kwargs)
+    async def refused_link(self, statement, *args, **kwargs):
+        if 'SET reversed_by_id' not in str(statement):
+            return await execute(self, statement, *args, **kwargs)
+        if database_error:
+            raise DBAPIError(str(statement), None, RefusedWrite('Private database diagnostic'))
+        return NoRow()
 
-    monkeypatch.setattr(AsyncSession, 'execute', link_matches_no_row)
+    monkeypatch.setattr(AsyncSession, 'execute', refused_link)
     async with api_client(import_target) as api:
-        answer = await api.post('/api/organizations/import', files={'file': ('unlinked.tar.gz', archive.content)})
+        answer = await api.post('/api/organizations/import', files={'file': ('unlinked.tar.gz', content)})
     monkeypatch.undo()
     assert answer.status_code == 422, answer.text
-    assert answer.json()['detail']['code'] == 'IMPORT_PAYMENT_REVERSAL_CHAIN'
+    expected = {
+        'message': 'Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL' if database_error else 'IMPORT_PAYMENT_REVERSAL_CHAIN'}
+    if not ambiguous:
+        expected.update(entity='payment', source_ids=[source_id], count=1)
+    assert answer.json()['detail'] == expected
     assert await rent_db.scalar(text('SELECT count(*) FROM payment WHERE organization_id=:org'), import_target) == 0
     await rent_db.rollback()
 
@@ -1919,8 +2125,8 @@ async def rented_form_property(api, world, payment_clock, key):
 async def test_import_restores_an_organization_whose_property_was_created_with_an_idempotency_key(
     rent_world, import_target, rent_db, export_store, payment_clock, restore,
 ):
-    """The creation receipt is a retry record bound to the acting user; the import does
-    not write it, so the property, its Wohnung and the booked payment come back."""
+    """The property, its Wohnung and the booked payment come back, and so does the creation
+    receipt, with the account the archived administrator maps to as its actor (#750)."""
     key = str(uuid.uuid4())
     async with api_client(rent_world) as api:
         property_id, unit_id, payment_id = await rented_form_property(api, rent_world, payment_clock, key)
@@ -1947,8 +2153,13 @@ async def test_import_restores_an_organization_whose_property_was_created_with_a
         payments = {row['id']: row for row in (await api.get('/api/payments')).json()}
         paid = payments[mapping['payment'][payment_id]]
         assert (paid['amount'], paid['value_date'], paid['status'], paid['payment_type']) == ('700.00', '2026-03-15', 'booked', 'KALTMIETE')
-    # The retry record of the source is not carried over; nothing of it exists in the target.
-    assert await rent_db.scalar(text('SELECT count(*) FROM property_creation_receipt WHERE organization_id=:org'), import_target) == 0
+    # The receipt of the source is restored for the property it names, with the importing administrator as actor where
+    # they carry the archived address and the archived administrator's placeholder otherwise.
+    actor = mapping['user'][str(rent_world['admin'])]
+    assert (actor == str(import_target['admin'])) == (restore == 'source_deleted_same_address')
+    receipts = (await rent_db.execute(text('SELECT actor_user_id::text,property_id::text FROM property_creation_receipt '
+                                           'WHERE organization_id=:org'), import_target)).all()
+    assert [tuple(row) for row in receipts] == [(actor, mapping['property'][property_id])]
     if restore == 'beside_the_living_source':
         # The source still answers a repeated creation as before: same key, same body, same property.
         async with api_client(rent_world) as api:
@@ -1964,9 +2175,8 @@ async def test_import_restores_an_organization_whose_property_was_created_with_a
 async def test_import_restores_an_organization_whose_master_data_came_from_the_csv_import(
     rent_world, import_target, rent_db, export_store, restore,
 ):
-    """The batch of a CSV master-data import and the receipts of the properties it created
-    are retry records of the importing user; the import leaves them out, and the master
-    data itself comes back equal."""
+    """The master data of a CSV master-data import comes back equal, and so do the batch of
+    the import and the receipt of the property it created (#750)."""
     from tests.test_master_import import apply, body, inventory, preview
     request_id = uuid.uuid4()
     async with api_client(rent_world) as api:
@@ -1996,13 +2206,113 @@ async def test_import_restores_an_organization_whose_master_data_came_from_the_c
     assert {kind: sorted(rows, key=lambda row: row['id']) for kind, rows in expected.items()} == after
     assert [row['name'] for row in after['properties']].count('T51 CSV Objekt') == 1
     for table in ('master_import_batch', 'property_creation_receipt'):
-        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 1
     if restore == 'beside_the_living_source':
         # The source still answers a repeated request as before: same key and CSV, the stored result.
         async with api_client(rent_world) as api:
             again = await apply(api, value, projected, request_id)
             assert again.status_code == 201 and again.json() == applied.json(), again.text
         assert await rent_db.scalar(text('SELECT count(*) FROM master_import_batch WHERE organization_id=:org'), rent_world) == 1
+    await rent_db.rollback()
+
+
+@pytest.mark.parametrize('entity, key_form', [
+    ('property_creation_receipt', 'valid'), ('master_import_batch', 'valid'),
+    ('property_creation_receipt', 'missing'), ('property_creation_receipt', 'malformed'),
+])
+async def test_import_names_the_archived_request_key_of_a_refused_receipt(
+    rent_world, import_target, export_store, entity, key_form,
+):
+    from tests.test_master_import import apply, body, preview
+
+    async with api_client(rent_world) as api:
+        value = body()
+        projected = await preview(api, value)
+        applied = await apply(api, value, projected, uuid.uuid4())
+        assert applied.status_code == 201, applied.text
+    files = unpack(await exported(rent_world))
+    receipt = json.loads(files[f'entities/{entity}.jsonl'])
+    request_key = {'valid': receipt['request_key'], 'missing': None, 'malformed': '0x' + 'a' * 30}[key_form]
+    broken = archive_with_entity_rows(files, entity, lambda rows: [
+        {**rows[0], 'request_digest': 'invalid', 'request_key': request_key}])
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    expected = {
+        'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if key_form == 'valid':
+        expected.update(entity=entity, source_ids=[request_key], count=1)
+    assert refused.json()['detail'] == expected
+
+
+@pytest.mark.parametrize('entity, duplicate_actor', [
+    ('property_creation_receipt', False), ('master_import_batch', False), ('property_creation_receipt', True),
+])
+async def test_import_distinguishes_receipts_of_two_actors_with_the_same_request_key(
+    rent_world, import_target, export_store, entity, duplicate_actor,
+):
+    from tests.test_master_import import apply, body, example_rows, preview
+
+    request_id = uuid.uuid4()
+    for actor in ('admin', 'clerk'):
+        async with api_client(rent_world, actor) as api:
+            value = body([{**example_rows()[0], 'name': f'Synthetic property from {actor}'}])
+            applied = await apply(api, value, await preview(api, value), request_id)
+            assert applied.status_code == 201, applied.text
+    archive = await exported(rent_world)
+    files = unpack(archive)
+    receipts = [json.loads(line) for line in files[f'entities/{entity}.jsonl'].splitlines()]
+    admin, clerk = (str(rent_world[actor]) for actor in ('admin', 'clerk'))
+    key = str(request_id if entity == 'master_import_batch' else uuid.uuid5(request_id, 'property:P1'))
+    assert {(row['actor_user_id'], row['request_key']) for row in receipts} == {(admin, key), (clerk, key)}
+
+    def broken_receipts(rows):
+        broken = [{**row, 'request_digest': 'invalid'} if row['actor_user_id'] == clerk else row for row in rows]
+        if duplicate_actor:
+            broken.append(next(row for row in rows if row['actor_user_id'] == clerk))
+        return broken
+
+    broken = archive_with_entity_rows(files, entity, broken_receipts)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    expected = {
+        'message': 'Ein Datensatz aus dem Archiv konnte nicht geschrieben werden.',
+        'code': 'IMPORT_INTEGRITY_REFUSAL'}
+    if not duplicate_actor:
+        expected.update(entity=entity, source_ids=[f'{clerk} / {key}'], count=1)
+    assert refused.json()['detail'] == expected
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('corrected.tar.gz', archive)})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()['row_counts'][entity] == 2
+
+
+async def test_import_refuses_a_csv_batch_that_names_a_missing_record_and_writes_nothing(
+    rent_world, import_target, rent_db, export_store,
+):
+    from tests.test_master_import import apply, body, preview
+
+    async with api_client(rent_world) as api:
+        value = body()
+        applied = await apply(api, value, await preview(api, value))
+        assert applied.status_code == 201, applied.text
+    files = unpack(await exported(rent_world))
+    member = 'entities/master_import_batch.jsonl'
+    batch = json.loads(files[member])
+    named = batch['result']['rows'][0]
+    named['id'] = str(uuid.uuid4())
+    files[member] = json.dumps(batch).encode() + b'\n'
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail']['missing_dependencies'] == [
+        {'entity': named['kind'], 'source_ids': [named['id']], 'count': 1},
+    ]
+    assert await rent_db.scalar(text("SELECT name FROM organization WHERE id=:org"), import_target) == 'Empty target'
+    assert await rent_db.scalar(text("SELECT count(*) FROM master_import_batch WHERE organization_id=:org"), import_target) == 0
+    assert await rent_db.scalar(text("SELECT count(*) FROM audit_event WHERE organization_id=:org"), import_target) == 0
     await rent_db.rollback()
 
 
@@ -2180,6 +2490,30 @@ async def test_the_import_writes_no_generated_column_of_any_exported_entity(rent
         written = set(without_generated_columns(archived, spec))
         assert not written & generated.get(name, set()), name
         assert written == set(spec['columns']) - generated.get(name, set()), name
+    await rent_db.rollback()
+
+
+async def test_every_restorable_entity_without_an_id_has_an_archived_write_key(rent_db):
+    from app.services.organization_export_service import inventory
+    from app.services.organization_import_service import ARCHIVE_WRITE_KEYS, NOT_RESTORED_ENTITIES
+
+    specs = await inventory(rent_db)
+    writable = (await rent_db.execute(text("""SELECT c.relname, array_agg(a.attname) AS primary_key
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        LEFT JOIN pg_constraint p ON p.conrelid=c.oid AND p.contype='p'
+        LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=ANY(p.conkey)
+        WHERE n.nspname='public' AND c.relkind='r'
+            AND EXISTS (SELECT 1 FROM pg_attribute org WHERE org.attrelid=c.oid AND org.attname='organization_id'
+                AND has_column_privilege('app_rw', c.oid, org.attnum, 'SELECT'))
+            AND has_any_column_privilege('app_rw', c.oid, 'INSERT')
+        GROUP BY c.oid,c.relname"""))).all()
+    restorable = {name: set(key) for name, key in writable if name in specs
+                  and name not in NOT_RESTORED_ENTITIES and 'id' not in specs[name]['columns']}
+    assert set(ARCHIVE_WRITE_KEYS) == set(restorable)
+    for name, columns in ARCHIVE_WRITE_KEYS.items():
+        # All rows in the archive have the same validated organization ID.
+        distinguishing_columns = (restorable[name] - {'organization_id'}) or {'organization_id'}
+        assert set(columns) == distinguishing_columns, name
     await rent_db.rollback()
 
 
@@ -2702,6 +3036,17 @@ async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
 
 
+def restored_entry(entry, ids):
+    """An entry of a frozen payment record with the identities of the target organization: the owner, the movement and, on a `taken_back`
+    entry, the statements that credited it (`credited_by`, #1121) or that charged the refund it gives back (`charged_by`, #1260), on a
+    `carried` entry the statement that closed its year (`closed_by`, #1122); none names a row of the source."""
+    return {**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+            'movement_id': ids['payment'][entry['movement_id']],
+            **({'credited_by': [ids['settlement_run'][run] for run in entry['credited_by']]} if 'credited_by' in entry else {}),
+            **({'charged_by': [ids['settlement_run'][run] for run in entry['charged_by']]} if 'charged_by' in entry else {}),
+            **({'closed_by': ids['settlement_run'][entry['closed_by']]} if 'closed_by' in entry else {})}
+
+
 async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_and_a_late_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -2746,6 +3091,8 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     # the correction of 2025 keeps the payment, the Storno being held by 2026.
     assert [(e['movement_id'], e['role'], e['cash']) for e in record_2026] == [(storno, 'taken_back', '-600.00')]
     assert [(e['movement_id'], e['role'], e['cash']) for e in record_corrected] == [(december, 'kept', '600.00')]
+    # and 2026 names the statement that credited it, 2025 (#1121), by the id of its run; the correction names none
+    assert [e.get('credited_by') for e in record_2026] == [[run_2025]] and [e.get('credited_by') for e in record_corrected] == [None]
     async with api_client(import_target) as api:
         restored = await api.post('/api/organizations/import', files={'file': ('placement.tar.gz', archive.content)})
         assert restored.status_code == 200, restored.text
@@ -2754,10 +3101,130 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     for source, record in ((run_2026, record_2026), (run_2025_corrected, record_corrected)):
         restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
         await rent_db.rollback()
-        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
-                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert restored_record == [restored_entry(entry, ids) for entry in record]
         assert canonical_sha256(payload) == digest
+    restored_2026 = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run_2026])})).one()[0]
+    await rent_db.rollback()
+    assert [e.get('credited_by') for e in restored_2026] == [[ids['settlement_run'][run_2025]]] != [[run_2025]]
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
+
+
+async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_statement_names_the_imported_year(
+    rent_world, import_target, rent_db, export_store, clock,
+):
+    # Issue #1122: a `carried` entry of a late payment freezes the statement that closed its year as `closed_by`, a bare UUID string
+    # of the payload. The import remaps it with the rows it names, the digest is computed again over the remapped payload, and the
+    # statement of the target says the line of the source: the payment, its value date and the period of the imported 2025.
+    # By hand (Soll 7.200,00 €, 600,00 € a month): 2025 is finalized on 15.02.2026 with eleven payments (6.600,00 €), the November
+    # payment (value date 20.11.2025) is booked on 01.03.2026, 2026 has 1.200,00 € received in January and February and finalizes on
+    # 20.03.2026 with 1.800,00 €: the entry of the late payment is `carried` and names the run of 2025, the others name nothing.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    from tests.weg_record_clock import at
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        clock(at('2025-12-10'))
+        for month in (m for m in range(1, 13) if m != 11):
+            await _owner_payment(api, w, w['anna'], '600.00', HV, f'2025-{month:02d}-10', assigned=(2025, month))
+        clock(at('2026-01-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-10', assigned=(2026, 1))
+        clock(at('2026-02-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-02-10', assigned=(2026, 2))
+        clock(at('2026-02-15'))
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run_2025)
+        clock(at('2026-03-01'))
+        november = await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-11-20', assigned=(2025, 11))
+        run_2026 = await _next_statement_run(api, w, amount='7200.00')
+        clock(at('2026-03-20'))
+        await _finalize_statement(api, run_2026)
+        source = (await api.get(f'/api/weg-settlements/{run_2026}')).json()['owner_results'][0]
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2026)})).one()[0]
+    await rent_db.rollback()
+    assert [(e['movement_id'] == november, e['role'], e['cash'], e.get('closed_by')) for e in record] == [
+        (True, 'carried', '600.00', run_2025), (False, 'received', '600.00', None), (False, 'received', '600.00', None)]
+    line = {'payment_type': 'HAUSGELD_VORSCHUSS', 'value_date': '2025-11-20', 'closed': {'start': '2025-01-01', 'end': '2025-12-31'},
+            'amount': '600.00'}
+    assert source['late_bookings'] == [line] and source['paid'] == '1800.00'
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('late-booking.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        target = (await api.get(f"/api/weg-settlements/{ids['settlement_run'][run_2026]}")).json()['owner_results'][0]
+    restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run_2026])})).one()
+    await rent_db.rollback()
+    assert restored_record == [restored_entry(entry, ids) for entry in record]
+    assert [e.get('closed_by') for e in restored_record] == [ids['settlement_run'][run_2025], None, None] != [run_2025, None, None]
+    assert canonical_sha256(payload) == digest
+    assert target['late_bookings'] == [line] and target['paid'] == '1800.00'
+
+
+async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_the_imported_statement_names_the_imported_year(
+    rent_world, import_target, rent_db, export_store, clock,
+):
+    # Issue #1260: the Storno of a refund that a finalized year charged freezes the statements that charged it as `charged_by` (a list of
+    # bare UUID strings), and a late refund freezes the statement that closed its year as `closed_by`. The import remaps both with the
+    # rows they name, the digest is computed again over the remapped payload, and the statement of the target says the lines of the source.
+    # By hand (Soll 7.200,00, 600,00 a month): 2025 has twelve payments and a refund A of 100,00 (value date 10.11.2025), finalized on
+    # 15.02.2026 with 7.100,00. A refund B of 100,00 (value date 20.12.2025) is booked on 01.03.2026 and A is reversed on 05.03.2026;
+    # 2026 has 1.200,00 received in January and February and finalizes on 20.03.2026 with 1.200,00 = 1.200,00 - 100,00 (B) + 100,00 (A back):
+    # B is `carried` and names the run of 2025, the Storno of A is `taken_back` and names the run of 2025 as the one that charged A.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    from tests.weg_record_clock import at
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        clock(at('2025-12-10'))
+        for month in range(1, 13):
+            await _owner_payment(api, w, w['anna'], '600.00', HV, f'2025-{month:02d}-10', assigned=(2025, month))
+        refund_a = await _owner_payment(api, w, w['anna'], '100.00', HV, '2025-11-10', direction='OUT', assigned=(2025, 11))
+        clock(at('2026-01-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-10', assigned=(2026, 1))
+        clock(at('2026-02-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-02-10', assigned=(2026, 2))
+        clock(at('2026-02-15'))
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run_2025)
+        clock(at('2026-03-01'))
+        refund_b = await _owner_payment(api, w, w['anna'], '100.00', HV, '2025-12-20', direction='OUT', assigned=(2025, 12))
+        clock(at('2026-03-05'))
+        reversed_a = await api.post(f'/api/payments/{refund_a}/reverse', json={'note': 'Refund paid back'})
+        assert reversed_a.status_code == 201, reversed_a.text
+        run_2026 = await _next_statement_run(api, w, amount='7200.00')
+        clock(at('2026-03-20'))
+        await _finalize_statement(api, run_2026)
+        source = (await api.get(f'/api/weg-settlements/{run_2026}')).json()['owner_results'][0]
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2026)})).one()[0]
+    await rent_db.rollback()
+    assert sorted((e['role'], e['cash'], e.get('closed_by'), e.get('charged_by')) for e in record if e['movement_id'] in (
+        refund_a, refund_b) or e['role'] == 'taken_back') == sorted([
+        ('carried', '-100.00', run_2025, None), ('taken_back', '100.00', None, [run_2025])])
+    late = {'payment_type': 'HAUSGELD_VORSCHUSS', 'value_date': '2025-12-20', 'closed': {'start': '2025-01-01', 'end': '2025-12-31'},
+            'amount': '-100.00'}
+    given_back = {'payment_type': 'HAUSGELD_VORSCHUSS', 'value_date': '2025-11-10', 'reversed_on': '2026-03-05', 'amount': '100.00'}
+    assert source['late_bookings'] == [late] and source['refund_takebacks'] == [given_back] and source['paid'] == '1200.00'
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('refund-lines.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        target = (await api.get(f"/api/weg-settlements/{ids['settlement_run'][run_2026]}")).json()['owner_results'][0]
+    restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run_2026])})).one()
+    await rent_db.rollback()
+    assert restored_record == [restored_entry(entry, ids) for entry in record]
+    assert {e['charged_by'][0] for e in restored_record if 'charged_by' in e} == {e['closed_by'] for e in restored_record if 'closed_by' in e} \
+        == {ids['settlement_run'][run_2025]} != {run_2025}
+    assert canonical_sha256(payload) == digest
+    assert target['late_bookings'] == [late] and target['refund_takebacks'] == [given_back] and target['paid'] == '1200.00'
 
 
 async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after_it_pins_to_the_source_parts(
@@ -2817,11 +3284,192 @@ async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after
     for source, record in ((run_2025, record_2025), (run_2026, record_2026)):
         restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
         await rent_db.rollback()
-        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
-                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert restored_record == [restored_entry(entry, ids) for entry in record]
         assert canonical_sha256(payload) == digest
     # the correction drafted before the export, calculated again in the target, reads the imported record of 2026 and gives the
     # parts of the source: the share kept at 1.000,00 / 1.000,00
     restored_draft = (await rent_db.execute(text(draft), {'id': uuid.UUID(ids['settlement_run'][run_corrected])})).one()[0]
     await rent_db.rollback()
     assert parts(restored_draft) == [(ids['payment'][share], 'kept', '1000.00', '1000.00', '0.00', '1000.00')]
+
+
+# ---------------------------------------------------------------------------
+# Saved settings do not make an organization non-empty (issue #416, revision 0236)
+# ---------------------------------------------------------------------------
+NON_EMPTY = 'Daten können nur in eine leere Organisation importiert werden.'
+# Mahneinstellungen as the administrator enters them: fees of levels 1, 2 and 3 in euros, and default interest.
+ARCHIVED_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '5.00', 'fee_level_3': '6.00', 'default_interest_enabled': False}
+SAVED_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '3.00', 'fee_level_3': '4.00', 'default_interest_enabled': True}
+LATER_SOURCE_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '7.00', 'fee_level_3': '8.00', 'default_interest_enabled': True}
+FOREIGN_POLICY = {'fee_level_1': '1.00', 'fee_level_2': '9.00', 'fee_level_3': '9.50', 'default_interest_enabled': False}
+AI_KEY = {'provider': 'openai', 'api_key': 'synthetic-ai-settings-key', 'model': 'gpt-5.6-luna',
+          'import_enabled': True, 'confirmation': True}
+
+
+def shown_policy(answer):
+    """The four values the Mahneinstellungen show."""
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    return {'fee_level_1': f"{Decimal(body['fee_level_1']):.2f}", 'fee_level_2': f"{Decimal(body['fee_level_2']):.2f}",
+            'fee_level_3': f"{Decimal(body['fee_level_3']):.2f}", 'default_interest_enabled': body['default_interest_enabled']}
+
+
+async def save_policy(api, policy):
+    answer = await api.put('/api/dunning/settings', json=policy)
+    assert answer.status_code == 200, answer.text
+
+
+async def save_ai_key(api, organization):
+    path = f'/api/organizations/{organization}/ai-settings'
+    answer = await api.put(path, json=AI_KEY)
+    assert answer.status_code == 200, answer.text
+    return path
+
+
+async def stored_ai_key(rent_db, organization):
+    key = await rent_db.scalar(text('SELECT encrypted_api_key FROM organization_ai_settings WHERE organization_id=:org'),
+                               {'org': organization})
+    await rent_db.rollback()
+    return key
+
+
+async def admission_of(target, identities):
+    """The admission answer as the importing administrator's runtime connection receives it."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from tests.conftest import APP_RW_URL
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with async_sessionmaker(engine)() as session, session.begin():
+            await session.execute(text("SELECT set_config('app.current_org_id', :org, false)"), {'org': str(target['org'])})
+            await session.execute(text("SELECT set_config('app.current_user_id', :user, false)"), {'user': str(target['admin'])})
+            return json.loads(await session.scalar(
+                text('SELECT public.organization_import_admission(:org, CAST(:ids AS jsonb))::text'),
+                {'org': str(target['org']), 'ids': json.dumps(identities)}))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('saved', ['dunning', 'ai', 'dunning_and_ai'])
+async def test_settings_saved_before_an_import_do_not_block_it_and_the_archived_policy_replaces_the_saved_one(
+        rent_world, import_target, rent_db, export_store, saved):
+    async with api_client(rent_world) as source:
+        await save_policy(source, ARCHIVED_POLICY)
+    archive = await exported(rent_world)
+    # After the export the source organization, which lives on, changes its policy, and another organization has its own.
+    async with api_client(rent_world) as source:
+        await save_policy(source, LATER_SOURCE_POLICY)
+    async with api_client(rent_world, foreign=True) as foreign:
+        await save_policy(foreign, FOREIGN_POLICY)
+    async with api_client(import_target) as target:
+        if saved in {'dunning', 'dunning_and_ai'}:
+            await save_policy(target, SAVED_POLICY)
+        ai_path = await save_ai_key(target, import_target['org']) if saved in {'ai', 'dunning_and_ai'} else None
+        ai_before = (await target.get(ai_path)).json() if ai_path else None
+        key_before = await stored_ai_key(rent_db, import_target['org'])
+        # The admission answers only the boolean and the collisions, also when settings are saved.
+        assert await admission_of(import_target, {'property': [str(rent_world['property'])]}) == {
+            'empty': True, 'collisions': {'property': [str(rent_world['property'])]}}
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()['row_counts']['dunning_settings'] == 1
+        assert shown_policy(await target.get('/api/dunning/settings')) == ARCHIVED_POLICY
+        if ai_path:
+            # „Ein Schlüssel ist gespeichert.“ remains: the same settings and the same stored key.
+            assert (await target.get(ai_path)).json() == ai_before
+            assert ai_before['key_set'] is True and ai_before['model'] == 'gpt-5.6-luna'
+        assert await stored_ai_key(rent_db, import_target['org']) == key_before
+        assert (key_before is not None) == (ai_path is not None)
+    async with api_client(rent_world) as source:
+        assert shown_policy(await source.get('/api/dunning/settings')) == LATER_SOURCE_POLICY
+    async with api_client(rent_world, foreign=True) as foreign:
+        assert shown_policy(await foreign.get('/api/dunning/settings')) == FOREIGN_POLICY
+
+
+async def test_an_archive_without_a_policy_keeps_the_policy_saved_before_the_import(
+        rent_world, import_target, rent_db, export_store):
+    archive = await exported(rent_world)
+    assert unpack(archive)['entities/dunning_settings.jsonl'] == b''
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert answer.status_code == 200, answer.text
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+
+
+async def test_a_refused_import_keeps_the_policy_saved_before_it(rent_world, import_target, rent_db, export_store):
+    """The saved policy is replaced in the import's own transaction: a refusal after the replacement leaves it as it was."""
+    async with api_client(rent_world) as source:
+        await save_policy(source, ARCHIVED_POLICY)
+    files = unpack(await exported(rent_world))
+    rows = files['entities/dunning_settings.jsonl'].splitlines()
+    assert len(rows) == 1
+    # The archive lists the organization's policy twice; the second row cannot be inserted.
+    files['entities/dunning_settings.jsonl'] = rows[0] + b'\n' + rows[0] + b'\n'
+    manifest = json.loads(files['manifest.json'])
+    manifest['row_counts']['dunning_settings'] = 2
+    files['manifest.json'] = json.dumps(manifest).encode()
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
+        assert answer.status_code == 422, answer.text
+        assert answer.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+
+
+async def test_saved_settings_beside_a_property_still_refuse_an_import(rent_world, import_target, rent_db, export_store):
+    archive = await exported(rent_world)
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        ai_path = await save_ai_key(target, import_target['org'])
+        created = await target.post('/api/properties', json={'name': 'Lindenhof', 'management_type': 'WEG'})
+        assert created.status_code == 201, created.text
+        assert await admission_of(import_target, {'property': [str(rent_world['property'])]}) == {
+            'empty': False, 'collisions': {}}
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert (answer.status_code, answer.json()['detail']) == (409, NON_EMPTY)
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+        assert (await target.get(ai_path)).json()['key_set'] is True
+        assert [row['name'] for row in (await target.get('/api/properties')).json()] == ['Lindenhof']
+
+
+@contextmanager
+def migration_transaction():
+    """A rollback-only transaction of the migrator in which a revision's upgrade() and downgrade() can run."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.connect() as connection, connection.begin() as transaction:
+            with Operations.context(MigrationContext.configure(connection)):
+                yield connection
+            transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+ADMISSION_SOURCE = "SELECT prosrc FROM pg_proc WHERE oid='public.organization_import_admission(uuid,jsonb)'::regprocedure"
+EXCLUSIONS_0235 = "'user_second_factor','user_recovery_code','session_revocation')"
+EXCLUSIONS_0236 = "'user_second_factor','user_recovery_code','session_revocation','dunning_settings','organization_ai_settings')"
+
+
+def test_revision_0236_excludes_the_settings_and_its_downgrade_restores_the_exact_previous_admission(run_migrations):
+    migration = importlib.import_module('migrations.versions.0236_import_admission_settings')
+    assert migration.down_revision == '0235'
+    with migration_transaction() as connection:
+        head = connection.scalar(text(ADMISSION_SOURCE))
+        assert head.count(EXCLUSIONS_0236) == 1
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.upgrade()  # a second apply
+        migration.downgrade()
+        assert connection.scalar(text(ADMISSION_SOURCE)) == head.replace(EXCLUSIONS_0236, EXCLUSIONS_0235)
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.downgrade()  # a second downgrade
+        migration.upgrade()
+        assert connection.scalar(text(ADMISSION_SOURCE)) == head
+        # A text other than the one 0215 left is refused, not patched.
+        migration.downgrade()
+        importlib.import_module('migrations.versions.0215_session_revocation').patch_import_admission(reverse=True)
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.upgrade()

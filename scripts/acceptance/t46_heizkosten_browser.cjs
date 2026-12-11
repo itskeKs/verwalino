@@ -185,7 +185,7 @@ async function selectCode(scope, label, code) {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   await selectCode(page, 'Verwaltungsart *', 'MIET');
-  await field(page, 'Strasse').fill('Synthetischer Heizweg 46');
+  await field(page, 'Straße').fill('Synthetischer Heizweg 46');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -203,7 +203,7 @@ async function selectCode(scope, label, code) {
     const location = index === 0 ? 'Erdgeschoss links' : 'Obergeschoss rechts';
     await field(page, 'Nummer *').fill(number);
     await field(page, 'Lage').fill(location);
-    await field(page, 'Flaeche (m2)').fill(String(area));
+    await field(page, 'Fläche (m²)').fill(String(area));
     const { json: unit } = await observe('POST', '/api/units', () => button(page, 'Speichern').click(), 201);
     assert.equal(unit.property_id, property.id);
     assert.equal(unit.location, location);
@@ -354,8 +354,8 @@ async function selectCode(scope, label, code) {
     await field(page, 'USt-Betrag').fill('0.00');
     await field(page, 'USt-Satz (%)').fill('0');
     await field(page, 'Belegnummer').fill(receiptNumber);
-    await selectLabel(page, 'Umlagefaehigkeit *', 'Voll umlagefaehig');
-    assert.equal(await field(page, 'Umlagefaehigkeit *').inputValue(), 'UMLAGEFAEHIG');
+    await selectLabel(page, 'Umlagefähigkeit *', 'Voll umlagefähig');
+    assert.equal(await field(page, 'Umlagefähigkeit *').inputValue(), 'UMLAGEFAEHIG');
     await selectScope();
     const { response: costResponse, json: cost } = await observe('POST', '/api/cost-entries',
       () => button(page, 'Entwurf erstellen').click(), 201);
@@ -371,7 +371,7 @@ async function selectCode(scope, label, code) {
     const { json: edited } = await observe('PATCH', `/api/cost-entries/${cost.id}`, () => button(page, 'Speichern').click());
     assert.equal(edited.tenant_distribution_key, 'EXTERNE_ABRECHNUNG');
     assert.equal(edited.tenant_apportionable, 'UMLAGEFAEHIG');
-    const { json: confirmed } = await observe('POST', `/api/cost-entries/${cost.id}/confirm`, () => button(page, 'Bestaetigen').click());
+    const { json: confirmed } = await observe('POST', `/api/cost-entries/${cost.id}/confirm`, () => button(page, 'Bestätigen').click());
     assert.equal(confirmed.status, 'confirmed');
     assert.equal(confirmed.gross_amount, amount);
     assert.equal(confirmed.tenant_distribution_key, 'EXTERNE_ABRECHNUNG');

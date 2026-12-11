@@ -111,6 +111,8 @@ Invalid mail settings also block stop/status until corrected.
 Request IDs are always enabled; optional error tracking stays off.
 HV_SUPPORT_URL selects the manual report link (export it; not a private config key).
 HV_DIAGNOSTICS_DIR is an API process setting for the per-host error buffer; see DEPLOY.md.
+HV_SESSION_MAX_AGE_SECONDS is an API process setting, not a private config key and not forwarded by Compose: seconds a session cookie stays valid (default 7200; start-up refuses more than 2592000 = 30 days).
+A sign-out is kept for those 30 days whatever the value, so raising it revives no signed-out cookie; do not raise it within 30 days of upgrading from v0.5.1 or earlier (rotating SESSION_SECRET is not a remedy: it also breaks second factors and stored AI keys); see DEPLOY.md.
 HV_ERROR_TRACKING_DSN and HV_ERROR_TRACKING_ENVIRONMENT opt in the app and the workers (export them; not private config keys); see DEPLOY.md.
 Export HV_RELEASE_ID to label tracker releases (otherwise app version 0.1.0).
 The declaration-worker also processes invoices, with the organization's own models and only after its opt-in;

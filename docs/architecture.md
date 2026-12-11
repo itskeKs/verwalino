@@ -807,6 +807,13 @@ Segregation of funds is **not** implemented in M0 as a second RLS axis (that wou
 
 - Immutability is secured not just by convention but close to the DB: For finalized/locked rows, a **BEFORE UPDATE/DELETE trigger** (or revoked UPDATE/DELETE grants on the relevant tables for the app role) prevents any mutation of the content-bearing columns. The concrete mechanism (trigger vs. grants vs. a separate “frozen” table) will be finally chosen in the M2 GoBD design; M0 provides the columns and status fields for it.
 
+The [frozen ID guard](../backend/tests/test_frozen_row_ids.py) classifies enabled public user
+UPDATE triggers and checks the `app_rw` ID privilege for tables that freeze records or approval evidence.
+It probes confirmed costs, finalized settlement runs and finalized economic plans without dependent
+rows so their own immutability triggers must refuse the ID change (#920).
+The declaration probes cover an unreferenced applied import and source links in both published
+and classified states. The catalog also verifies that `organization_deletion` has no `id` column.
+
 ### 3.3 Retention (8 years) vs. GDPR erasure obligation — the area of tension
 
 SDD §6.6/§15 and §17 demand both: **at least 8 years of audit-proof voucher retention** (BEG IV from 2025) *and* GDPR-compliant erasure/access capability, “without violating audit-proof retention”. This can only be resolved if **voucher substance** and **personal master data** are cleanly separated.
@@ -876,12 +883,44 @@ memory. A revoked token is answered 401 exactly like an unknown one, on every ro
 The user's `session_version` is deliberately not used: advancing it would end every
 session of the user (a second browser stays signed in after one signs out) and would
 reset what password change, deactivation and the cooling-off rules read it for.
-A revocation only matters until its token would expire anyway, so `expires_at` is
-the token's own expiry plus a fixed five-minute clock margin, and the sign-out of an
-organization deletes that organization's expired rows in the same transaction (the
-delete policy lets the runtime role remove expired rows only, so no request path can
-sign a revoked token back in; a dormant organization keeps at most the sign-outs of
-its last session window until its erasure; no worker or timer is added). Tokens
+A revocation matters until its token could verify, and that is not the token's
+age under today's `session_max_age_seconds` (7200 s by default): the token carries
+no expiry of its own, it verifies while its age is within the maximum age in force
+*at the request*, so an operator who raises the maximum age (7200 to 86400) would
+revive every revoked token whose row was already gone. Issue #976 therefore fixes a
+ceiling, `SESSION_MAX_AGE_CEILING_SECONDS` (30 days, `core/config.py`): the setting
+is refused above it at start-up, and `expires_at` is the token's issue plus the
+ceiling plus a fixed five-minute clock margin (`REVOCATION_RETENTION`,
+`core/security.py`), whatever maximum age was in force at the sign-out. The
+database keeps a sign-out for that long: one row of about 100 bytes, so an
+organization with a thousand sign-outs a day holds about 30,000 rows. The cleanup
+is not part of the sign-out's transaction (the lifecycle guard trigger fires once
+per deleted row: 3.3 s for 100,000 expired rows). After the sign-out has committed
+and the answer is sent, a background task of its own deletes one bounded batch of
+the organization's finished rows in a second transaction (`purge_expired_revocations`
+in `core/auth_db.py`; `lock_timeout` 100 ms, `statement_timeout` 1 s): at most
+`REVOCATION_PURGE_BATCH` (500) rows, oldest first by the expiry index, a few tens of
+milliseconds at the trigger's cost. The task survives three failures: a refused
+statement (`DBAPIError`), the pool's `sqlalchemy.exc.TimeoutError` (no connection free
+in time) and an `OSError` (the connection cannot be made). Each ends it with one warning
+line, `Session revocation cleanup failed organization_id=<id> error=<module.Type>` (the
+type with its module, for example `sqlalchemy.exc.TimeoutError`), and never touches the
+sign-out or leaves an ASGI exception behind; the next sign-out of the organization tries
+again. Any other exception is not swallowed: a defect, and also the server's refusal of
+a new connection (`asyncpg` `TooManyConnectionsError`, `CannotConnectNowError`), which
+the driver raises as none of the three types.
+A row is finished when its own `expires_at` has passed (the delete policy lets the
+runtime role remove expired rows only, so no request path can sign a revoked token
+back in) and a full retention has passed since it was recorded (`created_at`; a
+token is issued before it is signed out, and this also covers a row written before
+the retention was prolonged, whose own expiry is the old, shorter one). A sign-out
+adds one row and removes up to 500, so the backlog of an organization that signs out
+at all shrinks; a dormant organization keeps its rows until its next sign-out or its
+erasure. A sign-out with 100,000 expired rows answers within a second
+(`test_a_sign_out_with_one_hundred_thousand_expired_rows_stays_within_its_bound`).
+No worker or timer is added: the `app_worker` role has no grant on this table.
+`downgrade()` of 0215 refuses while any revocation is live, so it refuses for up to
+30 days after a sign-out. Tokens
 issued before the revision carry no token id: nobody is signed out by the upgrade,
 they stay valid until they expire (at most `session_max_age_seconds`, 7200 s by
 default) and are identified by the digest of their signed part (payload and
@@ -1356,7 +1395,7 @@ DB generation on every request and again at live transaction boundaries under th
 ACL lock. Additive revision 0138 increments on password change or
 deactivation; reactivation does not reset it. Old cookies without `sv` are valid only
 for generation zero. Old auth definer functions and RLS remain unchanged;
-new, narrowly granted wrappers add the generation. Admin creation/change/reset
+new, narrowly granted wrappers add the generation (since 0237 the runtime role executes only the wrappers). Admin creation/change/reset
 take the exclusive ACL lock before row locks, check freshly, prevent
 self-revocation and commit together with non-sensitive audit data. This is
 API admin authorization, not a claimed replacement for all existing SQL RLS
@@ -1387,6 +1426,7 @@ This section refines the SDD entities (§11/§13) with (a) tenant scoping, (b) t
 | **Monetary amounts (I4)** | **`NUMERIC(14,2)`** for EUR amounts — **never** `float`/`double`/`real`. Sign allowed (back payment/credit). | Exact decimal arithmetic; floating point is ruled out for money (rounding errors, not audit-proof). |
 | **Shares/keys** | MEA (Miteigentumsanteil, co-ownership share) and distribution shares as **`NUMERIC`** with sufficient scale (e.g., `NUMERIC(12,6)` for shares/numerator-denominator) — stored exactly, not rounded; rounding only at the final presentation (rule comes with M3). | Settlement reliability; rounding is a deliberate, documented operation, not a side effect of floating point. |
 | **Timestamps** | `created_at`, `updated_at` as `TIMESTAMPTZ` (UTC). | Traceability, time zone safety. |
+| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL that works out and compares a retention end reads it too since revision 0232 (#1209): `retention_base_until` takes the year of a retained row's `created_at` or `registered_at` as `(<stamp> AT TIME ZONE 'Europe/Berlin')::date` and, for a row without any date, the German day of today; `organization_deletion_preview` and `apply_person_privacy` compare with `(now() AT TIME ZONE 'Europe/Berlin')::date`; `organization_retention_plan` and the status of a person take their ends from `retention_base_until`. `backend/tests/test_booking_day_guard.py` reads every module of `backend/app/` and fails, naming file and line, for a `date.today()`; a `.date()`, `.year`, `.month` or `.day` of an instant read in UTC or stored as a timestamp (`datetime.now(...)`, a `*_at` column or attribute, `.astimezone(timezone.utc)`, a name or `datetime` parameter that holds one); a `.date()` of anything not moved to a zone first (the two bank-file parsers that read the day a document states are the one reasoned entry in `ALLOWED`); `CURRENT_DATE`, `current_timestamp::date`, `CAST(now() AS date)`, `extract(year FROM now())` or the same of a `*_at` column in SQL text; and `func.current_date()`, `func.date(...)`, `func.date_trunc(...)`, `cast(..., Date)` or `extract(...)` of a bare timestamp. The dunning notices read the reference day and year the same way (`DunningService`); a window that is no booking day, such as the monthly AI spend window of `organization_quota_usage` and `organization_ai_monthly_usage`, stays on UTC; `backend/tests/test_retention_german_time.py` checks the SQL functions under session time zones that bracket Berlin. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
 | **Temporal validity** | History tables: `valid_from DATE NOT NULL`, `valid_to DATE NULL` (NULL = open). | I3 (chronological integrity); pro rata periods. |
 | **Soft/append semantics** | No hard deletes on history- or voucher-bearing tables; status fields instead of deletion. | I2/I3 and GDPR blocking concept (Section 3.3). |
 | **Money precision note** | Consistently `Decimal`/decimal type on the application side; no implicit float conversions (see stack, Section 6). | I4 throughout from storage to computation. |
@@ -1744,15 +1784,18 @@ An automated test that **prevents accidentally unprotected tables** (level-3 gat
 A `SECURITY DEFINER` function in `public` runs with its owner's rights and row security off. `CREATE FUNCTION` grants EXECUTE to PUBLIC, so every definer function revokes it explicitly, and a `DROP` and `CREATE` resets an ACL while `CREATE OR REPLACE` keeps it. The test reads `pg_proc` at the head schema and fails when
 
 - any definer function in `public` is executable by PUBLIC, or
-- any definer **trigger** function in `public` is executable by `app_rw`, `app_worker` or `app_review`.
+- any definer **trigger** function in `public` is executable by `app_rw`, `app_worker` or `app_review`, or
+- a runtime role executes a definer function that is not on the allow-list `DEFINER_ALLOW_LIST` in the same file, or a listed one it cannot execute.
 
-A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list. The other definer functions that `app_rw` executes are the runtime's database API, granted by name by the revision that introduced each; which of them the application calls is not checked there. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
+A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list.
+
+Every other definer function can be called by a role that may execute it with any organization's ids, so isolation rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` (issue #972) has one line per definer function a runtime role may execute: the role that holds EXECUTE by name (`app_worker` inherits `app_rw`), the caller (a file under `backend/app/` that calls it, or the row-level security policy whose expression runs it with the caller's rights) and how it binds the caller's organization: `org` (compares its organization with `app.current_org_id`, itself or through `scope_actor_role`, `lock_intake` or an access helper, before it reads or writes a row), `token` (a worker or import job's lease or fence token in the current organization), `pre-auth` (sign-in lookup, session check, signup, invitation, password reset and first setup, which run before a session exists) or `global` (`signup_email_registered`: sign-in addresses are unique across organizations). The test checks that each named file calls the function in its code (a `func.` call or an SQL string, never a comment or a docstring) with an argument count that the overload accepts, so that two overloads are told apart, and that the expression of each named policy runs the exact function, directly or through the invoker functions it calls. A revision that grants a definer function to a runtime role adds its line; a function no runtime path calls is revoked instead of listed. A definer function that only other definer functions or definer triggers call needs no runtime grant, because the inner call runs with the owner's rights; revision 0237 revoked thirteen such functions from `app_rw`, and the file probes each as `app_rw` under organization B with organization A's real ids and with guesses and requires SQLSTATE `42501` for both. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
 
 ### 7.4 The concrete isolation test (`test_tenant_isolation.py`) — core of the M0 exit
 
 Every client-supplied parent ID, including a parent changed by PATCH or PUT, is resolved through the session's organization-scoped repository or session before writing or checking overlaps/conflicts. Foreign and unknown parents return an identical 404 response, so neither existence nor an overlap is disclosed. Composite foreign keys `(organization_id, parent_id) → parent(organization_id, id)` enforce parent ownership as defence in depth, because PostgreSQL foreign-key checks bypass RLS. The parent-constraint migration rejects existing invalid references before replacing the affected constraints; it never repairs data silently.
 
-Financial creation checks PAUSED mode first, then organization ownership of property and mandate, then the exact accounting scope. Its property repository uses `financial_property_exists`, a boolean-only definer constrained to the current organization and a live member, so an accounting PREPARE grant does not also require property master read access. `financial_property_settlement_start_month` is its integer-only sibling for the property's settlement start month under the same organization and live-member binding (no caller yet; it serves the scope-only creation paths of #68). Property data visibility remains governed by its existing policies. Asset-report bank balances and payment transaction links use their organization-scoped repositories before financial validation or writes.
+Financial creation checks PAUSED mode first, then organization ownership of property and mandate, then the exact accounting scope. Its property repository uses `financial_property_exists`, a boolean-only definer constrained to the current organization and a live member, so an accounting PREPARE grant does not also require property master read access. `financial_property_settlement_start_month` is its integer-only sibling for the property's settlement start month under the same organization and live-member binding (no caller; revision 0237 revoked the runtime role's EXECUTE, so a creation path that needs it grants it in a new revision together with its line in the definer allow-list, Section 7.3a). Property data visibility remains governed by its existing policies. Asset-report bank balances and payment transaction links use their organization-scoped repositories before financial validation or writes.
 
 Setup (fixtures): test DB; **two organizations** `org_a`, `org_b`; one user with a role each; one `management_mandate` each; one sample row each in at least one tenant table. Two API clients, each logged in as a user of the respective org (real login flow, real tenant context).
 
@@ -1946,7 +1989,10 @@ compares all old data/security objects and byte-identical issued PDFs.
 archive, separate from PostgreSQL backup/restore. Version 2 adds durable source
 identities; version 1 remains importable. Export remains within administrator
 RLS. Import validates hashes, schema ancestry and dependencies before inserting
-into an empty tenant in one transaction. Admission exposes only emptiness and
+into an empty tenant in one transaction. It extracts the archive into a private run
+directory on the documents volume, never into `/tmp`, moves each original into the
+store by rename, so that no original passes through memory, and orders the rows in
+time linear in their number (#1333). Admission exposes only emptiness and
 supplied-ID collisions; it does not export or restore private provenance.
 Ordinary RLS and native original-registration validation remain authoritative.
 
@@ -1956,6 +2002,10 @@ receive counts/deadlines; only operator maintenance can retrieve the complete
 retention-key list. [ADR-0012](adr/0012-gdpr-erasure-vs-gobd-retention.md) controls
 restriction versus anonymization. Immutable vouchers, originals and audit
 evidence plus required dependencies are retained, with hashes checked at erasure.
+The plan finds the retained entry of a child row by equality with the object of
+the child's primary key since revision 0233 (#296); up to 0232 it used JSON
+containment, which no index answers, so its time grew with the square of the
+retained rows and a large WEG organization did not finish its erasure or preview.
 Revision 0148 also reconciles expired person bindings in the preview; operator
 erasure anonymizes those personal fields while preserving immutable originals.
 Revision 0159 makes `person_retention_categories()` the private category source
@@ -1973,6 +2023,20 @@ unchanged. Revision 0160 shares the actual deadline path as well: the private
 `retention_source_until()` combines the governing dates of a voucher and its
 retained sources. A manual cost dated in 2020 for services in 2017 therefore
 binds its supplier through 2028 in both erasure paths, even without a document.
+Since revision 0238 (#1345), both paths anchor an issued dunning notice at its
+`issue_date`, including notices that store the arrears period on the notice row.
+Since revision 0235 (#1038) `retention_base_until()` reads `recorded_at` (German
+time) and then `resolution_date` after every other date and before today, and
+`retention_source_until()` keeps the link of a WEG statement to its resolution
+and the owners frozen with it (`settlement_run_recipient`) to the later of the
+end of the resolution's year plus eight years and the end of their statement,
+and a computation receipt (`financial_computation_receipt`) to the later of the
+end of its recording year plus eight years and the end of the statement or plan
+it computed; the statement, resolution and meeting the link requires are kept at
+least as long. The ends of the link, its owners and the receipt do not depend
+on the day the plan is read; a statement, resolution or meeting still does when
+an undated retained row (an allocation correction, a scope payment
+reconciliation, a special levy allocation) depends on it.
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.

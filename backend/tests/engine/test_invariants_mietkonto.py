@@ -283,10 +283,8 @@ class TestI6D_SpitzeInvariantToPayments:
                       heated_area=Decimal("40.000"), mea=Decimal("500.000000")),
         )
         owners = (
-            OwnerPeriodInput(unit_id=u1, owner_profile_id=o1, valid_from=YEAR_START,
-                             valid_to=YEAR_END, mea_share=Decimal("500.000000")),
-            OwnerPeriodInput(unit_id=u2, owner_profile_id=o2, valid_from=YEAR_START,
-                             valid_to=YEAR_END, mea_share=Decimal("500.000000")),
+            OwnerPeriodInput(unit_id=u1, owner_profile_id=o1, valid_from=YEAR_START, valid_to=YEAR_END),
+            OwnerPeriodInput(unit_id=u2, owner_profile_id=o2, valid_from=YEAR_START, valid_to=YEAR_END),
         )
         positions = (
             WegCostPositionInput(

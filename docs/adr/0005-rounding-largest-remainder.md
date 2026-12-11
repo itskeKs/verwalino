@@ -147,6 +147,37 @@ when the statements are clipped to the lease or split within a month. A statemen
 containing both boundaries combines both totals. Other statements do not repeat
 the notice. It does not alter statement costs, credited advances or the balance.
 
+## Amendment — 2026-12-10: the spare cents of a tenant statement are ranked as released up to m3.7.0 (#1275)
+
+Step 5 ranks the addressees by the remainder `rᵢ`, then by the larger exact share `eᵢ`. #1265 (engine `m3.8.0`, never
+released) made the cells of a tenant statement hand `distribute_amount` exact fractions. That settled the floors, no
+refusal for remainder cents any more, and it also moved the spare cents of every exact tie of the remainders: the
+ranking by the Decimal shares that the engine had handed over since v0.3.0 was replaced by the order above. A cost that
+spans two statement periods is balanced once over its whole service period, and each statement then selects the day
+shares of its cells (amendment of 2026-10-31). A statement finalized under `m3.7.0` keeps its figures, so the next
+period computed under `m3.8.0` came from another split of the same cost and could total it plus or minus 0,01 euro: for
+3,65 euros over 01.07.2025 to 30.06.2026 by living area, two flats of equal size, tenant A, then tenant B until
+28.03.2026, the flat empty to 16.04.2026 and tenant C, the sub-cent remainders of A, B, the vacancy and C all are exactly
+0,005 and two cents are spare. `m3.7.0` gave them to A and C (statement 2025: A 0,92, B 0,91; 2026: A 0,91, B 0,44, C 0,38,
+vacancy 0,09), `m3.8.0` to A and B (C 0,37 in 2026, the total 3,64).
+
+Exception, for the split of a cost among the cells of a tenant statement only (`distribute_position`): the floors `fᵢ` and
+the number `k` of spare cents come from the exact weights, as since #1265, and who takes a spare cent is ranked by the
+shares of the weights that `m3.7.0` handed over (`rank_weights` of `distribute_amount`: the Decimal cell weights, for
+`PERSONENZAHL` the person-days): the larger remainder of such a share over the exact floor, then the larger share, then
+the cell order. An exact tie of this split therefore resolves as released up to `m3.7.0`, and all statements of one cost
+come from one split whatever engine version computed them: no statement needs the figures of another to add up. The
+sum stays exact, the floors and `k` being exact, and no cell receives a cent that its exact floor already holds. The
+economic plan, the special levy, the WEG settlement and every other caller of `distribute_amount` keep the order of the
+decision above.
+
+The price: an exact tie of this split is ranked by the rounding of a quotient, not by the rule in step 5. It is kept
+because those figures are released and finalized (GoBD): ranking them anew would need a Korrekturabrechnung for every
+statement it touches. A later change of the rule that moves a released figure beyond an exact tie is an owner decision,
+and the affected statements get a Korrekturabrechnung; the pinned cells of
+`backend/tests/engine/test_released_tie_ranking.py` and the digest of the 963 runs in
+`backend/tests/engine/test_settlement_windows.py` fail on any change that moves one.
+
 ## Amendment — 2026-10-31: reserve cash within combined Hausgeld
 
 A deliberate exception applies to the reserve component of each booked Hausgeld

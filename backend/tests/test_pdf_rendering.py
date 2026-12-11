@@ -133,9 +133,11 @@ def test_rendered_recipient_pdf_keeps_explanations_without_author_notes(document
     for marker in AUTHOR_MARKERS:
         assert marker not in text, (document, marker)
     expected = {
-        "asset_report": ("manuelle Angaben der Verwaltung", "kein automatischer Buchungssaldo", "18.000,00 EUR"),
+        "asset_report": ("Vermögensbericht (§ 28 Abs. 4 WEG)", "Stand der Erhaltungsrücklage", "manuelle Angaben der Verwaltung",
+                         "kein automatischer Buchungssaldo", "18.000,00 EUR"),
         "legacy_asset_report": ("Anfangsbestand (Verwalter-Angabe)", "Entnahmen im Zeitraum (Verwalter-Angabe)"),
-        "economic_plan": ("Vorschlag für die Beschlussfassung", "kein Beschluss", "500,00 EUR"),
+        "economic_plan": ("Vorschlag für die Beschlussfassung", "kein Beschluss", "500,00 EUR", "Hausgeldvorschüsse je Eigentümer",
+                          "Die Zuführung zur Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage"),
         "annual_settlement": ("§ 28 Abs. 2 WEG", "4.000,00 EUR"),
         "dunning": ("102,50 EUR", "Verzugszinsen sind nicht enthalten."),
         "dunning_interest": ("102,68 EUR", "Verzugszinsen werden anhand des angegebenen Basiszinssatzes ausgewiesen."),
@@ -246,8 +248,8 @@ class TestPdfRendererProtocol:
 
 
 @pytest.mark.parametrize('kind,expected', [
-    ('wirtschaftsplan', '65023c9dd39fc06f31b1663ef3c3e366e90683580129bdb568fe4a4dcc6b06b5'),
-    ('vermoegensbericht', '61b970ecfbc9dc3b7038c8063bc124393dad0709fa69fb457edf20b49748e6a4'),
+    ('wirtschaftsplan', '2dc7fc5bf9920e2efc93f4e32759911e88654b96e9f288904f0e9165beca13c5'),
+    ('vermoegensbericht', '77e4a695bca34e54e35f364c058a0133796dcba90983a2119896772eee3d5eff'),
 ])
 def test_legacy_finalized_document_html_keeps_its_original_content(kind, expected):
     from datetime import date
@@ -255,7 +257,8 @@ def test_legacy_finalized_document_html_keeps_its_original_content(kind, expecte
     from types import SimpleNamespace
     from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html, WirtschaftsplanDisplayNames
     from app.services.vermoegensbericht_pdf import build_vermoegensbericht_html, VermoegensberichtDisplayNames
-    # Digests captured from the original renderers, before dated addressees.
+    # Digests of the original renderers' output, before dated addressees; since #637 with the umlaut spellings, the
+    # only difference to the digests captured earlier (checked by applying the spelling changes to the old html).
     doc = SimpleNamespace(period_start=date(2025, 1, 1), period_end=date(2025, 12, 31), plan_year=2025,
         snapshot_payload={'display_names': {'schema_version': 1, 'values': {}}},
         snapshot_sha256='legacy-digest', engine_version='legacy')
@@ -267,11 +270,11 @@ def test_legacy_finalized_document_html_keeps_its_original_content(kind, expecte
 @pytest.mark.no_db
 @pytest.mark.parametrize('rates,start,end,hint', [
     (12, date(2025, 1, 1), date(2025, 12, 31),
-     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Jahresvorschuss).'),
+     '12 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Jahresvorschuss).'),
     (12, date(2025, 7, 1), date(2025, 9, 30),
-     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+     '12 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
     (3, date(2025, 7, 1), date(2025, 9, 30),
-     '3 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 3\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+     '3 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 3\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
     (1, date(2025, 7, 1), date(2025, 7, 31), '1 Monatsrate umgelegt (die Rate ergibt exakt\n    den Vorschuss im Zeitraum).'),
 ])
 def test_the_plan_pdf_names_the_number_of_monthly_rates_frozen_with_the_plan(rates, start, end, hint):
@@ -301,7 +304,7 @@ def _advance_cells(annual, start, end):
     line = EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=1), sort_order=0,
                             planned_amount=Decimal(annual), monthly_amount=first)
     html = build_wirtschaftsplan_html(plan, [line], WirtschaftsplanDisplayNames())
-    row = re.search(r"<tr><td>Eigentuemer</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", html)
+    row = re.search(r"<tr><td>Eigentümer</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", html)
     assert row, html
     return row.groups()
 
@@ -349,9 +352,259 @@ def test_the_plan_pdf_names_exactly_the_amounts_the_owner_ledger_charges(annual,
     assert shown == expected
 
 
+# --- The sentence under the owner table names an uneven installment split (#978) ------------------------
+
+_MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+_OLD_RULE = "gleiche Monatsraten"
+
+
+def _split_plan(version, advances, start=date(2026, 1, 1), end=date(2026, 12, 31), addressees=None):
+    """A finalized plan whose snapshot froze `version` (none: a snapshot without one) and one owner advance
+    line per (name, yearly amount); the engine_version column is the one of the draft, older than the snapshot's."""
+    from app.models.economic_plan import EconomicPlan
+    from app.models.economic_plan_line import EconomicPlanLine
+    from app.services.wirtschaftsplan_pdf import WirtschaftsplanDisplayNames
+
+    payload = {"display_names": {"schema_version": 1, "values": {}}}
+    if version:
+        payload["engine_version"] = version
+    if addressees:
+        payload["addressees"] = addressees
+    plan = EconomicPlan(plan_year=start.year, period_start=start, period_end=end, snapshot_payload=payload,
+                        snapshot_sha256="d" * 64, engine_version="m4.2.0")
+    lines = [EconomicPlanLine(line_type="PLANNED_COST", label="Hausmeister", sort_order=0,
+                              planned_amount=Decimal("1000.00"))]
+    names = {}
+    for number, (name, amount) in enumerate(advances, start=1):
+        names[str(UUID(int=number))] = name
+        lines.append(EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=number),
+                                      unit_id=UUID(int=100 + number), sort_order=number,
+                                      planned_amount=Decimal(amount)))
+    return plan, lines, WirtschaftsplanDisplayNames(owner_names=names)
+
+
+def _plan_html(version, advances, **kwargs):
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    plan, lines, names = _split_plan(version, advances, **kwargs)
+    return build_wirtschaftsplan_html(plan, lines, names)
+
+
+def _hints(html):
+    """The sentence block under the owner table of every copy in the document, whitespace collapsed."""
+    import re
+
+    return [" ".join(block.split()) for block in re.findall(r'<div class="hint">(.*?)</div>', html, re.S)]
+
+
+def _euros(text):
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def _printed_installments(figures, start):
+    """(amount, number of months) of every `83,34 EUR (Jan–Apr)` entry of `figures`, counted from the plan start."""
+    import re
+
+    months = "|".join(_MONTHS)
+    position = lambda name: (_MONTHS.index(name) - start.month + 1) % 12
+    return [(_euros(amount), position(last or first) - position(first) + 1)
+            for amount, first, last in re.findall(rf"(-?[\d.]+,\d\d) EUR \(({months})(?:–({months}))?\)", figures)]
+
+
+_UNEVEN_ANNUAL = "Wo der Jahresvorschuss nicht ohne Cent-Rest durch 12 teilbar ist, unterscheiden sich die Raten um einen Cent und"
+_OLD_ANNUAL_HINT = ("Die Hausgeldvorschüsse sind nach Miteigentumsanteilen (MEA) verteilt und in 12 gleiche Monatsraten "
+                    "umgelegt (kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss). "
+                    "Die Zuführung zur Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage.")
+
+
+@pytest.mark.no_db
+def test_an_uneven_split_of_a_plan_finalized_now_is_named_under_the_table_and_not_called_equal():
+    # 1.000,00 EUR over twelve months: 100000 cents = 12 x 8333 + 4, the four spare cents to the first four months.
+    hint, = _hints(_plan_html("m4.3.0", [("Anna Alt", "1000.00")]))
+    assert hint == (
+        "Die Hausgeldvorschüsse sind nach Miteigentumsanteilen (MEA) verteilt und in 12 Monatsraten umgelegt "
+        "(kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss). "
+        f"{_UNEVEN_ANNUAL} die ersten Monate tragen den überschüssigen Cent: "
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez). "
+        "Die Zuführung zur Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage.")
+    assert "gleiche" not in _plan_html("m4.3.0", [("Anna Alt", "1000.00")])
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("version", ["m4.3.0", "m4.2.0", "m4.1.0", None, "legacy"])
+def test_equal_installments_keep_the_sentence_that_calls_them_equal_under_every_engine_version(version):
+    # 1.200,00 EUR is 12 x 100,00 EUR; a plan with nothing to pay (0,00 EUR) is equal as well.
+    for amount in ("1200.00", "0.00"):
+        hint, = _hints(_plan_html(version, [("Anna Alt", amount)]))
+        assert hint == _OLD_ANNUAL_HINT
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("version", ["m4.2.0", "m4.1.0", None, "legacy", ""])
+def test_a_plan_finalized_before_the_change_renders_its_old_text_and_layout(version):
+    from hashlib import sha256
+
+    # The renderer's output before #978 for the plan below: the installments in the column were already shown
+    # (#461), the sentence still called them equal. The digest was captured then (3ffc7d09d5b2...) and re-captured
+    # for the umlaut spellings of #637: the two html strings differ only in „Hausgeldvorschüsse“, „Eigentümer“,
+    # „kaufmännisch“, „Zuführung“, „Erhaltungsrücklage“, „Vermögensbildung“ and „Snapshot-Prüfsumme“.
+    html = _plan_html(version, [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00")])
+    assert _OLD_RULE in _hints(html)[0] and "kaufmännisch" in _hints(html)[0]
+    assert sha256(html.encode()).hexdigest() == "0c343fcc530eea6e4f22c1916fc8e90778cfdfa671c7c2775b4de9aca1161c73"
+
+
+_CARRY_FIRST = "die ersten Monate tragen den überschüssigen Cent"
+_CARRY_LARGER = "die Monate des betragsmäßig höheren Betrags tragen den überschüssigen Cent"
+
+
+def _uneven_hint(count, advance, carry, figures):
+    """The whole sentence block of a plan that names its uneven split, for `figures` as the hint lists them."""
+    return (
+        f"Die Hausgeldvorschüsse sind nach Miteigentumsanteilen (MEA) verteilt und in {count} Monatsraten umgelegt "
+        f"(kaufmännisch cent-genau; die Summe der {count} Raten ergibt exakt den {advance}). "
+        f"Wo der {advance} nicht ohne Cent-Rest durch {count} teilbar ist, unterscheiden sich die Raten um einen "
+        f"Cent und {carry}: {figures}. "
+        "Die Zuführung zur Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage.")
+
+
+def _advance_rows(html):
+    """name -> (printed yearly amount, printed monthly cell) of the owner advance table."""
+    import re
+
+    table = html.split("<h2>Hausgeldvorschüsse je Eigentümer</h2>")[1].split("</table>")[0]
+    return {name: (annual, monthly) for name, annual, monthly in
+            re.findall(r"<tr><td>(.*?)</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", table)}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("annual,start,end,advance,count,carry,figures", [
+    # 100000 cents = 12 x 8333 + 4: four months of 83,34 and eight of 83,33 (ADR-0005, spare cents to the first).
+    ("1000.00", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)"),
+    # A plan that starts in July counts its months from July.
+    ("1000.00", date(2026, 7, 1), date(2027, 6, 30), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jul–Okt) / 83,33 EUR (Nov–Jun)"),
+    # 100001 cents = 12 x 8333 + 5.
+    ("1000.01", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)"),
+    # A three-month plan: 100000 cents = 3 x 33333 + 1, and it is not a year.
+    ("1000.00", date(2025, 7, 1), date(2025, 9, 30), "Vorschuss im Zeitraum", 3, _CARRY_FIRST,
+     "333,34 EUR (Jul) / 333,33 EUR (Aug–Sep)"),
+    # Twelve calendar months touched but not a year (15.03.2026 to 28.02.2027): twelve installments from March.
+    ("1000.00", date(2026, 3, 15), date(2027, 2, 28), "Vorschuss im Zeitraum", 12, _CARRY_FIRST,
+     "83,34 EUR (Mär–Jun) / 83,33 EUR (Jul–Feb)"),
+    # A credit: -100000 cents = 12 x -8333 - 4, the four spare cents come last.
+    ("-1000.00", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_LARGER,
+     "-83,33 EUR (Jan–Aug) / -83,34 EUR (Sep–Dez)"),
+])
+def test_the_plan_pdf_names_the_split_it_charges_and_its_installments_add_up_to_the_yearly_amount(
+        annual, start, end, advance, count, carry, figures):
+    html = _plan_html("m4.3.0", [("Anna Alt", annual)], start=start, end=end)
+    hint, = _hints(html)
+    assert hint == _uneven_hint(count, advance, carry, f"Anna Alt: {figures}")
+    assert _OLD_RULE not in hint
+    printed_annual, printed_monthly = _advance_rows(html)["Anna Alt"]
+    # The sentence prints the figures of the table cell, and they add up to the printed yearly amount to the cent.
+    assert printed_monthly.replace("<br/>", " / ") == figures
+    installments = _printed_installments(printed_monthly, start)
+    assert sum(months for _, months in installments) == count
+    assert sum(amount * months for amount, months in installments) == Decimal(annual) == _euros(printed_annual.removesuffix(" EUR"))
+
+
+@pytest.mark.no_db
+def test_a_plan_of_several_units_lists_only_the_uneven_ones_in_table_order():
+    # Bernd's 1.200,00 EUR is 12 x 100,00 EUR and needs no figure; Anna's and Carla's do not divide by twelve.
+    html = _plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00"), ("Carla Conrad", "1000.01")])
+    hint, = _hints(html)
+    assert hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST,
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez); Carla Conrad: 83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)")
+    assert "Bernd" not in hint
+    assert _advance_rows(html)["Bernd Bauer"][1] == "100,00 EUR"
+
+
+@pytest.mark.no_db
+def test_credits_and_charges_in_one_plan_name_the_months_of_the_higher_amount_not_the_first_ones():
+    # A credit carries its spare cents last, a charge first: no position holds for both.
+    hint, = _hints(_plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "-1000.00")]))
+    assert hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_LARGER,
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez); Bernd Bauer: -83,33 EUR (Jan–Aug) / -83,34 EUR (Sep–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_correction_plan_finalized_now_names_its_split_while_the_plan_it_supersedes_keeps_its_sentence():
+    original, original_lines, names = _split_plan("m4.2.0", [("Anna Alt", "1000.00")])
+    original.superseded_by_id = UUID(int=9)
+    correction, correction_lines, _ = _split_plan("m4.3.0", [("Anna Alt", "1100.00")])
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    old_hint, = _hints(build_wirtschaftsplan_html(original, original_lines, names))
+    new_hint, = _hints(build_wirtschaftsplan_html(correction, correction_lines, names))
+    assert old_hint == _OLD_ANNUAL_HINT
+    # 110000 cents = 12 x 9166 + 8: eight months of 91,67 and four of 91,66.
+    assert new_hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST,
+                                    "Anna Alt: 91,67 EUR (Jan–Aug) / 91,66 EUR (Sep–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_plan_of_many_owners_names_every_uneven_split_once_and_each_adds_up_to_its_yearly_amount():
+    # 40 owners; a yearly amount divides evenly exactly when its cents are a multiple of twelve.
+    advances = [(f"Eigentuemer {n:02d}", f"{1000 + 13 * n}.{(7 * n) % 100:02d}") for n in range(1, 41)]
+    uneven = [(name, amount) for name, amount in advances if int(amount.replace(".", "")) % 12]
+    assert 0 < len(uneven) < len(advances)
+    html = _plan_html("m4.3.0", advances)
+    hint, = _hints(html)
+    rows = _advance_rows(html)
+    listed = hint.split(f"{_CARRY_FIRST}: ")[1].split(". Die Zuführung")[0].split("; ")
+    assert [entry.split(": ")[0] for entry in listed] == [name for name, _ in uneven]
+    for entry, (name, amount) in zip(listed, uneven):
+        figures = entry.split(": ")[1]
+        assert rows[name][1].replace("<br/>", " / ") == figures
+        installments = _printed_installments(figures, date(2026, 1, 1))
+        assert sum(months for _, months in installments) == 12
+        assert sum(value * months for value, months in installments) == Decimal(amount)
+    for name, amount in advances:
+        if (name, amount) not in uneven:
+            assert name not in hint and "<br/>" not in rows[name][1]
+
+
+@pytest.mark.no_db
+def test_every_addressed_copy_names_only_its_own_owners_split():
+    recipients = [{"unit_id": str(UUID(int=100 + n)), "owner_profile_id": str(UUID(int=n)), "owner_name": name,
+                   "unit_number": str(n), "key_date": "2026-01-01"}
+                  for n, name in ((1, "Anna Alt"), (2, "Bernd Bauer"), (3, "Carla Conrad"))]
+    html = _plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00"), ("Carla Conrad", "1000.01")],
+                      addressees=recipients)
+    anna, bernd, carla = _hints(html)
+    assert anna == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST, "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)")
+    assert bernd == _OLD_ANNUAL_HINT
+    assert carla == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST, "Carla Conrad: 83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_plan_finalized_by_the_current_engine_names_an_uneven_split():
+    from app.services.economic_plan_service import ENGINE_VERSION
+
+    hint, = _hints(_plan_html(ENGINE_VERSION, [("Anna Alt", "1000.00")]))
+    assert _OLD_RULE not in hint and "83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)" in hint
+
+
+@pytest.mark.no_db
+def test_the_pdf_of_an_uneven_split_shows_both_amounts_and_no_equal_installments():
+    import re
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    plan, lines, names = _split_plan("m4.3.0", [("Anna Alt", "1000.00")])
+    with pdfplumber.open(BytesIO(render_pdf(build_wirtschaftsplan_html(plan, lines, names)))) as pdf:
+        text = " ".join(" ".join(page.extract_text() or "" for page in pdf.pages).split())
+    text = re.sub(r"(?<=[–-]) ", "", text)  # a line break after a hyphen or dash (`cent-` `genau`)
+    assert "12 Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss)" in text
+    assert ("die ersten Monate tragen den überschüssigen Cent: Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)") in text
+    assert "gleiche" not in text
+
+
 @pytest.mark.parametrize('kind,expected', [
-    ('dunning', '5bb62e2b96ff3f23f04f5e103e8c465dc50cd6a239f1d8ea7023c973e90550c4'),
-    ('dunning_interest', 'f274d3a14ba4bb516552c2fbbd171e78d970a9b802af96bb5869ceaba6beed43'),
+    ('dunning', '37731919d0fb48918b419f9b71df29510b7b02afac4da49769fba792c2b0c791'),
+    ('dunning_interest', 'f93534b1c0d9c052e20097e840cadf44d5507029f62d7b754930d81e4b7f9140'),
 ])
 def test_legacy_dunning_html_is_identical_without_a_frozen_interest_start(kind, expected):
     from hashlib import sha256
@@ -374,8 +627,8 @@ def _segmented_notice(premium, **snapshot_extra):
 
 
 @pytest.mark.parametrize('premium,interest,digest', [
-    (9, '5.91', '4c2ce402197faae5f9018744ebb2bac1fe3e99d7f226275eabcbc25b61cfe5f8'),
-    (5, '3.64', '068c7a3e8bd4f716c5978aacf544067b13aa0296f83bb27f59485534d19b1a9e'),
+    (9, '5.91', '8fab644d076a9cb56139ec03dc3dafe2d53548931efeb9b85fa07adbe06d25c6'),
+    (5, '3.64', 'e8aea7455bdb617ea94afbd8e09c5433ef4a795e48e59704fb05cc1bcdbb6af9'),
 ])
 def test_segmented_dunning_html_is_identical_without_a_stored_premium_rule(premium, interest, digest):
     """A notice issued before the premium rule was stored (and every owner notice) renders as it always did."""
@@ -437,11 +690,123 @@ def test_dunning_html_without_destination_keeps_legacy_wording():
     assert 'Objekt' not in html
 
 
-def _dunning_pdf_text(names):
+def _dunning_pdf_text(names, notice=None):
+    from app.services.dunning_pdf import build_dunning_html
+
+    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(notice or _plain_notice(), names)))) as pdf:
+        return " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+
+
+def _march_notice(payment_type="KALTMIETE"):
+    """A first notice issued on 10 April 2026 for 700,00 EUR of March 2026 rent, due 14 days later (24 April 2026)."""
+    from app.engine.dunning import OverdueItem, assemble_dunning
+    from app.models.dunning_notice import DunningNotice
+
+    item = OverdueItem(2026, 3, payment_type, Decimal("700.00"), Decimal("0.00"), Decimal("700.00"), date(2026, 3, 7))
+    result = assemble_dunning([item], 0, date(2026, 4, 10), due_days=14, override_fee=Decimal("0.00"))
+    return DunningNotice(level=result.level, issue_date=result.issue_date, due_date=result.due_date,
+        principal_amount=result.principal_amount, fee_amount=result.fee_amount, total_amount=result.total_amount,
+        interest_amount=result.interest_amount, included_items=result.items_snapshot(), interest_snapshot=None)
+
+
+TRANSLITERATED_DUNNING_WORDS = ("Faelligkeit", "fuer", "aufgefuehrten", "vollstaendigen", "ueberweisen", "Rueckstand",
+                                "Rueckstaende", "Maerz", "Mahngebuehr", "Ruecklagenanteil")
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("bank_iban,payment_sentence", [
+    (None, "auf unser Konto zu überweisen."), ("DE75512108001245126199", "auf das folgende Konto zu überweisen:")])
+def test_the_march_dunning_pdf_is_spelled_with_umlauts_and_keeps_its_amounts_and_dates(bank_iban, payment_sentence):
+    """The boilerplate of a notice reads „Fälligkeit“, „für“, „zu überweisen“, „Rückstand“, „März“ (#619)."""
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    notice = _march_notice()
+    assert (notice.issue_date, notice.due_date, notice.principal_amount) == (date(2026, 4, 10), date(2026, 4, 24), Decimal("700.00"))
+    text = _dunning_pdf_text(DunningDisplayNames(person_name="Anna Müller", bank_iban=bank_iban), notice)
+    assert ("trotz Fälligkeit konnten wir für die nachfolgend aufgeführten Positionen leider keinen vollständigen "
+            "Zahlungseingang feststellen") in text
+    assert f"bis zum 24.04.2026 {payment_sentence}" in text
+    assert "Rückstand" in text and "Hauptforderung (Summe Rückstände) 700,00 EUR" in text
+    assert "März 2026 Kaltmiete 700,00 EUR 0,00 EUR 700,00 EUR" in text
+    assert "Ausstellungsdatum: 10.04.2026" in text and "Zahlungsfrist 24.04.2026" in text
+    for word in TRANSLITERATED_DUNNING_WORDS:
+        assert word not in text, word
+
+
+@pytest.mark.no_db
+def test_a_dunning_notice_for_a_reserve_share_names_it_with_an_umlaut():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name="Erika Meier"), _march_notice("RUECKLAGENANTEIL"))
+    assert "März 2026 Rücklagenanteil 700,00 EUR" in text and "Ruecklagenanteil" not in text
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("document", [name for name in RECIPIENT_DOCUMENTS if name != "annual_settlement"])
+def test_the_recipient_documents_carry_no_transliterated_spelling(document):
+    """The rendered text of every recipient document; the WEG annual statement waits for the change that owns it (#637)."""
+    import json
+    import re
+
+    words = json.loads((Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "transliteratedSpellings.json").read_text(encoding="utf-8"))
+    with pdfplumber.open(BytesIO(render_pdf(recipient_documents()[document]))) as pdf:
+        text = " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+    assert re.findall("|".join(words), text) == []
+
+
+def _dunning_pages(names):
+    """The text of every page of the rendered dunning PDF of the plain notice, whitespace collapsed."""
     from app.services.dunning_pdf import build_dunning_html
 
     with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(_plain_notice(), names)))) as pdf:
-        return " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+        return [" ".join((page.extract_text() or "").split()) for page in pdf.pages]
+
+
+def _copy(name, address, *owners):
+    return {"owner_profile_ids": list(owners), "person_name": name, "person_address": address}
+
+
+@pytest.mark.no_db
+def test_a_notice_with_address_copies_repeats_the_letter_once_per_address_on_a_page_of_its_own():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    bernd, carla = _copy('Bernd Brandt', 'Dachweg 1, 10115 Berlin', 'a'), _copy('Carla Brandt', 'Anderswo 2, 20095 Hamburg', 'b')
+    first, second = _dunning_pages(DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', unit_label='2', address_copies=[bernd, carla]))
+    assert 'An Bernd Brandt Dachweg 1, 10115 Berlin' in first and 'Anderswo' not in first
+    assert 'An Carla Brandt Anderswo 2, 20095 Hamburg' in second and 'Dachweg' not in second
+    for letter in (first, second):
+        assert 'Sehr geehrte/r Bernd Brandt und Carla Brandt,' in letter
+        assert 'Mahnstufe 1 (Zahlungserinnerung)' in letter and 'Gesamtbetrag 100,00 EUR' in letter and 'Einheit 2' in letter
+    assert first.replace('An Bernd Brandt Dachweg 1, 10115 Berlin', 'An') == second.replace('An Carla Brandt Anderswo 2, 20095 Hamburg', 'An')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('copies', [None, [], [_copy('Bernd Brandt und Carla Brandt', 'Dachweg 1, 10115 Berlin', 'a', 'b')]],
+                         ids=['none', 'empty', 'one'])
+def test_a_notice_without_or_with_one_address_copy_renders_as_it_always_did(copies):
+    from app.services.dunning_pdf import build_dunning_html, DunningDisplayNames
+
+    legacy = build_dunning_html(_plain_notice(), DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', person_address='Dachweg 1, 10115 Berlin'))
+    assert build_dunning_html(_plain_notice(), DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', person_address='Dachweg 1, 10115 Berlin', address_copies=copies)) == legacy
+    assert legacy.count('<h1>') == 1 and 'break-before' not in legacy
+
+
+@pytest.mark.no_db
+def test_many_address_copies_each_keep_their_own_escaped_name_and_address_on_their_own_page():
+    from app.services.dunning_pdf import build_dunning_html, DunningDisplayNames
+
+    copies = [_copy(f'Eigentümer {number} & Söhne <GbR>', f'Weg {number} <{number}>, 1{number:04d} Stadt', str(number))
+              for number in range(1, 26)]
+    names = DunningDisplayNames(person_name='alle 25 Eigentümer', address_copies=copies)
+    assert '<GbR>' not in build_dunning_html(_plain_notice(), names)
+    pages = _dunning_pages(names)
+    assert len(pages) == 25
+    for number, page in enumerate(pages, 1):
+        assert f'An Eigentümer {number} & Söhne <GbR> Weg {number} <{number}>' in page
+        assert page.count('Sehr geehrte/r alle 25 Eigentümer,') == 1 and 'Gesamtbetrag 100,00 EUR' in page
 
 
 @pytest.mark.no_db

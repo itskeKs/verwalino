@@ -91,8 +91,10 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - **`make test-installer`** — release-download, install-scenario reporting, portable
   self-host/hosted deploy contracts and canary tests; fake curl/wget, Docker and cosign,
   plus a local fake HTTP server, no network downloads or database. It also runs the
-  acceptance-environment and merge-script contracts (`python3 -B scripts/test-merge-pr.py` runs
-  standalone: fake `gh` and `lsof`, real git on local repositories).
+  acceptance-environment, merge-script and test-database-lock contracts
+  (`python3 -B scripts/test-merge-pr.py` runs standalone: fake `gh` and `lsof`, real git on local
+  repositories; `python3 -B scripts/test-testdb-lock.py` runs standalone on a sandbox lock and needs
+  `uv` only for its two real-pytest cases, which touch no database).
   `python3 -B scripts/test-install.py` and `python3 -B scripts/test-install-scenarios.py`
   also run standalone with stdlib only. The self-host and install test runners stop their owned
   subprocess groups on Ctrl-C, SIGTERM or command timeout before removing their test directories.
@@ -117,16 +119,26 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - While iterating, run one file: `cd backend && uv run pytest tests/test_x.py -k name`,
   `cd frontend && npm test -- src/pages/X.test.tsx`; `make test-backend PYTEST_ARGS="…"` does the
   same with the test environment loaded.
-- `cd backend && uv run pytest -m no_db` runs the pure-function tests (`tests/engine`) without the
-  database: no migrations and no engine, so `infra-postgres-1` need not run; the test environment
-  still has to be loaded (`. scripts/test-env.sh`) because the conftest validates the URLs.
-  `-m "not slow"` leaves out the three hypothesis modules.
+- `cd backend && uv run pytest -m no_db` runs the pure tests (all of `tests/engine` and every other test
+  marked `no_db`) without the database: no migrations and no engine, so `infra-postgres-1` need not
+  run and no lock is needed; the test environment still has to be loaded (`. scripts/test-env.sh`)
+  because the conftest validates the URLs. Mark a test `no_db` only when it never requests a database
+  fixture or opens a connection. `-m "not slow"` leaves out the three hypothesis modules.
 - The backend suite truncates tables in the shared test database: never run two suites at once.
-  For direct pytest runs or a dev stack, acquire the lock in that same shell with
-  `until mkdir /tmp/verwalino-testdb.lock 2>/dev/null; do sleep 10; done` and
-  `trap 'rmdir /tmp/verwalino-testdb.lock' EXIT`; stop the stack before releasing it.
+  For direct pytest runs or a dev stack, take the lock in that same subshell with
+  `scripts/testdb-lock.sh`, which waits for the holder (and names it), writes the lock's `info` line and
+  exports the proof of the lock, and gives the lock back when the subshell ends:
+  `( . scripts/testdb-lock.sh issue-123 && . scripts/test-env.sh && cd backend && uv run --locked --extra dev --extra ops pytest tests/test_x.py -k name )`.
+  A direct pytest run that selects any test not marked `no_db` and does not hold the lock refuses to
+  start, before the migration and the schema reset, with that recipe in its message (`backend/tests/testdb_lock.py`;
+  collection-only runs, runs against an external installation (`VERWALINO_TARGET_URL`) and CI, whose
+  jobs run the make targets, are not affected). Stop a dev stack before the subshell ends.
   `make test-backend`, `make test-bdd`, `make test-browser` and `make test-scenarios-report`
-  acquire/release the lock themselves.
+  acquire/release the lock themselves through the same script.
+- Never remove `/tmp/verwalino-testdb.lock` by hand. Its `info` names the holder: a test run, or
+  `acceptance-env`, an acceptance instance whose app (not a test process) uses the database and which keeps
+  the lock for hours; no age makes that lock stale. Only the session that started the instance ends it, with
+  `scripts/acceptance-env.sh stop`, which exits non-zero when there is no acceptance lock to act on.
 
 Backend tests have a 600-second per-test timeout (including fixture setup and teardown).
 `pytest-timeout` uses its thread method to print all thread stacks and terminate a hung
@@ -166,7 +178,7 @@ Pytest includes these stderr diagnostics with the named failure; synthetic conte
 verify the dump, but do not identify the holder from the historical CI hangs.
 Keep targeted runs short (`timeout 1500 make test-backend PYTEST_ARGS="…"`); a legitimately
 longer test needs an explicit `@pytest.mark.timeout(...)` with a reason.
-CI runs six backend shards with a 30-minute limit each, and the hosted API scenarios as four
+CI runs eight backend shards with a 30-minute limit each, and the hosted API scenarios as four
 further jobs; local `make test` still runs the whole backend suite in one process.
 
 Hosted signup acceptance sends real SMTP to the local Mailpit inbox. Start it once with
@@ -257,14 +269,15 @@ ends with `Refs #N` or `Closes #N`. `Closes` only when every acceptance box of t
 
 The PR description states what the change is for, which scenarios and tests were added (and that
 they were red first), how `make test` and `make lint` went, and carries screenshots when the UI
-changed. A finding outside the issue's scope is recorded on a bundle, the issue that covers it or
-the inbox, not filed as an issue of its own; the description says where
-([AGENTS.md](AGENTS.md#work-comes-from-issues)). CI (`.github/workflows/tests-on-pr.yaml`) must be
+changed. A small finding outside the issue's scope is fixed in the PR and listed under "Fixed in
+passing" when it meets the conditions in [AGENTS.md](AGENTS.md#work-comes-from-issues); every other
+one is recorded on a bundle, the issue that covers it or the inbox, not filed as an issue of its
+own, and the description says where. CI (`.github/workflows/tests-on-pr.yaml`) must be
 green:
 
 | Job | What it proves |
 |---|---|
-| `backend-shards` | six disjoint pytest selections, each against its own Postgres 16 and Mailpit |
+| `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
 | `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs |
@@ -272,7 +285,7 @@ green:
 | `browser` | locked Chromium, real UI journeys (`make test-browser`) |
 | `docs` | no broken relative links; paired rule parity and Codex hook contracts |
 
-Backend CI uses `pytest-split --splits 6 --group N --splitting-algorithm least_duration`
+Backend CI uses `pytest-split --splits 8 --group N --splitting-algorithm least_duration`
 (the hosted scenario jobs `--splits 4`) with committed timings in `backend/.test_durations`. Each matrix job runs on a separate
 GitHub-hosted VM, so the existing compose project, container name and loopback ports
 remain isolated without changing the disposable-database guard. Every process rehearses
@@ -282,7 +295,7 @@ predecessors. The single full-suite ordered window used to investigate #180 no l
 describes CI; reproduce a shard with its selection and the same committed timings.
 
 The parallel `backend-checks` job collects the full suite once and each shard once with
-`pytest --collect-only -q`. `scripts/backend_test_shards.py check 6` compares node-ID
+`pytest --collect-only -q`. `scripts/backend_test_shards.py check 8` compares node-ID
 multisets: the union must equal the full collection and no node may occur twice. Collection
 loads conftest configuration but does not execute the session migration fixture or connect
 to Postgres. To run the contract locally without a database:
@@ -290,7 +303,7 @@ to Postgres. To run the contract locally without a database:
 ```sh
 source scripts/test-env.sh
 cd backend
-uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 6
+uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8
 ```
 
 Every successful CI run, including pushes to `main`, records setup/call/teardown timings
@@ -328,8 +341,9 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
-| `scripts/install-scenarios.sh` | four install journeys on disposable VMs; JSON/Markdown reports and failure artifacts |
+| `scripts/install-scenarios.sh` | five install journeys on disposable VMs, the last one a backup and restore; JSON/Markdown reports and failure artifacts |
 | `scripts/test-install.py`, `scripts/test-self-host.py`, `scripts/test-install-scenarios.py` | installer, portable stack and scenario-report contracts; fake downloads/Docker, no database |
+| `scripts/testdb-lock.sh`, `scripts/test-testdb-lock.py`, `backend/tests/testdb_lock.py` | the shared test database lock for make targets and direct pytest runs, and the refusal of a database-bound run that does not hold it; sandbox lock, fake uv, no database |
 | `scripts/acceptance-env.sh`, `scripts/test-acceptance-env.py` | per-PR acceptance instance of a commit on the shared test database (start, organization, erase, stop); fake uv/npm/Alembic/app contracts, no database ([acceptance](docs/acceptance/README.md#where-a-run-happens)) |
 | `.github/workflows/release-image.yaml` | stable tags only: publishes/signs release platforms and installer assets |
 | `infra/docker-compose.staging.yml`, `infra/Caddyfile.staging` | hosted staging project and crawler-blocking shared Caddy site; [operator runbook](docs/operations/staging-and-canary.md) |

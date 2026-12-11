@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import psycopg2
 import uuid
+from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
@@ -1874,16 +1875,23 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
         offered = [(row['period_month'], Decimal(row['amount'])) for row in offer if row['debtor_ids'] == [owner]]
         assert [m for m, _ in offered] == months[owner]
         assert sum((a for _, a in offered), Decimal('0.00')) == expected[owner]
-        notice = await api.post('/api/dunning/owner', json={**period, 'owner_profile_id': owner,
-            'reference_date': '2027-01-15'})
         if months[owner]:
+            # One notice per group of owners (#788, #1127): the months this owner owed.
+            first, last = months[owner][0], months[owner][-1]
+            notice = await api.post('/api/dunning/owner', json={
+                **period, 'period_start': f'2026-{first:02d}-01', 'period_end': f'2026-{last:02d}-{monthrange(2026, last)[1]:02d}',
+                'unit_id': w['unit'], 'reference_date': '2027-01-15'})
             assert notice.status_code == 201, notice.text
             assert Decimal(notice.json()['principal_amount']) == expected[owner]
             assert [i['period_month'] for i in notice.json()['included_items']] == months[owner]
-        else:
-            assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
+    # A period over both groups is refused; over one group it is the unit's whole claim.
+    whole = await api.post('/api/dunning/owner', json={**period, 'unit_id': w['unit'], 'reference_date': '2027-01-15'})
+    if seller_months and buyer_months:
+        assert whole.status_code == 422 and whole.json()['detail']['code'] == 'dunning_unit_owners_changed', whole.text
+    else:
+        assert whole.status_code == 201 and whole.json()['principal_amount'] == '3000.00', whole.text
     assert result['engine_version'] == 'm4.19.0'
 
 
@@ -2648,7 +2656,7 @@ async def test_resolution_levy_legacy_account_and_dunning_remain_frozen_after_li
         before = await api.get(path, params=params)
         assert before.status_code == 200 and before.json()['balance'] == '360.00', before.text
         notice = await api.post('/api/dunning/owner', json={**params,
-            'owner_profile_id': str(ids['owners'][0]), 'reference_date': '2026-07-02'})
+            'unit_id': str(ids['units'][0]), 'reference_date': '2026-07-02'})
         assert notice.status_code == 201, notice.text
         assert notice.json()['principal_amount'] == '360.00'
         frozen = await levy_db.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n WHERE id=:id'), {'id': uuid.UUID(notice.json()['id'])})
@@ -2728,6 +2736,7 @@ async def test_input_roster_keeps_original_plan_owner_after_history_correction(c
     assert await CoverageDeclarationRepository(app_rw_session, org).owner_ids(original) == expected
 
 
+@pytest.mark.no_db
 @pytest.mark.parametrize('payload_version,shown', [(None, False), ('m4.2.0', False), ('m4.3.0', False),
     ('m4.3.2', False), ('m4.4.0', True), ('m4.5.0', True), ('m4.6.0', True), ('m4.7.0', True), ('m4.8.0', True), ('m4.9.0', True),
     ('m4.10.0', True), ('m4.11.0', True), ('m4.12.0', True), ('m4.13.0', True)])
@@ -2895,6 +2904,61 @@ async def test_separately_paid_reserve_settles_the_complete_plan(client_a_admin,
             '0.00', '0.00', '0.00')
 
 
+async def _report_draft(api, w, year):
+    response = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'})
+    assert response.status_code == 201, response.text
+    return response.json()['id']
+
+
+def _kontostaende(w, giro, ruecklage):
+    return {'bank_balances': [
+        {'bank_account_id': w['bank_giro'], 'label': 'Giro', 'account_type': 'LAUFEND', 'balance': giro},
+        {'bank_account_id': w['bank_ruecklage'], 'label': 'Reserve', 'account_type': 'RUECKLAGE', 'balance': ruecklage}],
+        'receivables': [], 'payables': []}
+
+
+async def _saved_kontostaende(api, run_id):
+    """The Kontostand of each account that the draft answers with, keyed by account; each is a decimal string, never a number."""
+    response = await api.get(f'/api/weg-settlements/{run_id}')
+    assert response.status_code == 200, response.text
+    saved = response.json()['saved_bank_balances']
+    assert all(isinstance(item['balance'], str) for item in saved)
+    return {item['bank_account_id']: Decimal(item['balance']) for item in saved}
+
+
+@pytest.mark.asyncio
+async def test_a_report_draft_answers_with_the_saved_kontostand_of_each_account_and_only_its_own(
+        client_a_admin, client_b_admin, m4_seed):
+    api, w = client_a_admin, m4_seed
+    giro, reserve = str(w['bank_giro']), str(w['bank_ruecklage'])
+    run_2025, run_2024, run_2023 = [await _report_draft(api, w, year) for year in (2025, 2024, 2023)]
+    # Nothing saved yet: no value at all, which is not a zero.
+    assert await _saved_kontostaende(api, run_2025) == {}
+    await attest_fixture(api, 'settlement', run_2025, _kontostaende(w, '12345.67', '-250.00'))
+    await attest_fixture(api, 'settlement', run_2024, _kontostaende(w, '0.00', '123456789012.34'))
+    # Hand figures: 12.345,67 and a negative balance of 250,00; a reviewed 0,00 is an entry, not a missing one.
+    assert await _saved_kontostaende(api, run_2025) == {giro: Decimal('12345.67'), reserve: Decimal('-250.00')}
+    assert (await api.get(f'/api/weg-settlements/{run_2025}')).json()['saved_bank_balances'][0]['balance'] == '12345.67'
+    assert await _saved_kontostaende(api, run_2024) == {giro: Decimal('0.00'), reserve: Decimal('123456789012.34')}
+    # A draft of another year that has no saved values keeps none of its siblings'.
+    assert await _saved_kontostaende(api, run_2023) == {}
+    # The last saved Datengrundlage counts.
+    await attest_fixture(api, 'settlement', run_2025, _kontostaende(w, '12000.00', '-250.00'))
+    assert await _saved_kontostaende(api, run_2025) == {giro: Decimal('12000.00'), reserve: Decimal('-250.00')}
+    assert (await client_b_admin.get(f'/api/weg-settlements/{run_2025}')).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_finalized_report_answers_with_no_saved_kontostand(client_a_admin, m4_seed):
+    api, w = client_a_admin, m4_seed
+    run_id = await _report_draft(api, w, 2025)
+    values = _kontostaende(w, '500.00', '0.00')
+    await attest_fixture(api, 'settlement', run_id, values)
+    assert (await api.post(f'/api/weg-settlements/asset-reports/{run_id}/finalize', json=values)).status_code == 200
+    assert await _saved_kontostaende(api, run_id) == {}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('prior_plan_reserve', [None, '6000.00'])
 async def test_settlement_reserve_soll_uses_linked_plan_after_frozen_report(
@@ -3013,6 +3077,36 @@ def test_a_levy_allocated_before_the_owner_rule_is_refused_naming_levy_unit_and_
         'unit_number': '2', 'due_date': '2026-10-01'}
     for expected in ('5.000,00 €', 'Einheit 2', '01.10.2026', 'Eigentümer-Historie', 'wird nicht rückwirkend umgeschrieben'):
         assert expected in detail['message']
+
+
+def test_a_sole_owner_with_a_stale_share_on_the_key_date_is_refused_naming_unit_owner_and_period_in_german():
+    from app.engine.weg import WegSoleOwnerShareError
+    from app.services.weg_settlement_service import _sole_owner_share_refusal
+    unit, owner = uuid.uuid4(), uuid.uuid4()
+    detail = _sole_owner_share_refusal(
+        WegSoleOwnerShareError(unit, '2', owner, date(2026, 12, 1), date(2026, 12, 31), Decimal('50.000000')), 'Carla Clever')
+    assert {key: detail[key] for key in ('code', 'unit_id', 'unit_number', 'owner_profile_id', 'span_start', 'span_end',
+                                          'mea_share')} == {
+        'code': 'weg_sole_owner_share_mismatch', 'unit_id': str(unit), 'unit_number': '2', 'owner_profile_id': str(owner),
+        'span_start': '2026-12-01', 'span_end': '2026-12-31', 'mea_share': '50.000000'}
+    for expected in ('Carla Clever', 'Einheit 2', '01.12.2026', '31.12.2026', 'mit 50 eingetragen statt leer, 1 oder 100',
+                     'Eigentümer-Historie', '„Korrigieren“'):
+        assert expected in detail['message']
+
+
+def test_two_overlapping_rows_of_one_owner_are_refused_naming_unit_owner_and_days_in_german():
+    from app.engine.weg import WegOwnerOverlapError
+    from app.services.weg_settlement_service import _owner_overlap_refusal
+    unit, owner = uuid.uuid4(), uuid.uuid4()
+    detail = _owner_overlap_refusal(
+        WegOwnerOverlapError(unit, '1', owner, date(2026, 3, 1), date(2026, 9, 30)), 'Anna Alt')
+    assert {key: detail[key] for key in ('code', 'unit_id', 'unit_number', 'owner_profile_id', 'period_start',
+                                          'period_end')} == {
+        'code': 'weg_owner_rows_overlap', 'unit_id': str(unit), 'unit_number': '1', 'owner_profile_id': str(owner),
+        'period_start': '2026-03-01', 'period_end': '2026-09-30'}
+    for expected in ('Anna Alt', 'Einheit 1', '01.03.2026', '30.09.2026', 'mehrfach zugleich', 'Eigentümer-Historie'):
+        assert expected in detail['message']
+    assert 'Miteigentum' not in detail['message']
 
 
 # ---------------------------------------------------------------------------

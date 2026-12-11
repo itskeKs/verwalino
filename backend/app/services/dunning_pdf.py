@@ -8,8 +8,11 @@ All addressees and positions use NAMES (no UUIDs in the rendered document),
 consistent with settlement_pdf.py.
 
 [section 18/fachlich] The exact layout, legal wording, and Zustellungsnachweis
-requirements are product/legal decisions. Older notices retain their original
-rendering, including the original explanatory text.
+requirements are product/legal decisions. Older notices keep their original
+structure and explanatory text; the spelling of that boilerplate follows today's
+text when a notice is rendered again (owner decisions on #50 of 2026-11-11 and
+#619 of 2026-11-13). The frozen snapshot and every PDF already mailed are stored
+and stay as they were.
 """
 
 from __future__ import annotations
@@ -49,6 +52,12 @@ class DunningDisplayNames:
     writes for it (`organization_name`). Tenant notices, owner notices of a
     rental or single-owner property and owner notices issued before carry
     neither and render without a creditor row.
+
+    A unit notice whose owners live at different postal addresses carries `address_copies` (#1134), frozen at issue: for
+    each distinct address one dict with `owner_profile_ids`, `person_name` (the owners who live there) and `person_address`.
+    The PDF then holds one copy of the letter per entry, each on a page of its own and with the same level, dates, items and
+    amounts; `person_name` of the names stays the salutation of every copy and names all owners. Without copies (every other
+    notice, and a unit notice whose owners share an address) the PDF is the one letter of `person_name` and `person_address`.
     """
     person_name: str = "---"
     person_address: str = ""
@@ -59,6 +68,7 @@ class DunningDisplayNames:
     bank_iban: str | None = None
     bank_bic: str = ""
     bank_name: str = ""
+    address_copies: list[dict] | None = None
 
 
 _CSS = (Path(__file__).resolve().parent.parent / "templates" / "mahnung.css").read_text(
@@ -77,14 +87,14 @@ _TYPE_LABELS = {
     "NK_VORAUSZAHLUNG": "Betriebskosten-Vorauszahlung",
     "HK_VORAUSZAHLUNG": "Heizkosten-Vorauszahlung",
     "HAUSGELD_VORSCHUSS": "Hausgeldvorschuss",
-    "RUECKLAGENANTEIL": "Ruecklagenanteil",
+    "RUECKLAGENANTEIL": "Rücklagenanteil",
     "SONDERZAHLUNG": "Sonderzahlung",
     "NACHZAHLUNG": "Nachzahlung",
     "KAUTION": "Kaution",
 }
 
 _MONTH_NAMES = {
-    1: "Januar", 2: "Februar", 3: "Maerz", 4: "April",
+    1: "Januar", 2: "Februar", 3: "März", 4: "April",
     5: "Mai", 6: "Juni", 7: "Juli", 8: "August",
     9: "September", 10: "Oktober", 11: "November", 12: "Dezember",
 }
@@ -160,7 +170,7 @@ def build_dunning_html(
     # Summary rows
     summary_rows = [
         f"<tr class='summary'>"
-        f"<td colspan='4'>Hauptforderung (Summe Rueckstaende)</td>"
+        f"<td colspan='4'>Hauptforderung (Summe Rückstände)</td>"
         f"<td class='num'>{_eur(notice.principal_amount)}</td>"
         f"</tr>"
     ]
@@ -170,7 +180,7 @@ def build_dunning_html(
         notice.included_items and notice.included_items[0].get(NOTICE_FORMAT_KEY) == SEGMENTED_NOTICE_FORMAT
     )
     if new_format or (notice.fee_amount and notice.fee_amount > 0):
-        fee_label = "Mahngebühr" if new_format else "Mahngebuehr"
+        fee_label = "Mahngebühr"
         resolved = fee_resolved_on(notice)
         fee_title = (f"{fee_label} (Beschluss vom {resolved.strftime('%d.%m.%Y')})" if resolved is not None
                      else f"{fee_label} (Stufe {notice.level})")
@@ -222,10 +232,15 @@ def build_dunning_html(
         f"</tr>"
     )
 
-    # Addressee block
-    addressee = _esc(dn.person_name)
-    if dn.person_address:
-        addressee += f"<br/><span class='meta-sub'>{_esc(dn.person_address)}</span>"
+    # Addressee block: the one of the notice, or one for each copy of the letter (#1134).
+    def addressee_of(name: str, address: str) -> str:
+        block = _esc(name)
+        if address:
+            block += f"<br/><span class='meta-sub'>{_esc(address)}</span>"
+        return block
+
+    copies = [(copy["person_name"], copy["person_address"]) for copy in dn.address_copies or ()]
+    addressees = [addressee_of(*copy) for copy in copies] or [addressee_of(dn.person_name, dn.person_address)]
 
     # Tenancy/property identity, frozen at issue time (#331). Absent on
     # previously issued notices, which keep their established rendering.
@@ -253,16 +268,16 @@ def build_dunning_html(
     # established generic wording stays (previously issued notices).
     if dn.bank_iban and dn.bank_iban.strip():
         payment_sentence = """auf das folgende Konto
-    zu ueberweisen:"""
+    zu überweisen:"""
         destination_block = f"""<table class="meta">
     <tr><td class="label">IBAN</td><td><strong>{_esc(dn.bank_iban)}</strong></td></tr>{f"<tr><td class='label'>BIC</td><td>{_esc(dn.bank_bic)}</td></tr>" if dn.bank_bic else ""}{f"<tr><td class='label'>Bank</td><td>{_esc(dn.bank_name)}</td></tr>" if dn.bank_name else ""}
   </table>"""
     else:
         payment_sentence = """auf unser Konto
-    zu ueberweisen."""
+    zu überweisen."""
         destination_block = ""
-    # After the body text: nothing for legacy notices (byte-identical
-    # rendering), the destination table for new ones.
+    # After the body text: nothing for legacy notices (their structure is
+    # unchanged; the spelling is today's), the destination table for new ones.
     after_body = f"  {destination_block}\n" if destination_block else ""
 
     interest_hint = (
@@ -277,14 +292,8 @@ def build_dunning_html(
         footer = f'<p class="hint">{interest_hint}</p>'
     else:
         footer = ""
-    return f"""<!DOCTYPE html>
-<html lang="de">
-<head>
-<meta charset="utf-8"/>
-<style>{_CSS}</style>
-</head>
-<body>
-  <h1>{_esc(level_label)}</h1>
+    def letter(addressee: str) -> str:
+        return f"""  <h1>{_esc(level_label)}</h1>
   <div class="subtitle">Ausstellungsdatum: {notice.issue_date.strftime('%d.%m.%Y')}</div>
 
   <table class="meta">
@@ -296,8 +305,8 @@ def build_dunning_html(
 
   <div class="body-text">
     Sehr geehrte/r {_esc(dn.person_name)},<br/><br/>
-    trotz Faelligkeit konnten wir fuer die nachfolgend aufgefuehrten
-    Positionen leider keinen vollstaendigen Zahlungseingang feststellen.
+    trotz Fälligkeit konnten wir für die nachfolgend aufgeführten
+    Positionen leider keinen vollständigen Zahlungseingang feststellen.
     Wir bitten Sie, den ausstehenden Betrag bis zum
     <strong>{notice.due_date.strftime('%d.%m.%Y')}</strong> {payment_sentence}
   </div>
@@ -309,7 +318,7 @@ def build_dunning_html(
         <th>Art</th>
         <th class="num">Soll</th>
         <th class="num">Gezahlt</th>
-        <th class="num">Rueckstand</th>
+        <th class="num">Rückstand</th>
       </tr>
     </thead>
     <tbody>
@@ -320,7 +329,23 @@ def build_dunning_html(
 
   {interest_section}
 
-  {footer}
+  {footer}"""
+
+    # One letter as it always was; with several copies each is a block that starts a page of its own.
+    if len(addressees) == 1:
+        body = letter(addressees[0])
+    else:
+        new_page = ' style="break-before: page"'
+        body = "\n".join(f'<div class="letter"{new_page if index else ""}>\n{letter(addressee)}\n</div>'
+                         for index, addressee in enumerate(addressees))
+    return f"""<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"/>
+<style>{_CSS}</style>
+</head>
+<body>
+{body}
 </body>
 </html>"""
 

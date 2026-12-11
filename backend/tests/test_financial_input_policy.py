@@ -1,7 +1,13 @@
 """Financial completeness is explicit, scoped and checked by legacy endpoints."""
 import pytest
-from tests.test_m3_settlement import m3_seed as m3_seed, _extras_for_exit
+from tests.test_m3_settlement import _extras_for_exit, _seed_m3
 from tests.test_m4_weg import m4_seed as m4_seed
+
+
+@pytest.fixture
+def m3_seed(seed_data):
+    # Each coverage example starts with its own cost and statement history.
+    return _seed_m3(seed_data)
 
 
 async def draft(client, seed, amount):
@@ -390,7 +396,7 @@ async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_famil
     values = {'heating_advance_payments_total': '0.00', 'heating_advance_payments_source': "MANUAL", "advance_payments_total": "0.00", "advance_payments_source": "MANUAL"}
     assert (await attest(client_a_admin, "settlement", final_id, values)).status_code == 201
     final = await client_a_admin.post(f"/api/settlements/{final_id}/finalize", json=_extras_for_exit(m3_seed))
-    assert final.status_code == 200
+    assert final.status_code == 200, final.text
     plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed)
     rental_id = await draft(client_a_admin, m3_seed, "0.00")
     weg = await client_a_admin.post("/api/weg-settlements", json={"property_id": m4_seed["property"],

@@ -3,11 +3,11 @@ import os
 
 import httpx
 import pytest
-from pytest_bdd import given, when, then
+from pytest_bdd import given, parsers, when, then
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.world import target_url
-from tests.person_retention_support import repayment_recipient, manual_cost_recipient
+from tests.person_retention_support import issued_unscoped_notice, repayment_recipient, manual_cost_recipient
 
 
 def retention_setup(world, request, seed_data, *, isolated=None):
@@ -109,6 +109,27 @@ def review_person(world):
     answer = world.act('GET', f'/api/dsgvo/persons/{person}/status')
     assert answer.status_code == 200, world.describe_response()
     world.data['person_retention_status'] = answer.json()
+
+
+@given(parsers.parse('a tenant was issued an unscoped reminder on {issue} for arrears from {start} through {end}'))
+def issued_reminder(world, request, issue, start, end):
+    if target_url():
+        pytest.skip('An organization-wide retention preview needs an isolated local organization')
+    source = request.getfixturevalue('rent_world')
+    world.actor = request.getfixturevalue('export_client')
+    notice = world.run(issued_unscoped_notice(world.actor, source, period_start=start, period_end=end, issue_date=issue))
+    world.data.update(retention_person={'id': source['person']}, retention_notice=notice)
+
+
+@then(parsers.parse('the person and organization deletion previews retain the reminder through {until}'))
+def reminder_previews(world, until):
+    preview = world.act('POST', '/api/organizations/deletion')
+    assert preview.status_code == 200, world.describe_response()
+    retained = preview.json()['retention']['retained']['dunning_notice']
+    notice = world.data['retention_notice']
+    assert world.data['person_retention_status']['bindings'] == [{'kind': 'DUNNING', 'entity_type': 'dunning_notice',
+        'entity_id': notice['id'], 'retention_until': until}]
+    assert (retained['count'], retained['until']) == (1, until)
 
 
 @then("the repayment is the person's sole retention reason")

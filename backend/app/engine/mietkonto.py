@@ -525,7 +525,7 @@ class OpenItem:
     """The DERIVED saldo per (period, type, optional due date) -- m6 section 1.4 / 3.
 
     open = Soll - zugeordnetes Ist.
-      open > 0 -> Rueckstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
+      open > 0 -> Rückstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
     On a lease the Ist of a position includes what the surplus of another position of the same calendar year and
     payment type settled on it (`_set_off_surplus`, #806); the sum of Ist over those positions stays what was paid.
     NOT persisted (ADR-0009): purely computed and returned read-only.
@@ -1033,6 +1033,21 @@ def tenant_refund_buckets(
         (credit.year, credit.month) for credit in frozen
         if min(credit.amount, credit.combined_amount, credit.unallocated_amount,
                credit.amount - credit.combined_amount - credit.unallocated_amount) < 0
+    }
+
+
+def tenant_reversal_buckets(payments: list[PaymentInput]) -> set[tuple[int, int | None]]:
+    """Find the buckets of tenant advances that were reversed, an advance or a refund alike.
+
+    A reversed payment and its Storno both drop out of the booked advances (`AdvanceFilter.matches`), so a bucket
+    shows no sign of the reversal afterwards; this reads the rows before that filter. A Storno cannot itself be
+    reversed, so a corrected booking is a new payment and a chain of corrections marks its bucket once, however long it
+    is. Whether a reversal came before or after a statement froze its month cannot be told from the rows.
+    """
+    return {
+        (p.period_year, p.period_month) for p in payments
+        if p.payment_type in _TENANT_ADVANCE_TYPES and p.period_year is not None and p.is_booked
+        and (p.is_reversed or p.is_reversal)
     }
 
 

@@ -17,31 +17,44 @@ Sources may cross settlement-period boundaries: each run selects only its share.
 Consumption weights always describe the full property period; interim readings
 split only that unit's share, with days used between missing interim boundaries.
 Adjacent windows select cumulative cents, preserving tenant/vacancy reconciliation.
+
+The cents are cut by EXACT weights: every cell hands distribute_amount a Fraction (the unit's weight times its
+time or consumption factor, no quotient rounded to Decimal precision). A rounded quotient (1/18, say) made the
+floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265). The
+Decimal factors stay what Cell.exact shows. Only the floors and the number of spare cents are exact: who takes a spare
+cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275), so that every
+statement of a cost over several periods, an earlier one finalized under an older engine version included, comes from
+one split.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
+from itertools import product
 
 from app.engine.periods import (
     CoverPeriod,
     KIND_TENANT,
     KIND_VACANCY,
+    exact_time_factor,
     overlap_days,
     time_factor,
 )
-from app.engine.rounding import DistributionError, distribute_amount, day_share_for_period
+from app.engine.rounding import DistributionError, distribute_amount, day_share_for_period, round_money
 from app.engine.person_days import person_days, person_day_share
 from app.engine.types import (
     APPORTIONABLE_AMOUNT_REQUIRED,
     CostPositionInput,
     DIRECT_KEYS,
+    EXTERNAL_APPORTIONABLE,
     UnitInput,
     WEIGHTED_KEYS,
+    WegCostPositionInput,
 )
 
 
@@ -98,7 +111,8 @@ def effective_total(position: CostPositionInput) -> Decimal:
 
     - UMLAGEFAEHIG / MANUELL_PRUEFEN(bestaetigt) / EINHEIT etc: gross_amount.
     - GEMISCHT_PRUEFEN / TEILWEISE_PRUEFEN (CO2): apportionable_tenant_amount
-      (the explicitly herausgerechnete Mieteranteil) -- REQUIRED, else escalate.
+      (the explicitly herausgerechnete Mieteranteil) -- REQUIRED, else escalate;
+      and it is part of the cost, so it lies between zero and gross_amount (#1344).
     - EXTERNE_ABRECHNUNG: sum of the per-unit external tenant amounts.
     - MANUELLER_BETRAG: sum of the per-unit manual amounts.
     """
@@ -111,15 +125,412 @@ def effective_total(position: CostPositionInput) -> Decimal:
         return sum((m.amount for m in position.manual_amounts), Decimal(0))
 
     if appo in APPORTIONABLE_AMOUNT_REQUIRED:
-        if position.apportionable_tenant_amount is None:
-            raise DistributionError(
-                f"Position {position.category_code} ({position.cost_entry_id}) "
-                f"has tenant_apportionable={appo} but no apportionable_tenant_amount; "
-                f"the umzulegender Mieteranteil is undefined (escalate -- do not "
-                f"silently apportion gross). section 6.2"
-            )
-        return position.apportionable_tenant_amount
+        return required_tenant_share(position)
 
+    return position.gross_amount
+
+
+def _german_amount(amount: Decimal) -> str:
+    """1234.5 -> '1.234,50'; sub-cent digits are never rounded away, a refusal naming equal sums would contradict itself."""
+    shown = round_money(amount)
+    if shown != amount:
+        shown = amount.normalize()
+    return f"{shown:,f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+class DirectAmountsExceedCostError(DistributionError):
+    """The per-unit direct amounts of a position add up to more than the position may pass on (#1344).
+
+    MANUELLER_BETRAG and EXTERNE_ABRECHNUNG charge the amounts a case worker typed; a sum above the cost would
+    charge money that was never spent (§ 556 BGB). Raised by both engines (tenant and WEG). Structured so the
+    service answers with a code and the cost, never by parsing the message: `str(exc)` is the German message,
+    `refusal()` the structured 422 detail.
+    """
+
+    code = "direct_amounts_exceed_cost"
+
+    def __init__(self, position: CostPositionInput | WegCostPositionInput, direct_total: Decimal, cost_total: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        self.direct_total = direct_total
+        self.cost_total = cost_total
+        super().__init__(
+            f"Von der Kostenposition „{position.label}“ dürfen höchstens {_german_amount(cost_total)} € umgelegt "
+            f"werden, die eingetragenen Beträge je Einheit ergeben aber zusammen {_german_amount(direct_total)} €. "
+            f"Bitte korrigieren Sie die Beträge je Einheit, damit ihre Summe diesen Betrag nicht übersteigt."
+        )
+
+    def refusal(self) -> dict:
+        return {
+            "code": self.code, "cost_entry_id": str(self.cost_entry_id), "direct_total": str(self.direct_total),
+            "cost_total": str(self.cost_total), "message": str(self),
+        }
+
+
+def require_direct_sum_within_cost(
+    position: CostPositionInput | WegCostPositionInput, direct_total: Decimal, cost_total: Decimal
+) -> None:
+    """Refuse per-unit direct amounts that add up to more than the position may pass on (#1344).
+
+    "More" is beyond the cost in the cost's own direction: above a positive or zero cost, below a credit note's
+    negative one. A lower sum is not refused: a run may describe only a window of the cost (m3 section 5.2), a unit
+    may carry no amount, and the landlord may pass on less than the cost.
+    """
+    if _beyond_cost(direct_total, cost_total):
+        raise DirectAmountsExceedCostError(position, direct_total, cost_total)
+
+
+def _beyond_cost(direct_total: Decimal, cost_total: Decimal) -> bool:
+    """Whether a sum passes on more than the cost, in the cost's own direction (above a positive or zero cost, below a credit)."""
+    return direct_total > cost_total if cost_total >= 0 else direct_total < cost_total
+
+
+class DirectAmountsAcrossStatementsExceedCostError(DistributionError):
+    """The reserved inputs or rounded charges across tenant statements exceed the cost (#1357)."""
+
+    code = "direct_amounts_across_statements_exceed_cost"
+
+    def __init__(self, position: CostPositionInput, other_total: Decimal, own_total: Decimal, total: Decimal,
+                 cost_total: Decimal, *, charged: bool = False) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        self.other_total, self.own_total, self.total, self.cost_total = other_total, own_total, total, cost_total
+        once = ("" if total == other_total + own_total else
+                " Der Betrag einer Einheit, den mehrere Abrechnungen derselben Einheit tragen, zählt nur einmal.")
+        action = "berechnet" if charged else "eingetragen"
+        correction = "die Abrechnungen" if charged else "die Beträge je Einheit"
+        super().__init__(
+            f"Von der Kostenposition „{position.label}“ dürfen höchstens {_german_amount(cost_total)} € umgelegt "
+            f"werden. In anderen Abrechnungen sind dafür schon {_german_amount(other_total)} € {action}, in dieser "
+            f"Abrechnung {_german_amount(own_total)} €; zusammen sind das {_german_amount(total)} €.{once} "
+            f"Bitte korrigieren Sie {correction}, damit die Summe über alle Abrechnungen diesen Betrag "
+            f"nicht übersteigt."
+        )
+
+    def refusal(self) -> dict:
+        return {
+            "code": self.code, "cost_entry_id": str(self.cost_entry_id), "other_total": str(self.other_total),
+            "own_total": str(self.own_total), "direct_total": str(self.total), "cost_total": str(self.cost_total),
+            "message": str(self),
+        }
+
+
+DirectAmountFacts = dict[tuple, Decimal]
+
+
+def direct_amount_facts(
+    position: CostPositionInput, statement_id: uuid.UUID, *, external_charge: Decimal | None = None,
+) -> DirectAmountFacts:
+    """Amounts reserved by one statement, keyed by how the engine charges them (#1357).
+
+    A manual amount is split across occupants and run windows of the unit over its service period. A change to that
+    period changes the basis of the split. An external amount is billed in full in the statement that selects it.
+    Use the selected external charge when calculated, or reserve the saved entries of a reset draft until recomputed.
+    """
+    key = position.tenant_distribution_key
+    if key == "MANUELLER_BETRAG":
+        return {
+            ("unit", unit_id, position.service_period_from, position.service_period_to): amount
+            for unit_id, amount in _direct_per_unit_amounts(position, key).items() if amount
+        }
+    if key == "EXTERNE_ABRECHNUNG":
+        if external_charge is None:
+            external_charge = effective_total(position)
+        return {("run", statement_id): external_charge} if external_charge else {}
+    raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
+                            f"definition of the amounts it states across statements (#1357)")
+
+
+# Check at most this many complete selections per coupled component. Larger components get linear bounds.
+MAX_DIRECT_RESERVATION_SELECTIONS = 64
+
+
+def _largest_direct_facts(versions: Iterable[DirectAmountFacts]) -> DirectAmountFacts:
+    strongest: DirectAmountFacts = {}
+    for version in versions:
+        for fact, amount in version.items():
+            strongest[fact] = max(strongest.get(fact, amount), amount)
+    return strongest
+
+
+@dataclass(frozen=True)
+class _ReservationOption:
+    facts: DirectAmountFacts
+    deltas: DirectAmountFacts
+
+
+def _coupled_reservations(
+    groups: Sequence[Sequence[_ReservationOption]],
+) -> Iterable[list[Sequence[_ReservationOption]]]:
+    """Partition chains by shared facts so independent choices never multiply each other's work."""
+    chains_by_fact: dict[tuple, set[int]] = {}
+    for index, versions in enumerate(groups):
+        for version in versions:
+            for fact in version.deltas:
+                chains_by_fact.setdefault(fact, set()).add(index)
+
+    unseen = set(range(len(groups)))
+    while unseen:
+        pending = [unseen.pop()]
+        component = []
+        while pending:
+            versions = groups[pending.pop()]
+            component.append(versions)
+            for version in versions:
+                for fact in version.deltas:
+                    for index in chains_by_fact.pop(fact, ()):
+                        if index in unseen:
+                            unseen.remove(index)
+                            pending.append(index)
+        yield component
+
+
+def _reservation_component_bounds(
+    groups: Sequence[Sequence[_ReservationOption]],
+) -> tuple[Decimal, Decimal, Sequence[_ReservationOption]]:
+    """Return one reachable selection and an upper bound, oriented toward the limit."""
+    selections = 1
+    for versions in groups:
+        selections *= len(versions)
+        if selections > MAX_DIRECT_RESERVATION_SELECTIONS:
+            break
+    else:
+        exact, selected = max(
+            ((sum(_largest_direct_facts(option.deltas for option in state).values(), Decimal(0)), state)
+             for state in product(*groups)), key=lambda result: result[0],
+        )
+        return exact, exact, selected
+
+    deltas = [[option.deltas for option in versions] for versions in groups]
+    strongest = _largest_direct_facts(version for versions in deltas for version in versions)
+    required: set[tuple] = set()
+    for versions in deltas:
+        required.update(set(versions[0]).intersection(*versions[1:]))
+    # A missing fact contributes zero. Only facts present in every selection can lower the bound.
+    by_fact = sum((amount if fact in required else max(Decimal(0), amount)
+                   for fact, amount in strongest.items()), Decimal(0))
+    by_chain = sum((max(sum((amount for amount in version.values() if amount > 0), Decimal(0))
+                        for version in versions) for versions in deltas), Decimal(0))
+    by_chain += sum((strongest[fact] for fact in required if strongest[fact] < 0), Decimal(0))
+
+    # Pick one actual version per chain. This can prove excess and can coincide with the bound.
+    selected = tuple(max(versions, key=lambda option: sum(option.deltas.values(), Decimal(0))) for versions in groups)
+    reachable = sum(_largest_direct_facts(option.deltas for option in selected).values(), Decimal(0))
+    return reachable, min(by_fact, by_chain), selected
+
+
+def _standing_direct_bounds(
+    groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal, *, own: DirectAmountFacts | None = None,
+) -> tuple[Decimal, Decimal, list[DirectAmountFacts]]:
+    """Bound the signed reservation and retain the selection that proves the reachable total."""
+    sign = -1 if cost_total < 0 else 1
+    selected = [versions[0] for versions in groups if len(versions) == 1]
+    fixed = _largest_direct_facts(
+        {fact: amount * sign for fact, amount in version.items() if amount} for version in (*selected, own or {})
+    )
+    choices = []
+    for versions in groups:
+        if len(versions) <= 1:
+            continue
+        options = []
+        for version in versions:
+            delta: DirectAmountFacts = {}
+            for fact, amount in version.items():
+                if not amount:
+                    continue
+                oriented = amount * sign
+                if fact in fixed:
+                    oriented = max(Decimal(0), oriented - fixed[fact])
+                if oriented:
+                    delta[fact] = oriented
+            options.append(_ReservationOption(version, delta))
+        choices.append(options)
+
+    reachable = bound = sum(fixed.values(), Decimal(0))
+    for component in _coupled_reservations(choices):
+        component_reachable, component_bound, component_selection = _reservation_component_bounds(component)
+        reachable += component_reachable
+        bound += component_bound
+        selected.extend(option.facts for option in component_selection)
+    return reachable * sign, bound * sign, selected
+
+
+def require_direct_total_across_statements(
+    position: CostPositionInput, statement_id: uuid.UUID, own: DirectAmountFacts,
+    others: Mapping[uuid.UUID, Sequence[DirectAmountFacts]], *, finalizing: bool = False, uncertain: bool = False,
+) -> None:
+    """Refuse direct amounts that would push the cost over its tenant limit (#1357).
+
+    A recalculation drops its own saved amounts. A correction still has its finalized original in its group when
+    previewed or computed; finalizing it replaces that original atomically. An unknown or zero amount adds nothing.
+    """
+    if not own or not others:
+        return
+    other_groups = [group for slot, group in others.items() if slot != statement_id]
+    own_original = () if finalizing else others.get(statement_id, ())
+    cost_total = direct_amounts_cap(position)
+    total, bound, witness = _standing_direct_bounds(other_groups, cost_total, own=own)
+    if not _beyond_cost(bound, cost_total):
+        return
+
+    if not uncertain:
+        prior_groups = [*other_groups, own_original] if own_original else other_groups
+        prior_total, prior_bound, _ = _standing_direct_bounds(prior_groups, cost_total)
+        sign = -1 if cost_total < 0 else 1
+        if not finalizing and (bound - prior_total) * sign <= 0:
+            return  # The standing alternatives already reserve at least as much as the proposed version.
+        if total == bound and prior_total == prior_bound:
+            if total != prior_total:
+                other_facts = _largest_direct_facts(
+                    {fact: amount * sign for fact, amount in version.items() if amount} for version in witness
+                )
+                other_total = sum(other_facts.values(), Decimal(0)) * sign
+                raise DirectAmountsAcrossStatementsExceedCostError(
+                    position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
+            return
+
+        if _beyond_cost(total, cost_total):
+            raise DistributionError(
+                f"Für die Kostenposition „{position.label}“ kann eine Kombination der Abrechnungen "
+                f"{_german_amount(total)} € erreichen. Die Umlagegrenze beträgt {_german_amount(cost_total)} €. "
+                "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
+            )
+    raise DistributionError(
+        f"Für die Kostenposition „{position.label}“ konnte nicht sicher geprüft werden, ob die Beträge "
+        f"der Abrechnungen gemeinsam innerhalb der Umlagegrenze von {_german_amount(cost_total)} € bleiben. "
+        "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
+    )
+
+
+def require_charged_total_across_statements(
+    position: CostPositionInput, statement_id: uuid.UUID, own: Decimal,
+    others: Mapping[uuid.UUID, Sequence[Decimal | None]], *, finalizing: bool = False,
+) -> None:
+    """Check rounded charges, with None for a version outside this cost position."""
+    cost_total = direct_amounts_cap(position)
+    zero = Decimal(0)
+    if cost_total == zero:
+        # A zero limit leaves room for neither a charge nor a credit. Report the new charge's direction first.
+        directions = (min, max) if own < zero else (max, min)
+    else:
+        directions = (min,) if cost_total < zero else (max,)
+    own_original = tuple(amount for amount in others.get(statement_id, ()) if amount is not None)
+    # A recorded line or a proven reservation makes the original part of the cost even at zero charge.
+    replacing_participation = finalizing and bool(own_original)
+    for furthest in directions:
+        baseline = zero if finalizing else furthest((zero, *own_original))
+        if not replacing_participation and furthest(baseline, own) == baseline:
+            continue
+        # At a zero limit, a credit in one statement cannot cover a charge in another.
+        other_total = zero
+        for key, versions in others.items():
+            if key == statement_id:
+                continue
+            amounts = tuple(zero if amount is None else amount for amount in versions)
+            other_total += furthest(amounts if cost_total else (zero, *amounts))
+        total = other_total + own
+        if furthest(total, cost_total) != cost_total:
+            raise DirectAmountsAcrossStatementsExceedCostError(position, other_total, own, total, cost_total, charged=True)
+
+
+class ManualAmountDiffersAcrossStatementsError(DistributionError):
+    """The statements of successive tenants must use the same manual amount for the unit."""
+
+    def __init__(self, position: CostPositionInput, previous: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        super().__init__(
+            f"Für die Kostenposition „{position.label}“ sind für diese Einheit und denselben Leistungszeitraum "
+            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen. "
+            f"Bitte verwenden Sie denselben Betrag."
+        )
+
+    def refusal(self) -> dict:
+        return {"code": "manual_amount_differs_across_statements", "cost_entry_id": str(self.cost_entry_id),
+                "message": str(self)}
+
+
+def require_same_manual_unit_amount(
+    position: CostPositionInput, previous: CostPositionInput, unit_id: uuid.UUID,
+) -> None:
+    """Compare explicit amounts on the same unit and service period, including an explicit zero."""
+    if (position.tenant_distribution_key != "MANUELLER_BETRAG"
+            or previous.tenant_distribution_key != "MANUELLER_BETRAG"
+            or position.service_period_from != previous.service_period_from
+            or position.service_period_to != previous.service_period_to):
+        return
+    own_amount = _direct_per_unit_amounts(position, "MANUELLER_BETRAG").get(unit_id)
+    previous_amount = _direct_per_unit_amounts(previous, "MANUELLER_BETRAG").get(unit_id)
+    if own_amount is not None and previous_amount is not None and own_amount != previous_amount:
+        raise ManualAmountDiffersAcrossStatementsError(position, previous_amount)
+
+
+class ApportionableAmountExceedsCostError(DistributionError):
+    """The apportionable_tenant_amount of a position lies outside the position itself (#1344).
+
+    The amount is the part of the cost that the case worker determined as the tenant's share (m3 section 6.2, m2
+    section 2.1); a part is neither more than the cost nor of the opposite sign. Passing it on would charge money
+    that was never spent. Refused rather than cut to the cost: M3 computes only with the values the user determined
+    and decides nothing anew (section 6.1). Structured like DirectAmountsExceedCostError: `refusal()` is the 422.
+    """
+
+    code = "apportionable_amount_exceeds_cost"
+
+    def __init__(self, position: CostPositionInput, apportionable_amount: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        self.apportionable_amount = apportionable_amount
+        self.cost_total = position.gross_amount
+        super().__init__(
+            f"Der umzulegende Anteil der Kostenposition „{position.label}“ beträgt {_german_amount(apportionable_amount)} €. "
+            f"Er muss zwischen 0,00 € und dem Betrag der Position ({_german_amount(position.gross_amount)} €) liegen. "
+            f"Bitte korrigieren Sie den umlagefähigen Anteil der Kostenposition."
+        )
+
+    def refusal(self) -> dict:
+        return {
+            "code": self.code, "cost_entry_id": str(self.cost_entry_id),
+            "apportionable_amount": str(self.apportionable_amount), "cost_total": str(self.cost_total),
+            "message": str(self),
+        }
+
+
+def require_share_within_cost(position: CostPositionInput, share: Decimal) -> None:
+    """Refuse a tenant share that is not between zero and the gross amount of its position (#1344)."""
+    gross = position.gross_amount
+    if not min(Decimal(0), gross) <= share <= max(Decimal(0), gross):
+        raise ApportionableAmountExceedsCostError(position, share)
+
+
+def required_tenant_share(position: CostPositionInput) -> Decimal:
+    """The apportionable_tenant_amount of a GEMISCHT_PRUEFEN / TEILWEISE_PRUEFEN position (section 6.2).
+
+    Required: unknown is neither zero nor the gross amount, so a position without it is refused, on a weighted and on
+    a direct key alike. And it is a part of the cost, never beyond it (require_share_within_cost).
+    """
+    share = position.apportionable_tenant_amount
+    if share is None:
+        raise DistributionError(
+            f"Position {position.category_code} ({position.cost_entry_id}) "
+            f"has tenant_apportionable={position.tenant_apportionable} but no apportionable_tenant_amount; "
+            f"the umzulegender Mieteranteil is undefined (escalate -- do not "
+            f"silently apportion gross). section 6.2"
+        )
+    require_share_within_cost(position, share)
+    return share
+
+
+def direct_amounts_cap(position: CostPositionInput) -> Decimal:
+    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
+
+    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version.
+    A recoverable version uses its explicit tenant share when required or when one was entered for external review.
+    Otherwise its gross amount limits the charge.
+    """
+    if not is_billable_to_tenant(position):
+        return Decimal("0.00")
+    if position.tenant_apportionable in APPORTIONABLE_AMOUNT_REQUIRED:
+        return required_tenant_share(position)
+    share = position.apportionable_tenant_amount
+    if share is not None and position.tenant_apportionable in EXTERNAL_APPORTIONABLE:
+        require_share_within_cost(position, share)
+        return share
     return position.gross_amount
 
 
@@ -171,15 +582,17 @@ def distribute_position(
         sp_from = max(sp_from, allocation_period[0])
         sp_to = min(sp_to, allocation_period[1])
 
-    # Build (cover, exact-weight, base_share, base_total) per cell.
-    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None]] = []
+    # Build (unit, cover, exact-weight, base_share, base_total, distribution-weight) per cell. The Decimal
+    # exact-weight is the unrounded factor Cell.exact shows; the distribution weight is what distribute_amount
+    # cuts the cents by: an exact Fraction (#1265).
+    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]] = []
 
     if key == "EXTERNE_ABRECHNUNG":
         # The external statement (Messdienst) already delivers a per-(unit,
         # occupancy period) tenant share. Assign each value DIRECTLY to the
         # matching cover slice -- NO key distribution and NO time re-split
         # (that is the whole point of EXTERNE_ABRECHNUNG; section 2.5/5.2).
-        _check_direct_sum(position, key, total)
+        _check_direct_sum(position, key)
         for ext in position.external_amounts:
             covers = covers_by_unit.get(ext.unit_id, [])
             if ext.period_from is None or ext.period_to is None:
@@ -200,13 +613,19 @@ def distribute_position(
                     f"[{ext.period_from}..{ext.period_to}] matches no occupancy "
                     f"slice -- escalate. section 5.2"
                 )
-            cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None))
+            cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None,
+                               Fraction(ext.tenant_amount)))
     elif key == "MANUELLER_BETRAG":
         # A deliberately clerk-set per-unit amount (Sonderfall). Split it by
         # time across that unit's slices (single-tenant unit -> whole amount
         # to that tenant; a mid-period change splits proportionally by days).
-        _check_direct_sum(position, key, total)
         per_unit = _direct_per_unit_amounts(position, key)
+        if per_unit.keys() - units_by_id.keys():
+            raise DistributionError(
+                f"Die manuellen Beträge der Kostenposition „{position.label}“ enthalten eine Einheit, "
+                "die nicht zur Abrechnung gehört."
+            )
+        _check_direct_sum(position, key)
         for unit in units:
             amt = per_unit.get(unit.id)
             if amt is None:
@@ -216,7 +635,8 @@ def distribute_position(
                 if f == 0:
                     continue
                 weight = amt * f  # exact contribution of this cell
-                cell_specs.append((unit.id, cover, weight, amt, None))
+                cell_specs.append((unit.id, cover, weight, amt, None,
+                                   Fraction(amt) * exact_time_factor(sp_from, sp_to, cover.start, cover.end)))
     elif key == "PERSONENZAHL":
         # Integrate each actual occupant/vacancy cell before rounding. A dated
         # change never becomes a uniform time split of a unit's annual share.
@@ -227,7 +647,7 @@ def distribute_position(
         weight_sum = sum((w for _, _, w in weighted), Decimal(0))
         if weight_sum == 0:
             raise DistributionError("Summe der Personentage ist null; keine Verteilung möglich.")
-        cell_specs = [(uid, cover, w / weight_sum, w, weight_sum) for uid, cover, w in weighted]
+        cell_specs = [(uid, cover, w / weight_sum, w, weight_sum, Fraction(w)) for uid, cover, w in weighted]
     elif key in WEIGHTED_KEYS:
         participating = [u for u in units if _participates(u, key)]
         weights = {u.id: _unit_weight(u, key) for u in participating}
@@ -246,30 +666,44 @@ def distribute_position(
                               for a, b, quantity in unit.consumption_periods), Decimal(0))
                           for c in unit_covers] if key == "VERBRAUCH" else []
             quantity_total = sum(quantities, Decimal(0))
+            # The same quantities as exact fractions: they alone reach distribute_amount (#1265).
+            exact_quantities = [sum((Fraction(quantity) * exact_time_factor(a, b, max(c.start, sp_from), min(c.end, sp_to))
+                                     for a, b, quantity in unit.consumption_periods), Fraction(0))
+                                for c in unit_covers] if key == "VERBRAUCH" else []
+            exact_quantity_total = sum(exact_quantities, Fraction(0))
             for index, cover in enumerate(unit_covers):
                 f = time_factor(sp_from, sp_to, cover.start, cover.end)
                 if f == 0:
                     continue
+                exact_f = exact_time_factor(sp_from, sp_to, cover.start, cover.end)
                 if key == "VERBRAUCH" and unit.consumption_periods and quantity_total:
                     f = quantities[index] / quantity_total
+                if key == "VERBRAUCH" and unit.consumption_periods and exact_quantity_total:
+                    exact_f = exact_quantities[index] / exact_quantity_total
                 weight = key_share * f  # exact factor of this cell
                 base_share = w * f if key == "VERBRAUCH" and unit.consumption_periods else w
-                cell_specs.append((unit.id, cover, weight, base_share, weight_sum))
+                # The weight sum divides out inside distribute_amount: w * f alone is the cell's exact weight.
+                cell_specs.append((unit.id, cover, weight, base_share, weight_sum, Fraction(w) * exact_f))
     else:
         raise DistributionError(f"Unsupported distribution key: {key}")
 
     if not cell_specs:
         return []
 
-    # Single Largest-Remainder pass over all cells (ADR-0005).
-    # Preserve integer person-day weights through the single rounding pass;
-    # pre-normalized repeating decimals would perturb exact remainder ties.
-    cell_weights = [Fraction(spec[3]) if key == 'PERSONENZAHL' else spec[2] for spec in cell_specs]
-    rounded = distribute_amount(total, cell_weights)
+    # Single Largest-Remainder pass over all cells (ADR-0005). The floors and the number of spare cents come from the
+    # exact weights: pre-normalized repeating decimals made the floors lose cents (#1265). WHO takes a spare cent is
+    # ranked by the shares of the weights engine m3.7.0 handed over (the Decimal cell weights; the person-days of
+    # PERSONENZAHL as fractions), so that an exact tie resolves as released up to m3.7.0 and every statement of one cost,
+    # whatever the engine version it was computed under, comes from the same split (#1275, ADR-0005 amendment).
+    rounded = distribute_amount(
+        total,
+        [spec[5] for spec in cell_specs],
+        rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
+    )
 
     sp_total = _sp_total_days(sp_from, sp_to)
     cells: list[Cell] = []
-    for (unit_id, cover, exact_weight, base_share, base_total), amount in zip(
+    for (unit_id, cover, exact_weight, base_share, base_total, _), amount in zip(
         cell_specs, rounded
     ):
         source_cover = cover
@@ -367,16 +801,12 @@ def _direct_per_unit_amounts(
     return per_unit
 
 
-def _check_direct_sum(
-    position: CostPositionInput, key: str, total: Decimal
-) -> None:
-    """Plausibility check for direct-amount keys (section 2.5).
+def _check_direct_sum(position: CostPositionInput, key: str) -> None:
+    """Plausibility check for direct-amount keys (section 2.5, #1344).
 
-    Sum of per-unit/per-slice amounts must equal the position's effective
-    total (== that sum, by effective_total) -- here we re-assert the amounts
-    are present and consistent, and that they are cent-exact, so the single
-    rounding pass is idempotent and the ausgewiesene Gesamtsumme is consistent.
-    Escalates on an empty amount set.
+    Escalates on an empty amount set, and on per-unit/per-slice amounts that add up to more than the position may
+    pass on: the gross amount, or the explicit apportionable_tenant_amount (direct_amounts_cap). The effective total
+    of a direct key is that very sum (effective_total), so comparing the sum with it can fail for nothing.
     """
     items = _direct_items(position, key)
     if not items:
@@ -384,13 +814,9 @@ def _check_direct_sum(
             f"Position {position.category_code} ({position.cost_entry_id}) uses key "
             f"{key} but carries no per-unit amounts -- escalate. section 2.5"
         )
-    s = sum((amt for _, amt in items), Decimal(0))
-    if s != total:
-        raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}): sum of "
-            f"per-unit {key} amounts ({s}) != position effective total ({total}) "
-            f"-- escalate. section 2.5"
-        )
+    require_direct_sum_within_cost(
+        position, sum((amt for _, amt in items), Decimal(0)), direct_amounts_cap(position)
+    )
 
 
 def _match_slice(

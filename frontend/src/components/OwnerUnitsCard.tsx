@@ -57,7 +57,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
     <section className="card" aria-labelledby="owner-units-heading" style={{ marginBottom: "1.5rem" }}>
       <h2 id="owner-units-heading">Eigentümer von Einheiten</h2>
       {failed && <p className="error-text" role="alert">Die Einheiten und das Eigentum konnten nicht geladen werden.</p>}
-      {!failed && !loaded && <p>Lade...</p>}
+      {!failed && !loaded && <p>Lade…</p>}
       {loaded && (owned.length === 0 ? (
         <p className="empty-hint">Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.</p>
       ) : (
@@ -81,7 +81,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                     </td>
                     <td>{formatDate(row.valid_from)}</td>
                     <td>{row.valid_to ? formatDate(row.valid_to) : "offen"}</td>
-                    <td>{row.mea_share ?? "-"}</td>
+                    <td>{row.mea_share ?? "—"}</td>
                   </tr>
                 );
               })}

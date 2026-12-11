@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 import re
+import shutil
 import uuid
 from urllib.parse import unquote
 
@@ -13,8 +14,9 @@ from sqlalchemy import text
 
 from app.core.locking import LockTimeoutError, bound_lock_waits
 from app.core.storage import LocalFsDocumentStore, get_store
+from app.engine.booking_day import booking_date, booking_year
 from app.services.organization_archive import json_bytes
-from app.services.organization_export_service import export_store
+from app.services.organization_export_service import export_store, import_store
 
 NOTICE = ('Nach der Löschung ist keine Anmeldung mehr möglich; aufbewahrungspflichtige '
           'Unterlagen bleiben für mindestens acht Jahre ab dem maßgeblichen Jahresende '
@@ -314,11 +316,13 @@ async def run_deletion(db, org, *, now=None, nowait=False):
         retained.setdefault(item['entity'], []).append({
             'key': item['identity'], 'id': item['identity'].get('id'),
             'until': item['retention_until'].isoformat(), 'basis': item['legal_basis']})
-    person_ids = [item['id'] for item in retained.get('person', []) if date.fromisoformat(item['until']) >= now.date()]
+    # A retention end is a German calendar day (#749): the run decides on its day in Europe/Berlin, not on the UTC date.
+    today = booking_date(now)
+    person_ids = [item['id'] for item in retained.get('person', []) if date.fromisoformat(item['until']) >= today]
     # Owner decision of 2026-11-08 on #419 (ADR-0012): a bank line that retained evidence still needs keeps counterparty
     # name, IBAN and purpose, readable for the operator only, through its retention end; every other line is scrubbed.
     bank_text_ids = {item['id'] for item in retained.get('bank_transaction', [])
-                     if date.fromisoformat(item['until']) >= now.date()}
+                     if date.fromisoformat(item['until']) >= today}
 
     def row_hash(name, row):
         return retained_hash(name, row, keep_text=name == 'bank_transaction' and row['id'] in bank_text_ids)
@@ -412,7 +416,7 @@ async def run_deletion(db, org, *, now=None, nowait=False):
     await db.execute(text("UPDATE organization SET name='Gelöschte Organisation '||id::text WHERE id=:org"), {'org': org})
     completion_id = await audit(db, org, None, 'organization.deletion.completed')
     retained.setdefault('audit_event', []).append({'id': str(completion_id), 'key': {'id': str(completion_id)},
-        'until': f'{now.year + 8}-12-31', 'basis': 'GoBD / ADR-0012: erasure audit evidence'})
+        'until': f'{booking_year(now) + 8}-12-31', 'basis': 'GoBD / ADR-0012: erasure audit evidence'})
     retention = {'retained': retained, 'record_hashes': {f'{n}:{k.decode()}': d for (n, k), d in hashes.items()}}
     await db.execute(text('''UPDATE organization_deletion SET status='deleted_pending_retention',completed_at=:now,
       retention=CAST(:retention AS jsonb) WHERE organization_id=:org'''), {'org': org, 'now': now, 'retention': json.dumps(retention)})
@@ -430,7 +434,12 @@ def erasure_directories(store, org):
     artifacts_store = export_store()
     if (artifacts_store._root / str(org)).is_symlink():
         raise RuntimeError('Unexpected link in organization export storage')
-    directories = (store._resolve_key(str(org)), artifacts_store._resolve_key(str(org)))
+    # The run directories of an import whose process was killed hold extracted organization data (#1333).
+    imports_store = import_store()
+    if (store._root / '.organization-imports').is_symlink() or (imports_store._root / str(org)).is_symlink():
+        raise RuntimeError('Unexpected link in organization import storage')
+    directories = (store._resolve_key(str(org)), artifacts_store._resolve_key(str(org)),
+                   imports_store._resolve_key(str(org)))
     for directory in directories:
         if directory.exists() and any(path.is_symlink() for path in directory.rglob('*')):
             raise RuntimeError('Unexpected link in organization document storage')
@@ -441,7 +450,7 @@ def erase_unretained_files(org, retained_uris):
     store = get_store()
     if not isinstance(store, LocalFsDocumentStore):
         raise RuntimeError('Local document storage required for erasure')
-    directory, artifacts = erasure_directories(store, org)
+    directory, artifacts, imports = erasure_directories(store, org)
     if directory.exists():
         for path in directory.rglob('*'):
             if path.is_symlink():
@@ -452,6 +461,8 @@ def erase_unretained_files(org, retained_uris):
         for path in artifacts.iterdir():
             if path.is_file() and not path.is_symlink():
                 path.unlink()
+    if imports.exists():
+        shutil.rmtree(imports)  # no link in it: `erasure_directories` refused any
 
 
 # A failed database transaction must never erase a file. The CLI also retries

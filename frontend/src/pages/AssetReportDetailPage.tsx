@@ -23,12 +23,18 @@ import {
 import type { WegRun, AssetItemIn, AssetReportComputeRequest, Property, BankAccount } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
-import { amountReader } from "../lib/germanAmount";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
+import type { AmountRefusal } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
 
 const itemLabel = (title: string, item: AssetItemIn, idx: number) => `${title} · ${item.label || `Position ${idx + 1}`}`;
+const balanceLabel = (account: BankAccount) => `Kontostand · ${account.label}`;
+/** An account without a Kontostand is no amount to send: every account needs one, 0,00 for an empty account (#1155). */
+const missingBalance = (account: BankAccount): AmountRefusal => ({
+  field: balanceLabel(account), message: `${balanceLabel(account)}: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.`,
+});
 
 const RESERVE_LABELS: Record<string, string> = {
   RESERVE_OPENING: "Anfangsbestand",
@@ -48,6 +54,8 @@ export function AssetReportDetailPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [balances, setBalances] = useState<Record<string, string>>({});
+  // The refusal of a Kontostand, shown at its field; any other refused amount is shown in the error card.
+  const [balanceRefusal, setBalanceRefusal] = useState<AmountRefusal | null>(null);
   const [opening, setOpening] = useState("");
   const [currentOpening, setCurrentOpening] = useState<string | null>(null);
   const [reserveReason, setReserveReason] = useState("");
@@ -70,12 +78,16 @@ export function AssetReportDetailPage() {
     if (!runId) return;
     let active = true;
     pageGeneration.current += 1; setBusy(false);
-    setLoading(true); setRun(null); setError(null); setActionError(null);
+    setLoading(true); setRun(null); setError(null); setActionError(null); setBalanceRefusal(null);
     setAccounts([]); setBalances({}); setOpening(''); setReserveReason(''); setReceivables([]); setPayables([]);
     Promise.all([getWegRun(runId), listProperties()])
       .then(async ([r, pr]) => {
         const accounts = await listBankAccounts(r.property_id);
-        if (active) { setRun(r); setProperties(pr); setAccounts(accounts); }
+        if (active) {
+          setRun(r); setProperties(pr); setAccounts(accounts);
+          // What the last saved Datengrundlage holds, so that a reload shows the balances again (#1155).
+          setBalances(Object.fromEntries((r.saved_bank_balances ?? []).map((saved) => [saved.bank_account_id, amountInputValue(saved.balance)])));
+        }
       })
       .catch((err) => { if (active) setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)); })
       .finally(() => { if (active) setLoading(false); });
@@ -93,16 +105,19 @@ export function AssetReportDetailPage() {
     const request: AssetReportComputeRequest = {
       reserve_opening_balance: amounts.optional("Rücklage Anfangsbestand", opening, null),
       reserve_override_reason: reserveReason,
-      bank_balances: accounts.map((account) => ({ bank_account_id: account.id, label: account.label, account_type: account.account_type, balance: amounts.optional(`Kontostand · ${account.label}`, balances[account.id] ?? "", "") })),
+      bank_balances: accounts.map((account) => ({ bank_account_id: account.id, label: account.label, account_type: account.account_type, balance: amounts.optional(balanceLabel(account), balances[account.id] ?? "", "") })),
       receivables: items("Forderungen", receivables),
       payables: items("Verbindlichkeiten", payables),
     };
-    return { request, refusal: amounts.refusal };
+    const empty = accounts.find((account) => !(balances[account.id] ?? "").trim());
+    return { request, refusal: amounts.refusal ?? (empty ? missingBalance(empty) : null) };
   }
 
   function send(call: (runId: string, request: AssetReportComputeRequest) => Promise<WegRun>) {
     const { request, refusal } = build();
-    if (refusal) setActionError(refusal.message);
+    const atAccount = refusal !== null && accounts.some((account) => balanceLabel(account) === refusal.field);
+    setBalanceRefusal(atAccount ? refusal : null);
+    if (refusal) setActionError(atAccount ? null : refusal.message);
     else if (runId) void run_(() => call(runId, request));
   }
 
@@ -145,7 +160,7 @@ export function AssetReportDetailPage() {
     );
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (!run) return <p className="error-text">{error ?? "Vermögensbericht nicht gefunden."}</p>;
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
@@ -207,15 +222,23 @@ export function AssetReportDetailPage() {
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-          {accounts.map((account) => <label key={account.id}>Kontostand · {account.label}
-            <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""} onChange={(e) => setBalances({ ...balances, [account.id]: e.target.value })} />
-          </label>)}
+          {accounts.map((account) => {
+            const refused = balanceRefusal?.field === balanceLabel(account);
+            return <Fragment key={account.id}>
+              <label>{balanceLabel(account)}
+                <input inputMode="decimal" placeholder="Unbekannt" value={balances[account.id] ?? ""}
+                  aria-invalid={refused} aria-describedby={refused ? `balance-error-${account.id}` : undefined}
+                  onChange={(e) => { setBalances({ ...balances, [account.id]: e.target.value }); if (refused) setBalanceRefusal(null); }} />
+              </label>
+              {refused && <p id={`balance-error-${account.id}`} role="alert" className="error-text">{balanceRefusal.message}</p>}
+            </Fragment>;
+          })}
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeAssetReport)}>
-              {busy ? "Berechnen..." : "Berechnen"}
+              {busy ? "Berechnen…" : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
               Finalisieren

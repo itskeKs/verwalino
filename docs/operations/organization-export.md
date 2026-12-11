@@ -7,7 +7,13 @@ They contain personal data and originals. Store and transfer them privately.
 ## Delivery boundary
 
 Owner-administrators can export, import into an empty organization, and request
-organization erasure. **What the admin may see is what is exported.** Export
+organization erasure. From “Einstellungen”, “Organisationsdaten exportieren”
+leads to “Organisationsdaten” on “Benutzer”. Both export actions announce
+preparation and handoff to the browser download. A successful import clears the
+selected archive, shows a completion block, and disables another import for the
+rest of that visit. The server checks that the target is empty on every import.
+
+**What the admin may see is what is exported.** Export
 uses administrator RLS and column privileges; there is no full-transfer definer.
 Missing private provenance can therefore make an archive non-importable. The
 importer refuses missing dependencies with a German explanation and a collapsed
@@ -29,6 +35,16 @@ organization exclusively from the authenticated session. Foreign and unknown
 export IDs both return 404. Responses use private, no-store caching and an
 attachment disposition. No public URL or bearer download token is issued.
 
+Both responses also say whether the import of this installation can restore the
+archive: `X-Export-Importable` is `true` or `false`, and when it is `false`,
+`X-Export-Exceeded` lists each limit of the capacity table the archive exceeds as
+JSON, `[{"name": "archive_bytes", "figure": 37748736, "limit": 26214400}]` (names,
+figures and limits: "Import capacity" below). The archive is delivered either way.
+The download measures the stored archive again, so it states what the table says
+now. The Users page shows the statement under „Daten exportieren“ and, after
+„Jetzt frischen Export erstellen“, in the deletion section; an archive the import
+accepts shows nothing.
+
 The audit event commits before an artifact is atomically published or bytes are
 disclosed. Unpublished crash remnants also expire during cleanup.
 One creation per organization per minute is allowed; simultaneous creation is
@@ -46,6 +62,38 @@ Artifacts expire after 24 hours; creation opportunistically removes expired
 artifacts. Operators must also invoke `python -m app.organization_export cleanup`
 regularly, including when no new exports are requested. The command opens no
 database and never removes original documents. Audit events remain append-only.
+
+While an export runs, its archive grows in `<export UUID>.pending` in the same
+directory; the audit commit renames it to `.tar.gz`, and a failed export removes
+it. A process that is killed during the build (out of memory, a deploy's SIGKILL,
+a power cut) cannot, so a partial `.pending` can stay behind. It holds exported
+organization data, including personal data, in the same private permissions as a
+published artifact, and it is never served: only `<export UUID>.tar.gz` is
+downloadable. The 24-hour sweep removes it like an expired artifact, once its last
+write is more than 24 hours old: when any export starts (creation sweeps the
+directories of all organizations) or when the operator runs
+`python -m app.organization_export cleanup`; the erasure of its organization
+removes it as well. Until one of these runs it stays on the document volume. To
+remove it at once, in the app container and while no export is running (an
+export in progress keeps writing its `.pending`):
+`find "$HV_DOCUMENT_STORAGE_ROOT/.organization-exports" -name '*.pending' -mmin +15 -delete`.
+
+An import extracts the uploaded archive into a private run directory
+`HV_DOCUMENT_STORAGE_ROOT/.organization-imports/<organization UUID>/<run UUID>/`
+(directories of mode 0700 beside the export artifacts), never into the container's
+temporary directory, and removes it after every outcome: success, refusal, an
+exception and a cancelled request; the organization's directory goes with its last
+run. A process that is killed during an import leaves its run directory behind. It
+holds extracted organization data, including personal data, and no process owns it.
+The same 24-hour sweep removes a run directory whose last change is more than 24
+hours old, and `python -m app.organization_export cleanup` prints the expired exports
+and import remnants it removed together. The erasure of an organization removes
+its run directories at once, whatever their age; a link in the import storage
+(the root, the organization's directory or a member) makes the erasure refuse
+instead of following it, as for the export artifacts. Each running import needs up
+to `expanded_bytes` of free space on the documents volume (see the capacity table
+below) until it ends. Both backups archive the whole documents volume without an
+exclusion, so a remnant present at backup time is in the backup.
 
 ## Version-two format (version one remains importable)
 
@@ -91,7 +139,11 @@ Existing source export capabilities apply in addition to read visibility.
 Foreign-key dependents are omitted when their required parent is not exported;
 this also prevents readable child text from circumventing a parent's export
 restriction. Audit subjects and the source identities in import/dunning receipts
-must also survive filtering. Audit events without an exported typed subject are
+must also survive filtering. A CSV import batch is the one receipt that is cut
+instead: it keeps the rows of the records the archive holds, without their CSV
+line numbers (whose gaps would count the others), and its counts are recounted
+from those rows, so a record outside the export grant shows neither its identity,
+nor its key, nor its count; a batch none of whose records is exported is left out. Audit events without an exported typed subject are
 omitted. Prepared mail originals are included only with their export-authorized
 document and original recipient. Recount-only paths do not grant file access.
 No privileged data connection or definer aggregation exports rows.
@@ -119,9 +171,22 @@ restore: only rows without a marker count. The audit entry `special_levy.allocat
 as well. Original files are copied unchanged;
 their uploaded content can itself contain sensitive information.
 
-Metadata rows are currently buffered in memory. Archive output and individual
-documents spill to private temporary files beyond 8 MiB, and downloads stream
-in 64 KiB chunks. Large asynchronous export jobs remain pending; do not infer
+Metadata rows are currently buffered in memory. The archive is written straight
+into its unpublished artifact (`<export UUID>.pending` in the export directory
+above), never into the container's temporary directory: the hosted `/tmp` is a
+128 MiB tmpfs, and an organization with about 310 MB of originals failed every
+export there (#1107). Each original is checked against its checksum through a
+copy that stays in memory up to 8 MiB and spills beyond that into an unnamed
+file in the same export directory. An export therefore holds at most one 8 MiB
+copy in memory besides the metadata rows, writes nothing to `/tmp`, and needs
+room on the document volume for two archives plus its largest original at the
+peak: the previous export, if one from the last 24 hours exists, is removed only
+after the new one is committed.
+Downloads stream in 64 KiB chunks. A creation that fails anyway answers 500 with
+„Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
+Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den
+Betreiber.“ and the request ID; the log line `Organization export failed` under
+that ID keeps the cause. Large asynchronous export jobs remain pending; do not infer
 that the current direct-download path has been validated for arbitrarily large
 self-host databases. The current storage backend is local filesystem only.
 
@@ -136,13 +201,39 @@ dependencies cannot be erased or rewritten to make an import/deletion test pass.
 live `OWNER_ADMIN` role. `/api/organizations/me` reports `import_available` for
 administrators and the current deletion state for members. The admission check
 counts every domain table, including rows hidden by source RLS: any domain row
-returns **409**. Existing users, memberships and audit events alone do not make
-a new organization non-empty. The admission function reveals only this boolean
-and collisions of administrator-supplied UUIDs, never foreign row contents.
+returns **409** „Daten können nur in eine leere Organisation importiert werden.“.
+Existing users, memberships and audit events alone do not make a new
+organization non-empty, and neither do the settings an administrator may save
+before importing (revision 0236, #416): the Mahneinstellungen
+(`dunning_settings`) and the organization's AI settings
+(`organization_ai_settings`). An archived dunning policy replaces one saved
+before the import, in the import's transaction, so a refused import leaves the
+saved policy as it was; an archive without a dunning policy (the source never
+saved one) leaves the saved policy unchanged. AI settings are never exported, so
+an import leaves the stored key and the model choices as they are. A property or
+any other record beside saved settings still returns 409. The admission function
+reveals only this boolean and collisions of administrator-supplied UUIDs, never
+foreign row contents.
+
+The import result and its `organization.import.completed` audit event share the
+same `row_counts`. The summary in the data import card adds these counts.
+Each restored archive record counts once, including the updated organization,
+creation receipts, CSV import batches and verified document references created
+by database triggers. Reused users, reused memberships, seeded cost categories
+and skipped evidence add zero. Linking a reversal to its original adds no
+extra count, and the new completion event itself is outside the tally. The
+archive manifest and admission limits still count incoming archive records.
 
 Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
 time and administrator recorded at hosted sign-up) are exported with the
-organization but never imported: an assent is evidence this installation
+organization. Each row in `entities/legal_document_assent.jsonl` includes a
+descriptive German `document_label` alongside the stored document code.
+`TERMS` carries “Nutzungsbedingungen” and `AV` carries
+“Auftragsverarbeitungsvertrag”. The original identifiers, version and assent
+time are preserved. The importer accepts earlier assent rows without the label
+and permits the additional field only on assent rows.
+
+Assents are never imported: an assent is evidence this installation
 collected from its own sign-up, and an archive — however well hashed — must not
 be able to plant or rewrite it. An archive containing
 `entities/legal_document_assent.jsonl` therefore still imports with 200 and the
@@ -160,33 +251,67 @@ archive containing `entities/organization_ai_confirmation.jsonl` imports with
 collected, and an archive must not be able to plant or rewrite it. The table
 carries no key material and is erased with the organization.
 
-Property creation receipts (`property_creation_receipt`) and the batches of the
-CSV master-data import (`master_import_batch`) are the two retry records that
-complete the list. The property form always sends an `Idempotency-Key`, and the
-server keeps a receipt of it (organization, acting user, key, request digest,
-property); the CSV import keeps one batch per applied import and one receipt per
-property it created. Their insert policies (`property_creation_insert`,
-`master_import_insert`) accept only rows whose actor is the signed-in user, and
-the archived actor is an inactive placeholder after an import. They are exported
-for the customer's own portability, but an archive containing
-`entities/property_creation_receipt.jsonl` or `entities/master_import_batch.jsonl`
-imports with 200 while their rows are skipped. Nothing reads them after an
-import: they only answer a repeated request of the same user with the same key,
-no screen lists them, no other row refers to them, and restoring a batch as the
-importing administrator would record an import that person did not run. The
-restored property, units, persons and everything booked on them equal the
-source. In the source organization the same key still answers as before (the
-same property, or 409 for a changed request). One visible difference: the
-restored organization holds no receipt for those records, so deleting one that
-nothing else references is no longer refused with "An immutable creation or
-import receipt retains this record."; a record created through the API without
-a key was always deletable that way.
+**Creation receipts and CSV import batches.** Property creation receipts
+(`property_creation_receipt`) and the batches of the CSV master-data import
+(`master_import_batch`) are restored with their archived actor (#750). The
+property form always sends an `Idempotency-Key`, and the server keeps a receipt
+of it (organization, acting user, key, request digest, property); the CSV import
+keeps one batch per applied import (its result names every property, unit and
+person it created) and one receipt per property it created. A property, unit or
+person that a receipt or a batch names is refused for deletion with 409 "An
+immutable creation or import receipt retains this record.", in the source and,
+since the receipts are restored, in the restored organization too. The actor of a
+restored receipt or batch is the account the import maps the archived actor to:
+the importing administrator's own account when the archived actor carried that
+sign-in address (the source organization was deleted first), otherwise the
+inactive placeholder of the archived actor, which cannot sign in. The importing
+administrator is never recorded as the actor of a request they did not make.
+Normally the insert policies `property_creation_insert` and `master_import_insert`
+accept only rows whose actor is the signed-in user. For the one row an import is
+restoring they accept another actor: the import names that row's actor and request
+key (the two identify the row within the organization) in the transaction-local
+setting `app.organization_import_property_creation_receipt` or
+`app.organization_import_master_import_batch` around that one insert, and the
+policy accepts it only for an inactive account of the same organization whose
+password is the unusable `!` the import writes for an archived user, and only while
+the signed-in user is an active administrator of the organization. The organization,
+the role administrator or clerk and, for a creation receipt, the `prepare` right on
+its property are still required, and both tables stay immutable
+([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+The property of a restored receipt and the identifiers in a restored batch's result
+are the restored records; request digest and creation time are the archived ones.
+The request key is renewed, as every request identifier of an import, so a request
+repeated with the old key in the restored organization is a new request; in a
+source organization that still exists the same key answers as before (the same
+property, or 409 for a changed request).
+
+The archive carries the receipts and batches of every member, not only the
+exporting administrator's: the source refuses the deletion whoever made the
+receipt, so a property a clerk or another administrator created in the form, and
+the records of a CSV import they ran, keep the refusal after a restore too, with
+that member's placeholder as the actor. Every request, screen and route reads a
+receipt or a batch of its own actor only (`property_creation_read`,
+`master_import_read`). The export, and its download check, read them all: for its
+one snapshot statement the export sets the transaction-local setting
+`app.organization_export` to the organization, and each read policy has exactly
+one more way in, `organization_export_reads(organization)`, which is true only
+while that setting names this organization and the signed-in user is an active
+administrator of it. A clerk, a reader, a deactivated administrator and a session
+of another organization read the same with or without the setting; only
+`organization_export_service.py` sets it, and a test fails when another file
+under `backend/app` names it. Under strict source security a batch can name a
+record the exporting administrator may not export; the batch is then carried
+with the rows of the records the archive holds (see "Visibility, credentials and
+limits"), and those keep their refusal. An archive written before this change
+holds the exporting administrator's own receipts and batches only, and leaves out
+a batch that names any record it does not hold; it restores what it holds the same
+way, and an import before #750 skipped both files.
 
 **What the import restores and what it leaves out.** Everything the manifest
-lists in `entity_order` is restored in dependency order, except the four
+lists in `entity_order` is restored in dependency order, except the two
 entities above (`NOT_RESTORED_ENTITIES` in `organization_import_service.py`,
-the one list the importer reads): legal assents, AI provider confirmations,
-property creation receipts and CSV master-data batches. Accounts other than
+the one list the importer reads): legal assents and AI provider confirmations.
+Accounts other than
 the importing administrator are restored as inactive placeholders without
 credentials; accounting scopes, scope bindings, scope grants and attachments
 that name such an account are refused (see "Importing accounting scopes and
@@ -200,11 +325,36 @@ from the archived meeting only through a valid resolution/meeting/property relat
 within the exported organization. Missing or inconsistent sources refuse the whole
 import. Existing date snapshots and all other archived register fields remain unchanged.
 Version 1 and 2 are accepted. Hashes provide integrity, not issuer
-provenance. Compressed input is limited to the existing 25 MiB upload limit (26 MiB raw multipart envelope), expanded input to 512 MiB and
-metadata to 32 MiB, decoded metadata to a conservative 64 MiB memory budget,
-individual JSON rows/manifest to 2 MiB, 20,000 rows and 10,000 regular members,
-and each original to 64 MiB. Gzip and PAX/GNU extension headers are refused before their
-payload is read; official v1/v2 exports do not use them. Larger imports need a worker-based transfer increment.
+provenance. Gzip and PAX/GNU extension headers are refused before their
+payload is read; official v1/v2 exports do not use them.
+
+**Import capacity.** The limits of the import are one table, `TransferCapacity` in
+`backend/app/core/transfer_capacity.py`, read by the importer (`read_archive`) and
+by the export, with the deployment fact hosted or self-host (the one `get_quota_plan()`
+reads) as its only branch; both branches return today's values as documented
+constants, not configuration keys. A figure equal to its limit passes.
+
+| Name | Limit today | What the importer counts |
+|---|---|---|
+| `archive_bytes` | 25 MiB, the existing upload limit (26 MiB raw multipart envelope) | the compressed archive |
+| `expanded_bytes` | 512 MiB | every member's 512-byte header, its bytes and padding, and the zero tail after the end blocks |
+| `metadata_bytes` | 32 MiB | the bytes of all members but the originals (entities, CSV companions, README, manifest) |
+| `decoded_metadata_bytes` | 64 MiB | a conservative memory budget: `sys.getsizeof` summed over each decoded row |
+| `document_bytes` | 64 MiB | one original (a `documents/` member) |
+| `members` | 10,000 | regular members of the archive |
+| `rows` | 20,000 | lines of all entity files |
+| `row_bytes` | 2 MiB | one line of an entity file with its newline, and the manifest |
+
+The export measures these figures while it writes (the size of the unpublished
+artifact once the tar is closed, the members the tar holds, each line of an entity
+file) and compares them with the table; the download reads the stored archive back
+to the same figures. A test imports an exported archive at each stated figure and
+one below it, so the export counts exactly what the importer counts, and a second
+test fails when a module of the export or import path defines a limit of its own or
+writes a size into a refusal text. Larger imports need a worker-based transfer
+increment (#1295); until then an archive above any limit is refused by the import and
+stated as such by the export, which still delivers it: it stays valid for an
+installation with higher capacity.
 
 Failed self-hosted imports remove only previously absent destination files,
 before the database rollback releases exclusive import admission. Existing files
@@ -212,6 +362,26 @@ remain untouched. Deferred integrity checks run before the importer returns, so
 their refusals use the same protected cleanup path. Hosted imports retain the
 storage layer's transaction and filesystem locking. Ordinary unlimited storage
 operations do not acquire hosted quota locks or change their cleanup behavior.
+Originals move from the run directory into the store; whatever a failed import
+left in its run directory goes with it, and a failure removes the moved originals
+that were absent before, as above.
+
+**Memory and time of an import.** The importer keeps the decoded metadata rows in
+memory, within the limits above, and never more than 64 KiB of an original: each
+member is written to the run directory in 64 KiB chunks while its SHA-256 is
+computed, and each original then moves into the store by rename after a streamed
+check of that SHA-256 (`put_document_from_path`, with the upload cap, the hosted
+quota lock and the storage admission of an upload). Two rows with the same bytes
+share one stored object. The insertion order is computed once from each row's
+dependencies (`insertion_order`), in time that grows with the rows and their
+dependencies, not with their square; it is the order of the former pass loop: pass
+by pass, within a pass by archive position. Measured on a synthetic archive at
+today's limits (19,979 rows, 19 originals of 25 MiB, 475 MiB expanded): the
+import's peak traced Python allocation was 53.5 MiB (74.2 MiB before #1333, which
+held one whole original), and its 80 to 90 seconds are the database's, one insert
+per row. Ordering 20,000 rows listed child first takes less than 0.1 seconds; the
+former loop needed 3.7 seconds for 4,000 such rows and four times as long for twice
+as many.
 
 Every UUID collision is consistently remapped. Collision-free entity IDs are
 preserved (including on a fresh installation). The organization always maps to
@@ -309,15 +479,28 @@ below). In practice:
   overlapping statements of one scope, or one scope and one unclassified
   statement, are restored in any row order.
 
-On a refusal the administrator sees the German message "Die Daten können unter
-den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the
-technical details (code `IMPORT_INTEGRITY_REFUSAL`, entity such as
-`accounting_scope`, `scope_grant`, `dunning_scope_context` or `attachment`,
-source IDs, count). Nothing is written: rows, files and the destination
-organization stay as they were. To restore an archive whose scopes were created
-by the archived administrator, delete the source organization first and import
-as the administrator who carries the archived address. Cloning an organization with its scopes beside
-the living original is not supported (owner decision on issue #134).
+When a database write is refused, the administrator sees "Ein Datensatz aus dem
+Archiv konnte nicht geschrieben werden." or a message naming the operation,
+with code `IMPORT_INTEGRITY_REFUSAL`. The details identify the archived record
+when its key uses the standard hyphenated UUID spelling and identifies a single
+row in the archive. A rejected dunning context insert names the archived notice
+ID. A rejected property creation or CSV receipt names the archived request key
+and includes the archived actor ID when several actors reused that request key.
+A frozen statement recipient is identified by its
+statement, unit, and owner IDs together. These details identify the attempted
+write. If the final integrity check fails, the administrator sees "Die
+abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen." with the
+same code. The final check, session setup, and completion event provide no
+source ID or count. Database diagnostics stay private. A refusal rolls back the
+rows and discards new files.
+
+If the source was already erased and the archive
+meets the scope rules above, restore into an empty organization using the
+administrator's matching sign-in address. On self-hosted installations, the
+operator provisions the empty target and administrator through the
+[self-host setup](../../DEPLOY.md#portable-docker-first-installation); self-registration is
+unavailable. Cloning an organization with its scopes beside the living original
+is not supported (owner decision on issue #134).
 
 **Who is the reviewer of a restored scope binding.** The archived reviewer stays
 the reviewer. `accounting_scope_binding.reviewed_by` is the account the import
@@ -373,6 +556,23 @@ payments that share the first reason (the alphabetically first code of `payment_
 `payment_unit_not_owned`, `payment_unit_wrong_property`) and the German sentence of that reason; nothing is written, also
 not the payments that are sound. A unit that is not in the archive, or that belongs to another property than the payment, is
 still reported first as a missing dependency (the composite key).
+
+**Bank accounts: a Laufendes Konto needs an IBAN.** The bank account form refuses a Laufendes Konto (`LAUFEND`) without an
+IBAN since #618, and the import applies the same rule to the `bank_account` rows of an archive (#980), by the same function
+(`app.engine.bank_account_iban.iban_refusal`) that `POST /api/bank-accounts` calls, before any row is inserted. A `LAUFEND`
+row whose `iban` is `null`, empty or only whitespace refuses the whole import with **422**, code
+`IMPORT_BANK_ACCOUNT_IBAN_REQUIRED`, entity `bank_account`, the source IDs of those rows and a German sentence that names the
+account by its label and says what the form says: „Das laufende Konto „Hauskonto“ im Archiv hat keine IBAN. Ein laufendes
+Konto braucht eine IBAN. Der Import wurde nicht ausgeführt; es wurde nichts geändert.“ With several such accounts the sentence
+names the first one by label and counts the others („… und 2 weitere laufende Konten im Archiv haben keine IBAN.“); nothing
+is written, also not the sound accounts. A row is never rewritten to pass: the archive format has no other type to turn it
+into. A `RUECKLAGE` or `KAUTION` account without an IBAN imports as it is, and so does one with a blank IBAN, as before. An
+export of this application carries a refused row for a Laufendes Konto saved before the rule; one whose IBAN is emptied in
+„Bankkonto bearbeiten“ no longer arises, because `PATCH /api/bank-accounts/{id}` applies the same rule (#1311) and refuses
+it, but a Laufendes Konto emptied before that change is in the same case.
+The administrator can add the IBAN in the source and export again, unless a payment, a bank transaction or a SEPA creditor
+or mandate already uses the account: the database then refuses a changed IBAN („Used bank account details cannot be
+rewritten; create a new account instead“), and the organization's archive stays refused.
 
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
@@ -516,9 +716,10 @@ while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
 not a claim that registration occurred earlier. Files are restored through `put_document`, with upload, storage and
 property/unit quotas. Rollback removes newly written files and all inserted rows.
-The result reports archive row counts and the source-to-target entity ID map.
+The result reports restored row counts and the source-to-target entity ID map.
 
-Unresolved FK dependencies produce **422** with a German `message` and
+Missing dependencies, including a record named in a CSV import batch, produce
+**422** with a German `message` and
 `missing_dependencies` entries (`entity`, `source_ids`, `count`), also recorded
 in the application import log. No domain rows or files are committed. Cycles and
 historical configurations that cannot satisfy current custody/integrity rules
@@ -630,8 +831,10 @@ former-owner access path; only the operator can retrieve them during retention.
 | Confirmed costs, booked payments, finalized settlements/plans and their lines, issued dunning | Retain unchanged; explicit retention date or ADR-0012's provisional calendar-year-end + eight years |
 | Saved originals (including attachments/issued letters), registry entries | Retain unchanged with original bytes; existing immutable-original guards stay in place |
 | Audit, immutable source/security/allocation/computation evidence, resolution register | Retain unchanged; no privilege or trigger bypass for erasure |
+| Link of a finalized WEG annual statement to its resolution, and the owners of the day of the resolution frozen with it | Retain unchanged to the later of the calendar-year end of the day of the resolution + eight years and the end of the statement (#1038); the statement, the resolution and its meeting are kept at least as long as required dependencies |
+| Receipts of the computations of a statement or plan | Retain unchanged to the later of the calendar-year end of the recording (German time) + eight years and the end of the statement or plan computed (#1038); the statement or plan is kept at least as long |
 | Required parent/profile/lease/ownership/property/bank dependencies | Preserve structural rows/FKs through the latest dependent deadline; only voucher ancestry binds a person's readable fields |
-| Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
+| Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run (the German calendar day) is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
 | Persons without a binding or with every known binding expired | Preserve IDs/structural references; neutralize all ADR-0012 contact/address/bank fields and mark anonymized |
 | Users and organization label | Preserve account IDs for audit references; neutralize contacts/credentials, deactivate everyone and neutralize the organization label |
 | Mutable retained configuration text | Replace with `Gelöscht` or empty JSON; keep IDs/FKs, and replace assignment stable keys with `Gelöscht <row UUID>` to preserve uniqueness |
@@ -706,7 +909,7 @@ covers them ([details](#retained-imported-bank-dependencies)).
 
 | Table | Scrubbed columns |
 | --- | --- |
-| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` (not for a line whose retention end is on or after the day of the run) |
+| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` (not for a line whose retention end is on or after the day of the run, the calendar day in German time, `Europe/Berlin`) |
 | `tenant_profile`, `lease_agreement`, `owner_profile` | `notes` |
 | `vendor` | `notes`, `tax_id`, `vat_id` |
 | `owners_meeting` | `protocol_text`, `invitation_text` |

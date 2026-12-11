@@ -24,6 +24,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from typing import Sequence
 
 from fastapi import HTTPException
 from app.core.rbac import ScopeCapability
@@ -69,7 +70,11 @@ from app.repositories.economic_plan_repo import (
 )
 from app.repositories.settlement_repo import SettlementRunRepository
 
-ENGINE_VERSION = "m4.2.0"
+ENGINE_VERSION = "m4.4.0"
+
+# What a correction copies of a line: every column but the ones that belong to the line's own row and plan (#1076).
+_LINE_VALUES = tuple(column.key for column in EconomicPlanLine.__table__.columns
+                     if column.key not in {"id", "organization_id", "economic_plan_id", "created_at"})
 
 
 class PlanCalculationRefused(HTTPException):
@@ -249,7 +254,7 @@ class EconomicPlanService:
                     reserve += amount
                 else:
                     planned.append({"category_id": str(category.id), "category_code": category.code,
-                        "label": category.label, "planned_amount": self._previous_money(format(amount, ".2f")),
+                        "label": category.display_label, "planned_amount": self._previous_money(format(amount, ".2f")),
                         "distribution_key": "MEA", "cost_group": category.cost_group})
             reserve_value = self._previous_money(format(reserve, ".2f"))
         basis = {"basis": "confirmed_current_service_period_gross_inclusive_days_half_up_cents",
@@ -405,6 +410,7 @@ class EconomicPlanService:
         self, plan_id: uuid.UUID, inputs: PlanInputs
     ) -> tuple[EconomicPlan, PlanResult]:
         plan = await self._get_draft_or_404(plan_id)
+        await self._refuse_dropping_positions(plan, inputs)
         computation_basis = await begin_computation(self._session, self._org_id, plan, 'compute')
         inp, result = await self._compute_engine(plan, inputs)
 
@@ -497,6 +503,7 @@ class EconomicPlanService:
         if original.superseded_by_id is not None:
             raise HTTPException(status_code=409, detail="This plan has already been superseded")
 
+        lines = await self._lines.list_for_plan(original.id)
         new_plan = EconomicPlan(
             organization_id=self._org_id,
             property_id=original.property_id,
@@ -508,9 +515,11 @@ class EconomicPlanService:
             reserve_contribution_total=original.reserve_contribution_total,
             status="draft",
             engine_version=ENGINE_VERSION,
+            snapshot_payload=self._correction_inputs(original, lines),
         )
         await scope.prepare_new(new_plan)
         new_plan = await self._plans.create(new_plan)
+        await self._copy_lines(lines, new_plan)
         original.superseded_by_id = new_plan.id
         await self._plans.update(original)
 
@@ -529,6 +538,45 @@ class EconomicPlanService:
             )
         )
         return new_plan
+
+    @staticmethod
+    def _correction_inputs(original: EconomicPlan, lines: Sequence[EconomicPlanLine]) -> dict | None:
+        """What the editor of a correction draft starts with: the inputs the finalized plan was calculated from (#1076, #1225).
+
+        They are the confirmed values of its data basis, as the draft of the prior-year adoption keeps its inputs
+        (`draft_inputs`). The confirmation itself is not carried over: the draft needs its own.
+        A plan frozen without a data basis has only its lines: the inputs are rebuilt from them, one position per
+        PLANNED_COST line and the reserve of the RESERVE_CONTRIBUTION line, so that the editor never opens empty over
+        a draft that holds positions. A plan without any line was never calculated: its positions are unknown, not none.
+        """
+        values = ((original.snapshot_payload or {}).get("financial_input_coverage") or {}).get("values")
+        if values is not None:
+            return {"draft_inputs": {"planned_costs": values["planned_costs"],
+                                     "reserve_contribution_total": values["reserve_contribution_total"]}}
+        if not lines:
+            return None
+        reserve = next((line.planned_amount for line in lines if line.line_type == "RESERVE_CONTRIBUTION"),
+                       original.reserve_contribution_total)
+        return {"draft_inputs": {
+            "planned_costs": [{
+                "category_id": str(line.cost_category_id) if line.cost_category_id else None,
+                "category_code": line.cost_category_code, "label": line.label,
+                "planned_amount": format(line.planned_amount, ".2f"),
+                "distribution_key": line.distribution_key or "MEA",
+                # A calculated line keeps its group only in its note (the engine's, see engine/wirtschaftsplan.py). The
+                # engine writes "nicht umlagefähig"; a plan frozen before #637 keeps its ASCII note, so only the stem is read.
+                "cost_group": line.cost_group or (
+                    "NICHT_UMLAGEFAEHIG" if (line.note or "").startswith("nicht umlagef") else "UMLAGEFAEHIG"),
+            } for line in lines if line.line_type == "PLANNED_COST"],
+            "reserve_contribution_total": format(reserve, ".2f")}}
+
+    async def _copy_lines(self, lines: Sequence[EconomicPlanLine], target: EconomicPlan) -> None:
+        """Every line of the corrected plan, with every value and its place, as a line of the correction draft (#1076)."""
+        for line in lines:
+            self._session.add(EconomicPlanLine(
+                organization_id=self._org_id, economic_plan_id=target.id,
+                **{name: getattr(line, name) for name in _LINE_VALUES}))
+        await self._session.flush()
 
     # ------------------------------------------------------------------
     # internals
@@ -550,6 +598,29 @@ class EconomicPlanService:
             )
         return plan
 
+    async def _refuse_dropping_positions(self, plan: EconomicPlan, inputs: PlanInputs) -> None:
+        """„Berechnen“ asked for no position never replaces the positions of a correction draft with none (#1225).
+
+        The one refused case: a draft that a finalized plan names in its `superseded_by_id` (stored by
+        `create_correction_run`) and that holds `PLANNED_COST` lines, asked for no position. A silent result would
+        replace every position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its
+        rows cannot be told from a manager who means the reserve alone. Nothing is written: lines and inputs stay.
+        Every other draft is calculated as asked: a new draft, a plain draft switched from positions to the reserve
+        alone, a correction draft without a position line. The page finalizes only a calculated draft, so a finalize
+        request carries the positions of the editor; its API takes the inputs it is given, as before.
+        """
+        if inputs.planned_costs is None or inputs.planned_costs:
+            return
+        if not any(other.superseded_by_id == plan.id for other in await self._plans.list_by_property(plan.property_id)):
+            return
+        if any(line.line_type == "PLANNED_COST" for line in await self._lines.list_for_plan(plan.id)):
+            raise HTTPException(422, {
+                "code": "plan_positions_missing",
+                "message": ("Ohne Position kann der Wirtschaftsplan nicht berechnet werden. Der Entwurf enthält bereits "
+                            "Positionen, die eine Berechnung ohne Position alle löschen würde. "
+                            "Bitte geben Sie mindestens eine Position an."),
+            })
+
     async def _compute_engine(
         self, plan: EconomicPlan, inputs: PlanInputs
     ) -> tuple[WirtschaftsplanInput, PlanResult]:
@@ -560,7 +631,7 @@ class EconomicPlanService:
         except WegShareSumError as exc:
             raise await self._discard_result(plan, _share_sum_refusal(exc)) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise await self._discard_result(plan, f"Plan-Berechnung nicht moeglich: {exc}") from exc
+            raise await self._discard_result(plan, f"Plan-Berechnung nicht möglich: {exc}") from exc
         return inp, result
 
     async def _discard_result(self, plan: EconomicPlan, detail: str | dict) -> PlanCalculationRefused:

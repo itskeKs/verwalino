@@ -225,25 +225,24 @@ async def test_settlement_start_month_lookup_is_a_restricted_security_definer(ap
         acl.privilege_type,acl.is_grantable FROM pg_proc p
         CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
         WHERE p.oid=CAST(:signature AS regprocedure) AND acl.grantee<>p.proowner"""), signature)).all()
-    assert grantees == [('app_rw', 'EXECUTE', False)]
+    # No runtime path calls it: 0237 (#972) took app_rw's EXECUTE back, only its owner may run it.
+    assert grantees == []
 
 
-async def test_settlement_start_month_requires_current_organization_and_live_actor(migrator_session, scope_seed, seed_data):
+async def test_settlement_start_month_lookup_answers_the_runtime_role_for_no_property(migrator_session, scope_seed, seed_data):
     ids = await scope_fixture(migrator_session, scope_seed)
     ids.update(foreign_org=seed_data['org_b_id'], foreign_property=uuid.uuid4())
     await migrator_session.execute(text('UPDATE property SET fiscal_year_start_month=4 WHERE id=:property'), ids)
     await migrator_session.execute(text("INSERT INTO property(id,organization_id,name,management_type,fiscal_year_start_month) VALUES (:foreign_property,:foreign_org,'Foreign start month','WEG',7)"), ids)
     await migrator_session.commit()
-    own = 'SELECT financial_property_settlement_start_month(:org,:property)'
     async with synthetic_enforcement(scope_seed):
-        # The clerk cannot read the property itself, only the month the creation paths need.
+        # The clerk can read neither the property nor, since 0237, its month: own, foreign and guessed ids alike.
         assert await read_value('SELECT count(*) FROM property WHERE id=:property', ids, actor_key='clerk') == 0
-        assert await read_value(own, ids, actor_key='clerk') == 4
-        assert await read_value('SELECT financial_property_settlement_start_month(:org,:foreign_property)', ids, actor_key='clerk') is None
-        assert await read_value('SELECT financial_property_settlement_start_month(:foreign_org,:foreign_property)', ids, actor_key='clerk') is None
-        assert await read_value('SELECT financial_property_settlement_start_month(:org,gen_random_uuid())', ids, actor_key='clerk') is None
-        await mutate(text('UPDATE "user" SET is_active=false WHERE organization_id=:org AND id=:clerk'), ids)
-        assert await read_value(own, ids, actor_key='clerk') is None
+        for org, prop in ((':org', ':property'), (':org', ':foreign_property'), (':foreign_org', ':foreign_property'),
+                          (':org', 'gen_random_uuid()')):
+            with pytest.raises(DBAPIError) as refused:
+                await read_value(f'SELECT financial_property_settlement_start_month({org},{prop})', ids, actor_key='clerk')
+            assert refused.value.orig.sqlstate == '42501'
 
 
 async def money_fixture(session, seed):

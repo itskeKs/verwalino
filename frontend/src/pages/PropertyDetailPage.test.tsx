@@ -88,7 +88,7 @@ it.each<ManagementType>(["WEG", "MISCH", "SEV"])("shows German MEA confirmation 
 it.each([["250.000000", "250"], ["0.000000", "0"]])("keeps MEA confirmation and existing MIET share %s editable as %s", async (share, whole) => {
   renderMeaProperty("MIET", [null, share]);
   expect(await screen.findByRole("heading", { name: "MEA-Skala bestätigen" })).toBeVisible();
-  expect(screen.getByText(`${share} (Zähler/Skala unbestätigt)`)).toBeVisible();
+  expect(screen.getByText(`${whole} (Zähler/Skala unbestätigt)`)).toBeVisible();
   fireEvent.click(screen.getAllByRole("button", { name: "Bearbeiten" })[1]);
   expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue(whole); // the form takes a whole number (#1058)
 });
@@ -97,7 +97,7 @@ it("keeps confirmed MIET shares editable without asking to confirm again", async
   renderMeaProperty("MIET", ["250.000000"], "CONFIRMED");
   await screen.findByRole("heading", { name: "Musterhaus" });
   expect(screen.queryByRole("heading", { name: "MEA-Skala bestätigen" })).not.toBeInTheDocument();
-  expect(screen.getByText("250.000000 / 1.000")).toBeVisible();
+  expect(screen.getByText("250 / 1.000")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
   expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue("250");
 });
@@ -204,8 +204,8 @@ it("saves a location edit without resubmitting legacy negative areas", async () 
     return saved;
   });
   fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByRole("textbox", { name: "Flaeche (m2)" })).toHaveValue("-12.50");
-  expect(screen.getByRole("textbox", { name: "Beheizte Flaeche (m2)" })).toHaveValue("-4.00");
+  expect(screen.getByRole("textbox", { name: "Fläche (m²)" })).toHaveValue("-12.50");
+  expect(screen.getByRole("textbox", { name: "Beheizte Fläche (m²)" })).toHaveValue("-4.00");
   fireEvent.change(screen.getByRole("textbox", { name: "Lage" }), { target: { value: "Vorderhaus" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
 
@@ -217,8 +217,8 @@ it("saves a location edit without resubmitting legacy negative areas", async () 
 });
 
 it.each([
-  ["area", "Flaeche (m2)", "Beheizte Flaeche (m2)", "Fläche"],
-  ["heated_area", "Beheizte Flaeche (m2)", "Flaeche (m2)", "Beheizte Fläche"],
+  ["area", "Fläche (m²)", "Beheizte Fläche (m²)", "Fläche"],
+  ["heated_area", "Beheizte Fläche (m²)", "Fläche (m²)", "Beheizte Fläche"],
 ])("keeps an invalid %s editable and associates the server explanation", async (field, label, otherLabel, name) => {
   renderMeaProperty("MIET", [null]);
   const message = `${name}: Bitte eine Zahl wie 75,50 mit höchstens zwei Nachkommastellen eingeben.`;

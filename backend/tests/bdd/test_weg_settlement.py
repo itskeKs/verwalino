@@ -561,11 +561,14 @@ def dated_unit_ledger(world, dated_owners):
 @then('their issued dunning notices each request only their six unpaid advances')
 def dated_owner_dunning(world, dated_owners):
     w = dated_owners
-    for owner, months in [(w['owners'][1], list(range(1, 7))), (w['buyer'], list(range(7, 13)))]:
+    # One notice per group of owners of the unit (#788, #1127): a period over the sale is refused, so each notice takes the
+    # months its owners owed.
+    for months, (start, end) in [(list(range(1, 7)), ('2026-01-01', '2026-06-30')),
+                                 (list(range(7, 13)), ('2026-07-01', '2026-12-31'))]:
         notice = create(world, '/api/dunning/owner', {
-            'owner_profile_id': owner, 'economic_plan_id': w['plan'],
-            'accounting_scope_id': w['scope'], 'period_start': '2026-01-01',
-            'period_end': '2026-12-31', 'reference_date': '2027-01-15'})
+            'unit_id': w['units'][1], 'economic_plan_id': w['plan'],
+            'accounting_scope_id': w['scope'], 'period_start': start,
+            'period_end': end, 'reference_date': '2027-01-15'})
         assert notice['principal_amount'] == '2400.00'
         assert [r['period_month'] for r in notice['included_items']] == months
         assert all(r['open_amount'] == '400.00' for r in notice['included_items'])
@@ -774,6 +777,26 @@ def clara_buys(world, dated_soll):
     w['clara'] = clara['id']
 
 
+@when('Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027 with a share of 50')
+def clara_buys_with_a_stale_share(world, dated_soll):
+    w = dated_soll
+    bernd_ends_ownership(world, w)
+    person = create_person(world, 'Verwaltung Alpha', 'Clara Roth')
+    clara = create(world, '/api/owner-profiles', {'person_id': person.id})
+    w['clara_row'] = create(world, '/api/ownership', {'unit_id': w['unit'], 'owner_profile_id': clara['id'],
+                                                       'valid_from': '2027-03-01', 'mea_share': '50'})
+    w['clara'] = clara['id']
+
+
+@when("I correct Clara's share of the unit to 100")
+def correct_claras_share(world, dated_soll):
+    w = dated_soll
+    row = w['clara_row']
+    response = world.act('POST', f"/api/ownership/{row['id']}/correction",
+                         json={'valid_from': row['valid_from'], 'mea_share': '100'})
+    assert response.status_code == 201, response.text
+
+
 @when('Bernd ends his ownership on 28 February 2027 and no new owner is entered')
 def nobody_follows(world, dated_soll):
     bernd_ends_ownership(world, dated_soll)
@@ -839,6 +862,21 @@ def link_without_an_owner_refused(world, dated_soll):
     assert (response.status_code, response.json()) == (422, {'detail': 'Für Einheit 1 fehlt ein Eigentümer mit Namen am '
         '20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und ordnen Sie den '
         'Beschluss danach zu.'})
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
+    assert before['resolution_id'] is None
+
+
+@then('linking the resolution to their statement is refused naming Clara Roth, unit 1 and 20.04.2027 and the statement is unchanged')
+def link_with_a_stale_share_refused(world, dated_soll):
+    w = dated_soll
+    before = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert (detail['code'], detail['unit_number'], detail['owner_profile_id'], detail['span_start'], detail['span_end']) == (
+        'weg_sole_owner_share_mismatch', '1', w['clara'], '2027-04-20', '2027-04-20')
+    for expected in ('Clara Roth', 'Einheit 1', '20.04.2027', 'statt leer, 1 oder 100', 'Ordnen Sie den Beschluss danach zu'):
+        assert expected in detail['message'], expected
     assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
     assert before['resolution_id'] is None
 
@@ -1457,6 +1495,46 @@ def correct_share(world, co_owned, name, share):
     co_owned['entries'][name] = response.json()
 
 
+@when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026"))
+def bernds_ownership_ends(world, co_owned, day, month):
+    end_ownership(world, co_owned, 'Bernd', iso_day(f'{day} {month} 2026'))
+
+
+def end_ownership(world, co_owned, name, last_day):
+    response = world.act('PATCH', f"/api/ownership/{co_owned['entries'][name]['id']}", json={'valid_to': last_day})
+    assert response.status_code == 200, response.text
+    co_owned['entries'][name] = response.json()
+
+
+def sole_owner_refusal(co_owned, owner, name, unit, start, end):
+    response = co_owned['response']
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert (detail['code'], detail['unit_number'], detail['owner_profile_id'], detail['span_start'], detail['span_end']) == (
+        'weg_sole_owner_share_mismatch', unit, co_owned['owners'][owner], start, end)
+    for expected in (name, f'Einheit {unit}', f'{end[8:]}.{end[5:7]}.{end[:4]}', 'statt leer, 1 oder 100', '„Korrigieren“'):
+        assert expected in detail['message']
+
+
+@then('the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026')
+def gap_reaching_the_key_date_refusal(co_owned):
+    sole_owner_refusal(co_owned, 'Carla', 'Carla Clever', '2', '2026-12-01', '2026-12-31')
+
+
+@then('the calculation is refused in German, names Anna, unit 1 and the whole year up to the key date 31.12.2026')
+def stale_sole_owner_share_refusal(co_owned):
+    sole_owner_refusal(co_owned, 'Anna', 'Anna Alt', '1', '2026-01-01', '2026-12-31')
+
+
+@when(parsers.parse("I correct Anna's share of unit 1 to {share}"))
+def correct_annas_share(world, co_owned, share):
+    entry = co_owned['entries']['Anna']
+    response = world.act('POST', f"/api/ownership/{entry['id']}/correction",
+                         json={'valid_from': entry['valid_from'], 'mea_share': share})
+    assert response.status_code == 201, response.text
+    co_owned['entries']['Anna'] = response.json()
+
+
 @then("the history of unit 2 shows Carla's two earlier entries as corrected, with who corrected them and when")
 def history_shows_the_correction(world, co_owned):
     response = world.act('GET', '/api/ownership', params={'unit_id': co_owned['unit_2']})
@@ -1541,9 +1619,9 @@ def plan_advances_of_the_co_owners(world, co_owned):
                         co_owned['owners']['Carla']: '250.00'}
 
 
-@then('the plan records the plan engine version m4.2.0')
+@then('the plan records the plan engine version m4.4.0')
 def plan_engine_version(co_owned):
-    assert co_owned['planned']['engine_version'] == 'm4.2.0'
+    assert co_owned['planned']['engine_version'] == 'm4.4.0'
 
 
 @then('the Wirtschaftsplan shows no amounts, also when it is opened again')

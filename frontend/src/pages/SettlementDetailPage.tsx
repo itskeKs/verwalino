@@ -182,7 +182,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
   return (
     <section className="card" aria-labelledby="advance-proposal-heading" style={{ marginBottom: "1.5rem" }}>
       <h2 id="advance-proposal-heading">Vorauszahlungsvorschlag</h2>
-      {loading && <p role="status">Lade Vorauszahlungsvorschlag...</p>}
+      {loading && <p role="status">Lade Vorauszahlungsvorschlag…</p>}
       {loadError && <>
         <p role="alert">{loadError}</p>
         <button className="btn" onClick={() => setRetry((value) => value + 1)} disabled={loading}>Erneut versuchen</button>
@@ -447,14 +447,14 @@ export function SettlementDetailPage() {
   }
 
   function getLeaseInfo(): string {
-    if (!run?.lease_agreement_id) return "-";
+    if (!run?.lease_agreement_id) return "—";
     const lease = leases.find((l) => l.id === run.lease_agreement_id);
     if (!lease) return run.lease_agreement_id.slice(0, 8);
     return `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
   }
 
   function getCategoryLabel(code: string | null): string {
-    if (!code) return "-";
+    if (!code) return "—";
     const cat = categories.find((c) => c.code === code);
     return cat ? `${cat.code} ${cat.label}` : code;
   }
@@ -745,7 +745,7 @@ export function SettlementDetailPage() {
                       )}
                     </td>
                     <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>
-                      {ln.total_amount != null ? formatMoney(centsFromDecimal(ln.total_amount)) : "-"}
+                      {ln.total_amount != null ? formatMoney(centsFromDecimal(ln.total_amount)) : "—"}
                     </td>
                     <td>
                       {ln.note?.startsWith("HeizkostenV intern:")
@@ -753,19 +753,19 @@ export function SettlementDetailPage() {
                         : ln.distribution_key
                         ? DISTRIBUTION_KEY_LABELS[fromDbDistributionKey(ln.distribution_key)] ??
                           ln.distribution_key
-                        : "-"}
+                        : "—"}
                     </td>
                     <td style={{ fontFamily: "var(--mono)" }}>
                       {ln.distribution_base_share != null &&
                       ln.distribution_base_total != null
                         ? `${ln.distribution_base_share} / ${ln.distribution_base_total}`
-                        : "-"}
+                        : "—"}
                     </td>
                     <td style={{ fontFamily: "var(--mono)" }}>
                       {ln.time_share_days != null &&
                       ln.time_share_total_days != null
                         ? `${ln.time_share_days} / ${ln.time_share_total_days} Tage`
-                        : "-"}
+                        : "—"}
                     </td>
                     <td
                       style={{
@@ -985,7 +985,7 @@ export function SettlementDetailPage() {
 
   // --- Rendering ---
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error && !run) return <p className="error-text">{error}</p>;
   if (!run) return <p className="error-text">Abrechnung nicht gefunden.</p>;
 
@@ -1084,7 +1084,7 @@ export function SettlementDetailPage() {
             <tr>
               <td>Einheit</td>
               <td>
-                {run.unit_id ? getUnitLabel(run.unit_id) : "-"}
+                {run.unit_id ? getUnitLabel(run.unit_id) : "—"}
               </td>
             </tr>
             <tr>
@@ -1109,7 +1109,7 @@ export function SettlementDetailPage() {
               <td>{advanceSummaryLabel}</td>
               <td>
                 <span style={{ fontFamily: "var(--mono)" }}>
-                  {run.advance_payments_total != null ? formatMoney(centsFromDecimal(run.advance_payments_total)) : "-"}
+                  {run.advance_payments_total != null ? formatMoney(centsFromDecimal(run.advance_payments_total)) : "—"}
                 </span>
                 <span
                   style={{
@@ -1143,7 +1143,7 @@ export function SettlementDetailPage() {
               </td>
             </tr>
             {!singleAdvanceBlock && <tr><td>Heizkosten-Vorauszahlungen</td><td>
-              <span style={{ fontFamily: "var(--mono)" }}>{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "-"}</span>
+              <span style={{ fontFamily: "var(--mono)" }}>{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "—"}</span>
               <span style={{ marginLeft: "0.5rem" }}>({run.heating_advance_payments_source})</span>
             </td></tr>}
             {run.total_cost != null && (
@@ -1230,7 +1230,7 @@ export function SettlementDetailPage() {
                 onClick={handleSaveAdvance}
                 disabled={actionLoading}
               >
-                {actionLoading ? "Speichern..." : "Speichern"}
+                {actionLoading ? "Speichern…" : "Speichern"}
               </button>
               <button
                 className="btn"
@@ -1324,7 +1324,7 @@ export function SettlementDetailPage() {
               onClick={handleCompute}
               disabled={actionLoading || consumptionBlocked || heatingBlocked}
             >
-              {actionLoading ? "Berechnen..." : "Berechnen"}
+              {actionLoading ? "Berechnen…" : "Berechnen"}
             </button>
             <button
               className="btn"
@@ -1386,7 +1386,7 @@ export function SettlementDetailPage() {
               <tr>
                 <td>Gesamtkosten</td>
                 <td style={{ fontFamily: "var(--mono)" }}>
-                  {previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "-"}
+                  {previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "—"}
                 </td>
               </tr>
               <tr>
@@ -1399,7 +1399,7 @@ export function SettlementDetailPage() {
                       : "Saldo"}
                 </td>
                 <td style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
-                  {previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "-"}
+                  {previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "—"}
                 </td>
               </tr>
             </tbody>

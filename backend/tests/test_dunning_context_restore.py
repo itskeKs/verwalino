@@ -99,7 +99,7 @@ def notice_form(ids):
     if ids['kind'] == 'lease':
         return '/api/dunning/tenant', {'accounting_scope_id': str(ids['scope']), 'tenant_profile_id': str(ids['profile']),
                                        'lease_agreement_id': str(ids['lease']), **WINDOW, 'reference_date': '2026-03-16'}
-    return '/api/dunning/owner', {'accounting_scope_id': str(ids['scope']), 'owner_profile_id': str(ids['profile']),
+    return '/api/dunning/owner', {'accounting_scope_id': str(ids['scope']), 'unit_id': str(ids['unit']),
                                   'economic_plan_id': str(ids['plan']), **WINDOW, 'reference_date': '2026-03-16'}
 
 
@@ -364,9 +364,10 @@ APP_ROOT = Path(__file__).resolve().parents[1] / 'app'
 
 @pytest.mark.no_db
 @pytest.mark.parametrize('marker', [MARKER, 'app.organization_import_scope_binding', 'app.organization_import_person_data_domain',
-                                    'app.organization_import_person_data_grant'])
+                                    'app.organization_import_person_data_grant', 'app.organization_import_property_creation_receipt',
+                                    'app.organization_import_master_import_batch'])
 def test_only_the_organization_import_sets_the_restore_marker(marker):
-    """The guard trusts the marker, so no other code may set it (ADR 0016): the dunning context's, the scope binding's and
-    the contact data domain's and grant's."""
+    """The guard trusts the marker, so no other code may set it (ADR 0016): the dunning context's, the scope binding's, the
+    contact data domain's and grant's, and the creation receipt's and CSV import batch's."""
     writers = sorted(str(path.relative_to(APP_ROOT)) for path in APP_ROOT.rglob('*.py') if marker in path.read_text())
     assert writers == ['services/organization_import_service.py']

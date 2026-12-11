@@ -171,7 +171,7 @@ export function MeetingDetailPage() {
 
   function getPropertyName(propertyId: string): string {
     const prop = properties.find((p) => p.id === propertyId);
-    return prop ? prop.name : "-";
+    return prop ? prop.name : "—";
   }
 
   // --- Meeting update helpers ---
@@ -443,7 +443,7 @@ export function MeetingDetailPage() {
   function getTopTitle(agendaItemId: string | null): string {
     if (!agendaItemId) return "(kein TOP zugeordnet)";
     const item = agendaItems.find((a) => a.id === agendaItemId);
-    return item ? `TOP ${item.item_number}: ${item.title}` : "-";
+    return item ? `TOP ${item.item_number}: ${item.title}` : "—";
   }
 
   function resolutionsForTop(topId: string): Resolution[] {
@@ -456,7 +456,7 @@ export function MeetingDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error && !meeting) return <p className="error-text">{error}</p>;
   if (!meeting) return <p className="error-text">Versammlung nicht gefunden.</p>;
 
@@ -547,7 +547,7 @@ export function MeetingDetailPage() {
             </tr>
             <tr>
               <td>Ort</td>
-              <td>{meeting.location || "-"}</td>
+              <td>{meeting.location || "—"}</td>
             </tr>
             <tr>
               <td>Status</td>
@@ -710,7 +710,7 @@ export function MeetingDetailPage() {
                 required
                 value={topTitle}
                 onChange={(e) => setTopTitle(e.target.value)}
-                placeholder="z.B. Genehmigung der Jahresabrechnung"
+                placeholder="z. B. Genehmigung der Jahresabrechnung"
               />
             </label>
             <label>
@@ -727,7 +727,7 @@ export function MeetingDetailPage() {
                 className="btn btn--primary"
                 disabled={topSaving}
               >
-                {topSaving ? "Speichern..." : "TOP anlegen"}
+                {topSaving ? "Speichern…" : "TOP anlegen"}
               </button>
               <button
                 type="button"
@@ -1080,7 +1080,7 @@ export function MeetingDetailPage() {
                     majority_type: e.target.value || null,
                   })
                 }
-                placeholder="z.B. einfache Mehrheit"
+                placeholder="z. B. einfache Mehrheit"
               />
             </label>
             <label>
@@ -1131,7 +1131,7 @@ export function MeetingDetailPage() {
                         votes_yes_mea: e.target.value || null,
                       })
                     }
-                    placeholder="z.B. 520.00"
+                    placeholder="z. B. 520.00"
                   />
                 </label>
                 <label>
@@ -1146,7 +1146,7 @@ export function MeetingDetailPage() {
                         votes_no_mea: e.target.value || null,
                       })
                     }
-                    placeholder="z.B. 180.00"
+                    placeholder="z. B. 180.00"
                   />
                 </label>
                 <label>
@@ -1161,7 +1161,7 @@ export function MeetingDetailPage() {
                         votes_abstain_mea: e.target.value || null,
                       })
                     }
-                    placeholder="z.B. 300.00"
+                    placeholder="z. B. 300.00"
                   />
                 </label>
               </>
@@ -1173,7 +1173,7 @@ export function MeetingDetailPage() {
                 className="btn btn--primary"
                 disabled={resSaving}
               >
-                {resSaving ? "Speichern..." : "Beschluss erfassen"}
+                {resSaving ? "Speichern…" : "Beschluss erfassen"}
               </button>
               <button
                 type="button"
@@ -1204,7 +1204,7 @@ export function MeetingDetailPage() {
               disabled={actionLoading}
             >
               {actionLoading
-                ? "Markieren..."
+                ? "Markieren…"
                 : "Als durchgeführt markieren"}
             </button>
             <button

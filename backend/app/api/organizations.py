@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -24,6 +27,9 @@ from starlette.background import BackgroundTask
 from app.core.storage import attachment_content_disposition
 
 router = APIRouter(prefix="/api/organizations", tags=["organizations"])
+logger = logging.getLogger(__name__)
+EXPORT_FAILED = ("Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut. "
+                 "Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.")
 
 
 async def get_export_db(auth: AuthContext = Depends(require_admin_dep)):
@@ -43,7 +49,15 @@ async def get_export_db(auth: AuthContext = Depends(require_admin_dep)):
             raise
 
 
-def _export_response(db, path, export_id):
+def _import_statement(exceeded):
+    """What the import capacity of this installation says about the archive (#1332), on both export responses: the archive
+    is delivered whichever it is. `X-Export-Exceeded` lists the limits it exceeds as JSON, each with name, figure and limit."""
+    if not exceeded:
+        return {"X-Export-Importable": "true"}
+    return {"X-Export-Importable": "false", "X-Export-Exceeded": json.dumps([asdict(e) for e in exceeded], separators=(",", ":"))}
+
+
+def _export_response(db, path, export_id, exceeded):
     # Open before releasing the transaction. Replacing an old artifact can then
     # unlink its pathname without interrupting an already authorized download.
     stream = path.open("rb")
@@ -57,7 +71,7 @@ def _export_response(db, path, export_id):
     return StreamingResponse(chunks(), media_type="application/gzip", background=BackgroundTask(stream.close),
         headers={"X-Export-ID": str(export_id), "Cache-Control": "private, no-store",
                  "Content-Disposition": attachment_content_disposition(f"verwalino-{export_id}.tar.gz"),
-                 "X-Content-Type-Options": "nosniff"})
+                 "X-Content-Type-Options": "nosniff", **_import_statement(exceeded)})
 
 
 @router.post("/export")
@@ -65,8 +79,15 @@ async def export_organization(request: Request,
     auth: AuthContext = Depends(require_admin_dep),
     db: AsyncSession = Depends(get_export_db, scope="function"),
 ):
-    export_id, path = await create_export(db, auth, app_version=request.app.version)
-    return _export_response(db, path, export_id)
+    try:
+        export_id, path, exceeded = await create_export(db, auth, app_version=request.app.version)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # The request ID of the answer finds this line, which keeps the cause (#1107).
+        logger.exception("Organization export failed")
+        raise HTTPException(500, EXPORT_FAILED) from exc
+    return _export_response(db, path, export_id, exceeded)
 
 
 @router.get("/export/{export_id}")
@@ -74,8 +95,8 @@ async def get_organization_export(export_id: uuid.UUID,
     auth: AuthContext = Depends(require_admin_dep),
     db: AsyncSession = Depends(get_export_db, scope="function"),
 ):
-    path = await download_export(db, auth, export_id)
-    return _export_response(db, path, export_id)
+    path, exceeded = await download_export(db, auth, export_id)
+    return _export_response(db, path, export_id, exceeded)
 
 
 class QuotaUsage(BaseModel):

@@ -26,6 +26,10 @@ Algorithm (ADR-0005, Entscheidung; Hamilton / Hare / Largest-Remainder):
      caller-supplied stable input order (= unit/addressee id order).
   6. result c_i = f_i (+0.01 if selected).      => sum(c_i) == total exactly.
 
+  The tenant statement split of a cost passes `rank_weights`: f_i and k stay exact, but r_i and e_i of step 4 and 5
+  are those of the shares of the rank weights (the Decimal weights engine m3.7.0 handed over), so that an exact tie
+  resolves as released and all statements of one cost come from one split (#1275, ADR-0005 amendment of 2026-12-10).
+
 Why floor toward -inf (ROUND_FLOOR), not toward zero (ROUND_DOWN):
   Flooring toward -inf guarantees r_i = e_i - f_i is ALWAYS in [0, 0.01),
   for positive AND negative totals.  Then k is always a NON-NEGATIVE count of
@@ -154,34 +158,14 @@ def advance_attributions_through(
     return combined_credit, unallocated_credit
 
 
-def distribute_amount(
-    total: Decimal,
+def _checked_weights(
     weights: list[Decimal | Fraction],
-) -> list[Decimal]:
-    """Distribute `total` (cent-exact) over `weights` via Largest-Remainder.
+) -> tuple[list[Decimal | Fraction], Decimal | Fraction, bool]:
+    """The weights as they are summed, their sum, and whether they are exact fractions.
 
-    Args:
-        total: the amount to distribute, exact to cent (Decimal). May be
-            negative (credit) or zero.
-        weights: non-negative exact weights, one per addressee, in a STABLE
-            order (the caller is responsible for ordering by unit/addressee
-            id so the tie-break is reproducible). At least one weight, and
-            sum(weights) must be > 0.
-
-    Returns:
-        A list of cent-rounded Decimals, same length and order as `weights`,
-        whose sum equals `total` EXACTLY.
-
-    Raises:
-        DistributionError: if weights is empty, any weight is negative, or
-            sum(weights) == 0 (no silent zero-distribution -- section 4.4).
+    Rational heating weights must remain exact through remainder ranking: as soon as one weight is a Fraction all are.
+    Decimal-only callers retain their existing calculation path. Refuses a negative weight and a sum of zero.
     """
-    n = len(weights)
-    if n == 0:
-        raise DistributionError("distribute_amount: empty weight vector")
-
-    # Rational heating weights must remain exact through remainder ranking.
-    # Decimal-only callers retain their existing calculation path.
     rational = any(isinstance(w, Fraction) for w in weights)
     if rational:
         weights = [Fraction(w) for w in weights]
@@ -198,6 +182,50 @@ def distribute_amount(
             "distribute_amount: sum of weights is zero -- cannot distribute "
             "(would be a silent 0-split; escalate instead)"
         )
+    return weights, weight_sum, rational
+
+
+def _exact_shares(
+    total: Decimal, weights: list[Decimal | Fraction], weight_sum: Decimal | Fraction, rational: bool,
+) -> list[Decimal | Fraction]:
+    return [(Fraction(total) * w if rational else total * w) / weight_sum for w in weights]
+
+
+def distribute_amount(
+    total: Decimal,
+    weights: list[Decimal | Fraction],
+    *,
+    rank_weights: list[Decimal | Fraction] | None = None,
+) -> list[Decimal]:
+    """Distribute `total` (cent-exact) over `weights` via Largest-Remainder.
+
+    Args:
+        total: the amount to distribute, exact to cent (Decimal). May be
+            negative (credit) or zero.
+        weights: non-negative exact weights, one per addressee, in a STABLE
+            order (the caller is responsible for ordering by unit/addressee
+            id so the tie-break is reproducible). At least one weight, and
+            sum(weights) must be > 0.
+        rank_weights: only for the tenant statement split of a cost (#1275, ADR-0005 amendment of 2026-12-10). The
+            floors and the number of spare cents still come from `weights`; WHICH addressees receive a spare cent is
+            decided by the shares of `rank_weights` (the larger remainder of that share over the floor, then the
+            larger share, then the order) instead of the exact shares. Every other caller leaves it out and ranks by
+            the exact shares.
+
+    Returns:
+        A list of cent-rounded Decimals, same length and order as `weights`,
+        whose sum equals `total` EXACTLY.
+
+    Raises:
+        DistributionError: if weights is empty, any weight is negative, or
+            sum(weights) == 0 (no silent zero-distribution -- section 4.4).
+            `rank_weights` of another length, negative or all zero raise it too.
+    """
+    n = len(weights)
+    if n == 0:
+        raise DistributionError("distribute_amount: empty weight vector")
+
+    weights, weight_sum, rational = _checked_weights(weights)
 
     total = total.quantize(CENT)
 
@@ -206,12 +234,8 @@ def distribute_amount(
         return [total]
 
     # Step 1 + 2: exact shares and their floors.
-    exact_shares: list[Decimal | Fraction] = []
-    floors: list[Decimal] = []
-    for w in weights:
-        e = (Fraction(total) * w if rational else total * w) / weight_sum
-        exact_shares.append(e)
-        floors.append(_floor_to_cent(e))
+    exact_shares = _exact_shares(total, weights, weight_sum, rational)
+    floors = [_floor_to_cent(e) for e in exact_shares]
 
     floor_sum = sum(floors, Decimal(0))
 
@@ -236,10 +260,16 @@ def distribute_amount(
     # Step 4 + 5: rank indices by largest fractional remainder, tie-broken by
     # larger exact share, then by stable input order (index). We sort a list
     # of indices; Python's sort is stable, so equal keys keep input order.
-    fractional = [exact_shares[i] - (Fraction(floors[i]) if rational else floors[i]) for i in range(n)]
+    ranked_shares = exact_shares
+    if rank_weights is not None:
+        if len(rank_weights) != n:
+            raise DistributionError(f"distribute_amount: {len(rank_weights)} rank weights for {n} weights")
+        ranked_shares = _exact_shares(total, *_checked_weights(rank_weights))
+    fractional = [ranked_shares[i] - (Fraction(floors[i]) if isinstance(ranked_shares[i], Fraction) else floors[i])
+                  for i in range(n)]
     order = sorted(
         range(n),
-        key=lambda i: (fractional[i], exact_shares[i]),
+        key=lambda i: (fractional[i], ranked_shares[i]),
         reverse=True,
     )
 

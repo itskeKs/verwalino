@@ -26,6 +26,7 @@ import {
 } from "../api/endpoints";
 import type {
   Payment,
+  PaymentMutationResult,
   BankAccount,
   Property,
   LeaseRecord,
@@ -36,6 +37,7 @@ import type {
   CostEntry,
   RegisterEntry,
 } from "../api/types";
+import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
@@ -62,7 +64,7 @@ export function PaymentDetailPage() {
   const { paymentId } = useParams<{ paymentId: string }>();
   const navigate = useNavigate();
 
-  const [payment, setPayment] = useState<Payment | null>(null);
+  const [payment, setPayment] = useState<Payment | PaymentMutationResult | null>(null);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
@@ -153,26 +155,26 @@ export function PaymentDetailPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getCounterpartyLabel(): string {
-    if (!payment) return "-";
+    if (!payment) return "—";
     if (payment.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === payment.tenant_profile_id);
-      return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "-";
+      return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "—";
     }
     if (payment.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === payment.owner_profile_id);
-      return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "-";
+      return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "—";
     }
-    return "-";
+    return "—";
   }
 
   function getLeaseLabel(): string {
-    if (!payment?.lease_agreement_id) return "-";
+    if (!payment?.lease_agreement_id) return "—";
     const lease = leases.find((l) => l.id === payment.lease_agreement_id);
     if (!lease) return payment.lease_agreement_id.slice(0, 8);
     const tp = tenantProfiles.find((t) => t.id === lease.tenant_profile_id);
@@ -303,9 +305,10 @@ export function PaymentDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error && !payment) return <p className="error-text">{error}</p>;
   if (!payment) return <p className="error-text">Zahlung nicht gefunden.</p>;
+  const accountTypeWarning = "account_type_warning" in payment ? payment.account_type_warning : null;
 
   return (
     <div>
@@ -352,6 +355,12 @@ export function PaymentDetailPage() {
         </h1>
       </div>
 
+      {accountTypeWarning && (
+        <div role="status" className="mb-4">
+          <PaymentAccountWarning code={accountTypeWarning} />
+        </div>
+      )}
+
       {actionError && (
         <div
           className="card"
@@ -395,14 +404,13 @@ export function PaymentDetailPage() {
             borderColor: "#ef9a9a",
           }}
         >
-          Diese Zahlung wurde storniert durch{" "}
+          Diese Zahlung wurde storniert.{" "}
           <Link
             to={`/zahlungen/${payment.reversed_by_id}`}
             className="link"
           >
             Stornobuchung anzeigen
           </Link>
-          .
         </div>
       )}
 
@@ -415,11 +423,10 @@ export function PaymentDetailPage() {
             borderColor: "#90caf9",
           }}
         >
-          Dies ist eine Stornobuchung (Gegenbuchung) zu{" "}
+          Dies ist eine Stornobuchung (Gegenbuchung).{" "}
           <Link to={`/zahlungen/${payment.reverses_id}`} className="link">
             Originalbuchung anzeigen
           </Link>
-          .
         </div>
       )}
 
@@ -488,7 +495,7 @@ export function PaymentDetailPage() {
               <td>
                 {payment.period_year
                   ? `${payment.period_year}${payment.period_month ? "/" + String(payment.period_month).padStart(2, "0") : ""}`
-                  : "-"}
+                  : "—"}
               </td>
             </tr>
             <tr>
@@ -502,7 +509,7 @@ export function PaymentDetailPage() {
             {payment.booked_at && (
               <tr>
                 <td>Gebucht am</td>
-                <td>{payment.booked_at ? formatDateTime(payment.booked_at) : "–"}</td>
+                <td>{payment.booked_at ? formatDateTime(payment.booked_at) : "—"}</td>
               </tr>
             )}
             {payment.note && (
@@ -580,7 +587,7 @@ export function PaymentDetailPage() {
                   onClick={handleSaveEdit}
                   disabled={actionLoading}
                 >
-                  {actionLoading ? "Speichern..." : "Speichern"}
+                  {actionLoading ? "Speichern…" : "Speichern"}
                 </button>
                 <button
                   className="btn"
@@ -597,7 +604,7 @@ export function PaymentDetailPage() {
                   onClick={handleBook}
                   disabled={actionLoading}
                 >
-                  {actionLoading ? "Buchen..." : "Buchen"}
+                  {actionLoading ? "Buchen…" : "Buchen"}
                 </button>
                 <button
                   className="btn"
@@ -628,7 +635,7 @@ export function PaymentDetailPage() {
             disabled={actionLoading}
             style={{ color: "#b71c1c" }}
           >
-            {actionLoading ? "Stornieren..." : "Stornieren (Gegenbuchung)"}
+            {actionLoading ? "Stornieren…" : "Stornieren (Gegenbuchung)"}
           </button>
         )}
       </div>

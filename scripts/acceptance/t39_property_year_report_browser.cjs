@@ -182,7 +182,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Berichtsweg 39'],
+  for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Berichtsweg 39'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await selectLabel(page, 'Verwaltungsart *', 'Mietobjekt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -199,7 +199,7 @@ let browser;
   assert.equal(new URL(page.url()).pathname, `/objekte/${property.id}`);
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const { json: unit } = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click());
   assert.equal(unit.property_id, property.id);
   await page.getByRole('link', { name: unitName, exact: true }).click();
@@ -209,7 +209,7 @@ let browser;
   await page.goto(`${base}/personen`);
   await button(page, '+ Neue Person').click();
   for (const [label, value] of [['Vorname', firstName], ['Nachname *', lastName],
-    ['Strasse', 'Mieterweg 39'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt']]) await field(page, label).fill(value);
+    ['Straße', 'Mieterweg 39'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt']]) await field(page, label).fill(value);
   const { json: person } = await uiWrite('POST', '/api/persons', () => button(page, 'Speichern').click());
   assert.deepEqual([person.first_name, person.last_name, person.street, person.zip_code, person.city],
     [firstName, lastName, 'Mieterweg 39', '12346', 'Mieterstadt']);
@@ -382,8 +382,8 @@ let browser;
   }
   const costs = [], documents = [];
   for (const [amount, apportionability, humanLabel] of [
-    ['100.00', 'UMLAGEFAEHIG', 'Voll umlagefaehig'],
-    ['25.00', 'NICHT_UMLAGEFAEHIG', 'Nicht umlagefaehig'],
+    ['100.00', 'UMLAGEFAEHIG', 'Voll umlagefähig'],
+    ['25.00', 'NICHT_UMLAGEFAEHIG', 'Nicht umlagefähig'],
   ]) {
     const number = `${prefix} ${apportionability}`;
     const filename = `${prefix.replace(/ /g, '-')}-${apportionability}.pdf`;
@@ -405,7 +405,7 @@ let browser;
     for (const [label, value] of [['Rechnungsdatum *', '2026-06-15'], ['Leistungszeitraum von *', '2026-01-01'],
       ['Leistungszeitraum bis *', '2026-06-30'], ['Bruttobetrag *', amount], ['USt-Betrag', '0.00'],
       ['USt-Satz (%)', '0'], ['Belegnummer', number]]) await field(page, label).fill(value);
-    await selectLabel(page, 'Umlagefaehigkeit *', humanLabel);
+    await selectLabel(page, 'Umlagefähigkeit *', humanLabel);
     await selectScope();
     const { json: draft, payload } = await uiWrite('POST', '/api/cost-entries',
       () => button(page, 'Entwurf erstellen').click());
@@ -416,7 +416,7 @@ let browser;
     assert.equal(draft.gross_amount, amount);
     await page.waitForURL(`${base}/kosten/${draft.id}`);
     const { json: confirmed } = await uiWrite('POST', `/api/cost-entries/${draft.id}/confirm`,
-      () => button(page, 'Bestaetigen').click(), 200);
+      () => button(page, 'Bestätigen').click(), 200);
     assert.equal(confirmed.id, draft.id);
     assert.equal(confirmed.status, 'confirmed');
     assert.equal(confirmed.gross_amount, amount);
@@ -514,7 +514,7 @@ let browser;
       for (const item of report.expenses) {
         const row = expenses.getByRole('row').filter({ has: page.getByRole('cell', { name: item.category_name, exact: true }) })
           .filter({ has: page.getByRole('cell', { name: item.tenant_apportionability === 'UMLAGEFAEHIG'
-            ? 'Voll umlagefaehig' : 'Nicht umlagefaehig', exact: true }) });
+            ? 'Voll umlagefähig' : 'Nicht umlagefähig', exact: true }) });
         assert.equal(await row.count(), 1);
         const cells = await row.getByRole('cell').allTextContents();
         assert.equal(money(cells[cells.length - 1]), item.amount);

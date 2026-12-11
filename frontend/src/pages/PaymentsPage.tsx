@@ -25,6 +25,7 @@ import {
 import type {
   Payment,
   PaymentCreate,
+  PaymentMutationResult,
   PaymentDirection,
   BankAccount,
   Property,
@@ -39,6 +40,7 @@ import type { PaymentListQuery } from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
+import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { SepaExport } from "../components/SepaExport";
@@ -105,7 +107,9 @@ export function PaymentsPage() {
   const [ownership, setOwnership] = useState<OwnershipRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [listRevision, setListRevision] = useState(0);
   const [showForm, setShowForm] = useState(false);
+  const [savedDraft, setSavedDraft] = useState<PaymentMutationResult | null>(null);
   const [form, setForm] = useState<PaymentCreate>(makeEmptyForm());
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState<{ query: PaymentListQuery; key: string } | null>(null);
@@ -174,7 +178,7 @@ export function PaymentsPage() {
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, listRevision]);
 
   function setFilter(key: string, value: string) {
     if ((searchParams.get(key) ?? "") === value) return;
@@ -235,21 +239,21 @@ export function PaymentsPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getCounterpartyName(payment: Payment): string {
     if (payment.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === payment.tenant_profile_id);
-      return tp ? getPersonName(tp.person_id) : "-";
+      return tp ? getPersonName(tp.person_id) : "—";
     }
     if (payment.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === payment.owner_profile_id);
-      return op ? getPersonName(op.person_id) : "-";
+      return op ? getPersonName(op.person_id) : "—";
     }
-    return "-";
+    return "—";
   }
 
   function getUnitNumber(id: string): string {
@@ -257,6 +261,7 @@ export function PaymentsPage() {
   }
 
   function openCreate() {
+    setSavedDraft(null);
     setForm(makeEmptyForm());
     setShowForm(true);
   }
@@ -281,7 +286,15 @@ export function PaymentsPage() {
     try {
       const created = await createPayment({ ...form, amount, unit_id: ownerPayment ? unitValue || null : null });
       setShowForm(false);
-      navigate(`/zahlungen/${created.id}`);
+      if (created.account_type_warning) {
+        setSavedDraft(created);
+        // Discard the previous dataset immediately and refresh with the current filters.
+        lifecycle.current.generation++;
+        setLoaded(null);
+        setListRevision(revision => revision + 1);
+      } else {
+        navigate(`/zahlungen/${created.id}`);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -373,6 +386,16 @@ export function PaymentsPage() {
         <p>Listensaldo: <output aria-label="Listensaldo">{formatMoney(payments.reduce((total, payment) => total + (payment.direction === "OUT" ? -centsFromDecimal(payment.amount) : centsFromDecimal(payment.amount)), 0n))}</output></p>
         <p>Eingänge minus Ausgänge aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen Zahlungen und Stornos je Filter. Kein tatsächlicher Kontostand.</p>
       </div>}
+
+      {savedDraft?.account_type_warning && (
+        <div className="card">
+          <div role="status" className="space-y-2">
+            <p>Zahlung als Entwurf gespeichert.</p>
+            <PaymentAccountWarning code={savedDraft.account_type_warning} />
+          </div>
+          <Link className="link mt-2 inline-block" to={`/zahlungen/${savedDraft.id}`}>Entwurf öffnen</Link>
+        </div>
+      )}
 
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
@@ -566,7 +589,7 @@ export function PaymentsPage() {
                     period_year: e.target.value ? parseInt(e.target.value, 10) : null,
                   })
                 }
-                placeholder="z.B. 2025"
+                placeholder="z. B. 2025"
               />
             </label>
             <label>
@@ -605,7 +628,7 @@ export function PaymentsPage() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Anlegen..." : "Anlegen"}
+                {saving ? "Anlegen…" : "Anlegen"}
               </button>
               <button
                 type="button"
@@ -620,7 +643,7 @@ export function PaymentsPage() {
       )}
 
       {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade..."}</p>
+        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
       ) : payments.length === 0 ? (
         <p className="empty-hint">Keine Zahlungen vorhanden.</p>
       ) : (
@@ -687,7 +710,7 @@ export function PaymentsPage() {
                     <td>
                       {p.period_year
                         ? `${p.period_year}${p.period_month ? "/" + String(p.period_month).padStart(2, "0") : ""}`
-                        : "-"}
+                        : "—"}
                     </td>
                     <td>
                       <span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>

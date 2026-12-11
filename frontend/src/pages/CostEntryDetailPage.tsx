@@ -39,8 +39,8 @@ import {
 
 const STATUS_LABELS: Record<string, string> = {
   draft_extracted: "Entwurf (extrahiert)",
-  needs_review: "Pruefung noetig",
-  confirmed: "Bestaetigt",
+  needs_review: "Prüfung nötig",
+  confirmed: "Bestätigt",
   rejected: "Verworfen",
   superseded: "Ersetzt",
 };
@@ -260,7 +260,7 @@ export function CostEntryDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error && !entry) return <p className="error-text">{error}</p>;
   if (!entry) return <p className="error-text">Kostenposition nicht gefunden.</p>;
 
@@ -312,8 +312,8 @@ export function CostEntryDetailPage() {
             borderColor: "#ffcc02",
           }}
         >
-          <strong>GoBD:</strong> Diese Kostenposition ist bestaetigt und
-          unveraenderbar. Aenderungen sind nur als Korrekturversion moeglich.
+          <strong>GoBD:</strong> Diese Kostenposition ist bestätigt und
+          unveränderbar. Änderungen sind nur als Korrekturversion möglich.
         </div>
       )}
 
@@ -417,15 +417,15 @@ export function CostEntryDetailPage() {
                   </tr>
                 )}
                 <tr>
-                  <td>Verteilerschl. Eigentuemer</td>
-                  <td>{entry.owner_distribution_key ?? "-"}</td>
+                  <td>Verteilerschl. Eigentümer</td>
+                  <td>{entry.owner_distribution_key ?? "—"}</td>
                 </tr>
                 <tr>
                   <td>Verteilerschl. Mieter</td>
-                  <td>{entry.tenant_distribution_key ?? "-"}</td>
+                  <td>{entry.tenant_distribution_key ?? "—"}</td>
                 </tr>
                 <tr>
-                  <td>Umlagefaehigkeit</td>
+                  <td>Umlagefähigkeit</td>
                   <td>{entry.tenant_apportionable}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
@@ -442,13 +442,21 @@ export function CostEntryDetailPage() {
                 </tr>
                 {entry.confirmed_at && (
                   <tr>
-                    <td>Bestaetigt am</td>
-                    <td>{entry.confirmed_at ? formatDateTime(entry.confirmed_at) : "–"}</td>
+                    <td>Bestätigt am</td>
+                    <td>{entry.confirmed_at ? formatDateTime(entry.confirmed_at) : "—"}</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+
+          {confirmable && (
+            <p className="muted">
+              Eine neue Kostenposition zählt erst, wenn Sie sie bestätigen: Abrechnungen, Berichte und der
+              DATEV-Export berücksichtigen nur bestätigte Positionen. Nach der Bestätigung ist die Position
+              unveränderbar; Änderungen sind dann nur als Korrektur möglich.
+            </p>
+          )}
 
           {/* Action buttons */}
           <div
@@ -470,7 +478,7 @@ export function CostEntryDetailPage() {
                 onClick={handleConfirm}
                 disabled={actionLoading}
               >
-                Bestaetigen
+                Bestätigen
               </button>
             )}
             {confirmable && (
@@ -508,7 +516,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie waehlen --</option>
+                <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code} {c.label}
@@ -611,9 +619,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentuemer
+              Verteilerschl. Eigentümer
               <select
-                aria-label="Verteilerschl. Eigentuemer"
+                aria-label="Verteilerschl. Eigentümer"
                 value={fromDbDistributionKey(editForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setEditForm({
@@ -649,9 +657,9 @@ export function CostEntryDetailPage() {
               </select>
             </label>
             <label>
-              Umlagefaehigkeit
+              Umlagefähigkeit
               <select
-                aria-label="Umlagefaehigkeit"
+                aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(editForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
                   setEditForm({
@@ -687,7 +695,7 @@ export function CostEntryDetailPage() {
                 className="btn btn--primary"
                 disabled={actionLoading}
               >
-                {actionLoading ? "Speichern..." : "Speichern"}
+                {actionLoading ? "Speichern…" : "Speichern"}
               </button>
               <button
                 type="button"
@@ -709,7 +717,7 @@ export function CostEntryDetailPage() {
             {entry.status === "rejected" && counted
               ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
-              : "Die bestehende Kostenposition bleibt unveraendert erhalten (GoBD). Es wird eine neue Korrekturversion angelegt."}
+              : "Die bestehende Kostenposition bleibt unverändert erhalten (GoBD). Es wird eine neue Korrekturversion angelegt."}
           </p>
           <form onSubmit={handleCorrectionSubmit} className="form-grid">
             <label>
@@ -723,7 +731,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                <option value="">-- Kategorie waehlen --</option>
+                <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code} {c.label}
@@ -826,9 +834,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentuemer
+              Verteilerschl. Eigentümer
               <select
-                aria-label="Verteilerschl. Eigentuemer"
+                aria-label="Verteilerschl. Eigentümer"
                 value={fromDbDistributionKey(correctionForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -864,9 +872,9 @@ export function CostEntryDetailPage() {
               </select>
             </label>
             <label>
-              Umlagefaehigkeit
+              Umlagefähigkeit
               <select
-                aria-label="Umlagefaehigkeit"
+                aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(correctionForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -902,7 +910,7 @@ export function CostEntryDetailPage() {
                 className="btn btn--primary"
                 disabled={actionLoading}
               >
-                {actionLoading ? "Erstellen..." : "Korrektur erstellen"}
+                {actionLoading ? "Erstellen…" : "Korrektur erstellen"}
               </button>
               <button
                 type="button"
@@ -918,9 +926,9 @@ export function CostEntryDetailPage() {
 
       {/* Linked documents */}
       <div className="card">
-        <h2>Verknuepfte Belege</h2>
+        <h2>Verknüpfte Belege</h2>
         {documents.length === 0 ? (
-          <p className="empty-hint">Keine Belege verknuepft.</p>
+          <p className="empty-hint">Keine Belege verknüpft.</p>
         ) : (
           <table className="data-table">
             <thead>
@@ -935,7 +943,7 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "-"}</td>
+                  <td>{doc.original_filename ?? "—"}</td>
                   <td>v{doc.version}</td>
                   <td>
                     <span
@@ -946,7 +954,7 @@ export function CostEntryDetailPage() {
                   </td>
                   <td>
                     <code title={doc.content_sha256}>
-                      {doc.content_sha256.slice(0, 12)}...
+                      {doc.content_sha256.slice(0, 12)}…
                     </code>
                   </td>
                   <td>

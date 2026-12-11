@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from datetime import date
 from calendar import monthrange
@@ -13,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.engine.bank_import import BankImportError, BankImportRow, parse_camt053, parse_csv
-from app.engine.bank_matching import MatchTarget, UnitOpenItem, matching_period, suggest_matches
+from app.engine.bank_matching import (
+    Identity, MatchTarget, UnitOpenItem, identities_meet, identity_of, matching_period, suggest_matches,
+)
+from app.engine.unit_account import UnitAccount
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
@@ -23,7 +26,9 @@ from app.repositories.unit_repo import UnitRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.services.authorization_service import AuthorizationService
 from app.services.financial_scope_service import FinancialScopeService
-from app.services.payment_service import PaymentService, TENANT_TYPES, validate_payment_counterparty
+from app.services.payment_service import (
+    PaymentService, TENANT_TYPES, payment_account_type_warning, validate_payment_counterparty,
+)
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.bank_transaction_repo import BankTransactionRepository
 from app.repositories.cost_entry_repo import CostEntryRepository
@@ -31,6 +36,29 @@ from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository
 
 PREVIEW_LIMIT = 100
+
+
+def _receipt(transaction) -> BankImportRow:
+    return BankImportRow(**{key: getattr(transaction, key) for key in (
+        "booking_date", "value_date", "amount", "counterparty_name",
+        "counterparty_iban", "purpose", "import_hash")})
+
+
+@dataclass
+class _PageReads:
+    """What one list request has read, so that nothing is read twice and only what its receipts can use is read.
+
+    `identities` holds the counterparties of the page's incoming receipts per account and month; a lease whose tenant
+    meets none of them cannot be proposed for any receipt of the page, so its statement is not read (#982). The
+    statement of a lease covers whole calendar years (#806): `leases` and `open_items` serve every month of one year. The
+    same holds for the unit accounts of a plan: `unit_accounts` serves every month of the plan's year (#1236).
+    """
+
+    identities: dict[tuple[uuid.UUID, int, int], list[Identity]] = field(default_factory=dict)
+    leases: dict[tuple[uuid.UUID | None, uuid.UUID, date, date], list] = field(default_factory=dict)
+    targets: dict[tuple[uuid.UUID, int, int], list[MatchTarget]] = field(default_factory=dict)
+    open_items: dict[tuple[uuid.UUID | None, uuid.UUID, date, date], tuple] = field(default_factory=dict)
+    unit_accounts: dict[tuple[uuid.UUID, uuid.UUID | None, date, date], dict[uuid.UUID, UnitAccount]] = field(default_factory=dict)
 
 
 class BankImportService:
@@ -101,16 +129,22 @@ class BankImportService:
         rows = await self._transactions.list_page(
             bank_account_id=bank_account_id, status=status, limit=limit, offset=offset)
         items = []
-        targets_by_period: dict[tuple[uuid.UUID, int, int], list[MatchTarget]] = {}
+        reads = _PageReads()
         for row in rows[:limit]:
-            suggestions = await self._suggestions(row, targets_by_period) if row.status == "NEU" else ()
+            receipt = _receipt(row)
+            period = matching_period(receipt)
+            if row.status == "NEU" and period is not None and receipt.amount > 0:
+                reads.identities.setdefault((row.bank_account_id, period[0], period[1]), []).append(
+                    identity_of(receipt.counterparty_name, receipt.counterparty_iban))
+        for row in rows[:limit]:
+            suggestions = await self._suggestions(row, reads) if row.status == "NEU" else ()
             items.append({key: getattr(row, key) for key in (
                 "id", "bank_account_id", "booking_date", "value_date", "amount",
                 "counterparty_name", "counterparty_iban", "purpose", "status", "cost_entry_id")}
                 | {"suggestions": suggestions})
         # ACL locks stabilize inputs, but time-limited grants can still expire.
         # Check all matching accounts before releasing any cached suggestions.
-        for account_id in dict.fromkeys(key[0] for key in targets_by_period):
+        for account_id in dict.fromkeys(key[0] for key in reads.targets):
             async with self._matching_scope(account_id):
                 pass
         return {"items": items, "next_offset": offset + limit if len(rows) > limit else None}
@@ -125,17 +159,15 @@ class BankImportService:
             sphere = await context.select_read_scope(scope_id, property_id=account.property_id)
             yield account, context, scope_id, sphere
 
-    async def _suggestions(self, transaction, targets_by_period):
-        row = BankImportRow(**{key: getattr(transaction, key) for key in (
-            "booking_date", "value_date", "amount", "counterparty_name",
-            "counterparty_iban", "purpose", "import_hash")})
+    async def _suggestions(self, transaction, reads: _PageReads):
+        row = _receipt(transaction)
         period = matching_period(row)
         if period is None or row.amount <= 0:
             return ()
         year, month, _ = period
         key = (transaction.bank_account_id, year, month)
-        if key in targets_by_period:
-            return suggest_matches(row, targets_by_period[key])
+        if key in reads.targets:
+            return suggest_matches(row, reads.targets[key])
         month_start = date(year, month, 1)
         month_end = date(year, month, monthrange(year, month)[1])
         payments = PaymentService(self._session, self._org_id, self._user_id)
@@ -143,21 +175,35 @@ class BankImportService:
         async with self._matching_scope(transaction.bank_account_id) as (account, context, scope_id, sphere):
             if sphere is not None and (month_end < sphere.valid_from
                     or sphere.valid_to is not None and month_start > sphere.valid_to):
-                targets_by_period[key] = []
+                reads.targets[key] = []
                 return ()
             start, end = date(year, 1, 1), date(year, 12, 31)
             if sphere is not None:
                 start = max(start, sphere.valid_from)
                 end = min(end, sphere.valid_to or end)
             if sphere is None or sphere.scope_type == "MIET":
-                leases = await LeaseAgreementRepository(self._session, self._org_id).matching_targets(
-                    account.property_id, month_start, month_end)
-                for lease, person in leases:
-                    statement = await payments.account_statement_for_lease(lease.id, start, end, scope_id)
+                # One read of the property's leases per scope and year; the month keeps the leases `matching_targets`
+                # names for it (its predicate, applied to the month).
+                leases_key = (scope_id, account.property_id, start, end)
+                if leases_key not in reads.leases:
+                    reads.leases[leases_key] = await LeaseAgreementRepository(
+                        self._session, self._org_id).matching_targets(account.property_id, start, end)
+                for lease, person in reads.leases[leases_key]:
+                    if lease.valid_from > month_end or lease.valid_to is not None and lease.valid_to <= month_start:
+                        continue
+                    name = f"{person.first_name} {person.last_name}".strip()
+                    tenant = identity_of(name, person.iban)
+                    if not any(identities_meet(receipt, tenant) is not None for receipt in reads.identities[key]):
+                        continue
+                    statement_key = (scope_id, lease.id, start, end)
+                    if statement_key not in reads.open_items:
+                        # The scope of the account is admitted above for every lease of its property; the grants are
+                        # checked again before the page is released.
+                        statement = await payments.tenant_statement_in_current_scope(lease, start, end)
+                        reads.open_items[statement_key] = statement.open_items
                     targets.append(MatchTarget(
-                        name=f"{person.first_name} {person.last_name}".strip(), iban=person.iban,
-                        open_items=statement.open_items, lease_agreement_id=lease.id,
-                        tenant_profile_id=lease.tenant_profile_id))
+                        name=name, iban=person.iban, open_items=reads.open_items[statement_key],
+                        lease_agreement_id=lease.id, tenant_profile_id=lease.tenant_profile_id))
             if sphere is None or sphere.scope_type == "WEG":
                 plans = [plan for plan in await EconomicPlanRepository(
                     self._session, self._org_id).list_by_property(account.property_id)
@@ -175,11 +221,18 @@ class BankImportService:
                     owners = await OwnerProfileRepository(self._session, self._org_id).matching_targets(
                         account.property_id, month_start, month_end)
                     # The account of a unit is one claim whoever pays (#1125): an owner's target holds the open items of the
-                    # units whose debtor he is, each with its unit.
-                    accounts = {unit_id: await payments.unit_account(
-                        unit_id, plan.id, max(start, plan.period_start), min(end, plan.period_end), scope_id)
-                        for unit_id in await payments.plan_unit_ids(plan)}
+                    # units whose debtor he is, each with its unit. The accounts cover the plan's year, so one batch read of
+                    # the plan's units serves every month of the page (#1236).
+                    accounts_key = (plan.id, scope_id, max(start, plan.period_start), min(end, plan.period_end))
+                    if accounts_key not in reads.unit_accounts:
+                        reads.unit_accounts[accounts_key] = await payments.unit_accounts(
+                            await payments.plan_unit_ids(plan), plan.id, accounts_key[2], accounts_key[3], scope_id)
+                    accounts = reads.unit_accounts[accounts_key]
                     for owner, person in owners:
+                        name = f"{person.first_name} {person.last_name}".strip()
+                        owner_identity = identity_of(name, person.iban)
+                        if not any(identities_meet(receipt, owner_identity) is not None for receipt in reads.identities[key]):
+                            continue  # only an owner that meets a receipt of the month can be proposed: no target is built
                         merged: dict[tuple, UnitOpenItem] = {}
                         for unit_id, account_of_unit in accounts.items():
                             for entry in account_of_unit.items:
@@ -194,11 +247,10 @@ class BankImportService:
                                                    open_amount=first.open_amount + item.open_amount)
                                 merged[item_key] = UnitOpenItem(unit_id, item)
                         targets.append(MatchTarget(
-                            name=f"{person.first_name} {person.last_name}".strip(), iban=person.iban,
-                            unit_items=tuple(merged.values()), owner_profile_id=owner.id))
+                            name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id))
         # This request holds the source locks while it uses these targets.
         # Match each receipt separately, including its amount and purpose.
-        targets_by_period[key] = targets
+        reads.targets[key] = targets
         return suggest_matches(row, targets)
 
     async def _transaction_for_update(self, transaction_id):
@@ -322,18 +374,19 @@ class BankImportService:
             await payments.require_payment_unit(
                 payment_type=line["payment_type"], owner_profile_id=line.get("owner_profile_id"),
                 property_id=account.property_id, unit_id=line.get("unit_id"))
-        booked = []
+        assigned = []
         for line in lines:
             payment = await payments.create_draft(
                 **line, bank_account_id=account.id, bank_transaction_id=transaction.id,
                 direction="IN" if transaction.amount > 0 else "OUT", value_date=transaction.value_date)
-            if payment.payment_type == 'RUECKLAGENENTNAHME' and not (payment.reserve_cost_entry_id and payment.reserve_register_entry_id):
-                booked.append(payment)
-            else:
-                booked.append(await payments.book(payment.id))
+            needs_evidence = payment.payment_type == 'RUECKLAGENENTNAHME' and not (
+                payment.reserve_cost_entry_id and payment.reserve_register_entry_id)
+            if not needs_evidence:
+                payment = await payments.book(payment.id)
+            assigned.append((payment, payment_account_type_warning(payment.payment_type, account.account_type)))
         transaction.status = "ZUGEORDNET"
         await self._transactions.update(transaction)
-        return transaction, booked
+        return transaction, assigned
 
     async def ignore(self, transaction_id):
         transaction, account = await self._pending_transaction(transaction_id)

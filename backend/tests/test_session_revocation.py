@@ -5,16 +5,22 @@ the token stayed valid until its maximum age. The sign-out now records the token
 in the database until the token's own expiry) and `get_current_user` refuses a revoked token. Other sessions of the
 same user are untouched: the user's `session_version` is not advanced, so password-change and deactivation behaviour
 and the cooling-off rules that read it stay as they were.
+
+Retention and cleanup (issue #976): a row is kept until the longest a token can verify (the 30-day ceiling of
+`session_max_age_seconds`) after its issue, so an operator who raises the maximum age cannot revive a revoked token;
+expired rows are removed in bounded batches after the sign-out's own transaction, never inside it.
 """
 
 from __future__ import annotations
 
 import importlib
 import json
+import logging
 import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import psycopg2
@@ -22,6 +28,7 @@ import pytest
 import pytest_asyncio
 from itsdangerous import TimestampSigner, URLSafeTimedSerializer
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -34,6 +41,8 @@ from tests.test_auth_second_factor import _organization_deletion
 
 PASSWORD = "testpass1234"
 COOKIE = settings.session_cookie_name
+# The documented ceiling of `session_max_age_seconds`, written out so that the tests do not read the implementation.
+THIRTY_DAYS = 30 * 24 * 3600
 
 
 # ---------------------------------------------------------------------------
@@ -233,8 +242,9 @@ async def test_the_row_holds_a_digest_never_the_token_and_expires_with_the_token
     assert bytes(digest) not in (token.encode(), token.split(".")[0].encode())
     assert token.encode() not in bytes(digest)
     left = (expires_at - datetime.fromtimestamp(started, timezone.utc)).total_seconds()
-    # The token's remaining life (the maximum age) plus a fixed clock margin, never less than the token lives.
-    assert settings.session_max_age_seconds - 10 <= left <= settings.session_max_age_seconds + 600
+    # The longest a token can verify under any permitted maximum age (30 days, not the current 7200 s) after its issue,
+    # plus the fixed five-minute clock margin; the token was issued a moment before the sign-out.
+    assert THIRTY_DAYS - 60 <= left <= THIRTY_DAYS + 300 + 1
 
 
 @pytest.mark.asyncio
@@ -378,18 +388,63 @@ async def test_a_forged_token_id_does_not_match_a_revoked_one(people, sign_in, h
 # ---------------------------------------------------------------------------
 # Cleanup of expired rows
 # ---------------------------------------------------------------------------
+# The bound of a sign-out that meets a large backlog (issue #976): it answers within a second and removes at most a
+# thousand expired rows (the lifecycle guard trigger fires once per deleted row, 3.3 s for 100,000 of them).
+SIGN_OUT_BOUND_SECONDS = 1.0
+MAX_ROWS_REMOVED_PER_SIGN_OUT = 1000
+LONG_AGO = "now() - interval '31 days'"  # past the ceiling plus margin: a row that has served its purpose
+
+
+def insert_revocations(person, count, *, created=LONG_AGO, expires=LONG_AGO):
+    """Rows as the migrator writes them (digests are distinct); the dates are SQL expressions."""
+    db(
+        "INSERT INTO public.session_revocation(organization_id,user_id,token_digest,expires_at,created_at) "
+        f"SELECT %s, %s, decode(md5(i::text),'hex') || decode(md5(i::text || 'x'),'hex'), {expires}, {created} "
+        "FROM generate_series(1, %s) i",
+        (str(person["organization_id"]), str(person["user_id"]), count),
+    )
+
+
+def count_revocations(person):
+    return db(
+        "SELECT count(*) FROM public.session_revocation WHERE organization_id=%s", (str(person["organization_id"]),)
+    )[0][0]
+
+
+def move_database_clock(seconds):
+    """What `now()` moving on does to the rows: every timestamp is that much further in the past."""
+    db(
+        "UPDATE public.session_revocation SET created_at = created_at - make_interval(secs => %s), "
+        "expires_at = expires_at - make_interval(secs => %s)",
+        (seconds, seconds),
+    )
+
+
+@pytest.fixture
+def time_passes(monkeypatch):
+    """Let time pass for both clocks: the one a token ages by (signing and verification) and the database's."""
+    passed = [0]
+
+    def advance(seconds):
+        passed[0] += seconds
+        monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: int(time.time()) + passed[0])
+        move_database_clock(seconds)
+
+    return advance
+
+
 @pytest.mark.asyncio
 async def test_expired_rows_of_the_organization_are_removed_at_sign_out_and_live_ones_are_kept(people, sign_in):
     person, other = people
-    for who, digest, expires in (
-        (person, b"\x01" * 32, "now() - interval '3 hours'"),
-        (person, b"\x02" * 32, "now() - interval '1 second'"),
-        (person, b"\x03" * 32, "now() + interval '1 hour'"),
-        (other, b"\x04" * 32, "now() - interval '3 hours'"),
+    for who, digest, expires, created in (
+        (person, b"\x01" * 32, "now() - interval '3 hours'", LONG_AGO),
+        (person, b"\x02" * 32, "now() - interval '1 second'", LONG_AGO),
+        (person, b"\x03" * 32, "now() + interval '1 hour'", LONG_AGO),
+        (other, b"\x04" * 32, "now() - interval '3 hours'", LONG_AGO),
     ):
         db(
-            "INSERT INTO public.session_revocation(organization_id,user_id,token_digest,expires_at) "
-            f"VALUES (%s,%s,%s,{expires})",
+            "INSERT INTO public.session_revocation(organization_id,user_id,token_digest,expires_at,created_at) "
+            f"VALUES (%s,%s,%s,{expires},{created})",
             (str(who["organization_id"]), str(who["user_id"]), psycopg2.Binary(digest)),
         )
     client = await sign_in(person)
@@ -401,6 +456,239 @@ async def test_expired_rows_of_the_organization_are_removed_at_sign_out_and_live
     assert len(kept) == 2 and b"\x03" in kept and b"\x01" not in kept and b"\x02" not in kept
     # Another organization's rows are neither read nor removed by this sign-out.
     assert len(revocations(other)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_sign_out_with_one_hundred_thousand_expired_rows_stays_within_its_bound(people, sign_in):
+    """Before, the sign-out deleted every expired row in its own transaction: 3.3 s for 100,000 of them."""
+    person = people[0]
+    insert_revocations(person, 100_000)
+    client = await sign_in(person)
+
+    started = time.perf_counter()
+    answer = await client.post("/api/auth/logout")
+    elapsed = time.perf_counter() - started
+
+    assert answer.status_code == 204
+    assert elapsed < SIGN_OUT_BOUND_SECONDS, f"sign-out took {elapsed:.2f} s"
+    removed = 100_000 + 1 - count_revocations(person)  # the sign-out's own row is among those left
+    assert 1 <= removed <= MAX_ROWS_REMOVED_PER_SIGN_OUT, f"{removed} rows removed by one sign-out"
+
+
+@pytest.mark.asyncio
+async def test_the_backlog_drains_one_bounded_batch_per_run(people):
+    from app.core.auth_db import REVOCATION_PURGE_BATCH, purge_expired_revocations
+
+    person = people[0]
+    insert_revocations(person, 3 * REVOCATION_PURGE_BATCH + 7)
+    remaining = 3 * REVOCATION_PURGE_BATCH + 7
+
+    for expected_removed in (REVOCATION_PURGE_BATCH, REVOCATION_PURGE_BATCH, REVOCATION_PURGE_BATCH, 7, 0):
+        await purge_expired_revocations(person["organization_id"])
+        assert count_revocations(person) == remaining - expected_removed
+        remaining -= expected_removed
+    assert REVOCATION_PURGE_BATCH <= MAX_ROWS_REMOVED_PER_SIGN_OUT
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_removes_only_its_own_organizations_rows(people):
+    from app.core.auth_db import purge_expired_revocations
+
+    person, other = people
+    insert_revocations(person, 5)
+    insert_revocations(other, 5)
+
+    await purge_expired_revocations(person["organization_id"])
+
+    assert count_revocations(person) == 0
+    assert count_revocations(other) == 5
+
+
+@pytest_asyncio.fixture(params=["pool timeout", "connect error", "database error"])
+async def failing_cleanup(request):
+    """Make the cleanup's own transaction fail the way it fails in operation, with the real exception of each cause:
+    the pool has no connection left within its timeout, the database cannot be reached, the statement is refused.
+    `named` is what an operator must read in the log line; `repair()` lets the next cleanup run normally again."""
+    from app.core import auth_db
+
+    patches = pytest.MonkeyPatch()
+    engine = held = None
+    if request.param == "database error":
+        patches.setattr(auth_db, "_PURGE_EXPIRED_REVOCATIONS", text("SELECT 1/0"))
+        named = "sqlalchemy.exc.DBAPIError"
+    else:
+        if request.param == "pool timeout":
+            engine = create_async_engine(APP_RW_URL, pool_size=1, max_overflow=0, pool_timeout=0.2)
+            held = await engine.connect()  # the only connection of the pool is in use
+            named = "sqlalchemy.exc.TimeoutError"
+        else:
+            engine = create_async_engine(make_url(APP_RW_URL).set(port=1))  # nothing listens there
+            named = "builtins.ConnectionRefusedError"
+        patches.setattr(auth_db, "get_session_factory", lambda: async_sessionmaker(engine, expire_on_commit=False))
+
+    try:
+        yield SimpleNamespace(named=named, repair=patches.undo)
+    finally:
+        patches.undo()
+        if held is not None:
+            await held.close()
+        if engine is not None:
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_cleanup_does_not_undo_or_fail_the_sign_out_and_the_next_sign_out_retries(
+    people, sign_in, holder, failing_cleanup, caplog
+):
+    """The cleanup is a separate transaction after the revocation was committed; whatever makes it fail (issue #1233),
+    nothing escapes the background task, one structured warning is written and the backlog waits for the next one."""
+    person = people[0]
+    insert_revocations(person, 3)  # finished rows the cleanup would remove
+    client, next_client = await sign_in(person), await sign_in(person)
+    token = client.cookies[COOKIE]
+
+    with caplog.at_level("WARNING", logger="app.core.auth_db"):
+        answer = await client.post("/api/auth/logout")
+
+    assert answer.status_code == 204
+    lines = [record for record in caplog.records if record.name == "app.core.auth_db"]
+    assert len(lines) == 1 and lines[0].levelno == logging.WARNING and lines[0].exc_info is None
+    assert lines[0].getMessage() == (
+        f"Session revocation cleanup failed organization_id={person['organization_id']} error={failing_cleanup.named}"
+    )
+    assert count_revocations(person) == 3 + 1  # the sign-out's row stands, the backlog is untouched
+    await refused_everywhere(holder(token))
+
+    failing_cleanup.repair()
+    assert (await next_client.post("/api/auth/logout")).status_code == 204
+    assert count_revocations(person) == 2  # the finished rows are gone, the two sign-outs' rows stay
+
+
+@pytest.mark.asyncio
+async def test_a_programming_error_in_the_cleanup_is_not_swallowed(people, monkeypatch, caplog):
+    """Only the failures a background purge can meet in operation are tolerated; a defect still surfaces."""
+    from app.core import auth_db
+
+    async def broken(session, organization_id):
+        raise TypeError("a defect in the cleanup")
+
+    monkeypatch.setattr(auth_db, "delete_expired_revocations", broken)
+
+    with caplog.at_level("WARNING", logger="app.core.auth_db"), pytest.raises(TypeError):
+        await auth_db.purge_expired_revocations(people[0]["organization_id"])
+
+    assert [record for record in caplog.records if record.name == "app.core.auth_db"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_boundaries_are_strict_to_the_microsecond(people):
+    """A row goes when its own expiry has passed AND a full ceiling plus margin has passed since it was recorded.
+    Inside one transaction `now()` is one instant, so equality is exact."""
+    from app.core.auth_db import delete_expired_revocations
+    from app.core.security import REVOCATION_RETENTION
+
+    person = people[0]
+    keep = f"make_interval(secs => {int(REVOCATION_RETENTION.total_seconds())})"
+    rows = {  # digest byte: (expires_at, created_at, goes?)
+        1: ("now()", f"now() - {keep} - interval '1 hour'", False),  # expires exactly now: not yet expired
+        2: ("now() - interval '1 microsecond'", f"now() - {keep} - interval '1 hour'", True),
+        3: ("now() - interval '1 hour'", f"now() - {keep}", False),  # recorded exactly one retention ago
+        4: ("now() - interval '1 hour'", f"now() - {keep} - interval '1 microsecond'", True),
+        # Written before the retention was prolonged: its own, short expiry has passed, the sign-out is recent.
+        5: ("now() - interval '1 hour'", "now() - interval '3 hours'", False),
+    }
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with async_sessionmaker(engine)() as session, session.begin():
+            await session.execute(text("SELECT set_config('app.current_org_id', :org, true)"),
+                                  {"org": str(person["organization_id"])})
+            await session.execute(text("SELECT set_config('app.current_user_id', :user, true)"),
+                                  {"user": str(person["user_id"])})
+            for digest, (expires, created, _) in rows.items():
+                await session.execute(text(
+                    "INSERT INTO public.session_revocation(organization_id,user_id,token_digest,expires_at,created_at) "
+                    f"VALUES (:org, :user, :digest, {expires}, {created})"),
+                    {"org": person["organization_id"], "user": person["user_id"], "digest": bytes([digest]) * 32})
+            removed = await delete_expired_revocations(session, person["organization_id"])
+            left = (await session.execute(text("SELECT get_byte(token_digest,0) FROM public.session_revocation"))
+                    ).scalars().all()
+    finally:
+        await engine.dispose()
+
+    assert sorted(left) == sorted(digest for digest, (_, _, goes) in rows.items() if not goes)
+    assert removed == sum(1 for _, _, goes in rows.values() if goes)
+
+
+# ---------------------------------------------------------------------------
+# A revoked token stays refused when the maximum age is raised later (issue #976)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["issued", "legacy"])
+@pytest.mark.parametrize(
+    "raised_to, passes",
+    [
+        (86400, 2 * 3600 + 600),  # the issue: 7200 -> 86400, after the old row's expiry (7200 s + margin)
+        (THIRTY_DAYS, THIRTY_DAYS - 3600),  # raised to the ceiling, the token still lives for an hour
+    ],
+)
+async def test_a_revoked_token_stays_refused_after_the_maximum_age_is_raised_and_the_cleanup_ran(
+    people, token_of, sign_in, holder, time_passes, monkeypatch, kind, raised_to, passes
+):
+    person = people[0]
+    token = await token_of(kind)
+    other_session = await sign_in(person)  # a second session of the same user, never signed out
+    assert (await holder(token).get("/api/auth/session")).status_code == 200
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+
+    time_passes(passes)
+    # The cleanup runs with the sign-out of another session; under the old maximum age the token is long dead anyway.
+    later = await sign_in(person)
+    assert (await later.post("/api/auth/logout")).status_code == 204
+    assert decode_session_token(token) is None
+    monkeypatch.setattr(settings, "session_max_age_seconds", raised_to)
+
+    # The premise: the token verifies again by its age alone, so only the revocation can refuse it.
+    assert decode_session_token(token) is not None
+    await refused_everywhere(holder(token))
+    # The user's other session is untouched by all of it.
+    assert (await other_session.get("/api/auth/session")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_revocation_is_still_there_in_the_last_second_its_token_verifies(
+    people, sign_in, holder, monkeypatch
+):
+    """The clock stands at exactly issue + ceiling: the token's age equals the raised maximum age, which still verifies."""
+    person = people[0]
+    client = await sign_in(person)
+    token = client.cookies[COOKIE]
+    issued = int(URLSafeTimedSerializer(settings.session_secret)
+                 .loads(token, salt="hv-session", return_timestamp=True)[1].timestamp())
+    assert (await client.post("/api/auth/logout")).status_code == 204
+
+    last_second = issued + THIRTY_DAYS
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: last_second)
+    move_database_clock(THIRTY_DAYS)
+    monkeypatch.setattr(settings, "session_max_age_seconds", THIRTY_DAYS)
+    later = await sign_in(person)
+    assert (await later.post("/api/auth/logout")).status_code == 204
+
+    assert decode_session_token(token) is not None  # age == maximum age: not expired
+    await refused_everywhere(holder(token))
+    # One second later it no longer verifies on its own, and the row has only the clock margin left.
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: last_second + 1)
+    assert decode_session_token(token) is None
+    assert len(revocations(person)) == 2
+
+
+def test_the_maximum_age_cannot_be_set_above_the_ceiling_a_revocation_is_kept_for():
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    assert Settings(session_max_age_seconds=THIRTY_DAYS).session_max_age_seconds == THIRTY_DAYS
+    with pytest.raises(ValidationError):
+        Settings(session_max_age_seconds=THIRTY_DAYS + 1)
 
 
 # ---------------------------------------------------------------------------

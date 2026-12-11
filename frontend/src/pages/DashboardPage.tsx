@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatDate } from "../lib/format";
+import { ROLE_LABELS } from "../lib/roles";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -71,6 +72,18 @@ const QUICK_ACTIONS: QuickAction[] = [
   { to: "/personen", label: "Personen & Datenschutz", icon: ShieldCheck },
 ];
 
+/**
+ * The count of the OFFENE_POSTEN row of /api/fristen, or null where the row reports none: status OK is
+ * zero, shown only where zero is a statement about tenant arrears (no scope or a rental scope); a WEG
+ * scope keeps "nicht ausgewiesen". Only a DUE row carries a count, and only in its text (recorded debt).
+ */
+function overdueItemsCount(row: DeadlineItem | undefined, zeroIsReported: boolean): number | null {
+  if (row?.status === "OK") return zeroIsReported ? 0 : null;
+  if (row?.status !== "DUE") return null;
+  const digits = row.detail.match(/\d+/);
+  return digits ? Number(digits[0]) : null;
+}
+
 function todayIso(): string {
   return calendarIso(new Date());
 }
@@ -94,6 +107,7 @@ function DashboardContent() {
   const [scopeRequired, setScopeRequired] = useState<boolean | null>(null);
   const [revision, setRevision] = useState(0);
   const [scopeId, setScopeId] = useState<string | null>(null);
+  const [scopeType, setScopeType] = useState<string | null>(null);
   const [resultScope, setResultScope] = useState<string | null | undefined>(undefined);
   const loading = resultScope !== scopeId;
 
@@ -140,8 +154,7 @@ function DashboardContent() {
   const actionItems = [...overdue, ...due];
 
   const openItemsEntry = fristen?.find((f) => f.kind === "OFFENE_POSTEN");
-  const openItemsMatch = openItemsEntry?.detail.match(/\d+/);
-  const openItemsCount = openItemsMatch ? Number(openItemsMatch[0]) : null;
+  const openItemsCount = overdueItemsCount(openItemsEntry, !scopeId || scopeType === "MIET");
   const openItemsAvailable = financeAvailable && openItemsCount !== null;
 
   const dateLabel = new Intl.DateTimeFormat("de-DE", {
@@ -171,7 +184,7 @@ function DashboardContent() {
       </div>
 
       <div className="form-grid max-w-xl">
-        <AccountingScopeSelector capability="read" value={scopeId} onChange={id => { if (id !== scopeId) { setResultScope(undefined); setScopeId(id); } }} />
+        <AccountingScopeSelector capability="read" value={scopeId} onChange={(id, type) => { if (id !== scopeId) { setResultScope(undefined); setScopeId(id); setScopeType(type ?? null); } }} />
       </div>
       {scopeRequired && !scopeId && <p>Finanzielle Fristen: Abrechnungskreis auswählen</p>}
       {error && !loading && (
@@ -298,7 +311,7 @@ function DashboardContent() {
 
       {session?.role === "READ_ONLY" && (
         <p className="text-xs text-muted-foreground">
-          Hinweis: Sie sind im Nur-Lesen-Modus angemeldet.
+          Hinweis: Sie sind als „{ROLE_LABELS.READ_ONLY}“ angemeldet und können Daten nur ansehen.
         </p>
       )}
     </div>

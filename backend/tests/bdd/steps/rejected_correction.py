@@ -183,7 +183,7 @@ async def rejected_page(browser_world, amount):
     await expect(notice.get_by_role("link", name="Zur bestätigten Version", exact=True)).to_have_attribute(
         "href", f"/kosten/{_state(browser_world.world)['cost']['id']}")
     await expect(button(page, "Neue Korrektur erstellen")).to_be_visible()
-    await expect(button(page, "Bestaetigen")).to_have_count(0)
+    await expect(button(page, "Bestätigen")).to_have_count(0)
 
 
 @when(parsers.parse("I open the confirmed cost item at {width:d} px"))
@@ -236,7 +236,7 @@ async def new_correction_page(browser_world, amount):
     await expect(page).to_have_url(f"{browser_world.session.base_url}/kosten/{new['id']}")
     notice = page.locator(".card").filter(has_text="Diese Korrektur ist noch nicht bestätigt")
     await expect(notice).to_contain_text(f"Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die bestätigte Version über {euro(amount)}")
-    await expect(button(page, "Bestaetigen")).to_be_visible()
+    await expect(button(page, "Bestätigen")).to_be_visible()
     await _capture(browser_world, "new-correction-page", page.viewport_size["width"])
     # It was made from the confirmed content; nothing confirmed was rewritten.
     assert (new["status"], new["gross_amount"], new["document_number"]) == ("needs_review", "90.00", "R-100"), new

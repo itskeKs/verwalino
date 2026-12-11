@@ -33,17 +33,19 @@ async function cleanPreview() {
   await screen.findByRole("table", { name: "CSV-Vorschau" });
 }
 function confirm() { fireEvent.click(screen.getByRole("checkbox", { name: /geprüften CSV-Zeilen/ })); }
+// The page also reads the organization's lifecycle status; these tests count the requests of the list and the import.
+function listGets(get: { mock: { calls: unknown[][] } }) { return get.mock.calls.filter(([url]) => url !== "/api/organizations/me"); }
 it("keeps the entry closed without import requests and opens a real template link", async () => {
   const get = vi.spyOn(api, "get").mockResolvedValue({ items: [], next_cursor: null });
   const post = vi.spyOn(api, "post");
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   await screen.findByText("Keine Objekte vorhanden.");
   expect(screen.queryByLabelText("CSV-Datei")).not.toBeInTheDocument();
-  expect(get).toHaveBeenCalledTimes(1); expect(post).not.toHaveBeenCalled();
+  expect(listGets(get)).toHaveLength(1); expect(post).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "CSV-Stammdaten importieren" }));
   expect(screen.getByRole("link", { name: "CSV-Vorlage herunterladen" })).toHaveAttribute("href", "/api/properties/import/template.csv");
   expect(screen.getByRole("link", { name: "CSV-Vorlage herunterladen" })).toHaveAttribute("download");
-  expect(screen.getByLabelText("CSV-Datei")).toBeVisible(); expect(get).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("CSV-Datei")).toBeVisible(); expect(listGets(get)).toHaveLength(1);
 });
 it.each(["READ_ONLY", "UNKNOWN"])("hides all import controls for %s", async role => {
   auth.role = role; vi.spyOn(api, "get").mockResolvedValue({ items: [], next_cursor: null });
@@ -59,7 +61,7 @@ it("previews all three kinds, preserves decimal text and requires explicit confi
   expect(post).toHaveBeenCalledWith({ csv_text: csv, data_audience: null }, expect.any(AbortSignal));
   const table = screen.getByRole("table", { name: "CSV-Vorschau" });
   for (const text of ["property", "unit", "person", "75,25", "ada@example.test"]) expect(within(table).getByText(text)).toBeVisible();
-  expect(screen.getByText("1 Objekte · 1 Einheiten · 1 Kontakte")).toBeVisible();
+  expect(screen.getByText("1 Objekt · 1 Einheit · 1 Kontakt")).toBeVisible();
   expect(screen.getByRole("button", { name: "Stammdaten importieren" })).toBeDisabled();
   confirm(); fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));
   await screen.findByRole("region", { name: "Importergebnis" });
@@ -201,6 +203,6 @@ it("reloads the paginated property list once after a successful import", async (
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>); await screen.findByText("Keine Objekte vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "CSV-Stammdaten importieren" })); await cleanPreview(); confirm();
   fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" })); await screen.findByRole("region", { name: "Importergebnis" });
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-  expect(get.mock.calls.every(([url]) => url.startsWith("/api/properties/page"))).toBe(true);
+  await waitFor(() => expect(listGets(get)).toHaveLength(2));
+  expect(listGets(get).every(([url]) => String(url).startsWith("/api/properties/page"))).toBe(true);
 });

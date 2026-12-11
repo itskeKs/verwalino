@@ -1,8 +1,13 @@
 """Portable organization exports through the authenticated, RLS-bound API."""
+import errno
 import hashlib
+import inspect
 import io
 import json
+import logging
 import tarfile
+import tempfile
+import tracemalloc
 import os
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -330,3 +335,88 @@ async def test_export_omits_second_factor_credentials(rent_world, export_store):
         assert not any("second_factor" in name or "recovery_code" in name for name in files), (
             f"credential tables leaked into the archive: {sorted(files)}"
         )
+
+
+class FullTemporaryDirectory:
+    """A default temporary directory without any room: every creation there fails with ENOSPC.
+
+    The hosted app container has a read-only root and a 128 MiB `/tmp`, while one staging organization
+    holds about 310 MB of originals (#1107). A file or directory that `tempfile` creates without an
+    explicit directory lands in that `/tmp`, and a copy of the originals fills it up. Every creator is
+    guarded (`TemporaryFile`, `NamedTemporaryFile`, `mkstemp`, `mkdtemp`; `TemporaryDirectory` and a
+    `SpooledTemporaryFile` that rolls over reach them), so no way of staging the archive there passes.
+    One created in another directory is allowed.
+    """
+
+    def __init__(self, monkeypatch):
+        self.refused = []
+        for name in ("TemporaryFile", "NamedTemporaryFile", "mkstemp", "mkdtemp"):
+            monkeypatch.setattr(tempfile, name, self._guard(name, getattr(tempfile, name)))
+
+    def _guard(self, name, create):
+        signature = inspect.signature(create)
+
+        def guarded(*args, **kwargs):
+            directory = signature.bind(*args, **kwargs).arguments.get("dir")
+            if directory is None or os.path.realpath(directory) == os.path.realpath(tempfile.gettempdir()):
+                self.refused.append(name)
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return create(*args, **kwargs)
+        return guarded
+
+
+async def test_export_of_originals_beyond_the_temporary_space_uses_none_of_it(rent_world, export_store, monkeypatch):
+    """#1107 scaled down: originals of 12 MiB against a `/tmp` without room and an 8 KiB memory spool."""
+    from app.api import organizations as routes
+    from app.services import organization_export_service as service
+    originals = [b"%PDF-1.4\n" + os.urandom(4 * 1024**2 - 9) for _ in range(3)]
+    async with api_client(rent_world) as api:
+        uploaded = {}
+        for number, content in enumerate(originals):
+            response = await api.post("/api/attachments", files={"file": (f"Original {number}.pdf", content, "application/pdf")},
+                                      data={"property_id": str(rent_world["property"]), "title": f"Original {number}"})
+            assert response.status_code == 201, response.text
+            uploaded[response.json()["id"]] = content
+        temporary, measured = FullTemporaryDirectory(monkeypatch), {}
+
+        async def measured_export(*args, **kwargs):
+            tracemalloc.start()
+            try:
+                return await service.create_export(*args, **kwargs)
+            finally:
+                measured["peak"] = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+        monkeypatch.setattr(service, "SPOOL_BYTES", 8 * 1024)
+        monkeypatch.setattr(routes, "create_export", measured_export)
+        response = await api.post("/api/organizations/export")
+        assert response.status_code == 200, response.text
+    # The import accepts only a gzip header without flags (no file name).
+    assert response.content[:4] == b"\x1f\x8b\x08\x00"
+    files = unpack(response.content)
+    assert {member: files[f"documents/{member}"] for member in uploaded} == uploaded
+    # Not one byte of the archive or of an original passes through the temporary directory, and no
+    # buffer in memory grows with the originals: 12 MiB of them cost less than a single 4 MiB one.
+    assert temporary.refused == []
+    assert measured["peak"] < 4 * 1024**2, measured
+
+
+@pytest.mark.parametrize("failure", [OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)), KeyError("synthetic row shape")],
+                         ids=["no-space", "unexpected"])
+async def test_a_failed_export_explains_itself_in_german_with_its_request_id(rent_world, export_store, monkeypatch, caplog, failure):
+    from app.services import organization_export_service as service
+
+    def fail(*args, **kwargs):
+        raise failure
+    monkeypatch.setattr(service, "add_bytes", fail)
+    with caplog.at_level(logging.ERROR):
+        async with api_client(rent_world, raise_app_exceptions=False) as api:
+            response = await api.post("/api/organizations/export")
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": "Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut. "
+                  "Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.",
+        "request_id": response.headers["X-Request-ID"]}
+    # The reference finds the cause: the log keeps the original exception, not only the status.
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+    assert not list(service.export_store()._root.rglob("*.pending"))
+    assert not list(service.export_store()._root.rglob("*.tar.gz"))

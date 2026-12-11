@@ -23,7 +23,7 @@ export class ApiError extends Error {
 
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
   const items = Array.isArray(detail.missing_dependencies) ? detail.missing_dependencies : detail.entity ? [detail] : [];
-  return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "–"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "–"}`).join("\n\n") || undefined;
+  return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "—"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "—"}`).join("\n\n") || undefined;
 }
 
 function financialInputMessage(detail: { blockers?: { code: string }[] }): string {
@@ -80,7 +80,7 @@ async function responseError(response: Response): Promise<ApiError> {
 async function request<T>(
   url: string,
   options: RequestInit = {},
-  responseType: "json" | "blob" = "json",
+  responseType: "json" | "blob" | "download" = "json",
 ): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -98,12 +98,18 @@ async function request<T>(
   // 204 No Content has no body
   if (res.status === 204 && responseType === "json") return undefined as T;
 
+  // A download that also reads what the server says about it in the headers.
+  if (responseType === "download") return { blob: await res.blob(), headers: res.headers } as T;
+
   return (responseType === "blob" ? res.blob() : res.json()) as Promise<T>;
 }
 
 export const api = {
   getBlob(url: string, options?: RequestInit): Promise<Blob> {
     return request<Blob>(url, options, "blob");
+  },
+  getDownload(url: string, options?: RequestInit): Promise<{ blob: Blob; headers: Headers }> {
+    return request<{ blob: Blob; headers: Headers }>(url, options, "download");
   },
   get<T>(url: string, options?: RequestInit): Promise<T> {
     return request<T>(url, options);

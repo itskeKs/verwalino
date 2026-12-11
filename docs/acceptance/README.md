@@ -84,7 +84,15 @@ worktree and shows exactly what the PR changed. The script has four subcommands:
   script's name pattern and marker and is not a link. The record of the run is the acceptance lock,
   not the scratch directory, so a `stop` that was interrupted can simply be run again: a scratch
   directory that is already gone or half removed does not keep the locks. A directory that fails the
-  checks is left in place and named, with the exit status 1, after the locks are released.
+  checks is left in place and named, with the exit status 1, after the locks are released. Without an
+  acceptance lock `stop` exits 1 and says that nothing was stopped (a repeat after a completed `stop`,
+  or a lock that someone removed by hand: it then names a busy port and a test database lock that names
+  `acceptance-env` as leftovers to report to the owner, and signals and removes nothing).
+
+The two locks of a running instance have no age limit: an instance holds them for hours, and no other session
+removes them. Only the session that started the instance ends it with `stop`. A test run that waits for the test
+database lock is told who holds it and how to check before anyone removes it; a direct pytest run that does not
+hold the lock refuses to start ([CONTRIBUTING.md](../../CONTRIBUTING.md#running-the-tests)).
 
 The instance runs only the API: it has no provider and no declaration worker. For a user check that needs the
 declaration import, the launching session (never the tester) processes the queued import with the offline
@@ -199,8 +207,9 @@ rounds ([AGENTS.md](../../AGENTS.md), "Work comes from issues").
   GDPR.
 - **Everything else is recorded.** A finding outside those four categories, from a review or a
   blind run, goes to one place as in [AGENTS.md](../../AGENTS.md#work-comes-from-issues): a
-  comment line on its class's bundle, on the open issue that covers it, or on the inbox. It does
-  not start another round or run, and the merge comment names what was recorded where.
+  comment line on its class's bundle, on the open issue that covers it, or on the inbox. It is
+  not fixed in passing and does not start another round or run, and the merge comment names what
+  was recorded where.
 
 ## Mandatory last step: cleanup
 

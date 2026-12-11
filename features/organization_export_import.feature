@@ -8,6 +8,18 @@ Feature: Organization export import
     Then the archive contains its rental records and the unchanged original
     And the archive contains no credentials or data of the other organization
 
+  Scenario: An export above the capacity of this installation is delivered with the statement that it cannot be imported there
+    Given a separate organization has rental records and an original for export
+    And this installation can import archives of at most 1 KiB
+    When its administrator downloads the organization archive
+    Then the archive contains its rental records and the unchanged original
+    And the download says that the archive cannot be imported on this installation because of its archive size
+
+  Scenario: An export within the capacity of this installation carries no statement
+    Given a separate organization has rental records and an original for export
+    When its administrator downloads the organization archive
+    Then the download says nothing about the import capacity
+
   Scenario: An administrator imports into an empty organization with consistent identities
     Given a separate organization has rental records and an original for export
     When its administrator downloads the organization archive
@@ -27,6 +39,25 @@ Feature: Organization export import
     And the archive is imported into an empty organization
     Then the imported property list shows the form property and its payment of 700.00 on 15.03.2026
 
+  Scenario: Records made in the property form and by the CSV import keep their deletion refusal after a restore
+    Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+
+  Scenario: Records made in the property form and by the CSV import keep their deletion refusal when restored beside their source
+    Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+    And the restored receipts name the archived administrator's account, which cannot sign in, as their actor
+
+  Scenario: Records a clerk made in the property form and by the CSV import keep their deletion refusal after a restore
+    Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import that its clerk made for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+
   Scenario: An organization whose tasks were created in the task form is restored beside its source
     Given a separate organization has a task on its property and a task without a property from the task form for export
     When its administrator downloads the organization archive
@@ -40,6 +71,13 @@ Feature: Organization export import
     Then the imported organization has equal entity counts and normalized content
     And the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals
     And the restored binding of that payment names the clerk's account, which cannot sign in, as its reviewer
+
+  Scenario: Booked rent and an operating-cost advance on a scope-classified bank account both survive a restore
+    Given a separate organization has rent and an operating-cost advance booked on a scope-classified bank account for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported payments list shows both booked payments of 700.00 rent and 150.00 advance on 15.03.2026
+    And the import summary counts both payments and excludes the reused administrator and seeded catalog
 
   Scenario Outline: A clerk's rent payment that the administrator reversed is restored linked to its Storno whichever the archive lists first
     Given a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export
@@ -96,6 +134,48 @@ Feature: Organization export import
     And the administrator of the empty organization imports the archive
     Then the import is refused with a sentence that names that address and writes nothing
     And the colleague signs in with their own password
+
+  Scenario: An archive with a Laufendes Konto without an IBAN is refused and nothing is imported
+    Given a separate organization has the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000" for export
+    When its administrator downloads the organization archive
+    And the archive lists the Konto "Hauskonto" without an IBAN
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with a sentence that names "Hauskonto" and says that a laufendes Konto needs an IBAN
+    And the empty organization holds no property and no bank account
+
+  Scenario: An archive whose Laufendes Konto has an IBAN is imported
+    Given a separate organization has the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000" for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization
+    Then the imported organization lists the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000"
+
+  Scenario: Mahneinstellungen and an AI key saved before an import do not block it
+    Given a separate organization has rental records and the Mahneinstellungen 0.00, 5.00 and 6.00 without default interest for export
+    When its administrator downloads the organization archive
+    And the administrator of the empty organization saves the Mahneinstellungen 0.00, 3.00 and 4.00 with default interest
+    And the administrator of the empty organization saves an AI key with the provider confirmation
+    And the administrator of the empty organization imports the archive
+    Then the import succeeds
+    And the Mahneinstellungen of the importing organization show 0.00, 5.00 and 6.00 without default interest
+    And the AI settings of the importing organization still say that a key is stored
+
+  Scenario: Saved settings beside a property still make an organization non-empty
+    Given a separate organization has rental records and the Mahneinstellungen 0.00, 5.00 and 6.00 without default interest for export
+    When its administrator downloads the organization archive
+    And the administrator of the empty organization saves the Mahneinstellungen 0.00, 3.00 and 4.00 with default interest
+    And the administrator of the empty organization saves an AI key with the provider confirmation
+    And the administrator of the empty organization creates the property "Lindenhof"
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with "Daten können nur in eine leere Organisation importiert werden."
+    And the Mahneinstellungen of the importing organization show 0.00, 3.00 and 4.00 with default interest
+
+  @browser
+  Scenario: Organization data actions confirm the browser download and a completed restore
+    Given a separate organization has rental records for export
+    When its administrator downloads the organization archive
+    And an administrator exports from the organization data card via settings
+    And the administrator of an empty organization restores the archive in the browser
+    Then the card confirms the import, clears the file and disables another import
 
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure

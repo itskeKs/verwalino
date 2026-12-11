@@ -21,7 +21,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from app.engine.payment_record import HAUSGELD, RECEIVED, TAKEN_BACK
+from app.engine.payment_record import HAUSGELD, NETTED, RECEIVED, TAKEN_BACK
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_weg_standing_statement import reserve_scopes
@@ -60,15 +60,16 @@ async def world(session, seed):
     return ids
 
 
-async def freeze(session, ids, key, year, held=(), *, version='m4.18.0', day=20):
-    """A finalized WEG statement of `year` in the scope `key`, holding `held` (entries of its frozen payment record)."""
+async def freeze(session, ids, key, year, held=(), *, version='m4.18.0', day=20, listed=True):
+    """A finalized WEG statement of `year` in the scope `key`, holding `held` (entries of its frozen payment record). With
+    `listed=False` it is an assigned-month statement (`version` of m4.4.0 to m4.11.x, no record) whose roster does not name the owner."""
     scope = KEYS[key]
     entries = [{'owner_profile_id': str(ids['owner']), 'movement_id': str(ids[name]), 'type': HAUSGELD, 'role': role,
                 'cash': cash, 'paid': cash, 'levy': '0.00', 'out': '0.00'} for name, role, cash in held]
+    roster = [{'owner_profile_id': str(ids['owner']), 'paid_total': str(sum((D(cash) for _, _, cash in held), D('0.00')))}]
     payload = {'engine_version': version, 'reserve_ledger': {'closing_balance': '0.00', 'entries': []},
-               'inputs': {'payment_record': entries, 'plan_advances': [],
-                          'paid_advances': [{'owner_profile_id': str(ids['owner']),
-                                             'paid_total': str(sum((D(cash) for _, _, cash in held), D('0.00')))}]}}
+               'inputs': {**({'payment_record': entries} if listed else {}), 'plan_advances': [],
+                          'paid_advances': roster if listed else []}}
     params = {**ids, 'run': uuid.uuid4(), 'start': date(year, 1, 1), 'end': date(year, 12, 31), 'kind': WEG, 'digest': 'a' * 64,
               'finalized_at': datetime(year + 1, 1, day, 12, tzinfo=timezone.utc), 'payload': json.dumps(payload),
               'mandate': ids[MANDATE[key]] if MANDATE[key] else None}
@@ -139,6 +140,33 @@ async def test_the_statement_of_a_scope_reads_the_statements_of_its_reserve_only
         # 600,00 has paid 600,00 and nothing leaves the reserve for it, so the take-back has paid -600,00 and out 0,00; a statement
         # of another reserve holds nothing of it (no take-back there, no parts)
         assert [(e.paid, e.levy, e.out) for e in record.entries] == [(D(cash), D('0.00'), D('0.00')) for _, _, cash in expected]
+    finally:
+        await migrator_session.execute(text('RESET ROLE'))
+
+
+# The owner of `p` is not on the roster of the assigned-month statement of 2025 (a buyer who holds the unit from 2026): it counted
+# `p` and credited it to nobody (#1164), so the statement of 2026 of the same reserve carries it; with its Storno `q` of 2026 the pair
+# nets there, 0,00 €. A statement of another reserve is never read: the reserve of the scope has no finalized statement of 2025 and
+# the statement of 2026 shows neither of them.
+NETTED_HERE = [('p', NETTED, '600.00'), ('q', NETTED, '-600.00')]
+UNLISTED = {
+    'own-scope': ('a', NETTED_HERE),
+    'a-second-whole-property-scope-of-the-mandate-is-read': ('b', NETTED_HERE),
+    'a-scope-of-one-unit-is-not-read-by-the-whole-property-scope': ('u', []),
+    'a-whole-property-scope-of-another-mandate-is-not-read': ('m', []),
+}
+
+
+@pytest.mark.parametrize('case', sorted(UNLISTED))
+async def test_the_payment_of_an_owner_the_year_did_not_list_is_placed_by_the_statements_of_its_reserve_only(migrator_session, scope_seed, case):
+    holder, expected = UNLISTED[case]
+    ids = await world(migrator_session, scope_seed)
+    await freeze(migrator_session, ids, holder, 2025, version='m4.10.0', listed=False)
+    try:
+        record = await record_of(migrator_session, ids, 'a')
+        assert [(str(e.movement_id), e.role, str(e.cash)) for e in record.entries] == [
+            (str(ids[name]), role, cash) for name, role, cash in expected]
+        assert record.paid(ids['owner']) == D('0.00')
     finally:
         await migrator_session.execute(text('RESET ROLE'))
 

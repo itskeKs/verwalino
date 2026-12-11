@@ -122,6 +122,7 @@ import type {
   HausgeldBookingRequest,
   HausgeldBookingRow,
   Payment,
+  PaymentMutationResult,
   PaymentCreate,
   DepositAccount,
   OpenItem,
@@ -1078,16 +1079,16 @@ export function getPayment(id: string): Promise<Payment> {
   return api.get<Payment>(`/api/payments/${id}`);
 }
 
-export function createPayment(body: PaymentCreate): Promise<Payment> {
-  return api.post<Payment>("/api/payments", body);
+export function createPayment(body: PaymentCreate): Promise<PaymentMutationResult> {
+  return api.post<PaymentMutationResult>("/api/payments", body);
 }
 
 export function updatePayment(id: string, body: Partial<PaymentCreate>): Promise<Payment> {
   return api.patch<Payment>(`/api/payments/${id}`, body);
 }
 
-export function bookPayment(id: string): Promise<Payment> {
-  return api.post<Payment>(`/api/payments/${id}/book`);
+export function bookPayment(id: string): Promise<PaymentMutationResult> {
+  return api.post<PaymentMutationResult>(`/api/payments/${id}/book`);
 }
 
 export function reversePayment(id: string, note?: string): Promise<Payment> {

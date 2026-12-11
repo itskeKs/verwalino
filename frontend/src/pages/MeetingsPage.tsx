@@ -107,7 +107,7 @@ export function MeetingsPage() {
   /** Resolve property name from ID */
   function getPropertyName(propertyId: string): string {
     const prop = properties.find((p) => p.id === propertyId);
-    return prop ? prop.name : "-";
+    return prop ? prop.name : "—";
   }
 
   /** Only show WEG/MISCH properties for meeting creation */
@@ -247,7 +247,7 @@ export function MeetingsPage() {
                 onChange={(e) =>
                   setForm({ ...form, location: e.target.value })
                 }
-                placeholder="z.B. Gemeinschaftsraum"
+                placeholder="z. B. Gemeinschaftsraum"
               />
             </label>
             <label className="form-full-width">
@@ -270,7 +270,7 @@ export function MeetingsPage() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Erstellen..." : "Versammlung anlegen"}
+                {saving ? "Erstellen…" : "Versammlung anlegen"}
               </button>
               <button
                 type="button"
@@ -285,7 +285,7 @@ export function MeetingsPage() {
       )}
 
       {loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : meetings.length === 0 ? (
         <p className="empty-hint">Keine Versammlungen vorhanden.</p>
       ) : (
@@ -310,7 +310,7 @@ export function MeetingsPage() {
                     <td>
                       {MEETING_TYPE_LABELS[m.meeting_type] ?? m.meeting_type}
                     </td>
-                    <td>{m.location || "-"}</td>
+                    <td>{m.location || "—"}</td>
                     <td>
                       <span className={`badge ${STATUS_CSS[m.status] ?? ""}`}>
                         {STATUS_LABELS[m.status] ?? m.status}

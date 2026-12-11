@@ -47,7 +47,7 @@ async def add_lease_and_plan(db, ids):
 
 async def unscoped_reads(api, ids):
     """Every unscoped read of an organization-wide overview or of the levy's own property, as (status, body) pairs."""
-    owner = str(ids['owners'][0])
+    unit = str(ids['units'][0])
     answers = {
         'context': await api.get('/api/fristen/context'),
         'fristen': await api.get('/api/fristen', params={'reference_date': '2025-12-31'}),
@@ -58,7 +58,7 @@ async def unscoped_reads(api, ids):
         'mietkonto_unit_plan': await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}",
                                              params={**PERIOD, 'economic_plan_id': str(ids['plan'])}),
         'dunning_owner': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': owner, **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': unit, **PERIOD, 'reference_date': '2025-12-31'}),
         'dunning_tenant': await api.post('/api/dunning/tenant', json={
             'tenant_profile_id': str(ids['tenant']), 'lease_agreement_id': str(ids['lease']),
             'period_start': '2025-06-01', 'period_end': '2025-06-30', 'reference_date': '2025-07-15'}),
@@ -118,9 +118,10 @@ async def test_enforced_sources_keep_refusing_an_unscoped_read_with_the_plain_40
         answers = await unscoped_reads(api, ids)
         # An economic plan on another property is itself hidden from this caller, which is a different refusal; the unit
         # is hidden by the enforcement like any row of the property, so it is not found.
-        for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan'}:
+        for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan', 'dunning_owner'}:
             assert answers[name] == (404, {'detail': 'Complete report sources not accessible'}), name
         assert answers['mietkonto_unit'] == (404, {'detail': 'Unit not found'})
+        assert answers['dunning_owner'] == (404, {'detail': 'Unit not found'})
 
 
 async def add_property_without_scope(db, ids):
@@ -147,18 +148,18 @@ async def add_property_without_scope(db, ids):
 
 async def reads_without_scope(api, ids):
     """The unscoped reads that concern one lease, one unit or one owner of the property without a scope, as (status, body) pairs."""
-    both = str(ids['owners'][1])
+    on_the_levy_property = str(ids['units'][1])
     answers = {
         'mietkonto_lease': await api.get(f"/api/payments/mietkonto/lease/{ids['b_lease']}", params=PERIOD),
         'open_items_lease': await api.get(f"/api/payments/open-items/lease/{ids['b_lease']}", params=PERIOD),
         'mietkonto_unit': await api.get(f"/api/payments/mietkonto/unit/{ids['b_units'][1]}", params=PERIOD),
         'dunning_owner': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': str(ids['b_owner']), **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': str(ids['b_units'][1]), **PERIOD, 'reference_date': '2025-12-31'}),
         # A unit concerns exactly its own property: the unit of the levy's property is refused, the one of the property
         # without a scope is not, although Berta holds both.
         'mietkonto_unit_on_the_levy_property': await api.get(f"/api/payments/mietkonto/unit/{ids['units'][1]}", params=PERIOD),
         'dunning_owner_on_both': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': both, **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': on_the_levy_property, **PERIOD, 'reference_date': '2025-12-31'}),
     }
     return {name: (answer.status_code, answer.json()) for name, answer in answers.items()}
 
@@ -448,7 +449,7 @@ async def test_report_scope_source_access_answers_for_one_lease_or_owner(levy_db
         params = {**ids, 'org': org or ids['org'], 'sphere': sphere, 'capability': capability, 'lease': lease, 'owner': owner}
         return await read_value(sql, params, actor_key='clerk')
 
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
+    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # One lease or one owner of the property without a scope: as before the levy.
     for capability in ('read', 'prepare'):
         assert await answer(capability=capability, lease=ids['b_lease'])
@@ -468,7 +469,7 @@ async def test_report_scope_source_access_answers_for_one_lease_or_owner(levy_db
     assert not await answer() and not await answer(lease=ids['b_lease'], owner=ids['b_owner'])
     # A scope is answered as before: the subject is not looked at.
     assert await answer(sphere=ids['scope'], lease=ids['lease']) == await read_value(
-        "SELECT report_scope_source_access(:org,:scope,'read')", ids, actor_key='clerk')
+        "SELECT report_scope_source_access(:org,:scope,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # A caller of another organization gets no exemption for the levy organization's lease.
     engine = create_async_engine(APP_RW_URL)
     try:
@@ -513,7 +514,7 @@ async def test_report_scope_source_access_answers_for_one_property(levy_db, levy
     async with client(ids) as api:
         await add_levy_only_property(api, levy_db, ids)
         await create(api, ids)
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
+    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # The property without a scope and without classified finance: as before the levy.
     for capability in ('read', 'prepare'):
         assert await property_answer(ids, capability=capability, subject=ids['other_property'])
@@ -529,7 +530,7 @@ async def test_report_scope_source_access_answers_for_one_property(levy_db, levy
     assert not await property_answer(ids, subject=ids['other_property'], owner=ids['b_owner'])
     # A scope is answered as before: the subject is not looked at.
     assert await property_answer(ids, sphere=ids['scope'], subject=ids['other_property']) == await read_value(
-        "SELECT report_scope_source_access(:org,:scope,'read')", ids, actor_key='clerk')
+        "SELECT report_scope_source_access(:org,:scope,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # A caller of another organization gets no exemption for the levy organization's property.
     engine = create_async_engine(APP_RW_URL)
     try:
@@ -606,23 +607,25 @@ async def test_report_scope_source_access_answers_a_scoped_call_for_an_unclassif
         # scope keeps the five-argument function from answering the scoped call as the unscoped one.
         async with synthetic_enforcement(seed):
             for capability in ('read', 'prepare'):
-                of_the_scope = await read_value("SELECT report_scope_source_access(:org,:scope,:capability)", {**ids, 'capability': capability}, actor_key='actor')
+                of_the_scope = await read_value("SELECT report_scope_source_access(:org,:scope,:capability,NULL,NULL,NULL)", {**ids, 'capability': capability}, actor_key='actor')
                 assert of_the_scope is True
                 for subject in ({'lease': ids['b_lease']}, {'owner': ids['b_owner']}):
                     assert await function_answer(ids, actor_key='actor', capability=capability, **subject) is False
                     assert await function_answer(ids, actor_key='actor', sphere=ids['scope'], capability=capability, **subject) == of_the_scope
 
 
-async def test_the_property_overload_has_the_attributes_and_acl_of_the_function_it_extends(levy_db):
+async def test_the_property_overload_has_the_attributes_of_the_function_it_extends_and_the_runtime_calls_only_it(levy_db):
     old, new = 'report_scope_source_access(uuid,uuid,text)', 'report_scope_source_access(uuid,uuid,text,uuid,uuid,uuid)'
     metadata = text("""SELECT p.prosecdef, p.provolatile::text, p.proconfig, l.lanname, p.prorettype::regtype::text,
         pg_get_userbyid(p.proowner), (SELECT array_agg(CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END ORDER BY a.grantee)
           FROM aclexplode(p.proacl) a WHERE a.privilege_type='EXECUTE')
         FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid=CAST(:signature AS regprocedure)""")
     before, after = [tuple((await levy_db.execute(metadata, {'signature': signature})).one()) for signature in (old, new)]
-    assert after == before
+    assert after[:6] == before[:6]
     assert after[:5] == (True, 'v', ['search_path=pg_catalog, pg_temp', 'row_security=off'], 'plpgsql', 'boolean')
     assert sorted(after[6]) == sorted([after[5], 'app_rw']), after
+    # Revision 0237 took the runtime's EXECUTE from the function it extends: only this overload is called from outside.
+    assert before[6] == [before[5]], before
     assert await levy_db.scalar(text("SELECT has_function_privilege('app_rw',CAST(:signature AS regprocedure),'EXECUTE')"), {'signature': new})
 
 
@@ -753,7 +756,9 @@ def downloads_before_the_levy(answers, label):
 
 
 async def label_of_the_category(db, ids):
-    return await db.scalar(text('SELECT label FROM cost_category WHERE id=:b_category'), ids)
+    """GRUNDSTEUER as a user reads it in a report: the seed stores „oeffentliche“, the reports show „öffentliche“ (#637)."""
+    assert await db.scalar(text('SELECT code FROM cost_category WHERE id=:b_category'), ids) == 'GRUNDSTEUER'
+    return 'Grundsteuer / öffentliche Lasten'
 
 
 async def test_levy_leaves_the_downloads_of_a_property_without_a_scope_as_before(levy_db, levy_fixture):
@@ -809,7 +814,7 @@ async def test_report_scope_source_access_answers_an_export_for_one_property(lev
         await add_levy_only_property(api, levy_db, ids)
         assert await property_answer(ids, capability='export', subject=ids['other_property'])
         await create(api, ids)
-    export = "SELECT report_scope_source_access(:org,NULL,'export')"
+    export = "SELECT report_scope_source_access(:org,NULL,'export',NULL,NULL,NULL)"
     # The export of the whole organization, which names no property, is refused as it was before this change.
     assert not await read_value(export, ids, actor_key='clerk')
     assert not await property_answer(ids, capability='export')
@@ -822,7 +827,7 @@ async def test_report_scope_source_access_answers_an_export_for_one_property(lev
         assert not await property_answer(ids, capability='export', subject=ids[key]), key
     # No single subject, or a scope: answered by the three-argument function, whatever property the call names.
     assert not await property_answer(ids, capability='export', subject=ids['other_property'], lease=ids['b_lease'])
-    scoped = await read_value("SELECT report_scope_source_access(:org,:scope,'export')", ids, actor_key='clerk')
+    scoped = await read_value("SELECT report_scope_source_access(:org,:scope,'export',NULL,NULL,NULL)", ids, actor_key='clerk')
     assert await property_answer(ids, sphere=ids['scope'], capability='export', subject=ids['other_property']) == scoped
     # A caller of another organization gets no exemption for the levy organization's property.
     engine = create_async_engine(APP_RW_URL)
@@ -1069,7 +1074,6 @@ async def test_levy_still_refuses_a_source_check_of_a_sepa_read_that_names_no_pr
     async with client(ids) as api:
         await create(api, ids)
     assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
     assert await property_answer(ids, subject=ids['other_property'])
     assert await levy_db.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_name='bank_account' AND column_name='property_id'")) == 'NO'
 

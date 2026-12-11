@@ -13,6 +13,8 @@ import { ListSearch, MoreResults } from "../components/ListSearch";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { MasterImport } from "../components/MasterImport";
+import { useOrganizationLifecycle } from "../hooks/useOrganizationLifecycle";
+import { COOLING_OFF_READ_ONLY_REASON } from "../api/organizationLifecycle";
 
 const MANAGEMENT_TYPES: { value: ManagementType; label: string }[] = [
   { value: "MIET", label: "Mietobjekt" },
@@ -44,6 +46,9 @@ const EMPTY_FORM: PropertyCreate = {
 export function PropertiesPage() {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  // During the cooling-off period of a pending deletion the API refuses every write: say so up front instead of on save.
+  const { coolingOff } = useOrganizationLifecycle();
+  const lock = coolingOff ? { disabled: true, "aria-describedby": "properties-read-only-reason" } : {};
   const page = usePagedList<Property>("/api/properties/page");
   const properties = page.items;
   const reload = page.reload;
@@ -149,17 +154,20 @@ export function PropertiesPage() {
       <div className="property-page-header">
         <div><p className="section-label">Ihr Bestand</p><h1>Objekte</h1></div>
         {isWrite && <div className="property-actions">
-          <button className="btn" aria-expanded={showMasterImport} aria-controls="master-import-panel" onClick={() => { setMasterImportOpened(true); setShowMasterImport(value => !value); }}>
+          <button className="btn" aria-expanded={showMasterImport} aria-controls="master-import-panel" onClick={() => { setMasterImportOpened(true); setShowMasterImport(value => !value); }} {...lock}>
             CSV-Stammdaten importieren
           </button>
-          <Link className="btn" to="/teilungserklaerung/import">
-            Teilungserklärung importieren
-          </Link>
-          <button className="btn btn--primary" onClick={openCreate}>
+          {coolingOff
+            ? <button className="btn" {...lock}>Teilungserklärung importieren</button>
+            : <Link className="btn" to="/teilungserklaerung/import">
+              Teilungserklärung importieren
+            </Link>}
+          <button className="btn btn--primary" onClick={openCreate} {...lock}>
             + Neues Objekt
           </button>
         </div>}
       </div>
+      {isWrite && coolingOff && <p id="properties-read-only-reason" className="mb-3 text-sm text-muted-foreground">{COOLING_OFF_READ_ONLY_REASON}</p>}
 
       {isWrite && masterImportOpened && <div id="master-import-panel" hidden={!showMasterImport}><MasterImport onImported={reload} /></div>}
       <ListSearch label="Objekte suchen" onSearch={page.setQuery} />
@@ -192,7 +200,7 @@ export function PropertiesPage() {
               </select>
             </label>
             <label>
-              Strasse
+              Straße
               <input
                 type="text"
                 value={form.street ?? ""}
@@ -264,7 +272,7 @@ export function PropertiesPage() {
             </fieldset>}
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>
                 Abbrechen
@@ -276,7 +284,7 @@ export function PropertiesPage() {
       )}
 
       {loading && properties.length === 0 ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : properties.length === 0 ? (
         <p className="empty-hint">{page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."}</p>
       ) : (
@@ -304,9 +312,9 @@ export function PropertiesPage() {
                       {p.management_type}
                     </span>
                   </td>
-                  <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "-"}</td>
+                  <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</td>
                   <td>{settlementPeriodPattern(p.fiscal_year_start_month)}</td>
-                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEdit(p)}>Bearbeiten</button>}</td>
+                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEdit(p)} {...lock}>Bearbeiten</button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -318,7 +326,7 @@ export function PropertiesPage() {
             <h2><Link className="link" to={`/objekte/${property.id}`}>{property.name}</Link></h2>
             <p className="property-card-address">{[property.street, property.zip_code, property.city].filter(Boolean).join(", ") || "Keine Adresse hinterlegt"}</p>
             <dl><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>
-            <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)}>Bearbeiten</button>}</div>
+            <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)} {...lock}>Bearbeiten</button>}</div>
           </article>)}
         </div></>
       )}

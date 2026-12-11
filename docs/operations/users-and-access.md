@@ -191,6 +191,18 @@ via a persistent session generation. Reactivation does not revive old cookies.
 The live check is performed again under the ACL lock; role/active changes
 and non-sensitive audit data are stored atomically. The actual local
 desktop/smartphone flow is `scripts/acceptance/t57_users_browser.cjs`.
+Signing out ends only the presented session on the server (a copied cookie is refused
+afterwards; the user's other sessions stay valid). The database remembers the sign-out
+for the longest a cookie can verify, 30 days after its issue, not for the maximum age
+in force at that moment: raising `session_max_age_seconds` (7200 s by default) later
+revives no cookie that was signed out on this build or a later one. A sign-out made on
+an earlier build (v0.5.1 and before) was remembered only for the maximum age of that
+time plus five minutes and its row may already be gone: do not raise the setting within
+30 days of the upgrade (rotating `session_secret` is not a remedy: it also breaks every
+second factor and every stored AI key, see
+[DEPLOY.md](../../DEPLOY.md#rotating-the-session-secret)). The setting is refused above 30 days at start-up. Finished rows are removed in bounded batches of 500 after a sign-out has
+answered; a sign-out never waits for the cleanup
+([architecture 4.3](../architecture.md#43-loginsession-approach-recommendation-decision)).
 The authenticated generation is also retained in later knowledge/plan transactions;
 the isolated review runtime may only verify sessions, not look up
 passwords. Unknown legacy roles are displayed as invalid and rejected at login,

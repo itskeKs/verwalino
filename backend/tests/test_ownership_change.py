@@ -164,41 +164,38 @@ async def finalize_plan(api, w, *, planned_amount="365.00"):
     return plan
 
 
-@pytest.mark.parametrize('start,end,months', [
-    ('2025-01-01', '2027-12-31', {'seller': list(range(1, 7)), 'buyer': list(range(7, 13))}),
-    ('2026-09-01', '2026-12-31', {'seller': [], 'buyer': list(range(9, 13))}),
+@pytest.mark.parametrize('start,end,months,changed', [
+    # The owners changed on 1 July 2026 (the buyer's first day): one notice never spans both groups (#788, #1127).
+    ('2025-01-01', '2027-12-31', None, '01.07.2026'),
+    ('2026-01-01', '2026-06-30', list(range(1, 7)), None),
+    ('2026-07-01', '2026-12-31', list(range(7, 13)), None),
+    ('2026-09-01', '2026-12-31', list(range(9, 13)), None),
 ])
-async def test_owner_dunning_uses_the_same_plan_window_and_transfers_as_the_account(
-    client_a_admin, ownership_world, start, end, months,
+async def test_unit_dunning_uses_the_same_plan_window_and_transfers_as_the_account(
+    client_a_admin, ownership_world, start, end, months, changed,
 ):
     w, api = ownership_world, client_a_admin
     await create_owner(api, w, valid_to='2026-06-30')
     await create_owner(api, w, 'buyer', valid_from='2026-07-01')
     plan = await finalize_plan(api, w, planned_amount='4800.00')
     period = {'period_start': start, 'period_end': end, 'economic_plan_id': plan}
-    # The unit account owes the whole window whoever owns the unit on each due date; dunning is per owner.
+    # The unit account owes the whole window whoever owns the unit on each due date; the notice takes one group of owners.
     ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
     assert ledger.status_code == 200, ledger.text
-    unit_months = sorted(set(months['seller']) | set(months['buyer']))
-    assert Decimal(ledger.json()['soll_total']) == Decimal('400.00') * len(unit_months)
-    assert [r['period_month'] for r in ledger.json()['open_items']] == unit_months
-    for owner in ('seller', 'buyer'):
-        expected = Decimal('400.00') * len(months[owner])
-        notice = await api.post('/api/dunning/owner', json={**period,
-            'owner_profile_id': w[owner], 'reference_date': '2028-01-15'})
-        if not months[owner]:
-            assert notice.status_code == 422, notice.text
-            assert notice.json()['detail'] == (
-                'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum '
-                'zum Stichtag keine überfälligen Beträge.'
-            )
-        else:
-            assert notice.status_code == 201, notice.text
-            assert Decimal(notice.json()['principal_amount']) == expected
-            assert [r['period_month'] for r in notice.json()['included_items']] == months[owner]
+    notice = await api.post('/api/dunning/owner', json={**period, 'unit_id': w['unit'], 'reference_date': '2028-01-15'})
+    if months is None:
+        assert notice.status_code == 422, notice.text
+        assert notice.json()['detail'] == {'code': 'dunning_unit_owners_changed', 'message': (
+            f'Im gewählten Zeitraum wechselten die Eigentümer der Einheit 1 am {changed}. '
+            'Bitte wählen Sie einen Zeitraum davor oder danach.')}
+        return
+    assert notice.status_code == 201, notice.text
+    assert Decimal(notice.json()['principal_amount']) == Decimal('400.00') * len(months)
+    assert [r['period_month'] for r in notice.json()['included_items']] == months
+    assert notice.json()['unit_id'] == w['unit'] and notice.json()['owner_profile_id'] is None
 
 
-async def test_owner_dunning_refuses_the_same_history_gap_as_the_account(client_a_admin, ownership_world):
+async def test_unit_dunning_refuses_the_same_history_gap_as_the_account(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     await create_owner(api, w, valid_to='2026-06-30')
     plan = await finalize_plan(api, w, planned_amount='4800.00')
@@ -210,29 +207,33 @@ async def test_owner_dunning_refuses_the_same_history_gap_as_the_account(client_
     await pay_without_unit(api, w, 'seller')
     ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
     notice = await api.post('/api/dunning/owner', json={**period,
-        'owner_profile_id': w['seller'], 'reference_date': '2027-01-15'})
+        'unit_id': w['unit'], 'reference_date': '2027-01-15'})
     for response in (ledger, notice):
         assert response.status_code == 422, response.text
         assert response.json()['detail']['code'] == 'hausgeld_ownership_invalid'
     assert ledger.json()['detail'] == notice.json()['detail']
-    assert (await api.get('/api/dunning', params={'owner_profile_id': w['seller']})).json() == []
+    assert [row for row in (await api.get('/api/dunning')).json() if row['unit_id'] == w['unit']] == []
 
 
-async def test_owner_dunning_cannot_use_a_foreign_plan(
+async def test_unit_dunning_cannot_use_a_foreign_plan_or_a_foreign_unit(
     client_a_admin, client_b_admin, ownership_world,
 ):
     w, api = ownership_world, client_a_admin
     await create_owner(api, w)
     plan = await finalize_plan(api, w, planned_amount='4800.00')
-    person = await client_b_admin.post('/api/persons', json={'first_name': 'Synthetic', 'last_name': 'Beta'})
-    assert person.status_code == 201, person.text
-    owner = await client_b_admin.post('/api/owner-profiles', json={'person_id': person.json()['id']})
-    assert owner.status_code == 201, owner.text
-    body = {'owner_profile_id': owner.json()['id'], 'economic_plan_id': plan,
+    property_b = await client_b_admin.post('/api/properties', json={'name': 'Synthetic Beta', 'management_type': 'WEG'})
+    assert property_b.status_code == 201, property_b.text
+    unit_b = await client_b_admin.post('/api/units', json={
+        'property_id': property_b.json()['id'], 'number': '1', 'usage_type': 'WOHNUNG'})
+    assert unit_b.status_code == 201, unit_b.text
+    body = {'unit_id': unit_b.json()['id'], 'economic_plan_id': plan,
         'period_start': '2026-01-01', 'period_end': '2026-12-31', 'reference_date': '2027-01-15'}
     for plan_id in (plan, str(uuid.uuid4())):
         response = await client_b_admin.post('/api/dunning/owner', json={**body, 'economic_plan_id': plan_id})
         assert response.status_code == 404, response.text
+    # A unit of another organization is not found either.
+    response = await client_b_admin.post('/api/dunning/owner', json={**body, 'unit_id': w['unit']})
+    assert response.status_code == 404, response.text
 
 
 async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_the_key_date(client_a_admin, ownership_world):
@@ -1007,7 +1008,7 @@ def owner_advances(page):
 @pytest.mark.parametrize("action", ["compute", "finalize"])
 @pytest.mark.parametrize("change,is_refusal", [
     ({"mea_share": "30"}, lambda detail: detail["code"] == "weg_co_owner_shares_mismatch"),  # 50 + 30 is neither 1 nor 100
-    ({"mea_share": None}, lambda detail: detail.startswith("Plan-Berechnung nicht moeglich")),  # another reason
+    ({"mea_share": None}, lambda detail: detail.startswith("Plan-Berechnung nicht möglich")),  # another reason
 ], ids=["shares-do-not-add-up", "share-missing"])
 async def test_a_refused_calculation_leaves_no_result_of_the_earlier_one(
     client_a_admin, ownership_world, action, change, is_refusal,
@@ -1077,9 +1078,12 @@ async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ow
 # of a levy's creation or import whose correction came at or after the levy, which point at the row the levy was
 # calculated from, and refuse it for a moved allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy
 # whose share a corrected row still carries is found through the owner's allocation.
-SKIPS_CORRECTED_ROWS = {"guard_settlement_run_recipient", "guard_special_levy", "payment_computation_context_valid",
-                        "report_scope_source_access", "reserve_contribution_headroom", "validate_dunning_context",
-                        "validate_sev_owner", "validate_special_levy_total"}
+# dunning_notice_owner_ids (migration 0230) takes the owners of a unit on the due days of a draft's items from uncorrected rows
+# (an issued notice reads its frozen ids); validate_dunning_context_before0230 is the kept copy of the guard before 0230.
+SKIPS_CORRECTED_ROWS = {"dunning_notice_owner_ids", "guard_settlement_run_recipient", "guard_special_levy",
+                        "payment_computation_context_valid", "report_scope_source_access", "reserve_contribution_headroom",
+                        "validate_dunning_context", "validate_dunning_context_before0230", "validate_sev_owner",
+                        "validate_special_levy_total"}
 FOLLOWS_THE_ROW_ITSELF = {
     "access_coverage_actor_access", "access_coverage_manifest_pre_intake", "access_coverage_manifest_v1",
     "access_item_disposition_pre_intake", "apply_person_privacy", "dunning_legacy_subject_clear",

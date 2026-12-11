@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { DesignThemeProvider } from "./DesignThemeContext";
 import { useDesignTheme } from "./useDesignTheme";
 import { SettingsPage } from "../pages/SettingsPage";
@@ -15,7 +16,7 @@ function mockReads() {
 }
 function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
 function Probe() { const { theme } = useDesignTheme(); const [value, setValue] = useState(""); return <><output>{theme}</output><input aria-label="Unfinished work" value={value} onChange={e => setValue(e.target.value)} /></>; }
-function View() { return <DesignThemeProvider><Probe /><SettingsPage /></DesignThemeProvider>; }
+function View() { return <MemoryRouter><DesignThemeProvider><Probe /><SettingsPage /></DesignThemeProvider></MemoryRouter>; }
 
 it("defaults to Klar and saves a read-only user's personal choice without remounting work", async () => {
   mockReads();

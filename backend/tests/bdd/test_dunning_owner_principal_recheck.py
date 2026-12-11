@@ -55,7 +55,7 @@ def unscoped_owner(world):
     assert answer.status_code == 200, world.describe_response()
     account = world.run(create_as_actor(world.actor, "/api/bank-accounts", {
         "property_id": prop["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Hausgeld"}))
-    world.data["case"] = {"kind": "hausgeld", "owner": owner["id"], "plan": plan["id"], "account": account["id"],
+    world.data["case"] = {"kind": "hausgeld", "owner": owner["id"], "unit": unit["id"], "plan": plan["id"], "account": account["id"],
                           "period": ("2026-03-01", "2026-03-31"), "scope": None}
 
 
@@ -65,14 +65,15 @@ def two_levies(world):
         create(world, "/api/special-levies", {
             "property_id": world.data["property"]["id"], "accounting_scope_id": world.data["scope"]["id"],
             "amount": "5000.00", "due_date": due_date, "resolution_id": world.data["levy_resolution"]["id"]})
-    world.data["case"] = {"kind": "levy", "owner": world.data["levy_owners"][0]["id"], "plan": None,
+    world.data["case"] = {"kind": "levy", "owner": world.data["levy_owners"][0]["id"], "unit": world.data["levy_units"][0]["id"],
+                          "plan": None,
                           "account": bank_account(world)["id"], "period": ("2026-06-01", "2026-06-30"),
                           "scope": world.data["scope"]["id"]}
 
 
 def make_draft(world, month, day):
     case = world.data["case"]
-    body = {"owner_profile_id": case["owner"], "period_start": case["period"][0], "period_end": case["period"][1],
+    body = {"unit_id": case["unit"], "period_start": case["period"][0], "period_end": case["period"][1],
             "reference_date": f"2026-{month:02d}-{day:02d}"}
     if case["plan"]:
         body["economic_plan_id"] = case["plan"]
