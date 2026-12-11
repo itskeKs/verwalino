@@ -133,6 +133,11 @@ def _external(gross, *amounts, **more):
 
 
 class TestTenantManualAmounts:
+    def test_an_unknown_unit_amount_is_refused_before_the_pool_is_split(self):
+        position = _position("MANUELLER_BETRAG", "100.00", manual=[(0, "10.00"), (1, "80.00")])
+        error = _refused(position, _flats(1))
+        assert "enthalten eine Einheit, die nicht zur Abrechnung gehört" in str(error)
+
     def test_a_single_unit_amount_of_150_against_a_cost_of_100_is_refused(self):
         # The case of the issue: nothing is charged, the refusal names the cost and both sums.
         error = _refused(_manual("100.00", "150.00"), _flats(2))

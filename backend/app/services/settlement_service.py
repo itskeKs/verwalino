@@ -40,7 +40,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database_refusal import constraint_of, sqlstate_of
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
-from app.engine.distribution import ApportionableAmountExceedsCostError, DirectAmountsExceedCostError
+from app.engine.distribution import (
+    ApportionableAmountExceedsCostError,
+    DirectAmountsAcrossStatementsExceedCostError,
+    DirectAmountsExceedCostError,
+    DirectAmountFacts,
+    ManualAmountDiffersAcrossStatementsError,
+    direct_amount_facts,
+    direct_amounts_cap,
+    is_billable_to_tenant,
+    require_charged_total_across_statements,
+    require_direct_total_across_statements,
+    require_same_manual_unit_amount,
+)
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
 from app.engine.rounding import DistributionError
 from app.engine.person_days import MissingHouseholdError
@@ -49,7 +61,7 @@ from app.services.lease_rent_change_service import LeaseRentChangeService
 from app.services.heating_input_service import HeatingConfig, HeatingSliceOverride, HeatingInputService, property_period_run
 from app.engine.settlement import EngineValidationError, compute_bk_settlement
 from app.engine.snapshot import build_snapshot_payload
-from app.engine.types import HEATING_CATEGORY_CODES
+from app.engine.types import DIRECT_KEYS, HEATING_CATEGORY_CODES
 from app.engine.meter_consumption import MeterReadingInput, MeterConsumptionError, split_consumption
 from app.repositories.meter_repo import MeterRepository, MeterReadingRepository
 from app.services.render_names import (
@@ -71,6 +83,8 @@ from app.engine.types import (
     HouseholdInput,
 )
 from app.models.audit_event import AuditEvent
+from app.models.cost_category import CostCategory
+from app.models.cost_entry import CostEntry
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
 from app.services.financial_input_policy import FinancialInputPolicy, rental_values
@@ -88,6 +102,39 @@ from app.repositories.settlement_repo import (
 )
 
 ENGINE_VERSION = "m3.9.0"
+
+
+def _cost_position(entry: CostEntry, category: CostCategory | None, **distribution) -> CostPositionInput:
+    code = category.code if category is not None else "UNBEKANNT"
+    return CostPositionInput(
+        cost_entry_id=entry.id,
+        category_id=entry.cost_category_id,
+        category_code=code,
+        label=category.display_label if category is not None else code,
+        gross_amount=entry.gross_amount,
+        service_period_from=entry.service_period_from,
+        service_period_to=entry.service_period_to,
+        tenant_distribution_key=entry.tenant_distribution_key,
+        tenant_apportionable=entry.tenant_apportionable,
+        apportionable_tenant_amount=entry.apportionable_tenant_amount,
+        **distribution,
+    )
+
+
+def _snapshot_cost_positions(snapshot: dict) -> list[dict]:
+    inputs = snapshot.get("inputs") or {}
+    parts = (inputs, *(part["inputs"] for part in inputs.get("property_periods", ())))
+    return [position for part in parts for position in part.get("cost_positions", ())]
+
+
+def _frozen_cost_charges(lines: list[dict] | None) -> dict[uuid.UUID, Decimal]:
+    charges: dict[uuid.UUID, Decimal] = {}
+    for line in lines or ():
+        if line["line_type"] == "COST" and line["cost_entry_id"] is not None:
+            cost_id = uuid.UUID(line["cost_entry_id"])
+            charges[cost_id] = charges.get(cost_id, Decimal(0)) + Decimal(line["amount"])
+    return charges
+
 
 # Why a tenant statement draft cannot be deleted (#556): one table for the route and the detail response. The
 # decision itself is the database function tenant_draft_delete_reason, which the delete trigger asks as well.
@@ -698,9 +745,28 @@ class SettlementService:
         return run
 
     async def _invalidate_advance_calculation(self, run: SettlementRun) -> None:
-        # Keep the saved calculation inputs so the manager can calculate again.
-        extras = (run.snapshot_payload or {}).get("extra_inputs")
-        run.snapshot_payload = {"extra_inputs": extras} if extras is not None else None
+        # Keep the inputs for the next calculation and the last computed direct reservations.
+        snapshot = run.snapshot_payload or {}
+        extras = snapshot.get("extra_inputs")
+        saved = None
+        if extras is not None:
+            saved = {"extra_inputs": extras}
+            inputs = snapshot.get("inputs")
+            if inputs is not None:
+                positions = {
+                    position["cost_entry_id"]: {
+                        key: position[key] for key in ("cost_entry_id", "tenant_distribution_key", "tenant_apportionable")
+                    }
+                    for position in _snapshot_cost_positions(snapshot)
+                    if position["tenant_distribution_key"] in DIRECT_KEYS
+                }
+                saved["inputs"] = {"cost_positions": list(positions.values())}
+            if "computation" in snapshot:
+                saved["computation"] = [
+                    {key: step[key] for key in ("cost_entry_id", "distribution_key", "rounded_amount")}
+                    for step in snapshot["computation"] if step["distribution_key"] == "EXTERNE_ABRECHNUNG"
+                ]
+        run.snapshot_payload = saved
         run.snapshot_sha256 = None
         run.total_cost = None
         run.balance = None
@@ -782,7 +848,7 @@ class SettlementService:
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         if await self._runs.has_conflicting_period(run):
             raise SettlementPeriodConflict()
-        inp, result = await self._compute_engine(run, extras)
+        inp, result = await self._compute_engine(run, extras, finalizing=True)
 
         payload = self._snapshot_with_meter_sources(inp, result)
         payload["financial_input_coverage"] = self._coverage
@@ -1094,7 +1160,7 @@ class SettlementService:
         return candidates
 
     async def _compute_engine(
-        self, run: SettlementRun, extras: ComputeExtras | None
+        self, run: SettlementRun, extras: ComputeExtras | None, *, finalizing: bool = False,
     ) -> tuple[SettlementInput, EngineResult]:
         self._coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", rental_values(run))
         if extras is None:
@@ -1141,9 +1207,12 @@ class SettlementService:
             unallocated_advance_payments_total=unallocated)
         try:
             result = compute_bk_settlement(inp)
+            # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
+            await self._require_direct_amounts_across_statements(run, inp, result, finalizing=finalizing)
         except MissingHouseholdError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except (DirectAmountsExceedCostError, ApportionableAmountExceedsCostError) as exc:
+        except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
+                ApportionableAmountExceedsCostError, ManualAmountDiffersAcrossStatementsError) as exc:
             raise HTTPException(status_code=422, detail=exc.refusal()) from exc
         except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
             # Escalate fail-loud as a 422 (do not persist a wrong/partial run).
@@ -1151,6 +1220,150 @@ class SettlementService:
             # 4xx data problem, not a 500 server fault.
             raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}")
         return inp, result
+
+    async def _require_direct_amounts_across_statements(
+        self, run: SettlementRun, inp: SettlementInput, result: EngineResult, *, finalizing: bool,
+    ) -> None:
+        """Check rounded charges and reserved inputs for costs with a direct version in this scope."""
+        own_charges: dict[uuid.UUID, Decimal] = {}
+        for line in result.lines:
+            if line.line_type == "COST" and line.cost_entry_id is not None:
+                own_charges[line.cost_entry_id] = own_charges.get(line.cost_entry_id, Decimal(0)) + line.amount
+
+        positions: dict[uuid.UUID, CostPositionInput] = {}
+        available: dict[uuid.UUID, CostPositionInput] = {}
+        own_inputs: dict[uuid.UUID, DirectAmountFacts] = {}
+        for part in result.period_inputs or (inp,):
+            for position in part.cost_positions:
+                cost_id = position.cost_entry_id
+                available[cost_id] = position
+                if cost_id in positions:
+                    continue
+                if (position.tenant_distribution_key in DIRECT_KEYS and position.heating is None
+                        and is_billable_to_tenant(position)
+                        and position.service_period_from <= part.period_end
+                        and position.service_period_to >= part.period_start):
+                    own_inputs[cost_id] = direct_amount_facts(
+                        position, run.id, external_charge=own_charges.get(cost_id, Decimal(0)))
+                if cost_id in own_charges or own_inputs.get(cost_id):
+                    positions[cost_id] = position
+
+        proposed_cost_ids = set(positions)
+        costs = CostEntryRepository(self._session, self._org_id)
+        if finalizing:
+            original = await self._runs.corrected_run(run.id)
+            if original is not None:
+                snapshot = original.snapshot_payload or {}
+                source_ids = set(_frozen_cost_charges(snapshot.get("result", {}).get("lines")))
+                # A recorded manual position can reserve a cost without producing a tenant line.
+                # The standing facts below establish which of these candidates the original participated in.
+                source_ids.update(uuid.UUID(position["cost_entry_id"]) for position in _snapshot_cost_positions(snapshot)
+                                  if position["tenant_distribution_key"] == "MANUELLER_BETRAG")
+                counted_ids = await costs.counted_entry_ids(source_ids - available.keys())
+                current_ids = (source_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
+                for cost_id in sorted(current_ids & available.keys()):
+                    positions.setdefault(cost_id, available[cost_id])
+                for entry, category in await costs.cost_entries_with_categories(run.property_id, current_ids - available.keys()):
+                    positions[entry.id] = _cost_position(entry, category)
+        if not positions:
+            return
+
+        cost_members = await costs.confirmed_chain_members(positions)
+        chains = {cost_id: members for cost_id, members in cost_members.items()
+                  if any(member.tenant_distribution_key in DIRECT_KEYS for member in members)}
+        versions = [member for chain in chains.values() for member in chain]
+        if not versions:
+            return
+        standing = await self._runs.standing_direct_amounts(
+            run.property_id, run.id,
+            min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
+        other_inputs: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in chains}
+        other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal | None]]] = {cost_id: {} for cost_id in chains}
+        uncertain_costs: set[uuid.UUID] = set()
+        for row in standing:
+            legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
+            original_reservations = finalizing and row.finalized and row.statement_id == run.id and row.cost_positions is not None
+            saved = None
+            recorded = {old["cost_entry_id"]: old for old in row.cost_positions or ()}
+            if own_inputs or original_reservations:
+                # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
+                legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
+                                 for old in recorded.values() for amount in old.get("manual_amounts", ())]
+                saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
+                                               "external_amounts": row.external_amounts})
+            reset_external = None
+            if row.reset_computation is not None:
+                reset_external = _frozen_cost_charges([
+                    {"line_type": "COST", "cost_entry_id": step["cost_entry_id"], "amount": step["rounded_amount"]}
+                    for step in row.reset_computation if step["distribution_key"] == "EXTERNE_ABRECHNUNG"
+                ])
+            charges = _frozen_cost_charges(row.result_lines)
+            for cost_id, chain in chains.items():
+                amounts = [charges[member.id] for member in chain if member.id in charges]
+                charged = sum(amounts, Decimal(0)) if amounts else None
+                charge_versions = other_charges[cost_id].setdefault(row.statement_id, [])
+                charge_versions.append(charged)
+                if saved is None or (cost_id not in own_inputs and not original_reservations):
+                    continue
+                position = positions[cost_id]
+                direction = -1 if legacy_reset and direct_amounts_cap(position) < 0 else 1
+                stated: DirectAmountFacts = {}
+                for member in chain:
+                    if (member.tenant_distribution_key not in DIRECT_KEYS or member.service_period_from > row.period_end
+                            or member.service_period_to < row.period_start):
+                        continue
+                    selected = recorded.get(str(member.id))
+                    charge = charges.get(member.id)
+                    manual = member.tenant_distribution_key == "MANUELLER_BETRAG"
+                    if manual and row.cost_positions is not None:
+                        if selected is None or selected["tenant_distribution_key"] != member.tenant_distribution_key:
+                            continue  # The version was outside the inputs of this calculation.
+                    elif row.result_lines is not None and charge is None:
+                        continue
+                    if not manual and reset_external is not None:
+                        charge = reset_external.get(member.id, Decimal(0))
+                    previous = replace(
+                        position, tenant_distribution_key=member.tenant_distribution_key,
+                        tenant_apportionable=selected["tenant_apportionable"] if selected else position.tenant_apportionable,
+                        service_period_from=member.service_period_from, service_period_to=member.service_period_to,
+                        manual_amounts=tuple(ManualAmountInput(m.unit_id, m.amount)
+                                             for m in saved.manual_amounts if m.cost_entry_id == member.id),
+                        external_amounts=tuple(ExternalAmountInput(e.unit_id, e.tenant_amount, e.period_from, e.period_to)
+                                               for e in saved.external_amounts if e.cost_entry_id == member.id))
+                    if not is_billable_to_tenant(previous):
+                        continue
+                    if (run.unit_id is not None and run.unit_id == row.unit_id
+                            and run.lease_agreement_id != row.lease_agreement_id):
+                        require_same_manual_unit_amount(position, previous, run.unit_id)
+                    if legacy_reset and not manual:
+                        charge = sum((entry.tenant_amount for entry in previous.external_amounts
+                                      if entry.tenant_amount * direction > 0), Decimal(0))
+                    for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
+                        if not legacy_reset or amount * direction > 0:
+                            stated[fact] = stated.get(fact, Decimal(0)) + amount
+                if original_reservations and charged is None and any(stated.values()):
+                    charge_versions[-1] = Decimal(0)  # Proven participation with no rounded charge.
+                if legacy_reset and stated:
+                    uncertain_costs.add(cost_id)
+                other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
+
+        finalized_chains = {row.statement_id for row in standing if row.finalized}
+        for cost_id in chains:
+            position = positions[cost_id]
+            charges, reserved = other_charges[cost_id], other_inputs[cost_id]
+            if cost_id not in proposed_cost_ids and all(amount is None for amount in charges.get(run.id, ())):
+                continue  # The original did not participate in this candidate cost.
+            for statement_id, versions in charges.items():
+                if statement_id not in finalized_chains:
+                    # An independent draft may never be finalized. It cannot offset a committed amount.
+                    versions.append(None)
+                    if statement_id in reserved:
+                        reserved[statement_id].append({})
+            require_charged_total_across_statements(
+                position, run.id, own_charges.get(cost_id, Decimal(0)), charges, finalizing=finalizing)
+            require_direct_total_across_statements(
+                position, run.id, own_inputs.get(cost_id, {}), reserved,
+                finalizing=finalizing, uncertain=cost_id in uncertain_costs)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:
@@ -1309,8 +1522,6 @@ class SettlementService:
         commercial_rules = await CommercialPreallocationRepository(self._session, self._org_id).for_costs([e.id for e, _ in entries])
         commercial_rules.update({rule.cost_entry_id: rule for rule in extras.commercial_preallocations or []})
         for entry, category in entries:
-            code = category.code if category is not None else "UNBEKANNT"
-            label = category.display_label if category is not None else code
             ext = tuple(
                 ExternalAmountInput(
                     unit_id=e.unit_id,
@@ -1336,24 +1547,8 @@ class SettlementService:
                 heating, sources = await HeatingInputService(self._session,self._org_id,self._runs).resolve(
                     run,entry,category,units,heating_configs[entry.id])
                 self._heating_sources.update(sources)
-            position_inputs.append(
-                CostPositionInput(
-                    cost_entry_id=entry.id,
-                    category_id=entry.cost_category_id,
-                    category_code=code,
-                    label=label,
-                    gross_amount=entry.gross_amount,
-                    service_period_from=entry.service_period_from,
-                    service_period_to=entry.service_period_to,
-                    tenant_distribution_key=entry.tenant_distribution_key,
-                    tenant_apportionable=entry.tenant_apportionable,
-                    apportionable_tenant_amount=entry.apportionable_tenant_amount,
-                    external_amounts=ext,
-                    manual_amounts=man,
-                    heating=heating,
-                    **commercial,
-                )
-            )
+            position_inputs.append(_cost_position(
+                entry, category, external_amounts=ext, manual_amounts=man, heating=heating, **commercial))
 
         return SettlementInput(
             period_start=run.period_start,

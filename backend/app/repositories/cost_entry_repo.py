@@ -6,6 +6,7 @@ Extends TenantRepository with active-chain query and status-filtered queries.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from typing import Sequence
 
@@ -14,7 +15,15 @@ from sqlalchemy import func
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.repositories.base import TenantRepository
-from app.repositories.cost_chain import countable, counted_statement, predecessor_for_update
+from app.repositories.cost_chain import countable, counted_statement, members_statement, predecessor_for_update
+
+
+@dataclass(frozen=True)
+class CostChainMember:
+    id: uuid.UUID
+    tenant_distribution_key: str | None
+    service_period_from: date
+    service_period_to: date
 
 
 class CostEntryRepository(TenantRepository[CostEntry]):
@@ -44,6 +53,26 @@ class CostEntryRepository(TenantRepository[CostEntry]):
             return {}
         rows = await self._session.execute(counted_statement(), {"org": self._org_id, "ids": list(entry_ids)})
         return {row.id: row.counted_id for row in rows}
+
+    async def cost_entries_with_categories(
+        self, property_id: uuid.UUID, entry_ids: set[uuid.UUID],
+    ) -> list[tuple[CostEntry, CostCategory | None]]:
+        """Visible versions of the property's costs, including versions outside the statement's period."""
+        if not entry_ids:
+            return []
+        stmt = (self._base_query().outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
+                .add_columns(CostCategory).where(CostEntry.property_id == property_id, CostEntry.id.in_(entry_ids))
+                .order_by(CostEntry.id))
+        return [(entry, category) for entry, category in (await self._session.execute(stmt)).all()]
+
+    async def confirmed_chain_members(self, entry_ids) -> dict[uuid.UUID, list[CostChainMember]]:
+        """The confirmed versions of each visible cost, with their own distribution key and service period."""
+        rows = await self._session.execute(members_statement(), {"org": self._org_id, "ids": list(entry_ids)})
+        members: dict[uuid.UUID, list[CostChainMember]] = {}
+        for row in rows:
+            members.setdefault(row.id, []).append(CostChainMember(
+                row.member_id, row.tenant_distribution_key, row.service_period_from, row.service_period_to))
+        return members
 
     async def list_by_filters(self, *, status: str | None = None,
                               property_id: uuid.UUID | None = None) -> Sequence[CostEntry]:
