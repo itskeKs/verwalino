@@ -70,6 +70,7 @@ from app.engine.mietkonto import (
 )
 from app.models.audit_event import AuditEvent
 from app.models.economic_plan import EconomicPlan
+from app.models.lease_agreement import LeaseAgreement
 from app.services.financial_scope_service import FinancialScopeService
 from app.models.payment import Payment
 from app.services.special_levy_service import SpecialLevyService
@@ -1348,19 +1349,134 @@ class PaymentService:
 
         return buckets(old_end) != buckets(new_end)
 
-    async def lease_end_conflicts_finalized_credit(self, lease_id: uuid.UUID, last_day: date) -> bool:
-        """Protect derived buckets changed by an end before the statement's last day."""
-        runs = await self._leases.finalized_derived_statements_ending_after(lease_id, last_day)
-        if not runs:
-            return False
-        for payment_type, source in (("NK_VORAUSZAHLUNG", "advance_payments_source"),
-                ("HK_VORAUSZAHLUNG", "heating_advance_payments_source")):
-            lease, inputs = await self._nk_advance_inputs(lease_id, payment_type=payment_type)
-            old_end = db_exclusive_to_engine_inclusive(lease.valid_to)
-            if any(getattr(run, source) == "DERIVED" and self._nk_credit_buckets_change(
-                    lease, inputs, run.period_start, run.period_end, old_end, last_day, payment_type) for run in runs):
-                return True
-        return False
+    async def lease_end_conflict_period(self, lease: LeaseAgreement, last_day: date) -> tuple[date, date, bool] | None:
+        """Return the first affected period and whether its booking evidence is incomplete."""
+        windows = {}
+        for row in await self._leases.end_credit_inputs(lease.id, last_day):
+            windows.setdefault(row.window_number, []).append(row)
+        for number in sorted(windows):
+            rows = windows[number]
+            window = rows[0]
+            minor = window.engine_minor
+            if minor is None:
+                return window.window_start, window.window_end, True
+            if minor < 5:
+                bases = ((True, 'gross'),)
+            elif minor == 5:
+                bases = ((False, 'attributed'), (True, 'attributed'))
+                # Both signing standalone refunds and separating component attributions first shipped as m3.5.0.
+                if not window.attribution_recorded:
+                    bases += ((True, 'gross'), (True, 'signed'))
+            else:
+                bases = ((False, 'attributed'),)
+            viable = {}
+            for scoped, credit_format in bases:
+                outcome = self._lease_end_basis([row for row in rows if row.scoped_basis == scoped], last_day, credit_format)
+                if outcome != 'contradicted':
+                    viable[scoped, credit_format] = outcome
+            outcomes = set(viable.values())
+            if minor == 5 and 'unchanged' in outcomes and len(outcomes) > 1:
+                # Check further evidence only when it can establish that the edit is safe.
+                incompatible = await self._leases.incompatible_end_credit_bases(lease.id, last_day, number, viable)
+                for basis in incompatible:
+                    del viable[basis]
+                outcomes = set(viable.values())
+            if outcomes != {'unchanged'}:
+                return window.window_start, window.window_end, outcomes != {'changed'}
+        return None
+
+    @classmethod
+    def _lease_end_basis(cls, rows, last_day, credit_format):
+        # Both advance components used the same reader. Either can contradict a basis for the entire statement.
+        components = {}
+        for row in rows:
+            components.setdefault(row.payment_type, []).append(row)
+        results = set()
+        for component in components.values():
+            if component[0].credit is None:
+                results.add(cls._legacy_lease_end_credit(component, last_day, credit_format))
+            else:
+                results.update(cls._frozen_lease_end_credit(row, last_day, credit_format) for row in component)
+        for outcome in ('contradicted', 'changed', 'incomplete'):
+            if outcome in results:
+                return outcome
+        return 'unchanged'
+
+    @classmethod
+    def _legacy_lease_end_credit(cls, rows, last_day, credit_format):
+        # Legacy statements only recorded the net total. Retained bookings can disprove a whole basis, but
+        # comparing the edited buckets also requires the original lease span and complete booking evidence.
+        window = rows[0]
+        if window.span_incomplete or any(cls._lease_end_evidence_incomplete(row, credit_format) for row in rows):
+            return 'incomplete'
+        pairs = []
+        for row in rows:
+            if row.period_year is not None:
+                replay = cls._lease_end_replay(row, credit_format)
+                pairs.append((replay(row.lease_end), replay(last_day)))
+        if sum((old[0] for old, _ in pairs), Decimal('0.00')) != window.legacy_total:
+            return 'contradicted'
+        return 'changed' if any(old != new for old, new in pairs) else 'unchanged'
+
+    @staticmethod
+    def _lease_end_evidence_incomplete(row, credit_format):
+        return row.incomplete or row.prior_incomplete or (credit_format == 'attributed' and row.mode_incomplete)
+
+    @staticmethod
+    def _lease_end_replay(row, credit_format):
+        """Apply the existing cent allocation to the retained bookings and earlier frozen contributions."""
+        start, end = row.window_start, row.window_end
+        year, month = row.period_year, row.period_month
+        attributed = credit_format == 'attributed'
+        payments = [PaymentInput(None, row.payment_type, 'IN' if credit_format == 'gross' else direction,
+                        Decimal(amount), year, month, combined_advance=attributed and mode == 'combined',
+                        unallocated_advance=attributed and mode == 'unallocated')
+                    for direction, mode, amount in row.bookings]
+        prior = tuple(AdvanceCredit(year, month, date.fromisoformat(left), date.fromisoformat(right),
+                      Decimal(amount), Decimal(combined), Decimal(unallocated))
+                      for left, right, amount, combined, unallocated, recorded in row.prior_credits if recorded)
+        # m3.5 and m3.6 reconciled omitted buckets only for signed credits. m3.7 made a recorded window's
+        # zero persistent for later bookings too. m3.6 began taking reversed credits back from later runs.
+        windows = tuple({(date.fromisoformat(left), date.fromisoformat(right))
+                        for left, right, *_ in row.prior_credits}) if (
+            row.engine_minor >= 7 or (year, month) in tenant_refund_buckets(payments, list(prior))) else ()
+        filt = AdvanceFilter(frozenset({row.payment_type}), year)
+
+        def replay(lease_end):
+            result = derive_advance_credits_for_period(payments, filt, start, end, lease_start=row.lease_start,
+                lease_end=lease_end, finalized_credits=prior, finalized_windows=windows,
+                reconcile_reversals=row.engine_minor >= 6)
+            bucket = next((credit for credit in result if credit.month == month), None)
+            if bucket is None:
+                return (Decimal('0.00'),) * 3
+            return bucket.amount, bucket.combined_amount, bucket.unallocated_amount
+
+        return replay
+
+    @classmethod
+    def _frozen_lease_end_credit(cls, row, last_day, credit_format):
+        frozen = tuple(Decimal(amount) for amount in row.credit)
+        if row.withdrawn:
+            return 'changed' if any(frozen) else 'unchanged'
+        if cls._lease_end_evidence_incomplete(row, credit_format):
+            return 'incomplete'
+        replay = cls._lease_end_replay(row, credit_format)
+        proposed = replay(last_day)
+        if row.span_incomplete:
+            if proposed == frozen:
+                return 'unchanged'
+            # Only ends in the assigned month or year can produce distinct shares. The day before it represents
+            # no overlap and its last day also represents an open end. Require a match to the frozen result.
+            year, month = row.period_year, row.period_month
+            first = date(year, month or 1, 1)
+            last = date(year, month, monthrange(year, month)[1]) if month else date(year, 12, 31)
+            earliest = max(row.lease_start.toordinal(), first.toordinal() - 1)
+            if any(replay(date.fromordinal(day)) == frozen for day in range(earliest, last.toordinal() + 1)):
+                return 'changed'
+            return 'contradicted'
+        if replay(row.lease_end) != frozen:
+            return 'contradicted'
+        return 'changed' if proposed != frozen else 'unchanged'
 
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,

@@ -173,6 +173,7 @@ DEFINER_ALLOW_LIST = {
     "issue_password_reset(text)": ("app_rw", "api/password_reset.py", "pre-auth"),
     "knowledge_query_actor(uuid,uuid)": ("app_rw", "services/property_knowledge_service.py", "org"),
     "knowledge_query_source_access(uuid,uuid)": ("app_rw", "services/property_knowledge_service.py", "org"),
+    "lease_end_credit_inputs(uuid,uuid,date,bigint,text[])": ("app_rw", "repositories/lease_agreement_repo.py", "org"),
     "lease_frozen_advance_credits(uuid,uuid[],character varying,date,date)": ("app_rw", "repositories/settlement_repo.py", "org"),
     "lease_item_demand_count(uuid,uuid,jsonb)": ("app_rw", "repositories/dunning_notice_repo.py", "org"),
     "lease_payments_outside_scope(uuid,uuid,uuid[])": ("app_rw", "repositories/payment_repo.py", "org"),

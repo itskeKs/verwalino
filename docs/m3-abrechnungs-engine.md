@@ -285,8 +285,59 @@ non-identical periods across scopes.
 `PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
 last occupied day falls before an active finalized DERIVED statement's last day
-and changes one of its advance-credit buckets. MANUAL statements do not block date edits;
-an end equal to the statement's last day is allowed. If a statement boundary splits a month, that
+and changes one of its operating or heating advance-credit buckets, or when the
+retained booking history cannot establish that the edit preserves its credits.
+This covers all accounting scopes and unscoped records. The refusal gives the
+affected period and the previous lease end stays saved. The guard allows an end
+equal to the statement's last day and skips MANUAL and superseded statements.
+
+Revision 0242 gives the lease edit a dedicated reader because the frozen-credit
+reader used to prepare a statement requires a valid accounting-scope context.
+`lease_end_credit_inputs` checks the caller's live organization role and lease
+read and prepare access. It checks which statement windows can change a bucket's
+share before reading historical booking amounts. A frozen credit for a wholly
+covered assignment can establish that its amount stays the same even when the
+original lease end is missing. Where proration matters, the guard compares the
+frozen credit with the existing cumulative-cent calculation. If necessary, it
+tests possible original end dates within the assigned month or year. A legacy
+total can also be preserved from the dates alone when every retained assignment
+and applicable earlier window has the same share. For annual assignments this
+includes a shorter tail within the same last month when each window covers it
+in full or misses it entirely. A zero legacy total with neither a retained
+assignment nor a possibly applicable earlier window needs no booking history.
+
+Versions before m3.5.0 used only the statement's accounting scope. The switch
+to all scopes (#805) also ran as m3.5.0. For that version the guard considers
+both bases for the whole statement, including the gross, signed and attributed
+formats. It discards a basis when complete retained evidence contradicts the
+frozen operating or heating credits. The edit can proceed if every viable basis
+preserves the credits. When the remaining bases disagree on whether the edit
+preserves the credits, a whole unchanged assignment in either component can
+contradict one of them. With the original lease dates and no earlier credit to
+reconcile, its frozen total must equal the corresponding booked total. The reader
+returns only the disproved formats for that statement and keeps the corroborating
+amounts inside the database. A possible but unresolved change produces the
+incomplete-booking-history explanation. The replay uses the reversal and omitted
+bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
+precede lease-dependent advance proration, which shipped with the bucket arrays.
+
+A recorded zero is replayed since a shorter occupied month can move a rounded
+share from zero to one cent. A later reversal leaves the original booking
+available for that comparison. A bucket absent from the complete snapshot had
+no credit to protect from a later booking. A legacy statement's total is checked
+against retained booking evidence when it lacks a breakdown. The edit is refused
+with an incomplete-booking-history explanation when the evidence cannot establish
+the outcome.
+
+Tenant statement corrections record `superseded_after_lock_at` on the existing
+`settlement.superseded` audit event. The guard reads it to establish which earlier
+windows were active when a later statement finalized. An older correction's
+transaction-start timestamp supplies a lower bound. If the remaining interval
+spans finalization and the earlier window could affect the result, the guard
+reports incomplete history. The lease edit, finalization, reversal, and payment
+booking serialize on the same financial-inputs lock.
+
+If a statement boundary splits a month, that
 month's share is prorated by its days using cumulative cent boundaries, so
 adjacent partial-month statements cannot credit that share twice. The NK finalization freshness check uses the
 same derivation. **Month-assigned advances (#136)** use the same cumulative day

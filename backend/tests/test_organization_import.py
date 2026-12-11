@@ -272,6 +272,33 @@ async def test_commercial_rules_and_finalized_statements_survive_an_archive_roun
     await rent_db.rollback()
 
 
+async def test_tenant_statement_supersession_time_survives_archive_round_trip(rent_world, import_target, rent_db, export_store):
+    from tests.settlement_period_support import booked, period_property
+    from tests.test_settlement_period import _finalize_derived
+
+    async with api_client(rent_world) as api:
+        data = await period_property(api, month=1)
+        await booked(api, data, 2025, 10)
+        original = await _finalize_derived(api, data, '2025-10-01', '2025-10-31', '100.00')
+        correction = await api.post(f"/api/settlements/{original['id']}/correction")
+        assert correction.status_code == 201, correction.text
+
+    event = text("""SELECT payload_diff FROM audit_event WHERE organization_id=:org AND entity_id=CAST(:run AS uuid)
+        AND action='settlement.superseded'""")
+    source = await rent_db.scalar(event, {**rent_world, 'run': original['id']})
+    assert source['superseded_after_lock_at']
+    async with api_client(rent_world) as api:
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('correction.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+    ids = restored.json()['id_map']['settlement_run']
+    imported = await rent_db.scalar(event, {**import_target, 'run': ids[original['id']]})
+    assert imported == {'superseded_after_lock_at': source['superseded_after_lock_at'],
+                        'superseded_by_id': ids[correction.json()['id']]}
+
+
 async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_its_resolution(
     rent_world, import_target, rent_db, export_store,
 ):

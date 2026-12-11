@@ -40,6 +40,28 @@ Feature: Settlement period
     When the manager creates the January through June 2026 statement in the second scope
     Then the second scope holds its own January through June 2026 statement
 
+  Scenario Outline: A finalized scoped statement protects the lease's advance credits
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a tenancy whose statements are kept in two accounting scopes
+    And twelve monthly advances of 100 euros were booked in the first scope
+    And the annual derived statement was finalized in the <scope> scope
+    When the manager moves the lease end to 30 September 2026
+    Then the refusal names the finalized statement's period and the lease still ends on 31 December 2026
+
+    Examples:
+      | scope  |
+      | first  |
+      | second |
+
+  @browser
+  Scenario: The lease form names the finalized statement that prevents a shorter lease
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a tenancy whose statements are kept in two accounting scopes
+    And twelve monthly advances of 100 euros were booked in the first scope
+    And the annual derived statement was finalized in the second scope
+    When the manager enters 30 September 2026 as the lease end in the unit page
+    Then the lease form shows the finalized statement's period at desktop and mobile widths
+
   Scenario: An existing statement cannot be classified into a second scope beside an overlapping one
     Given an administrator of "Verwaltung Alpha" is signed in
     And a tenancy whose statements are kept in two accounting scopes

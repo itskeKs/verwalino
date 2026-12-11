@@ -22,3 +22,16 @@ Feature: Advance credits after a reversal
     And the manager derives the advances of the statement for January through June
     Then the derivation is refused and names the statement from 01.07.2025 to 31.12.2025
     And the finalized statement for July through December still credits 600 euros
+
+  Scenario Outline: The lease edit uses the credit frozen for October
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a calendar-year lease ending on 31 December 2025
+    And the annual statement was finalized with an October advance of <frozen> euros
+    When the manager <booking_change> the October advance
+    And the manager tries to shorten that lease to 30 September 2025
+    Then the lease end change is <outcome>
+
+    Examples:
+      | frozen | booking_change | outcome  |
+      | 100    | reverses       | refused  |
+      | 0      | books          | accepted |

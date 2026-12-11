@@ -324,7 +324,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       setShowLeaseForm(false);
       reload();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && err.status === 409 && err.code !== "lease_end_conflicts_finalized_statement") {
         setLeaseFormError(
           editingLease
             ? "Änderung nicht möglich: Zeitraum überschneidet sich oder Beträge sind durch Buchungen bzw. Abrechnungen gesperrt. Ende und Notiz können separat geändert werden."

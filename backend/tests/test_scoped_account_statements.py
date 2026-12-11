@@ -227,10 +227,12 @@ async def add_payments(ids, *rows):
                           'direction': row.get('direction', 'IN'), 'type': row.get('type', 'KALTMIETE'),
                           'year': row.get('year', 2025), 'month': row.get('month', 6), 'status': row.get('status', 'booked'),
                           'value_date': row.get('value_date', date(2025, 6, 1)), 'lease_id': row.get('lease', ids['lease']),
-                          'reverses': row.get('reverses'), 'property_id': row.get('property', ids['property'])}
+                          'reverses': row.get('reverses'), 'property_id': row.get('property', ids['property']),
+                          'booked_at': row.get('booked_at')}
                 await connection.execute(text("""INSERT INTO payment(id,organization_id,property_id,bank_account_id,amount,direction,value_date,payment_type,
-                    tenant_profile_id,lease_agreement_id,period_year,period_month,status,reverses_id)
-                  VALUES (:payment,:org,:property_id,:bank_id,:amount,:direction,:value_date,:type,:profile,:lease_id,:year,:month,:status,:reverses)"""), params)
+                    tenant_profile_id,lease_agreement_id,period_year,period_month,status,reverses_id,booked_at)
+                  VALUES (:payment,:org,:property_id,:bank_id,:amount,:direction,:value_date,:type,:profile,:lease_id,:year,:month,
+                          :status,:reverses,:booked_at)"""), params)
                 if row.get('scope', True) is not None:
                     await connection.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,payment_id,payment_bank_account_id,origin,reason,reviewed_by)
                       VALUES (:org,:property_id,:sphere,:payment,:bank_id,'REVIEWED','Statement fixture',:actor)"""), params)

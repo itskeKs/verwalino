@@ -32,7 +32,8 @@ COLUMNS = ('lease_id', 'window_start', 'window_end', 'credits', 'legacy_lease_en
 
 
 async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='finalized', superseded=False,
-                           source='DERIVED', lease='lease', breakdown=True, payload=None):
+                           source='DERIVED', lease='lease', breakdown=True, lease_end='2025-06-30',
+                           has_finalized_at=True, payload=None, engine_version='m3.9.0', heating_credits=None):
     """A tenant statement of the lease bound to `scope`, finalized and active unless said otherwise.
 
     `credits` maps (year, month) to the amount the statement froze. `breakdown=False` leaves it out of the snapshot,
@@ -43,27 +44,36 @@ async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='
     prefix = 'heating_' if kind == HK else ''
     total = sum((Decimal(amount) for amount in credits.values()), Decimal('0.00'))
     inputs = {prefix + 'advance_payments_source': source,
-              'lease_periods': [{'lease_agreement_id': str(ids[lease]), 'from': '2024-01-01', 'to': '2025-06-30'}]}
+              'lease_periods': [{'lease_agreement_id': str(ids[lease]), 'from': '2024-01-01', 'to': lease_end}]}
     if breakdown:
         inputs[prefix + 'advance_payment_credits'] = [
             {'year': year, 'month': month, 'amount': amount} for (year, month), amount in credits.items()]
     snapshot = {'run_type': 'BK_MIETER', 'period': {'start': start, 'end': end}, 'inputs': inputs,
                 'result': {prefix + 'advance_payments_total': str(total)}, **(payload or {})}
+    if heating_credits is not None:
+        snapshot['inputs']['heating_advance_payments_source'] = 'DERIVED'
+        snapshot['inputs']['heating_advance_payment_credits'] = [
+            {'year': year, 'month': month, 'amount': amount} for (year, month), amount in heating_credits.items()]
+        snapshot['result']['heating_advance_payments_total'] = str(sum(map(Decimal, heating_credits.values())))
     run, successor = uuid.uuid4(), uuid.uuid4()
-    params = {**ids, 'start': date.fromisoformat(start), 'end': date.fromisoformat(end), 'sphere': ids[scope],
+    params = {**ids, 'start': date.fromisoformat(start), 'end': date.fromisoformat(end),
+              'sphere': ids[scope] if scope is not None else None,
               'lease_id': ids[lease], 'unit_id': ids['unit' if lease == 'lease' else 'excluded_unit'],
               'payload': json.dumps(snapshot), 'digest': 'a' * 64, 'nk_source': source if kind == NK else 'MANUAL',
-              'hk_source': source if kind == HK else 'MANUAL'}
+              'hk_source': 'DERIVED' if heating_credits is not None else source if kind == HK else 'MANUAL',
+              'version': engine_version}
 
     async def insert(connection, identifier, state):
         finalized = state == 'finalized'
+        finalized_values = f",:digest,{'now()' if has_finalized_at else 'NULL'},:clerk" if finalized else ''
         await connection.execute(text(f"""INSERT INTO settlement_run(id,organization_id,property_id,run_type,period_start,period_end,
             unit_id,lease_agreement_id,tenant_profile_id,status,engine_version,advance_payments_source,heating_advance_payments_source,
             snapshot_payload{',snapshot_sha256,finalized_at,finalized_by' if finalized else ''})
-            VALUES (:id,:org,:property,'BK_MIETER',:start,:end,:unit_id,:lease_id,:profile,:state,'test',:nk_source,:hk_source,
-            CAST(:payload AS jsonb){',:digest,now(),:clerk' if finalized else ''})"""), {**params, 'id': identifier, 'state': state})
-        await connection.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,settlement_run_id,origin,reason,reviewed_by)
-            VALUES (:org,:property,:sphere,:id,'REVIEWED','Statement fixture',:actor)"""), {**params, 'id': identifier})
+            VALUES (:id,:org,:property,'BK_MIETER',:start,:end,:unit_id,:lease_id,:profile,:state,:version,:nk_source,:hk_source,
+            CAST(:payload AS jsonb){finalized_values})"""), {**params, 'id': identifier, 'state': state})
+        if scope is not None:
+            await connection.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,settlement_run_id,origin,reason,reviewed_by)
+                VALUES (:org,:property,:sphere,:id,'REVIEWED','Statement fixture',:actor)"""), {**params, 'id': identifier})
 
     engine = create_async_engine(MIGRATOR_URL)
     try:
