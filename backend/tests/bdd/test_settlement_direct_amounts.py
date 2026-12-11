@@ -10,7 +10,7 @@ from tests.settlement_period_support import create, period_data_cleanup as perio
 scenarios(str(Path(__file__).resolve().parents[3] / "features/settlement_direct_amounts.feature"))
 
 
-async def two_flats(api, total):
+async def two_flats(api, total, cost_more=None):
     home = await create(api, "/api/properties", {"name": "Direktbetragshaus", "management_type": "MIET"})
     rows = []
     for number in (1, 2):
@@ -24,7 +24,8 @@ async def two_flats(api, total):
     category = next(row for row in (await api.get("/api/cost-categories")).json() if row["code"] == "GARTENPFLEGE")
     cost = await create(api, "/api/cost-entries", {"property_id": home["id"], "cost_category_id": category["id"],
         "invoice_date": "2025-12-31", "service_period_from": "2025-01-01", "service_period_to": "2025-12-31",
-        "gross_amount": f"{total}.00", "tenant_apportionable": "UMLAGEFAEHIG", "tenant_distribution_key": "MANUELLER_BETRAG"})
+        "gross_amount": f"{total}.00", "tenant_apportionable": "UMLAGEFAEHIG", "tenant_distribution_key": "MANUELLER_BETRAG",
+        **(cost_more or {})})
     confirmed = await api.post(f"/api/cost-entries/{cost['id']}/confirm")
     assert confirmed.status_code == 200, confirmed.text
     for row in rows:
@@ -41,6 +42,21 @@ async def two_flats(api, total):
                      "with a cost of {total:d} euros on the key manueller Betrag"), target_fixture="house")
 def house(world, period_data_cleanup, total):
     return {**world.run(two_flats(world.actor, total)), "total": total}
+
+
+@given(parsers.parse('a rental property of two flats, each let for the whole of 2025, with a cost of {total:d} euros '
+                     'of the class "{kind}" with a tenant share of {share:d} euros on the key manueller Betrag'),
+       target_fixture="house")
+def house_with_share(world, period_data_cleanup, total, kind, share):
+    more = {"tenant_apportionable": kind, "apportionable_tenant_amount": f"{share}.00"}
+    return {**world.run(two_flats(world.actor, total, more)), "total": total}
+
+
+@given(parsers.parse('a rental property of two flats, each let for the whole of 2025, with a cost of {total:d} euros '
+                     'of the class "{kind}" without a tenant share on the key manueller Betrag'),
+       target_fixture="house")
+def house_without_share(world, period_data_cleanup, total, kind):
+    return {**world.run(two_flats(world.actor, total, {"tenant_apportionable": kind})), "total": total}
 
 
 def compute(world, house, row, amounts):
@@ -89,3 +105,41 @@ def owe_as_entered(house, first, second):
     assert [Decimal(result["total_cost"]) for result in house["results"]] == [Decimal(first), Decimal(second)]
     for result, amount in zip(house["results"], (first, second)):
         assert [Decimal(line["amount"]) for line in result["lines"] if line["line_type"] == "COST"] == [Decimal(amount)]
+
+
+@when(parsers.parse('the manager calculates the statement of the first tenant with the amount "{text}" for the first flat'))
+def calculate_first_with_text(world, house, text):
+    body = {"manual_amounts": [{"cost_entry_id": house["cost"]["id"], "unit_id": house["rows"][0]["unit"]["id"],
+                                "amount": text}]}
+    house["answer"] = world.act("POST", f"/api/settlements/{house['rows'][0]['run']['id']}/compute", json=body)
+
+
+def euros(amount):
+    """1200 -> '1.200,00' (the German figure of the refusal)."""
+    return f"{amount:,}".replace(",", ".") + ",00"
+
+
+@then(parsers.parse("the calculation is refused naming the tenant share of {share:d} euros against the cost of {total:d} euros"))
+def share_refused(world, house, share, total):
+    assert house["answer"].status_code == 422, world.describe_response()
+    detail = house["answer"].json()["detail"]
+    assert detail["code"] == "apportionable_amount_exceeds_cost"
+    label = house["category"]["label"]
+    assert detail["message"] == (
+        f"Der umzulegende Anteil der Kostenposition „{label}“ beträgt {euros(share)} €. Er muss zwischen 0,00 € und "
+        f"dem Betrag der Position ({euros(total)} €) liegen. Bitte korrigieren Sie den umlagefähigen Anteil der "
+        f"Kostenposition.")
+    assert (Decimal(detail["apportionable_amount"]), Decimal(detail["cost_total"])) == (Decimal(share), Decimal(total))
+
+
+@then("the calculation is refused because the tenant share is not determined")
+def share_unknown(world, house):
+    assert house["answer"].status_code == 422, world.describe_response()
+    assert "no apportionable_tenant_amount" in house["answer"].json()["detail"]
+
+
+@then("the request is refused as invalid input naming the amount")
+def invalid_amount(world, house):
+    assert house["answer"].status_code == 422, world.describe_response()
+    detail = house["answer"].json()["detail"]
+    assert isinstance(detail, list) and detail[0]["loc"][-1] == "amount", detail

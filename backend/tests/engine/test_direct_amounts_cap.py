@@ -22,6 +22,7 @@ from decimal import Decimal
 import pytest
 
 from app.engine.distribution import (
+    ApportionableAmountExceedsCostError,
     DirectAmountsExceedCostError,
     direct_amounts_cap,
     require_direct_sum_within_cost,
@@ -29,6 +30,7 @@ from app.engine.distribution import (
 from app.engine.rounding import DistributionError
 from app.engine.settlement import compute_bk_settlement
 from app.engine.types import (
+    APPORTIONABLE_AMOUNT_REQUIRED,
     DIRECT_KEYS,
     CostPositionInput,
     ExternalAmountInput,
@@ -42,6 +44,7 @@ from app.engine.types import (
     WegSettlementInput,
 )
 from app.engine.weg import compute_weg_jahresabrechnung
+from tests.engine.test_settlement_windows import example as heating_example
 from tests.engine.weg_support import with_unit_plan
 
 pytestmark = pytest.mark.no_db
@@ -253,6 +256,129 @@ class TestTenantExternalAmounts:
                         _flats(1), _id(2000, 0)) == D("1000.00")
 
 
+def _share_message(label: str, share: str, cost: str) -> str:
+    return (
+        f"Der umzulegende Anteil der Kostenposition „{label}“ beträgt {share} €. Er muss zwischen 0,00 € und dem "
+        f"Betrag der Position ({cost} €) liegen. Bitte korrigieren Sie den umlagefähigen Anteil der Kostenposition."
+    )
+
+
+def _weighted(gross, **more):
+    return _position("WOHNFLAECHE", gross, **more)
+
+
+class TestTenantShareBeyondTheCost:
+    """The tenant share is a part of the cost (m2 section 2.1, m3 section 6.2): never more, never of the other sign."""
+
+    @pytest.mark.parametrize("apportionable", ["GEMISCHT_PRUEFEN", "TEILWEISE_PRUEFEN"])
+    def test_a_manual_amount_is_not_passed_on_above_the_cost_through_a_share_above_the_cost(self, apportionable):
+        # The case of the review: a cost of 1.000,00 with a tenant share of 1.200,00 and 1.200,00 typed charged 1.200,00.
+        error = _refused(_manual("1000.00", "1200.00", apportionable=apportionable, apportionable_amount="1200.00"),
+                         _flats(2))
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+        assert str(error) == _share_message("Kosten", "1.200,00", "1.000,00")
+        assert error.refusal() == {
+            "code": "apportionable_amount_exceeds_cost", "cost_entry_id": str(_id(50)),
+            "apportionable_amount": "1200.00", "cost_total": "1000.00",
+            "message": _share_message("Kosten", "1.200,00", "1.000,00"),
+        }
+
+    def test_an_external_amount_is_not_passed_on_above_the_cost_through_a_share_above_the_cost(self):
+        error = _refused(_external("1000.00", "1200.00", apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN",
+                                   apportionable_amount="1200.00"), _flats(2))
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+        assert (error.apportionable_amount, error.cost_total) == (D("1200.00"), D("1000.00"))
+
+    @pytest.mark.parametrize("apportionable", ["GEMISCHT_PRUEFEN", "TEILWEISE_PRUEFEN"])
+    def test_a_weighted_key_is_not_apportioned_above_the_cost_either(self, apportionable):
+        error = _refused(_weighted("1000.00", apportionable=apportionable, apportionable_amount="1200.00"), _flats(2))
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+        assert str(error) == _share_message("Kosten", "1.200,00", "1.000,00")
+
+    @pytest.mark.parametrize("apportionable", ["GEMISCHT_PRUEFEN", "TEILWEISE_PRUEFEN"])
+    def test_a_share_up_to_the_cost_is_apportioned_as_determined(self, apportionable):
+        # Two equal flats: 600,00 -> 300,00 + 300,00; the whole cost 1.000,00 -> 500,00 + 500,00; a known zero share
+        # charges nothing (zero is a determined share, unlike a missing one).
+        flats = _flats(2)
+        for share, each in (("600.00", "300.00"), ("1000.00", "500.00"), ("0.00", "0.00")):
+            position = _weighted("1000.00", apportionable=apportionable, apportionable_amount=share)
+            assert (_charged(position, flats, _id(2000, 0)), _charged(position, flats, _id(2000, 1))) == (D(each), D(each))
+
+    def test_a_manual_amount_within_a_share_within_the_cost_is_charged_as_entered(self):
+        position = _manual("1000.00", "500.00", "200.00", apportionable="TEILWEISE_PRUEFEN", apportionable_amount="700.00")
+        flats = _flats(2)
+        assert (_charged(position, flats, _id(2000, 0)), _charged(position, flats, _id(2000, 1))) == (D("500.00"), D("200.00"))
+
+    def test_a_credit_note_share_may_not_pass_the_credit_note(self):
+        flats = _flats(2)
+        error = _refused(_weighted("-100.00", apportionable="TEILWEISE_PRUEFEN", apportionable_amount="-150.00"), flats)
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+        assert str(error) == _share_message("Kosten", "-150,00", "-100,00")
+        within = _weighted("-100.00", apportionable="TEILWEISE_PRUEFEN", apportionable_amount="-60.00")
+        assert (_charged(within, flats, _id(2000, 0)), _charged(within, flats, _id(2000, 1))) == (D("-30.00"), D("-30.00"))
+
+    @pytest.mark.parametrize("gross,share", [("1000.00", "-10.00"), ("-100.00", "10.00")])
+    def test_a_share_of_the_other_sign_than_the_cost_is_refused(self, gross, share):
+        # A cost never turns into a credit for the tenant, and a credit note never into a charge.
+        error = _refused(_weighted(gross, apportionable="GEMISCHT_PRUEFEN", apportionable_amount=share), _flats(1))
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+
+    @pytest.mark.parametrize("apportionable", sorted(APPORTIONABLE_AMOUNT_REQUIRED))
+    @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+    def test_an_unknown_share_on_a_direct_key_is_refused_exactly_as_on_a_weighted_key(self, key, apportionable):
+        # The cost of 1.000,00 charged 1.000,00 (CO2: with the landlord's share) when the share was not entered.
+        flats = _flats(2)
+        direct = _position(key, "1000.00", apportionable=apportionable,
+                           manual=[(0, "1000.00")] if key == "MANUELLER_BETRAG" else (),
+                           external=[(0, "1000.00", None, None)] if key == "EXTERNE_ABRECHNUNG" else ())
+        weighted = _weighted("1000.00", apportionable=apportionable)
+        on_direct, on_weighted = _refused(direct, flats), _refused(weighted, flats)
+        assert type(on_direct) is type(on_weighted) is DistributionError
+        assert str(on_direct) == str(on_weighted)
+        assert f"tenant_apportionable={apportionable} but no apportionable_tenant_amount" in str(on_direct)
+
+    def test_an_unknown_share_of_the_external_heating_statement_is_limited_by_the_gross_amount(self):
+        # UMLAGEFAEHIG_EXTERN_PRUEFEN: its per-unit external amounts are the tenant share (m3 sections 5.2 and 6.2),
+        # so the share need not be entered; the cost is still the most it may pass on.
+        flats = _flats(2)
+        assert _charged(_external("1000.00", "400.00", "600.00", apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN"),
+                        flats, _id(2000, 1)) == D("600.00")
+
+
+class TestInternalHeatingShareBeyondTheCost:
+    """The one other reader that takes the tenant share as the pool: a heating position with consumption slices."""
+
+    @staticmethod
+    def statement(share, key):
+        inp = heating_example(heating=True)  # gross 10.000,00, two equal flats: the second one bears half of any pool
+        position = replace(inp.cost_positions[0], tenant_apportionable="TEILWEISE_PRUEFEN",
+                           apportionable_tenant_amount=D(share), tenant_distribution_key=key)
+        second_flat = inp.lease_periods[2].lease_agreement_id
+        return compute_bk_settlement(replace(inp, target_lease_agreement_id=second_flat, cost_positions=(position,)))
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    def test_a_share_above_the_cost_is_refused(self, key):
+        with pytest.raises(ApportionableAmountExceedsCostError) as raised:
+            self.statement("12000.00", key)
+        assert (raised.value.apportionable_amount, raised.value.cost_total) == (D("12000.00"), D("10000.00"))
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    def test_a_share_within_the_cost_is_the_pool(self, key):
+        # 8.000,00 of 10.000,00 are the tenant share; the flat with half of the area and of the consumption bears 4.000,00.
+        assert self.statement("8000.00", key).total_cost == D("4000.00")
+
+
+class TestTheRefusalNamesTheExactFigures:
+    def test_sums_that_differ_by_less_than_a_cent_are_not_shown_as_equal(self):
+        # 100,004 against 100,00: the message used to read "höchstens 100,00 € ... zusammen 100,00 €".
+        error = _refused(_manual("100.00", "100.004"), _flats(1))
+        assert isinstance(error, DirectAmountsExceedCostError)
+        assert str(error) == _message("Kosten", "100,00", "100,004")
+
+    def test_whole_cent_sums_keep_two_decimals(self):
+        assert str(_refused(_manual("100.00", "150.5"), _flats(1))) == _message("Kosten", "100,00", "150,50")
+
+
 class TestTheLimit:
     """The limit and its sign rule on their own (the engines call exactly these)."""
 
@@ -277,7 +403,31 @@ class TestTheLimit:
         assert direct_amounts_cap(self.position("100.00")) == D("100.00")
         assert direct_amounts_cap(self.position("100.00", apportionable="TEILWEISE_PRUEFEN", apportionable_amount="30.00")) == D("30.00")
         assert direct_amounts_cap(self.position("100.00", apportionable="GEMISCHT_PRUEFEN", apportionable_amount="0.00")) == D("0.00")
-        assert direct_amounts_cap(self.position("100.00", apportionable="TEILWEISE_PRUEFEN")) == D("100.00")
+        # The external statement's own per-unit amounts are the share: without an entered one the gross amount limits.
+        assert direct_amounts_cap(self.position("100.00", apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN")) == D("100.00")
+
+    @pytest.mark.parametrize("apportionable", sorted(APPORTIONABLE_AMOUNT_REQUIRED))
+    def test_an_unknown_tenant_share_is_no_limit_at_all_it_is_refused(self, apportionable):
+        # Unknown is neither zero nor the gross amount (m3 sections 2.6 item 5 and 6.2).
+        with pytest.raises(DistributionError) as raised:
+            direct_amounts_cap(self.position("100.00", apportionable=apportionable))
+        assert type(raised.value) is DistributionError
+
+    @pytest.mark.parametrize("gross,share,within", [
+        ("1000.00", "1000.00", True), ("1000.00", "999.99", True), ("1000.00", "0.00", True),
+        ("1000.00", "1000.01", False), ("1000.00", "1200.00", False), ("1000.00", "-0.01", False),
+        ("-100.00", "-100.00", True), ("-100.00", "-60.00", True), ("-100.00", "0.00", True),
+        ("-100.00", "-100.01", False), ("-100.00", "-150.00", False), ("-100.00", "0.01", False),
+        ("0.00", "0.00", True), ("0.00", "0.01", False),
+    ])
+    @pytest.mark.parametrize("apportionable", ["GEMISCHT_PRUEFEN", "TEILWEISE_PRUEFEN", "UMLAGEFAEHIG_EXTERN_PRUEFEN"])
+    def test_a_tenant_share_lies_between_zero_and_the_cost(self, apportionable, gross, share, within):
+        position = self.position(gross, apportionable=apportionable, apportionable_amount=share)
+        if within:
+            assert direct_amounts_cap(position) == D(share)
+        else:
+            with pytest.raises(ApportionableAmountExceedsCostError):
+                direct_amounts_cap(position)
 
 
 # ===========================================================================

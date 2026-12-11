@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database_refusal import constraint_of, sqlstate_of
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
-from app.engine.distribution import DirectAmountsExceedCostError
+from app.engine.distribution import ApportionableAmountExceedsCostError, DirectAmountsExceedCostError
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
 from app.engine.rounding import DistributionError
 from app.engine.person_days import MissingHouseholdError
@@ -1143,7 +1143,7 @@ class SettlementService:
             result = compute_bk_settlement(inp)
         except MissingHouseholdError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except DirectAmountsExceedCostError as exc:
+        except (DirectAmountsExceedCostError, ApportionableAmountExceedsCostError) as exc:
             raise HTTPException(status_code=422, detail=exc.refusal()) from exc
         except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
             # Escalate fail-loud as a 422 (do not persist a wrong/partial run).

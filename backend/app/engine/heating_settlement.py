@@ -8,7 +8,7 @@ from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 
-from app.engine.distribution import Cell
+from app.engine.distribution import Cell, require_share_within_cost
 from app.engine.heizkosten import calculate_heating_costs, degree_day_weight
 from app.engine.periods import CoverPeriod, KIND_TENANT, KIND_VACANCY, day_count, time_factor
 from app.engine.rounding import day_share_for_period, DistributionError
@@ -27,6 +27,7 @@ def distribute_heating_position(pos: CostPositionInput, *, period_start=None, pe
         if pos.apportionable_tenant_amount is None:
             raise DistributionError('Heating requires an explicit apportionable tenant amount')
         total = pos.apportionable_tenant_amount
+        require_share_within_cost(pos, total)
     if not heating.slices:
         raise DistributionError('Invalid heating service-period cover')
     start = max(pos.service_period_from, min(s.period_from for s in heating.slices))
