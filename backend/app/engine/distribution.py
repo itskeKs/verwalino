@@ -404,7 +404,7 @@ def require_charged_total_across_statements(
     position: CostPositionInput, statement_id: uuid.UUID, own: Decimal,
     others: Mapping[uuid.UUID, Sequence[Decimal | None]], *, finalizing: bool = False,
 ) -> None:
-    """Check rounded charges, with None for a version without a cost line."""
+    """Check rounded charges, with None for a version outside this cost position."""
     cost_total = direct_amounts_cap(position)
     zero = Decimal(0)
     if cost_total == zero:
@@ -413,11 +413,11 @@ def require_charged_total_across_statements(
     else:
         directions = (min,) if cost_total < zero else (max,)
     own_original = tuple(amount for amount in others.get(statement_id, ()) if amount is not None)
-    # Replacing any recorded line checks the remaining total, including when that line is zero.
-    replacing_cost_line = finalizing and bool(own_original)
+    # A recorded line or a proven reservation makes the original part of the cost even at zero charge.
+    replacing_participation = finalizing and bool(own_original)
     for furthest in directions:
         baseline = zero if finalizing else furthest((zero, *own_original))
-        if not replacing_cost_line and furthest(baseline, own) == baseline:
+        if not replacing_participation and furthest(baseline, own) == baseline:
             continue
         # At a zero limit, a credit in one statement cannot cover a charge in another.
         other_total = zero

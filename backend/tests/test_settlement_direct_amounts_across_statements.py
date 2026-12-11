@@ -698,6 +698,61 @@ async def test_finalizing_an_explicit_zero_cost_correction_checks_the_non_recove
     assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
 
 
+@pytest.mark.parametrize("case", ["retained-charge", "moved-successor", "retained-credit", "no-remaining-charge", "inactive-input"])
+async def test_replacing_a_reservation_without_a_cost_line_checks_the_non_recoverable_limit(
+    client_a_admin, period_data_cleanup, case,
+):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(1, 1, 0))
+    original_cost = house["cost"]
+    cost = original_cost
+    original_amounts = [(2, "20.00")]
+    if case == "inactive-input":
+        cost = await correct_cost(api, cost, tenant_apportionable="NICHT_UMLAGEFAEHIG")
+        await attest_statement(api, house["rows"][0]["run"])
+        body = amounts_body(house, original_amounts, cost=original_cost)
+        body["manual_amounts"].extend(amounts_body(house, original_amounts, cost=cost)["manual_amounts"])
+        first = await api.post(f"/api/settlements/{house['rows'][0]['run']['id']}/finalize", json=body)
+        cost = await correct_cost(api, cost, tenant_apportionable="UMLAGEFAEHIG")
+    else:
+        first = await post(api, house, 1, "finalize", original_amounts)
+    assert first.status_code == 200 and cost_lines(first.json()) == [], first.text
+
+    if case == "retained-credit":
+        cost = await signed_cost_correction(api, cost, -240, tenant_distribution_key="WOHNFLAECHE")
+        await attest_statement(api, house["rows"][1]["run"])
+        sibling = await api.post(f"/api/settlements/{house['rows'][1]['run']['id']}/finalize", json={})
+        assert sibling.status_code == 200 and cost_lines(sibling.json()) == [Decimal("-80.00")], sibling.text
+    elif case != "no-remaining-charge":
+        await attest_statement(api, house["rows"][1]["run"])
+        if case != "inactive-input":
+            excessive = await post(api, house, 2, "finalize", [(1, "80.01")], cost=cost)
+            assert excessive.status_code == 422, excessive.text
+            assert totals(excessive) == tuple(map(Decimal, ("20.00", "80.01", "100.01", "100.00")))
+        sibling = await post(api, house, 2, "finalize", [(1, "80.00")], cost=cost)
+        assert sibling.status_code == 200 and cost_lines(sibling.json()) == [Decimal("80.00")], sibling.text
+
+    changes = {}
+    if case == "moved-successor":
+        cost = await correct_cost(api, cost, tenant_distribution_key="WOHNFLAECHE")
+        changes = {"invoice_date": "2026-12-31", "service_period_from": "2026-01-01", "service_period_to": "2026-12-31"}
+    latest = await correct_cost(api, cost, tenant_apportionable="NICHT_UMLAGEFAEHIG", **changes)
+    replacement = await create(api, f"/api/settlements/{first.json()['id']}/correction", {})
+    await attest_statement(api, replacement)
+    endpoint = f"/api/settlements/{replacement['id']}"
+    originals = [await run_of(api, house, tenant) for tenant in (1, 2)]
+    result = await api.post(f"{endpoint}/finalize", json={})
+    if case in {"no-remaining-charge", "inactive-input"}:
+        assert result.status_code == 200 and cost_lines(result.json()) == [], result.text
+    else:
+        assert result.status_code == 422, result.text
+        charge = Decimal("-80.00" if case == "retained-credit" else "80.00")
+        assert result.json()["detail"]["cost_entry_id"] == latest["id"]
+        assert totals(result) == (charge, Decimal(0), charge, Decimal(0))
+        assert (await api.get(endpoint)).json()["status"] == "draft"
+    assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
+
+
 async def test_rounding_from_separate_manual_splits_cannot_exceed_the_cost(client_a_admin, period_data_cleanup):
     api = client_a_admin
     house = await flats(api, 90, tenants=(0,), cost_more={

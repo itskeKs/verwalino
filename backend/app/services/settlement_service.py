@@ -121,6 +121,12 @@ def _cost_position(entry: CostEntry, category: CostCategory | None, **distributi
     )
 
 
+def _snapshot_cost_positions(snapshot: dict) -> list[dict]:
+    inputs = snapshot.get("inputs") or {}
+    parts = (inputs, *(part["inputs"] for part in inputs.get("property_periods", ())))
+    return [position for part in parts for position in part.get("cost_positions", ())]
+
+
 def _frozen_cost_charges(lines: list[dict] | None) -> dict[uuid.UUID, Decimal]:
     charges: dict[uuid.UUID, Decimal] = {}
     for line in lines or ():
@@ -747,12 +753,11 @@ class SettlementService:
             saved = {"extra_inputs": extras}
             inputs = snapshot.get("inputs")
             if inputs is not None:
-                parts = (inputs, *(part["inputs"] for part in inputs.get("property_periods", ())))
                 positions = {
                     position["cost_entry_id"]: {
                         key: position[key] for key in ("cost_entry_id", "tenant_distribution_key", "tenant_apportionable")
                     }
-                    for part in parts for position in part.get("cost_positions", ())
+                    for position in _snapshot_cost_positions(snapshot)
                     if position["tenant_distribution_key"] in DIRECT_KEYS
                 }
                 saved["inputs"] = {"cost_positions": list(positions.values())}
@@ -1243,15 +1248,19 @@ class SettlementService:
                 if cost_id in own_charges or own_inputs.get(cost_id):
                     positions[cost_id] = position
 
+        proposed_cost_ids = set(positions)
         costs = CostEntryRepository(self._session, self._org_id)
         if finalizing:
-            # A correction can drop a recorded cost line when a cost moves or becomes non-recoverable.
             original = await self._runs.corrected_run(run.id)
             if original is not None:
-                original_lines = (original.snapshot_payload or {}).get("result", {}).get("lines")
-                original_cost_ids = _frozen_cost_charges(original_lines).keys()
-                counted_ids = await costs.counted_entry_ids(original_cost_ids - available.keys())
-                current_ids = (original_cost_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
+                snapshot = original.snapshot_payload or {}
+                source_ids = set(_frozen_cost_charges(snapshot.get("result", {}).get("lines")))
+                # A recorded manual position can reserve a cost without producing a tenant line.
+                # The standing facts below establish which of these candidates the original participated in.
+                source_ids.update(uuid.UUID(position["cost_entry_id"]) for position in _snapshot_cost_positions(snapshot)
+                                  if position["tenant_distribution_key"] == "MANUELLER_BETRAG")
+                counted_ids = await costs.counted_entry_ids(source_ids - available.keys())
+                current_ids = (source_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
                 for cost_id in sorted(current_ids & available.keys()):
                     positions.setdefault(cost_id, available[cost_id])
                 for entry, category in await costs.cost_entries_with_categories(run.property_id, current_ids - available.keys()):
@@ -1273,9 +1282,10 @@ class SettlementService:
         uncertain_costs: set[uuid.UUID] = set()
         for row in standing:
             legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
+            original_reservations = finalizing and row.finalized and row.statement_id == run.id and row.cost_positions is not None
             saved = None
             recorded = {old["cost_entry_id"]: old for old in row.cost_positions or ()}
-            if own_inputs:
+            if own_inputs or original_reservations:
                 # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
                 legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
                                  for old in recorded.values() for amount in old.get("manual_amounts", ())]
@@ -1291,8 +1301,9 @@ class SettlementService:
             for cost_id, chain in chains.items():
                 amounts = [charges[member.id] for member in chain if member.id in charges]
                 charged = sum(amounts, Decimal(0)) if amounts else None
-                other_charges[cost_id].setdefault(row.statement_id, []).append(charged)
-                if saved is None or cost_id not in own_inputs:
+                charge_versions = other_charges[cost_id].setdefault(row.statement_id, [])
+                charge_versions.append(charged)
+                if saved is None or (cost_id not in own_inputs and not original_reservations):
                     continue
                 position = positions[cost_id]
                 direction = -1 if legacy_reset and direct_amounts_cap(position) < 0 else 1
@@ -1330,6 +1341,8 @@ class SettlementService:
                     for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
                         if not legacy_reset or amount * direction > 0:
                             stated[fact] = stated.get(fact, Decimal(0)) + amount
+                if original_reservations and charged is None and any(stated.values()):
+                    charge_versions[-1] = Decimal(0)  # Proven participation with no rounded charge.
                 if legacy_reset and stated:
                     uncertain_costs.add(cost_id)
                 other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
@@ -1338,6 +1351,8 @@ class SettlementService:
         for cost_id in chains:
             position = positions[cost_id]
             charges, reserved = other_charges[cost_id], other_inputs[cost_id]
+            if cost_id not in proposed_cost_ids and all(amount is None for amount in charges.get(run.id, ())):
+                continue  # The original did not participate in this candidate cost.
             for statement_id, versions in charges.items():
                 if statement_id not in finalized_chains:
                     # An independent draft may never be finalized. It cannot offset a committed amount.
