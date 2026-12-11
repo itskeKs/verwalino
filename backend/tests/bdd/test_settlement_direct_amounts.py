@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.direct_amounts_support import amounts_body, flats
+from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/settlement_direct_amounts.feature"))
@@ -225,3 +225,26 @@ def two_tenants_owe(world, house, total, first, second):
     owed = [costs_of(world, house, tenant)[1] for tenant in (1, 2)]
     assert owed == [[Decimal(first)], [Decimal(second)]]
     assert sum(sum(costs) for costs in owed) == Decimal(total)
+
+
+@given("the cost is corrected to the key externe Abrechnung")
+def cost_key_changed(world, house):
+    house["cost"] = world.run(correct_cost(world.actor, house["cost"], tenant_distribution_key="EXTERNE_ABRECHNUNG"))
+    house["key"] = "EXTERNE_ABRECHNUNG"
+    world.run(attest_statement(world.actor, house["rows"][1]["run"]))
+
+
+@given(parsers.parse("a correction of the first statement is calculated at {amount:d} euros"))
+def correction_draft(world, house, amount):
+    created = world.act("POST", f"/api/settlements/{house['rows'][0]['run']['id']}/correction")
+    assert created.status_code == 201, world.describe_response()
+    run = created.json()
+    world.run(attest_statement(world.actor, run))
+    body = amounts_body(house, [(0, f"{amount}.00")])
+    result = world.act("POST", f"/api/settlements/{run['id']}/compute", json=body)
+    assert result.status_code == 200, world.describe_response()
+
+
+@when(parsers.parse("the manager finalizes the statement of tenant {tenant:d} with {amount:d} euros for flat {flat:d}"))
+def finalize_tenant(world, house, tenant, amount, flat):
+    house["answer"] = calculate(world, house, tenant, flat, amount, "finalize")

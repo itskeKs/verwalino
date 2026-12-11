@@ -15,9 +15,9 @@ async def attest_statement(api, run):
         "heating_advance_payments_source": "MANUAL"})
 
 
-async def statement_for(api, home, lease):
+async def statement_for(api, home, lease, start="2025-01-01", end="2025-12-31"):
     run = await create(api, "/api/settlements", {"property_id": home["id"], "lease_agreement_id": lease["id"],
-        "period_start": "2025-01-01", "period_end": "2025-12-31",
+        "period_start": start, "period_end": end,
         "advance_payments_total": "0.00", "heating_advance_payments_total": "0.00"})
     await attest_statement(api, run)
     return run
@@ -68,3 +68,10 @@ def amounts_body(house, amounts, key="MANUELLER_BETRAG", cost=None):
         return {"manual_amounts": [{"cost_entry_id": cost_id, "unit_id": house["units"][flat]["id"], "amount": amount}
                                    for flat, amount in amounts]}
     raise ValueError(f"No request body for the direct key {key}: give it a case in the tests of #1357")
+
+
+async def correct_cost(api, cost, **changes):
+    corrected = await create(api, f"/api/cost-entries/{cost['id']}/correction", changes)
+    confirmed = await api.post(f"/api/cost-entries/{corrected['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    return corrected

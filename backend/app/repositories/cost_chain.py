@@ -75,7 +75,9 @@ _COUNTED = """SELECT e.id AS id, CASE
 # For one item `e`: every item of the chain it belongs to, the walk of `_COUNTED` (everything it points at and everything
 # that points at it), whatever the status of the item is. One row per (item, member); an item that is neither corrected nor
 # a correction is its own chain.
-_MEMBERS = """SELECT e.id AS id, m.id AS member_id FROM cost_entry e CROSS JOIN LATERAL (
+_MEMBERS = """SELECT e.id AS id, v.id AS member_id, v.tenant_distribution_key,
+        v.service_period_from, v.service_period_to
+  FROM cost_entry e CROSS JOIN LATERAL (
     WITH RECURSIVE
       forward(id) AS (
         SELECT e.id
@@ -89,7 +91,8 @@ _MEMBERS = """SELECT e.id AS id, m.id AS member_id FROM cost_entry e CROSS JOIN 
         SELECT p.id FROM backward JOIN cost_entry p
             ON p.organization_id = e.organization_id AND p.superseded_by_id = backward.id)
     SELECT id FROM forward UNION SELECT id FROM backward) m
- WHERE e.organization_id = :org AND e.id = ANY(CAST(:ids AS uuid[]))"""
+  JOIN cost_entry v ON v.organization_id = e.organization_id AND v.id = m.id
+ WHERE v.status = 'confirmed' AND e.organization_id = :org AND e.id = ANY(CAST(:ids AS uuid[]))"""
 
 
 def countable_sql(alias: str = "cost_entry") -> str:
@@ -108,7 +111,7 @@ def counted_statement() -> TextClause:
 
 
 def members_statement() -> TextClause:
-    """``:org`` and ``:ids`` (uuid list) in, one ``(id, member_id)`` row per visible item and member of its chain out."""
+    """``:org`` and ``:ids`` (uuid list) in, the visible confirmed versions and their direct allocation bases out."""
     return text(_MEMBERS)
 
 

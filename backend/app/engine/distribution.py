@@ -30,7 +30,7 @@ one split.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -217,72 +217,75 @@ class DirectAmountsAcrossStatementsExceedCostError(DistributionError):
         }
 
 
-def direct_amount_facts(position: CostPositionInput, statement_id: uuid.UUID) -> dict[tuple, Decimal]:
-    """The facts one statement states with the per-unit direct amounts of a position, one amount per fact (#1357).
+DirectAmountFacts = dict[tuple, Decimal]
 
-    What counts as ONE fact, however many statements carry it, follows what the engine does with the amount:
-    - MANUELLER_BETRAG: the amount of a unit for the whole service period. The engine splits it by days between the
-      unit's tenants and the vacancy (m3 section 2.5), so the statements of the tenants of one unit each carry the same
-      unit amount and it is passed on once. Key: the unit.
-    - EXTERNE_ABRECHNUNG, dated: the amount of one occupancy period of a unit, charged to that slice (section 5.2).
-      Key: unit and period.
-    - EXTERNE_ABRECHNUNG, undated: it describes the selected run and is charged in full to its tenant (section 5.2:
-      "entering the same undated amount again ... charges it again"), so every statement states its own. Key: the
-      statement and the unit.
-    Rows of one key inside a statement add up, as the engine adds them. A direct key without a definition here is
-    refused, never read as "no amounts": the guard test names every key of DIRECT_KEYS.
+
+def direct_amount_facts(
+    position: CostPositionInput, statement_id: uuid.UUID, *, external_charge: Decimal | None = None,
+) -> DirectAmountFacts:
+    """Amounts reserved by one statement, keyed by how the engine charges them (#1357).
+
+    A manual amount is split across occupants and run windows of the unit over its service period. A change to that
+    period changes the basis of the split. An external amount is billed in full in the statement that selects it.
+    Use the selected external charge when calculated, or reserve the saved entries of a reset draft until recomputed.
     """
     key = position.tenant_distribution_key
-    facts: dict[tuple, Decimal] = {}
-
-    def state(fact: tuple, amount: Decimal) -> None:
-        facts[fact] = facts.get(fact, Decimal(0)) + amount
-
     if key == "MANUELLER_BETRAG":
-        for manual in position.manual_amounts:
-            state(("unit", manual.unit_id), manual.amount)
-    elif key == "EXTERNE_ABRECHNUNG":
-        for external in position.external_amounts:
-            if external.period_from is None or external.period_to is None:
-                state(("run", statement_id, external.unit_id), external.tenant_amount)
-            else:
-                state(("period", external.unit_id, external.period_from, external.period_to), external.tenant_amount)
-    else:
-        raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
-                                f"definition of the amounts it states across statements (#1357)")
-    return facts
+        return {
+            ("unit", unit_id, position.service_period_from, position.service_period_to): amount
+            for unit_id, amount in _direct_per_unit_amounts(position, key).items() if amount
+        }
+    if key == "EXTERNE_ABRECHNUNG":
+        if external_charge is None:
+            external_charge = effective_total(position)
+        return {("run", statement_id): external_charge} if external_charge else {}
+    raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
+                            f"definition of the amounts it states across statements (#1357)")
+
+
+def _standing_direct_total(groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal) -> Decimal:
+    """Upper bound on charges across independent statement chains.
+
+    Within a chain the effective statement and its draft correction are alternatives. Shared facts count once, at
+    the amount furthest in the cost direction. If a correction changes the facts (for example it switches keys),
+    reserve its largest possible contribution over the shared facts, without summing the mutually exclusive versions.
+    """
+    furthest = max if cost_total >= 0 else min
+    shared: DirectAmountFacts = {}
+    alternatives = []
+    for versions in groups:
+        first = versions[0]
+        if any(facts.keys() != first.keys() for facts in versions[1:]):
+            alternatives.append(versions)
+            continue
+        for facts in versions:
+            for fact, amount in facts.items():
+                shared[fact] = furthest(shared[fact], amount) if fact in shared else amount
+
+    def contribution(facts: DirectAmountFacts) -> Decimal:
+        return sum((furthest(shared[fact], amount) - shared[fact] if fact in shared else amount
+                    for fact, amount in facts.items()), Decimal(0))
+
+    return sum(shared.values(), Decimal(0)) + sum(
+        (furthest(contribution(facts) for facts in versions) for versions in alternatives), Decimal(0))
 
 
 def require_direct_total_across_statements(
-    position: CostPositionInput, statement_id: uuid.UUID, others: Mapping[uuid.UUID, CostPositionInput]
+    position: CostPositionInput, statement_id: uuid.UUID, own: DirectAmountFacts,
+    others: Mapping[uuid.UUID, Sequence[DirectAmountFacts]], *, finalizing: bool = False,
 ) -> None:
-    """Refuse a statement whose direct amounts, with those of the other standing statements of the cost, pass on more than it may (#1357).
+    """Refuse direct amounts that would push the cost over its tenant limit (#1357).
 
-    `position` carries the amounts of the statement `statement_id` that is being calculated; `others` maps every other
-    standing statement of the cost to a copy of the position that carries ITS amounts. The limit is the one of
-    direct_amounts_cap, and "more" is beyond it in the cost's direction (a credit note may not be credited beyond its
-    amount), both as for a single statement. Each fact (direct_amount_facts) counts once; where several statements state
-    the same one with different amounts, the one furthest in the cost's direction counts, which is the most that the
-    statements can pass on in all, as each of them charges a part of the amount.
-
-    Only an amount that this statement adds is refused: a statement without an amount for the cost contributes nothing
-    (unknown is not zero, and not a reason to refuse what it does not state), neither does one whose facts the other
-    statements state in full already. A lower sum is not refused, as for a single statement (m3 section 2.5).
+    A recalculation drops its own saved amounts. A correction still has its finalized original in its group when
+    previewed or computed; finalizing it replaces that original atomically. An unknown or zero amount adds nothing.
     """
-    own = direct_amount_facts(position, statement_id)
     if not own or not others:
         return
+    own_original = () if finalizing else others.get(statement_id, ())
+    other_groups = [group for slot, group in others.items() if slot != statement_id]
     cost_total = direct_amounts_cap(position)
-    furthest = max if cost_total >= 0 else min
-    elsewhere: dict[tuple, Decimal] = {}
-    for other_id, other in others.items():
-        for fact, amount in direct_amount_facts(other, other_id).items():
-            elsewhere[fact] = furthest(elsewhere[fact], amount) if fact in elsewhere else amount
-    together = dict(elsewhere)
-    for fact, amount in own.items():
-        together[fact] = furthest(together[fact], amount) if fact in together else amount
-    other_total = sum(elsewhere.values(), Decimal(0))
-    total = sum(together.values(), Decimal(0))
+    other_total = _standing_direct_total([*other_groups, own_original] if own_original else other_groups, cost_total)
+    total = _standing_direct_total([*other_groups, (*own_original, own)], cost_total)
     if total != other_total and _beyond_cost(total, cost_total):
         raise DirectAmountsAcrossStatementsExceedCostError(
             position, other_total, sum(own.values(), Decimal(0)), total, cost_total)

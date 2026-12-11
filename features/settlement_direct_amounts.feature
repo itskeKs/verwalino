@@ -94,3 +94,21 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     When the manager calculates the statement of tenant 2 with 80 euros for flat 1
     Then the calculation is refused: 100 euros in other statements and 80 euros in this one are 120 euros against 100 euros, the amount of a flat counted once
     And the statement of tenant 2 has no cost line and no total
+
+  Scenario: A finalized amount still counts when the cost key is corrected
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is finalized with 80 euros for flat 1
+    And the cost is corrected to the key externe Abrechnung
+    When the manager finalizes the statement of tenant 2 with 100 euros for flat 2
+    Then the calculation is refused: 80 euros in other statements and 100 euros in this one are 180 euros against 100 euros
+    And the statement of tenant 1 is finalized and owes 80 euros for the cost
+    And the statement of tenant 2 has no cost line and no total
+
+  Scenario: A calculated correction draft does not release the original amount
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is finalized with 80 euros for flat 1
+    And a correction of the first statement is calculated at 1 euros
+    When the manager finalizes the statement of tenant 2 with 99 euros for flat 2
+    Then the calculation is refused: 80 euros in other statements and 99 euros in this one are 179 euros against 100 euros
+    And the statement of tenant 1 is finalized and owes 80 euros for the cost
+    And the statement of tenant 2 has no cost line and no total

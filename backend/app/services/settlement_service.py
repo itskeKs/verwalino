@@ -44,7 +44,9 @@ from app.engine.distribution import (
     ApportionableAmountExceedsCostError,
     DirectAmountsAcrossStatementsExceedCostError,
     DirectAmountsExceedCostError,
+    DirectAmountFacts,
     direct_amount_facts,
+    is_billable_to_tenant,
     require_direct_total_across_statements,
 )
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
@@ -788,7 +790,7 @@ class SettlementService:
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         if await self._runs.has_conflicting_period(run):
             raise SettlementPeriodConflict()
-        inp, result = await self._compute_engine(run, extras)
+        inp, result = await self._compute_engine(run, extras, finalizing=True)
 
         payload = self._snapshot_with_meter_sources(inp, result)
         payload["financial_input_coverage"] = self._coverage
@@ -1100,7 +1102,7 @@ class SettlementService:
         return candidates
 
     async def _compute_engine(
-        self, run: SettlementRun, extras: ComputeExtras | None
+        self, run: SettlementRun, extras: ComputeExtras | None, *, finalizing: bool = False,
     ) -> tuple[SettlementInput, EngineResult]:
         self._coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", rental_values(run))
         if extras is None:
@@ -1148,7 +1150,7 @@ class SettlementService:
         try:
             result = compute_bk_settlement(inp)
             # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
-            await self._require_direct_amounts_across_statements(run, inp)
+            await self._require_direct_amounts_across_statements(run, inp, result, finalizing=finalizing)
         except MissingHouseholdError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
@@ -1161,44 +1163,73 @@ class SettlementService:
             raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}")
         return inp, result
 
-    async def _require_direct_amounts_across_statements(self, run: SettlementRun, inp: SettlementInput) -> None:
-        """The per-unit direct amounts of every cost, over all standing statements of its property (#1357).
+    async def _require_direct_amounts_across_statements(
+        self, run: SettlementRun, inp: SettlementInput, result: EngineResult, *, finalizing: bool,
+    ) -> None:
+        """Check this calculation against saved direct amounts of cost versions in this accounting scope."""
+        own_external: dict[uuid.UUID, Decimal] = {}
+        for line in result.lines:
+            if (line.line_type == "COST" and line.distribution_key == "EXTERNE_ABRECHNUNG"
+                    and line.cost_entry_id is not None):
+                own_external[line.cost_entry_id] = own_external.get(line.cost_entry_id, Decimal(0)) + line.amount
 
-        A statement carries only the amounts of its own unit (the editor sends no others), so the engine, which sees one
-        statement, cannot add up what the other statements charge of the same cost. The amounts they stored
-        (`extra_inputs`) are read here for the costs that this statement states amounts for, matched through the
-        correction chain of the cost (a cost item corrected after a statement was finalized is the same cost), and the
-        pure rule (`require_direct_total_across_statements`) compares them. Which statements stand is decided by
-        `SettlementRunRepository.standing_direct_amounts`; nothing is read for a statement without direct amounts.
-        """
-        positions: dict[uuid.UUID, CostPositionInput] = {}
-        for part in (inp, *inp.allocation_inputs):
+        positions: dict[uuid.UUID, tuple[CostPositionInput, DirectAmountFacts]] = {}
+        for part in result.period_inputs or (inp,):
             for position in part.cost_positions:
-                if (position.tenant_distribution_key in DIRECT_KEYS and position.cost_entry_id not in positions
-                        and direct_amount_facts(position, run.id)):
-                    positions[position.cost_entry_id] = position
+                cost_id = position.cost_entry_id
+                if (position.tenant_distribution_key not in DIRECT_KEYS or cost_id in positions
+                        or position.heating is not None or not is_billable_to_tenant(position)):
+                    continue
+                if not (position.service_period_from <= part.period_end and position.service_period_to >= part.period_start):
+                    continue
+                facts = direct_amount_facts(position, run.id, external_charge=own_external.get(cost_id, Decimal(0)))
+                if facts:
+                    positions[cost_id] = (position, facts)
         if not positions:
             return
-        chains = await CostEntryRepository(self._session, self._org_id).chain_member_ids(list(positions))
+
+        chains = await CostEntryRepository(self._session, self._org_id).confirmed_chain_members(positions)
+        versions = [member for chain in chains.values() for member in chain]
+        if not versions:
+            return
         standing = await self._runs.standing_direct_amounts(
             run.property_id, run.id,
-            min(p.service_period_from for p in positions.values()), max(p.service_period_to for p in positions.values()))
-        stated = {row.run_id: decode_compute_extras(
-            {"manual_amounts": row.manual_amounts, "external_amounts": row.external_amounts}) for row in standing}
-        for cost_id, position in positions.items():
-            members = chains.get(cost_id, frozenset({cost_id}))
-            others: dict[uuid.UUID, CostPositionInput] = {}
-            for row in standing:
-                if row.period_start > position.service_period_to or row.period_end < position.service_period_from:
-                    continue  # a statement of another period does not carry this cost
-                manual = tuple(ManualAmountInput(unit_id=m.unit_id, amount=m.amount)
-                               for m in stated[row.run_id].manual_amounts if m.cost_entry_id in members)
-                external = tuple(ExternalAmountInput(unit_id=e.unit_id, tenant_amount=e.tenant_amount,
-                                                     period_from=e.period_from, period_to=e.period_to)
-                                 for e in stated[row.run_id].external_amounts if e.cost_entry_id in members)
-                if manual or external:
-                    others[row.run_id] = replace(position, manual_amounts=manual, external_amounts=external)
-            require_direct_total_across_statements(position, run.id, others)
+            min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
+        others: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in positions}
+        for row in standing:
+            # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
+            legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
+                             for old in row.legacy_positions for amount in old.get("manual_amounts", ())]
+            saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
+                                           "external_amounts": row.external_amounts})
+            charges: dict[str, Decimal] = {}
+            for line in row.result_lines or ():
+                if line["line_type"] == "COST" and line["distribution_key"] in DIRECT_KEYS:
+                    charges[line["cost_entry_id"]] = charges.get(line["cost_entry_id"], Decimal(0)) + Decimal(line["amount"])
+            for cost_id, chain in chains.items():
+                position, _ = positions[cost_id]
+                stated: DirectAmountFacts = {}
+                for member in chain:
+                    if (member.tenant_distribution_key not in DIRECT_KEYS or member.service_period_from > row.period_end
+                            or member.service_period_to < row.period_start):
+                        continue
+                    charge = charges.get(str(member.id))
+                    if row.result_lines is not None and charge is None:
+                        continue  # saved inputs for a cost version or key the statement did not charge
+                    previous = replace(
+                        position, tenant_distribution_key=member.tenant_distribution_key,
+                        service_period_from=member.service_period_from, service_period_to=member.service_period_to,
+                        manual_amounts=tuple(ManualAmountInput(m.unit_id, m.amount)
+                                             for m in saved.manual_amounts if m.cost_entry_id == member.id),
+                        external_amounts=tuple(ExternalAmountInput(e.unit_id, e.tenant_amount, e.period_from, e.period_to)
+                                               for e in saved.external_amounts if e.cost_entry_id == member.id))
+                    for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
+                        stated[fact] = stated.get(fact, Decimal(0)) + amount
+                if stated:
+                    others[cost_id].setdefault(row.statement_id, []).append(stated)
+
+        for cost_id, (position, own) in positions.items():
+            require_direct_total_across_statements(position, run.id, own, others[cost_id], finalizing=finalizing)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

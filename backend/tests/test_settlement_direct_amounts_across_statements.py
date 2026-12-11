@@ -1,21 +1,26 @@
 """The per-unit direct amounts of one cost in all standing tenant statements, through the real API (#1357).
 
 The rule itself is proven by hand figures in tests/engine/test_direct_amounts_across_statements.py; here the service reads
-the amounts that the other statements store (`extra_inputs`) and the statements that stand: a finalized one unless its
-correction replaces it, a draft that was calculated, never the statement itself or the one it corrects, never another
-property or organization, and the correction chain of a cost whose item was corrected after the other statement.
+the saved inputs and charged amounts of other statements. A finalized original and its pending correction are
+alternatives. Finalized corrections replace their predecessors, and another property or organization never counts.
 Every figure is written down: a cost of 100,00 EUR, two flats of 50 m², one tenant each for the whole of 2025.
 """
 from __future__ import annotations
 
 import asyncio
+import uuid
+from datetime import date
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 
 from app.engine.types import DIRECT_KEYS
-from tests.direct_amounts_support import amounts_body, attest_statement, flats
+from app.repositories.settlement_repo import SettlementRunRepository
+from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
+from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant
+from tests.test_settlement_scope_overlap import add_run, overlap_fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -104,33 +109,130 @@ async def test_a_statement_that_states_the_flat_of_another_one_adds_nothing_and_
     assert totals(refused)[:3] == (Decimal("100.00"), Decimal("0.01"), Decimal("100.01"))
 
 
-async def test_a_correction_replaces_its_original_and_never_counts_with_it(client_a_admin, period_data_cleanup):
-    house = await flats(client_a_admin, 100)
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+async def test_a_correction_releases_the_original_amount_only_when_finalized(client_a_admin, period_data_cleanup, key):
+    house = await flats(client_a_admin, 100, cost_more={"tenant_distribution_key": key})
     api = client_a_admin
-    assert (await post(api, house, 1, "finalize", [(0, "80.00")])).status_code == 200
-    assert (await post(api, house, 2, "compute", [(1, "20.00")])).status_code == 200
+    assert (await post(api, house, 1, "finalize", [(0, "80.00")], key)).status_code == 200
     created = await api.post(f"/api/settlements/{house['rows'][0]['run']['id']}/correction")
     assert created.status_code == 201, created.text
-    correction = {"run": created.json()}
-    await attest_statement(api, correction["run"])
-    corrected = {**house, "rows": [correction, *house["rows"][1:]]}
-    # A correction that was only created states nothing yet: the finalized original still stands (80,00 + 30,00).
-    assert totals(await post(api, house, 2, "compute", [(1, "30.00")]))[:3] == (
+    replacement = created.json()
+    await attest_statement(api, replacement)
+    corrected = {**house, "rows": [{"run": replacement}, *house["rows"][1:]]}
+    frozen = await run_of(api, house, 1)
+    assert totals(await post(api, house, 2, "compute", [(1, "30.00")], key))[:3] == (
         Decimal("80.00"), Decimal("30.00"), Decimal("110.00"))
-    # The correction replaces the original it corrects: 80,00 (itself) + 20,00 of the other statement, not 160,00 + 20,00.
-    assert (await post(api, corrected, 1, "compute", [(0, "80.00")])).status_code == 200
-    # While the correction carries amounts it stands for the original, never both: 80,00 + 20,00 = 100,00.
-    assert (await post(api, house, 2, "compute", [(1, "20.00")])).status_code == 200
-    assert totals(await post(api, house, 2, "compute", [(1, "20.01")]))[:3] == (
-        Decimal("80.00"), Decimal("20.01"), Decimal("100.01"))
-    # The correction can lower what it states, and the other statement may then state more: 50,00 + 50,00.
-    assert (await post(api, corrected, 1, "compute", [(0, "50.00")])).status_code == 200
-    assert (await post(api, house, 2, "compute", [(1, "50.00")])).status_code == 200
-    # Finalized, the correction stands for the original for good: 50,00 + 50,00 stay, 50,01 does not.
-    assert (await post(api, corrected, 1, "finalize", [(0, "50.00")])).status_code == 200
-    assert (await post(api, house, 2, "compute", [(1, "50.00")])).status_code == 200
-    assert totals(await post(api, house, 2, "compute", [(1, "50.01")]))[:3] == (
-        Decimal("50.00"), Decimal("50.01"), Decimal("100.01"))
+    # The draft reserves the larger of 80,00 already billed and 90,00 proposed.
+    assert (await post(api, corrected, 1, "compute", [(0, "90.00")], key)).status_code == 200
+    assert totals(await post(api, house, 2, "preview", [(1, "20.00")], key))[:3] == (
+        Decimal("90.00"), Decimal("20.00"), Decimal("110.00"))
+    # A reduction to 0,01 frees no room until finalized: 80,00 + 99,99 would be 179,99.
+    assert (await post(api, corrected, 1, "compute", [(0, "0.01")], key)).status_code == 200
+    refused = await post(api, house, 2, "finalize", [(1, "99.99")], key)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused)[:3] == (Decimal("80.00"), Decimal("99.99"), Decimal("179.99"))
+    assert await run_of(api, house, 1) == frozen
+    assert (await post(api, corrected, 1, "finalize", [(0, "0.01")], key)).status_code == 200
+    assert (await post(api, house, 2, "compute", [(1, "99.99")], key)).status_code == 200
+    # A second correction reserves only its immediate predecessor (0,01), not the older 80,00.
+    next_correction = await api.post(f"/api/settlements/{replacement['id']}/correction")
+    assert next_correction.status_code == 201, next_correction.text
+    await attest_statement(api, next_correction.json())
+    corrected["rows"][0] = {"run": next_correction.json()}
+    assert (await post(api, corrected, 1, "compute", [(0, "0.01")], key)).status_code == 200
+    assert (await post(api, house, 2, "finalize", [(1, "99.99")], key)).status_code == 200
+
+
+@pytest.mark.parametrize("old_key", sorted(DIRECT_KEYS))
+@pytest.mark.parametrize("state", ["computed", "reset", "finalized", "legacy"])
+async def test_a_cost_key_change_counts_the_key_used_by_the_other_statement(
+        client_a_admin, period_data_cleanup, old_key, state):
+    api = client_a_admin
+    house = await flats(api, 100, cost_more={"tenant_distribution_key": old_key})
+    new_key, = DIRECT_KEYS - {old_key}
+    body = amounts_body(house, [(0, "80.00")], old_key)
+    # An inactive input list may be stored too. It is not evidence that the statement used that key.
+    body.update(amounts_body(house, [(0, "99.00")], new_key))
+    run = house["rows"][0]["run"]
+    action = "finalize" if state == "finalized" else "compute"
+    result = await api.post(f"/api/settlements/{run['id']}/{action}", json=body)
+    assert result.status_code == 200 and cost_lines(result.json()) == [Decimal("80.00")], result.text
+    if state == "reset":
+        reset = await api.patch(f"/api/settlements/{run['id']}/advance-payments", json={"advance_payments_total": "10.00"})
+        assert reset.status_code == 200 and reset.json()["total_cost"] is None, reset.text
+    if state == "legacy":
+        # Before the editor persisted extra_inputs, the computation and frozen cost inputs already held the amounts.
+        import psycopg2
+        from tests.conftest import MIGRATOR_SYNC_URL
+
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute("UPDATE settlement_run SET snapshot_payload = snapshot_payload - 'extra_inputs' WHERE id = %s",
+                           (run["id"],))
+            assert cursor.rowcount == 1
+    corrected = await correct_cost(api, house["cost"], tenant_distribution_key=new_key)
+    await attest_statement(api, house["rows"][1]["run"])
+    refused = await post(api, house, 2, "finalize", [(1, "100.00")], new_key, corrected)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == (Decimal("80.00"), Decimal("100.00"), Decimal("180.00"), Decimal("100.00"))
+    accepted = await post(api, house, 2, "finalize", [(1, "20.00")], new_key, corrected)
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("20.00")], accepted.text
+
+
+@pytest.mark.parametrize("old_key", sorted(DIRECT_KEYS))
+async def test_a_statement_correction_using_the_new_cost_key_reserves_only_the_larger_alternative(
+        client_a_admin, period_data_cleanup, old_key):
+    api = client_a_admin
+    house = await flats(api, 100, cost_more={"tenant_distribution_key": old_key})
+    new_key, = DIRECT_KEYS - {old_key}
+    assert (await post(api, house, 1, "finalize", [(0, "80.00")], old_key)).status_code == 200
+    latest = await correct_cost(api, house["cost"], tenant_distribution_key=new_key)
+    original_id = house["rows"][0]["run"]["id"]
+    correction = await api.post(f"/api/settlements/{original_id}/correction")
+    assert correction.status_code == 201, correction.text
+    await attest_statement(api, correction.json())
+    await attest_statement(api, house["rows"][1]["run"])
+    corrected = {**house, "rows": [{"run": correction.json()}, *house["rows"][1:]]}
+    assert (await post(api, corrected, 1, "compute", [(0, "70.00")], new_key, latest)).status_code == 200
+    refused = await post(api, house, 2, "finalize", [(1, "20.01")], new_key, latest)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused)[:3] == (Decimal("80.00"), Decimal("20.01"), Decimal("100.01"))
+    assert (await post(api, house, 2, "compute", [(1, "20.00")], new_key, latest)).status_code == 200
+    assert (await post(api, corrected, 1, "finalize", [(0, "70.00")], new_key, latest)).status_code == 200
+    assert (await post(api, house, 2, "finalize", [(1, "30.00")], new_key, latest)).status_code == 200
+
+
+async def test_dated_external_amount_charged_in_full_in_two_periods_counts_in_each(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    key = "EXTERNE_ABRECHNUNG"
+    house = await flats(api, 100, tenants=(1,), cost_more={"tenant_distribution_key": key,
+        "service_period_from": "2025-07-01", "service_period_to": "2026-06-30"})
+    row = house["rows"][0]
+    following = await statement_for(api, house["home"], row["lease"], "2026-01-01", "2026-12-31")
+
+    async def finalize(run, amount):
+        body = amounts_body(house, [(0, amount)], key)
+        body["external_amounts"][0].update(period_from="2025-07-01", period_to="2026-06-30")
+        return await api.post(f"/api/settlements/{run['id']}/finalize", json=body)
+
+    first = await finalize(row["run"], "60.00")
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal("60.00")], first.text
+    refused = await finalize(following, "60.00")
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == (Decimal("60.00"), Decimal("60.00"), Decimal("120.00"), Decimal("100.00"))
+    accepted = await finalize(following, "40.00")
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("40.00")], accepted.text
+
+
+async def test_two_tenants_can_use_the_same_dated_external_inputs_in_one_period(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    key = "EXTERNE_ABRECHNUNG"
+    house = await flats(api, 100, tenants=(2,), cost_more={"tenant_distribution_key": key})
+    body = amounts_body(house, [(0, "40.00"), (0, "60.00")], key)
+    body["external_amounts"][0].update(period_from="2025-01-01", period_to="2025-06-30")
+    body["external_amounts"][1].update(period_from="2025-07-01", period_to="2025-12-31")
+    for row, amount in zip(house["rows"], ("40.00", "60.00"), strict=True):
+        result = await api.post(f"/api/settlements/{row['run']['id']}/finalize", json=body)
+        assert result.status_code == 200 and cost_lines(result.json()) == [Decimal(amount)], result.text
 
 
 async def test_a_cost_corrected_after_the_other_statement_was_finalized_still_counts(client_a_admin, period_data_cleanup):
@@ -153,6 +255,23 @@ async def test_a_cost_corrected_after_the_other_statement_was_finalized_still_co
     assert cost_lines(accepted.json()) == [Decimal("50.00")]
 
 
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+async def test_a_cost_version_moved_to_a_different_year_still_counts_the_earlier_charge(client_a_admin, period_data_cleanup, key):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(1,), cost_more={"tenant_distribution_key": key})
+    assert (await post(api, house, 1, "finalize", [(0, "80.00")], key)).status_code == 200
+    corrected = await correct_cost(api, house["cost"], invoice_date="2026-12-31",
+                                   service_period_from="2026-01-01", service_period_to="2026-12-31")
+    following = await statement_for(api, house["home"], house["rows"][0]["lease"], "2026-01-01", "2026-12-31")
+    next_year = {**house, "rows": [{"run": following}]}
+    # The old and new manual service periods each cover a full year: 80,00 plus 20,01 would charge 100,01.
+    refused = await post(api, next_year, 1, "finalize", [(0, "20.01")], key, corrected)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == (Decimal("80.00"), Decimal("20.01"), Decimal("100.01"), Decimal("100.00"))
+    accepted = await post(api, next_year, 1, "finalize", [(0, "20.00")], key, corrected)
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("20.00")], accepted.text
+
+
 async def test_the_statements_of_another_property_and_another_organization_never_count(client_a_admin, client_b_admin, period_data_cleanup):
     """Both carry 80,00 for flat 2 of the cost of the first house; neither is a statement of that cost's property."""
     house = await flats(client_a_admin, 100)
@@ -169,6 +288,25 @@ async def test_the_statements_of_another_property_and_another_organization_never
     # Were the foreign 80,00 for flat 2 counted, 80,00 for flat 1 would make 160,00; they are not, so 80,00 + 20,00 = 100,00.
     assert (await post(client_a_admin, house, 1, "compute", [(0, "80.00")])).status_code == 200
     assert (await post(client_a_admin, house, 2, "compute", [(1, "20.00")])).status_code == 200
+
+
+async def test_the_amount_read_stays_in_the_selected_scope_of_the_same_property(migrator_session, scope_seed):
+    session = migrator_session
+    ids = await overlap_fixture(session, scope_seed)
+    sibling = await add_run(session, ids, "2025-01-01", "2025-12-31")
+    visible = await add_run(session, ids, "2025-01-01", "2025-12-31", scope="second_scope", lease="other_lease")
+    await session.execute(text("""UPDATE settlement_run
+        SET snapshot_payload = '{"extra_inputs":{"manual_amounts":[{"amount":"80.00"}]}}'::jsonb
+        WHERE id IN (:sibling, :visible)"""), {"sibling": sibling, "visible": visible})
+    # The administrator can read either scope. A computation selects exactly one of them.
+    await actor(session, ids, "actor")
+    await session.execute(text("SELECT set_config('app.current_scope_id', :scope, true)"), {"scope": str(ids["second_scope"])})
+    try:
+        amounts = await SettlementRunRepository(session, ids["org"]).standing_direct_amounts(
+            ids["property"], uuid.uuid4(), date(2025, 1, 1), date(2025, 12, 31))
+        assert [row.statement_id for row in amounts] == [visible]
+    finally:
+        await session.execute(text("RESET ROLE"))
 
 
 async def test_eleven_flats_of_ten_euros_on_a_cost_of_one_hundred_are_refused_at_the_eleventh(client_a_admin, period_data_cleanup):

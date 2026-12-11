@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Sequence
 
-from sqlalchemy import and_, exists, func, or_, select, text
+from sqlalchemy import and_, case, exists, func, or_, select, text
 from sqlalchemy.orm import aliased
 
 from app.models.accounting_scope import AccountingScopeBinding
@@ -64,11 +64,13 @@ class FrozenAdvanceWindow:
 class StandingDirectAmounts:
     """The amount rows (as `extra_inputs` stores them) one tenant statement states, and the period it covers."""
 
-    run_id: uuid.UUID
+    statement_id: uuid.UUID
     period_start: date
     period_end: date
     manual_amounts: list[dict]
     external_amounts: list[dict]
+    result_lines: list[dict] | None
+    legacy_positions: list[dict]
 
 
 class SettlementRunRepository(TenantRepository[SettlementRun]):
@@ -231,35 +233,33 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
     async def standing_direct_amounts(
         self, property_id: uuid.UUID, run_id: uuid.UUID, span_start: date, span_end: date,
     ) -> list[StandingDirectAmounts]:
-        """The per-unit direct amounts that the other standing tenant statements of a property state (#1357).
+        """Saved amounts of visible tenant statements, grouped by the current end of each correction chain.
 
-        A statement stands for a cost's amounts when it states some: a finalized one unless its correction replaces it, and
-        a draft that was calculated (it carries `extra_inputs`; one that was only created states nothing). A correction
-        replaces the finalized statement it corrects as soon as it carries amounts itself, never both (m3 section 1.6): a
-        finalized statement whose correction is finalized, or a draft with inputs, is not read, so while the correction is
-        a fresh draft the original keeps standing. The statement `run_id` and the one it corrects are not read: it
-        replaces them. Only the two amount lists of a statement are read, not its snapshot, and only statements whose
-        period meets the span of the costs asked about.
+        A finalized original and its pending correction share a statement ID. Only a finalized successor removes
+        the original. The run being calculated is omitted so its saved amounts cannot be counted twice.
         """
         replacement = aliased(SettlementRun)
         replaced = exists().where(
             replacement.organization_id == SettlementRun.organization_id,
             replacement.id == SettlementRun.superseded_by_id,
-            or_(replacement.status == "finalized",
-                and_(replacement.status == "draft", replacement.snapshot_payload.has_key("extra_inputs"))))
-        extras = SettlementRun.snapshot_payload["extra_inputs"]
+            replacement.status == "finalized")
+        snapshot = SettlementRun.snapshot_payload
+        has_extras = snapshot.has_key("extra_inputs")
+        extras = snapshot["extra_inputs"]
+        result = snapshot["result"]
+        legacy_positions = case((~has_extras, snapshot["inputs"]["cost_positions"]))
         stmt = (
-            select(SettlementRun.id, SettlementRun.period_start, SettlementRun.period_end,
-                   extras["manual_amounts"], extras["external_amounts"])
+            select(func.coalesce(SettlementRun.superseded_by_id, SettlementRun.id),
+                   SettlementRun.period_start, SettlementRun.period_end, extras["manual_amounts"],
+                   extras["external_amounts"], result["lines"], legacy_positions)
             .where(SettlementRun.organization_id == self._org_id, SettlementRun.property_id == property_id,
                    SettlementRun.run_type == "BK_MIETER", SettlementRun.id != run_id,
-                   SettlementRun.superseded_by_id.is_distinct_from(run_id),
                    SettlementRun.period_start <= span_end, SettlementRun.period_end >= span_start,
-                   SettlementRun.snapshot_payload.has_key("extra_inputs"),
+                   or_(has_extras, result.has_key("lines")),
                    or_(SettlementRun.status == "draft", and_(SettlementRun.status == "finalized", ~replaced)))
             .order_by(SettlementRun.period_start, SettlementRun.id)
         )
-        return [StandingDirectAmounts(row[0], row[1], row[2], row[3] or [], row[4] or [])
+        return [StandingDirectAmounts(row[0], row[1], row[2], row[3] or [], row[4] or [], row[5], row[6] or [])
                 for row in (await self._session.execute(stmt)).all()]
 
     async def units_for_property(self, property_id: uuid.UUID) -> Sequence[Unit]:

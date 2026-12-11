@@ -6,6 +6,7 @@ Extends TenantRepository with active-chain query and status-filtered queries.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from typing import Sequence
 
@@ -15,6 +16,14 @@ from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.repositories.base import TenantRepository
 from app.repositories.cost_chain import countable, counted_statement, members_statement, predecessor_for_update
+
+
+@dataclass(frozen=True)
+class CostChainMember:
+    id: uuid.UUID
+    tenant_distribution_key: str | None
+    service_period_from: date
+    service_period_to: date
 
 
 class CostEntryRepository(TenantRepository[CostEntry]):
@@ -45,15 +54,14 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         rows = await self._session.execute(counted_statement(), {"org": self._org_id, "ids": list(entry_ids)})
         return {row.id: row.counted_id for row in rows}
 
-    async def chain_member_ids(self, entry_ids) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
-        """For each visible item every item of its correction chain, itself included (``cost_chain``), whatever their status."""
-        if not entry_ids:
-            return {}
+    async def confirmed_chain_members(self, entry_ids) -> dict[uuid.UUID, list[CostChainMember]]:
+        """The confirmed versions of each visible cost, with their own distribution key and service period."""
         rows = await self._session.execute(members_statement(), {"org": self._org_id, "ids": list(entry_ids)})
-        members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        members: dict[uuid.UUID, list[CostChainMember]] = {}
         for row in rows:
-            members.setdefault(row.id, set()).add(row.member_id)
-        return {entry_id: frozenset(ids) for entry_id, ids in members.items()}
+            members.setdefault(row.id, []).append(CostChainMember(
+                row.member_id, row.tenant_distribution_key, row.service_period_from, row.service_period_to))
+        return members
 
     async def list_by_filters(self, *, status: str | None = None,
                               property_id: uuid.UUID | None = None) -> Sequence[CostEntry]:
