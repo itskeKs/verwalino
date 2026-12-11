@@ -18,9 +18,13 @@ from sqlalchemy import text
 from app.engine.types import DIRECT_KEYS
 from app.repositories.settlement_repo import SettlementRunRepository
 from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
+from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant
+from tests.test_organization_export import export_store as export_store
+from tests.test_organization_import import import_target as import_target
+from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
 from tests.test_settlement_scope_overlap import add_run, overlap_fixture
 
 pytestmark = pytest.mark.asyncio
@@ -108,6 +112,55 @@ async def test_a_statement_that_states_the_flat_of_another_one_adds_nothing_and_
     assert zero.status_code == 200, zero.text
     refused = await post(api, house, 2, "compute", [(1, "0.01")])                           # one cent beyond the 100,00
     assert totals(refused)[:3] == (Decimal("100.00"), Decimal("0.01"), Decimal("100.01"))
+
+
+@pytest.mark.parametrize("action", ["compute", "finalize"])
+@pytest.mark.parametrize("vacancy_first", [True, False], ids=["vacancy-first", "tenant-first"])
+async def test_manual_reservations_count_even_when_by_another_unit_without_a_cost_line(
+    client_a_admin, period_data_cleanup, vacancy_first, action,
+):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(1, 1, 0))
+    vacancy = (1, [(2, "80.00")])
+    tenant = (2, [(1, "80.00")])
+    (first, first_amounts), (second, second_amounts) = (vacancy, tenant) if vacancy_first else (tenant, vacancy)
+    started = await post(api, house, first, action, first_amounts)
+    expected = [] if vacancy_first else [Decimal("80.00")]
+    assert started.status_code == 200 and cost_lines(started.json()) == expected, started.text
+
+    refused = await post(api, house, second, action, second_amounts)
+    assert refused.status_code == 422, refused.text
+    assert totals(refused) == tuple(map(Decimal, ("80.00", "80.00", "160.00", "100.00")))
+    assert (await run_of(api, house, second))["total_cost"] is None
+
+
+@pytest.mark.parametrize("previously_billable", [True, False], ids=["inactive-version", "non-billable-version"])
+async def test_raw_manual_inputs_for_inactive_or_non_billable_versions_are_excluded(
+    client_a_admin, period_data_cleanup, previously_billable,
+):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(1, 1, 0), cost_more={
+        "tenant_apportionable": "UMLAGEFAEHIG" if previously_billable else "NICHT_UMLAGEFAEHIG",
+    })
+    old = house["cost"]
+    first = f"/api/settlements/{house['rows'][0]['run']['id']}"
+    extras = amounts_body(house, [(2, "80.00")], cost=old)
+    if previously_billable:
+        latest = await correct_cost(api, old, gross_amount="100.00")
+        await attest_statement(api, house["rows"][0]["run"])
+        extras["manual_amounts"].extend(amounts_body(house, [(0, "1.00")], cost=latest)["manual_amounts"])
+
+    computed = await api.post(f"{first}/compute", json=extras)
+    assert computed.status_code == 200 and cost_lines(computed.json()) == ([Decimal(1)] if previously_billable else []), computed.text
+    reset = await api.patch(f"{first}/advance-payments", json={"advance_payments_total": "5.00"})
+    assert reset.status_code == 200 and reset.json()["lines"] == [], reset.text
+    if not previously_billable:
+        latest = await correct_cost(api, old, tenant_apportionable="UMLAGEFAEHIG")
+
+    await attest_statement(api, house["rows"][1]["run"])
+    amount = "99.00" if previously_billable else "100.00"
+    accepted = await post(api, house, 2, "finalize", [(1, amount)], cost=latest)
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal(amount)], accepted.text
 
 
 @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
@@ -288,6 +341,112 @@ async def test_two_tenants_can_use_the_same_dated_external_inputs_in_one_period(
     for row, amount in zip(house["rows"], ("40.00", "60.00"), strict=True):
         result = await api.post(f"/api/settlements/{row['run']['id']}/finalize", json=body)
         assert result.status_code == 200 and cost_lines(result.json()) == [Decimal(amount)], result.text
+
+
+@pytest.mark.parametrize("legacy_reset", [False, True], ids=["computed-evidence", "legacy-extras-only"])
+async def test_reset_draft_still_reserves_only_its_selected_dated_external_amount(
+    client_a_admin, period_data_cleanup, legacy_reset,
+):
+    api = client_a_admin
+    key = "EXTERNE_ABRECHNUNG"
+    house = await flats(api, 100, tenants=(2,), cost_more={"tenant_distribution_key": key})
+    body = amounts_body(house, [(0, "40.00"), (0, "60.00")], key)
+    body["external_amounts"][0].update(period_from="2025-01-01", period_to="2025-06-30")
+    body["external_amounts"][1].update(period_from="2025-07-01", period_to="2025-12-31")
+    first, second = [f"/api/settlements/{row['run']['id']}" for row in house["rows"]]
+
+    computed = await api.post(f"{first}/compute", json=body)
+    assert computed.status_code == 200 and cost_lines(computed.json()) == [Decimal("40.00")], computed.text
+    for advance in ("5.00", "7.50"):
+        cleared = await api.patch(f"{first}/advance-payments", json={"advance_payments_total": advance})
+        assert cleared.status_code == 200 and cleared.json()["total_cost"] is None, cleared.text
+    draft = (await api.get(first)).json()
+    assert (draft["total_cost"], draft["lines"], draft["extra_inputs"]["external_amounts"]) == (
+        None, [], body["external_amounts"])
+
+    if legacy_reset:
+        import psycopg2
+        from tests.conftest import MIGRATOR_SYNC_URL
+
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE settlement_run SET snapshot_payload = jsonb_build_object('extra_inputs', snapshot_payload->'extra_inputs')"
+                " WHERE id = %s", (draft["id"],))
+            assert cursor.rowcount == 1
+
+    if not legacy_reset:
+        excessive = {"external_amounts": [{**body["external_amounts"][1], "tenant_amount": "60.01"}]}
+        over_limit = await api.post(f"{second}/preview", json=excessive)
+        assert over_limit.status_code == 422, over_limit.text
+        assert totals(over_limit) == tuple(map(Decimal, ("40.00", "60.01", "100.01", "100.00")))
+
+    accepted = await api.post(f"{second}/finalize", json=body)
+    if legacy_reset:
+        assert accepted.status_code == 422 and "nicht sicher geprüft" in accepted.json()["detail"], accepted.text
+        assert "160,00" not in accepted.json()["detail"]
+
+    await attest_fixture(api, "settlement", draft["id"], {
+        "advance_payments_total": "7.50", "advance_payments_source": "MANUAL",
+        "heating_advance_payments_total": "0.00", "heating_advance_payments_source": "MANUAL",
+    })
+    recalculated = await api.post(f"{first}/compute")
+    assert recalculated.status_code == 200 and cost_lines(recalculated.json()) == [Decimal("40.00")], recalculated.text
+    if legacy_reset:
+        accepted = await api.post(f"{second}/finalize", json=body)
+    assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("60.00")], accepted.text
+
+
+async def test_external_reservations_in_a_reset_draft_survive_archive_round_trip(rent_world, import_target, export_store):
+    key = "EXTERNE_ABRECHNUNG"
+    async with api_client(rent_world) as api:
+        house = await flats(api, 100, tenants=(2,), cost_more={"tenant_distribution_key": key})
+        first, second = [row["run"]["id"] for row in house["rows"]]
+        body = amounts_body(house, [(0, "40.00"), (0, "60.00")], key)
+        body["external_amounts"][0].update(period_from="2025-01-01", period_to="2025-06-30")
+        body["external_amounts"][1].update(period_from="2025-07-01", period_to="2025-12-31")
+        computed = await api.post(f"/api/settlements/{first}/compute", json=body)
+        assert computed.status_code == 200 and cost_lines(computed.json()) == [Decimal("40.00")], computed.text
+        cleared = await api.patch(f"/api/settlements/{first}/advance-payments", json={"advance_payments_total": "5.00"})
+        assert cleared.status_code == 200 and cleared.json()["total_cost"] is None, cleared.text
+        archive = await api.post("/api/organizations/export")
+        assert archive.status_code == 200, archive.text
+
+    async with api_client(import_target) as api:
+        restored = await api.post("/api/organizations/import", files={"file": ("reset-draft.tar.gz", archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()["id_map"]["settlement_run"]
+        draft = (await api.get(f"/api/settlements/{ids[first]}")).json()
+        assert (draft["total_cost"], draft["lines"]) == (None, [])
+        await attest_statement(api, {"id": ids[second]})
+        restored_inputs = {"external_amounts": draft["extra_inputs"]["external_amounts"]}
+        excessive = {"external_amounts": [{**restored_inputs["external_amounts"][1], "tenant_amount": "60.01"}]}
+        preview = await api.post(f"/api/settlements/{ids[second]}/preview", json=excessive)
+        assert preview.status_code == 422, preview.text
+        assert totals(preview) == tuple(map(Decimal, ("40.00", "60.01", "100.01", "100.00")))
+        finalized = await api.post(f"/api/settlements/{ids[second]}/finalize", json=restored_inputs)
+        assert finalized.status_code == 200 and cost_lines(finalized.json()) == [Decimal("60.00")], finalized.text
+
+
+async def test_a_correction_cap_refusal_explains_the_same_reachable_selection(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(2, 2))
+    for tenant, flat, amount, share in ((1, 0, "80.00", "39.67"), (3, 1, "20.00", "9.92")):
+        original = await post(api, house, tenant, "finalize", [(flat, amount)])
+        assert original.status_code == 200 and cost_lines(original.json()) == [Decimal(share)], original.text
+
+    key = "EXTERNE_ABRECHNUNG"
+    latest = await correct_cost(api, house["cost"], tenant_distribution_key=key)
+    original_id = house["rows"][0]["run"]["id"]
+    correction = await create(api, f"/api/settlements/{original_id}/correction", {})
+    await attest_statement(api, correction)
+    body = amounts_body(house, [(0, "81.00")], key, latest)
+    body["external_amounts"][0].update(period_from="2025-01-01", period_to="2025-06-30")
+    refused = await api.post(f"/api/settlements/{correction['id']}/compute", json=body)
+    assert refused.status_code == 422, refused.text
+    # The finalized other flat has 20.00 reserved. The superseded alternative for this flat has 80.00.
+    assert totals(refused) == tuple(map(Decimal, ("20.00", "81.00", "101.00", "100.00")))
+    assert "dafür schon 20,00 € eingetragen" in refused.json()["detail"]["message"]
+    assert "zählt nur einmal" not in refused.json()["detail"]["message"]
 
 
 async def test_a_cost_corrected_after_the_other_statement_was_finalized_still_counts(client_a_admin, period_data_cleanup):

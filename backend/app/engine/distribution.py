@@ -251,14 +251,20 @@ def _largest_direct_facts(versions: Iterable[DirectAmountFacts]) -> DirectAmount
     return strongest
 
 
+@dataclass(frozen=True)
+class _ReservationOption:
+    facts: DirectAmountFacts
+    deltas: DirectAmountFacts
+
+
 def _coupled_reservations(
-    groups: Sequence[Sequence[DirectAmountFacts]],
-) -> Iterable[list[Sequence[DirectAmountFacts]]]:
+    groups: Sequence[Sequence[_ReservationOption]],
+) -> Iterable[list[Sequence[_ReservationOption]]]:
     """Partition chains by shared facts so independent choices never multiply each other's work."""
     chains_by_fact: dict[tuple, set[int]] = {}
     for index, versions in enumerate(groups):
         for version in versions:
-            for fact in version:
+            for fact in version.deltas:
                 chains_by_fact.setdefault(fact, set()).add(index)
 
     unseen = set(range(len(groups)))
@@ -269,7 +275,7 @@ def _coupled_reservations(
             versions = groups[pending.pop()]
             component.append(versions)
             for version in versions:
-                for fact in version:
+                for fact in version.deltas:
                     for index in chains_by_fact.pop(fact, ()):
                         if index in unseen:
                             unseen.remove(index)
@@ -277,48 +283,54 @@ def _coupled_reservations(
         yield component
 
 
-def _reservation_component_bounds(groups: Sequence[Sequence[DirectAmountFacts]]) -> tuple[Decimal, Decimal]:
-    """Return a reachable total and an upper bound, with credits already oriented toward the limit."""
+def _reservation_component_bounds(
+    groups: Sequence[Sequence[_ReservationOption]],
+) -> tuple[Decimal, Decimal, Sequence[_ReservationOption]]:
+    """Return one reachable selection and an upper bound, oriented toward the limit."""
     selections = 1
     for versions in groups:
         selections *= len(versions)
         if selections > MAX_DIRECT_RESERVATION_SELECTIONS:
             break
     else:
-        exact = max(sum(_largest_direct_facts(state).values(), Decimal(0)) for state in product(*groups))
-        return exact, exact
+        exact, selected = max(
+            ((sum(_largest_direct_facts(option.deltas for option in state).values(), Decimal(0)), state)
+             for state in product(*groups)), key=lambda result: result[0],
+        )
+        return exact, exact, selected
 
-    strongest = _largest_direct_facts(version for versions in groups for version in versions)
+    deltas = [[option.deltas for option in versions] for versions in groups]
+    strongest = _largest_direct_facts(version for versions in deltas for version in versions)
     required: set[tuple] = set()
-    for versions in groups:
+    for versions in deltas:
         required.update(set(versions[0]).intersection(*versions[1:]))
     # A missing fact contributes zero. Only facts present in every selection can lower the bound.
     by_fact = sum((amount if fact in required else max(Decimal(0), amount)
                    for fact, amount in strongest.items()), Decimal(0))
     by_chain = sum((max(sum((amount for amount in version.values() if amount > 0), Decimal(0))
-                        for version in versions) for versions in groups), Decimal(0))
+                        for version in versions) for versions in deltas), Decimal(0))
     by_chain += sum((strongest[fact] for fact in required if strongest[fact] < 0), Decimal(0))
 
     # Pick one actual version per chain. This can prove excess and can coincide with the bound.
-    choice = (max(versions, key=lambda version: sum(version.values(), Decimal(0))) for versions in groups)
-    reachable = sum(_largest_direct_facts(choice).values(), Decimal(0))
-    return reachable, min(by_fact, by_chain)
+    selected = tuple(max(versions, key=lambda option: sum(option.deltas.values(), Decimal(0))) for versions in groups)
+    reachable = sum(_largest_direct_facts(option.deltas for option in selected).values(), Decimal(0))
+    return reachable, min(by_fact, by_chain), selected
 
 
 def _standing_direct_bounds(
-    groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal,
-) -> tuple[Decimal, Decimal]:
-    """Bound the extreme signed reservation over one reachable version per statement chain."""
+    groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal, *, own: DirectAmountFacts | None = None,
+) -> tuple[Decimal, Decimal, list[DirectAmountFacts]]:
+    """Bound the signed reservation and retain the selection that proves the reachable total."""
     sign = -1 if cost_total < 0 else 1
+    selected = [versions[0] for versions in groups if len(versions) == 1]
     fixed = _largest_direct_facts(
-        {fact: amount * sign for fact, amount in versions[0].items() if amount}
-        for versions in groups if len(versions) == 1
+        {fact: amount * sign for fact, amount in version.items() if amount} for version in (*selected, own or {})
     )
     choices = []
     for versions in groups:
         if len(versions) <= 1:
             continue
-        deltas = []
+        options = []
         for version in versions:
             delta: DirectAmountFacts = {}
             for fact, amount in version.items():
@@ -329,20 +341,21 @@ def _standing_direct_bounds(
                     oriented = max(Decimal(0), oriented - fixed[fact])
                 if oriented:
                     delta[fact] = oriented
-            deltas.append(delta)
-        choices.append(deltas)
+            options.append(_ReservationOption(version, delta))
+        choices.append(options)
 
     reachable = bound = sum(fixed.values(), Decimal(0))
     for component in _coupled_reservations(choices):
-        component_reachable, component_bound = _reservation_component_bounds(component)
+        component_reachable, component_bound, component_selection = _reservation_component_bounds(component)
         reachable += component_reachable
         bound += component_bound
-    return reachable * sign, bound * sign
+        selected.extend(option.facts for option in component_selection)
+    return reachable * sign, bound * sign, selected
 
 
 def require_direct_total_across_statements(
     position: CostPositionInput, statement_id: uuid.UUID, own: DirectAmountFacts,
-    others: Mapping[uuid.UUID, Sequence[DirectAmountFacts]], *, finalizing: bool = False,
+    others: Mapping[uuid.UUID, Sequence[DirectAmountFacts]], *, finalizing: bool = False, uncertain: bool = False,
 ) -> None:
     """Refuse direct amounts that would push the cost over its tenant limit (#1357).
 
@@ -352,29 +365,34 @@ def require_direct_total_across_statements(
     if not own or not others:
         return
     other_groups = [group for slot, group in others.items() if slot != statement_id]
-    own_original = () if finalizing else others.get(statement_id, ({},))
+    own_original = () if finalizing else others.get(statement_id, ())
     cost_total = direct_amounts_cap(position)
-    total, bound = _standing_direct_bounds([*other_groups, (*own_original, own)], cost_total)
+    total, bound, witness = _standing_direct_bounds(other_groups, cost_total, own=own)
     if not _beyond_cost(bound, cost_total):
         return
 
-    prior_groups = [*other_groups, own_original] if own_original else other_groups
-    other_total, other_bound = _standing_direct_bounds(prior_groups, cost_total)
-    sign = -1 if cost_total < 0 else 1
-    if not finalizing and (bound - other_total) * sign <= 0:
-        return  # The prior reservation still covers every option.
-    if total == bound and other_total == other_bound:
-        if total != other_total:
-            raise DirectAmountsAcrossStatementsExceedCostError(
-                position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
-        return
+    if not uncertain:
+        prior_groups = [*other_groups, own_original] if own_original else other_groups
+        prior_total, prior_bound, _ = _standing_direct_bounds(prior_groups, cost_total)
+        sign = -1 if cost_total < 0 else 1
+        if not finalizing and (bound - prior_total) * sign <= 0:
+            return  # The standing alternatives already reserve at least as much as the proposed version.
+        if total == bound and prior_total == prior_bound:
+            if total != prior_total:
+                other_facts = _largest_direct_facts(
+                    {fact: amount * sign for fact, amount in version.items() if amount} for version in witness
+                )
+                other_total = sum(other_facts.values(), Decimal(0)) * sign
+                raise DirectAmountsAcrossStatementsExceedCostError(
+                    position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
+            return
 
-    if _beyond_cost(total, cost_total):
-        raise DistributionError(
-            f"Für die Kostenposition „{position.label}“ kann eine Kombination der Abrechnungen "
-            f"{_german_amount(total)} € erreichen. Die Umlagegrenze beträgt {_german_amount(cost_total)} €. "
-            "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
-        )
+        if _beyond_cost(total, cost_total):
+            raise DistributionError(
+                f"Für die Kostenposition „{position.label}“ kann eine Kombination der Abrechnungen "
+                f"{_german_amount(total)} € erreichen. Die Umlagegrenze beträgt {_german_amount(cost_total)} €. "
+                "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
+            )
     raise DistributionError(
         f"Für die Kostenposition „{position.label}“ konnte nicht sicher geprüft werden, ob die Beträge "
         f"der Abrechnungen gemeinsam innerhalb der Umlagegrenze von {_german_amount(cost_total)} € bleiben. "

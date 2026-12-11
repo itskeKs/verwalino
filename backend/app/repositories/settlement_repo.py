@@ -73,7 +73,8 @@ class StandingDirectAmounts:
     manual_amounts: list[dict]
     external_amounts: list[dict]
     result_lines: list[dict] | None
-    legacy_positions: list[dict]
+    cost_positions: list[dict] | None
+    reset_computation: list[dict] | None
 
 
 class SettlementRunRepository(TenantRepository[SettlementRun]):
@@ -250,12 +251,16 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         has_extras = snapshot.has_key("extra_inputs")
         extras = snapshot["extra_inputs"]
         result = snapshot["result"]
-        legacy_positions = case((~has_extras, snapshot["inputs"]["cost_positions"]))
+        inputs = snapshot["inputs"]
+        period_positions = func.jsonb_path_query_array(
+            inputs, text("'$.property_periods[*].inputs.cost_positions[*]'::jsonpath"))
+        cost_positions = inputs["cost_positions"].op("||")(period_positions)
+        reset_computation = case((result.has_key("lines"), None), else_=snapshot["computation"])
         stmt = (
             select(func.coalesce(SettlementRun.superseded_by_id, SettlementRun.id),
                    SettlementRun.unit_id, SettlementRun.lease_agreement_id, SettlementRun.status == "finalized",
                    SettlementRun.period_start, SettlementRun.period_end, extras["manual_amounts"],
-                   extras["external_amounts"], result["lines"], legacy_positions)
+                   extras["external_amounts"], result["lines"], cost_positions, reset_computation)
             .where(SettlementRun.organization_id == self._org_id, SettlementRun.property_id == property_id,
                    SettlementRun.run_type == "BK_MIETER", SettlementRun.id != run_id,
                    SettlementRun.period_start <= span_end, SettlementRun.period_end >= span_start,
@@ -265,8 +270,8 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         )
         return [
             StandingDirectAmounts(chain_id, unit_id, lease_id, finalized, start, end,
-                                  manual or [], external or [], lines, legacy or [])
-            for chain_id, unit_id, lease_id, finalized, start, end, manual, external, lines, legacy in
+                                  manual or [], external or [], lines, positions, computation)
+            for chain_id, unit_id, lease_id, finalized, start, end, manual, external, lines, positions, computation in
             (await self._session.execute(stmt)).all()
         ]
 

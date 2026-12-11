@@ -47,6 +47,7 @@ from app.engine.distribution import (
     DirectAmountFacts,
     ManualAmountDiffersAcrossStatementsError,
     direct_amount_facts,
+    direct_amounts_cap,
     is_billable_to_tenant,
     require_charged_total_across_statements,
     require_direct_total_across_statements,
@@ -738,9 +739,29 @@ class SettlementService:
         return run
 
     async def _invalidate_advance_calculation(self, run: SettlementRun) -> None:
-        # Keep the saved calculation inputs so the manager can calculate again.
-        extras = (run.snapshot_payload or {}).get("extra_inputs")
-        run.snapshot_payload = {"extra_inputs": extras} if extras is not None else None
+        # Keep the inputs for the next calculation and the last computed direct reservations.
+        snapshot = run.snapshot_payload or {}
+        extras = snapshot.get("extra_inputs")
+        saved = None
+        if extras is not None:
+            saved = {"extra_inputs": extras}
+            inputs = snapshot.get("inputs")
+            if inputs is not None:
+                parts = (inputs, *(part["inputs"] for part in inputs.get("property_periods", ())))
+                positions = {
+                    position["cost_entry_id"]: {
+                        key: position[key] for key in ("cost_entry_id", "tenant_distribution_key", "tenant_apportionable")
+                    }
+                    for part in parts for position in part.get("cost_positions", ())
+                    if position["tenant_distribution_key"] in DIRECT_KEYS
+                }
+                saved["inputs"] = {"cost_positions": list(positions.values())}
+            if "computation" in snapshot:
+                saved["computation"] = [
+                    {key: step[key] for key in ("cost_entry_id", "distribution_key", "rounded_amount")}
+                    for step in snapshot["computation"] if step["distribution_key"] == "EXTERNE_ABRECHNUNG"
+                ]
+        run.snapshot_payload = saved
         run.snapshot_sha256 = None
         run.total_cost = None
         run.balance = None
@@ -1249,14 +1270,23 @@ class SettlementService:
             min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
         other_inputs: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in chains}
         other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal]]] = {cost_id: {} for cost_id in chains}
+        uncertain_costs: set[uuid.UUID] = set()
         for row in standing:
+            legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
             saved = None
+            recorded = {old["cost_entry_id"]: old for old in row.cost_positions or ()}
             if own_inputs:
                 # Older statements froze the same inputs on their positions before `extra_inputs` was introduced.
                 legacy_manual = [{**amount, "cost_entry_id": old["cost_entry_id"]}
-                                 for old in row.legacy_positions for amount in old.get("manual_amounts", ())]
+                                 for old in recorded.values() for amount in old.get("manual_amounts", ())]
                 saved = decode_compute_extras({"manual_amounts": row.manual_amounts or legacy_manual,
                                                "external_amounts": row.external_amounts})
+            reset_external = None
+            if row.reset_computation is not None:
+                reset_external = _frozen_cost_charges([
+                    {"line_type": "COST", "cost_entry_id": step["cost_entry_id"], "amount": step["rounded_amount"]}
+                    for step in row.reset_computation if step["distribution_key"] == "EXTERNE_ABRECHNUNG"
+                ])
             charges = _frozen_cost_charges(row.result_lines)
             for cost_id, chain in chains.items():
                 charged = sum((charges.get(member.id, Decimal(0)) for member in chain), Decimal(0))
@@ -1264,26 +1294,43 @@ class SettlementService:
                 if saved is None or cost_id not in own_inputs:
                     continue
                 position = positions[cost_id]
+                direction = -1 if legacy_reset and direct_amounts_cap(position) < 0 else 1
                 stated: DirectAmountFacts = {}
                 for member in chain:
                     if (member.tenant_distribution_key not in DIRECT_KEYS or member.service_period_from > row.period_end
                             or member.service_period_to < row.period_start):
                         continue
+                    selected = recorded.get(str(member.id))
                     charge = charges.get(member.id)
-                    if row.result_lines is not None and charge is None:
-                        continue  # saved inputs for a cost version or key the statement did not charge
+                    manual = member.tenant_distribution_key == "MANUELLER_BETRAG"
+                    if manual and row.cost_positions is not None:
+                        if selected is None or selected["tenant_distribution_key"] != member.tenant_distribution_key:
+                            continue  # The version was outside the inputs of this calculation.
+                    elif row.result_lines is not None and charge is None:
+                        continue
+                    if not manual and reset_external is not None:
+                        charge = reset_external.get(member.id, Decimal(0))
                     previous = replace(
                         position, tenant_distribution_key=member.tenant_distribution_key,
+                        tenant_apportionable=selected["tenant_apportionable"] if selected else position.tenant_apportionable,
                         service_period_from=member.service_period_from, service_period_to=member.service_period_to,
                         manual_amounts=tuple(ManualAmountInput(m.unit_id, m.amount)
                                              for m in saved.manual_amounts if m.cost_entry_id == member.id),
                         external_amounts=tuple(ExternalAmountInput(e.unit_id, e.tenant_amount, e.period_from, e.period_to)
                                                for e in saved.external_amounts if e.cost_entry_id == member.id))
+                    if not is_billable_to_tenant(previous):
+                        continue
                     if (run.unit_id is not None and run.unit_id == row.unit_id
                             and run.lease_agreement_id != row.lease_agreement_id):
                         require_same_manual_unit_amount(position, previous, run.unit_id)
+                    if legacy_reset and not manual:
+                        charge = sum((entry.tenant_amount for entry in previous.external_amounts
+                                      if entry.tenant_amount * direction > 0), Decimal(0))
                     for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
-                        stated[fact] = stated.get(fact, Decimal(0)) + amount
+                        if not legacy_reset or amount * direction > 0:
+                            stated[fact] = stated.get(fact, Decimal(0)) + amount
+                if legacy_reset and stated:
+                    uncertain_costs.add(cost_id)
                 other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
         finalized_chains = {row.statement_id for row in standing if row.finalized}
@@ -1299,7 +1346,8 @@ class SettlementService:
             require_charged_total_across_statements(
                 position, run.id, own_charges.get(cost_id, Decimal(0)), charges, finalizing=finalizing)
             require_direct_total_across_statements(
-                position, run.id, own_inputs.get(cost_id, {}), reserved, finalizing=finalizing)
+                position, run.id, own_inputs.get(cost_id, {}), reserved,
+                finalizing=finalizing, uncertain=cost_id in uncertain_costs)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

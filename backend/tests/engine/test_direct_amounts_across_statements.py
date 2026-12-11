@@ -149,6 +149,20 @@ def test_alternatives_can_reserve_external_charges_even_when_their_manual_facts_
     assert (caught.value.other_total, caught.value.total) == (D("90.00"), D("100.01"))
 
 
+@pytest.mark.parametrize("direction", [1, -1], ids=["charges", "credits"])
+def test_reservation_refusal_reports_the_other_versions_in_its_witness(direction):
+    own = position("MANUELLER_BETRAG", [(UNIT_1, 80 * direction)], gross=str(100 * direction))
+    alternate = position("EXTERNE_ABRECHNUNG", [(UNIT_1, 30 * direction)])
+    # The other original reserves the same manual amount; its correction reserves external amounts.
+    # Their standalone maximum is 80. The combination at 110 must use the 30 alternative.
+    other = {FIRST: [direct_amount_facts(own, FIRST), direct_amount_facts(alternate, FIRST)]}
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_direct_total_across_statements(own, THIS, direct_amount_facts(own, THIS), other)
+    assert (refused.value.other_total, refused.value.own_total, refused.value.total) == (
+        30 * direction, 80 * direction, 110 * direction)
+    assert "zählt nur einmal" not in str(refused.value)
+
+
 def reserved_total_oracle(groups, direction):
     """Enumerate one reachable selection per chain. Each flat-period or external run appears once per selection."""
     totals = []
@@ -198,7 +212,7 @@ def test_direct_reservations_follow_reachable_choices(direction):
     )
     for groups, expected in cases:
         assert reserved_total_oracle(groups, direction) == expected * direction
-        assert _standing_direct_bounds(groups, D(100 * direction)) == (expected * direction,) * 2, groups
+        assert _standing_direct_bounds(groups, D(100 * direction))[:2] == (expected * direction,) * 2, groups
 
 
 @pytest.mark.parametrize("direction", [1, -1], ids=["charges", "credits"])
@@ -211,7 +225,7 @@ def test_large_coupled_reservations_accept_a_safe_bound_or_report_uncertainty(di
         others[statement] = [{shared: D(30 * direction)}, {("run", statement): D(10 * direction)}]
     groups = [*others.values(), (own_facts,)]
     assert reserved_total_oracle(groups, direction) == 91 * direction
-    assert _standing_direct_bounds(groups, D(101 * direction)) == (31 * direction, 101 * direction)
+    assert _standing_direct_bounds(groups, D(101 * direction))[:2] == (31 * direction, 101 * direction)
 
     fits = position("EXTERNE_ABRECHNUNG", gross=str(101 * direction))
     require_direct_total_across_statements(fits, THIS, own_facts, others)
