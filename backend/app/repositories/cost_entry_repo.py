@@ -14,7 +14,7 @@ from sqlalchemy import func
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.repositories.base import TenantRepository
-from app.repositories.cost_chain import countable, counted_statement, predecessor_for_update
+from app.repositories.cost_chain import countable, counted_statement, members_statement, predecessor_for_update
 
 
 class CostEntryRepository(TenantRepository[CostEntry]):
@@ -44,6 +44,16 @@ class CostEntryRepository(TenantRepository[CostEntry]):
             return {}
         rows = await self._session.execute(counted_statement(), {"org": self._org_id, "ids": list(entry_ids)})
         return {row.id: row.counted_id for row in rows}
+
+    async def chain_member_ids(self, entry_ids) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+        """For each visible item every item of its correction chain, itself included (``cost_chain``), whatever their status."""
+        if not entry_ids:
+            return {}
+        rows = await self._session.execute(members_statement(), {"org": self._org_id, "ids": list(entry_ids)})
+        members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for row in rows:
+            members.setdefault(row.id, set()).add(row.member_id)
+        return {entry_id: frozenset(ids) for entry_id, ids in members.items()}
 
     async def list_by_filters(self, *, status: str | None = None,
                               property_id: uuid.UUID | None = None) -> Sequence[CostEntry]:

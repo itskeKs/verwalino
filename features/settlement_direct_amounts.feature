@@ -49,3 +49,48 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
       | -Infinity |
       | 100.004   |
       | 33.333    |
+
+  # The amounts of one cost in all statements together (#1357): every statement carries only the amounts of its own
+  # flat, so the limit is read over the statements of the other tenants too.
+  Scenario: Amounts of two statements that together pass the cost are refused
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is calculated with 80 euros for flat 1
+    When the manager calculates the statement of tenant 2 with 80 euros for flat 2
+    Then the calculation is refused: 80 euros in other statements and 80 euros in this one are 160 euros against 100 euros
+    And the statement of tenant 2 has no cost line and no total
+    And the statement of tenant 1 owes 80 euros for the cost
+
+  Scenario: Amounts of two statements that stay within the cost are charged as entered
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is calculated with 80 euros for flat 1
+    When the manager calculates the statement of tenant 2 with 20 euros for flat 2
+    Then the statement of tenant 1 owes 80 euros for the cost and the statement of tenant 2 owes 20 euros
+
+  Scenario: External amounts of two statements that together pass the cost are refused
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key externe Abrechnung
+    And the statement of tenant 1 is calculated with 100 euros for flat 1
+    When the manager calculates the statement of tenant 2 with 100 euros for flat 2
+    Then the calculation is refused: 100 euros in other statements and 100 euros in this one are 200 euros against 100 euros
+    And the statement of tenant 2 has no cost line and no total
+
+  Scenario: A finalized statement still counts and stays as it was
+    Given a rental property of two flats, each let for the whole of 2025, with a cost of 100 euros on the key manueller Betrag
+    And the statement of tenant 1 is finalized with 80 euros for flat 1
+    When the manager calculates the statement of tenant 2 with 80 euros for flat 2
+    Then the calculation is refused: 80 euros in other statements and 80 euros in this one are 160 euros against 100 euros
+    And the statement of tenant 1 is finalized and owes 80 euros for the cost
+
+  Scenario: The amount of a flat with two tenants in 2025 is passed on once
+    Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
+    And the statement of tenant 1 is calculated with 60 euros for flat 1
+    And the statement of tenant 3 is calculated with 40 euros for flat 2
+    When the manager calculates the statement of tenant 2 with 60 euros for flat 1
+    Then the two tenants of the first flat owe 60 euros together for the cost, 29.75 euros and 30.25 euros
+
+  Scenario: A larger amount for the same flat counts in full
+    Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
+    And the statement of tenant 1 is calculated with 60 euros for flat 1
+    And the statement of tenant 3 is calculated with 40 euros for flat 2
+    When the manager calculates the statement of tenant 2 with 80 euros for flat 1
+    Then the calculation is refused: 100 euros in other statements and 80 euros in this one are 120 euros against 100 euros, the amount of a flat counted once
+    And the statement of tenant 2 has no cost line and no total

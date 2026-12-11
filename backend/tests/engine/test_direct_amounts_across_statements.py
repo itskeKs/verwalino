@@ -1,0 +1,281 @@
+"""The per-unit direct amounts of one cost in ALL standing tenant statements never pass on more than the cost (#1357).
+
+#1344 refuses a sum above the cost inside one statement. A statement carries only the amounts of its own unit, so two
+statements of 80,00 EUR each charge 160,00 EUR on a cost of 100,00 EUR without either one being above it. The rule here
+is a pure function over the position of the statement being calculated and a copy of the position that carries the
+amounts of each other standing statement (the service reads them from the stored `extra_inputs`).
+
+What is counted, by m3 section 2.5 and 5.2 (every expected value below is written down by hand, none comes from the code):
+- MANUELLER_BETRAG: the amount of a UNIT for the whole service period, split by days between the unit's tenants
+  and the vacancy. The statements of the tenants of one unit carry the same unit amount; it is passed on once.
+  Different amounts for one unit: the larger counts (each statement charges a part of its amount, so the larger
+  is the most the unit can pass on).
+- EXTERNE_ABRECHNUNG undated: it describes the selected run and is charged in full to its tenant, so every statement
+  states its own amount and they add up. Dated (one occupancy period): one fact however many statements carry it.
+- A statement that states nothing for the cost, or whose facts the others state in full, adds nothing and is not refused.
+- The sign follows the cost (a credit note may not be credited beyond its amount); a lower sum is not refused.
+
+Pure-function tests -- no DB, no server.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from app.engine.distribution import (
+    DirectAmountsAcrossStatementsExceedCostError,
+    direct_amount_facts,
+    require_direct_total_across_statements,
+)
+from app.engine.rounding import DistributionError
+from app.engine.types import (
+    DIRECT_KEYS,
+    CostPositionInput,
+    ExternalAmountInput,
+    ManualAmountInput,
+)
+
+pytestmark = pytest.mark.no_db
+
+D = Decimal
+UNIT_1, UNIT_2, UNIT_3 = (uuid.UUID(int=1000 + i) for i in range(3))
+THIS, FIRST, SECOND, THIRD = (uuid.UUID(int=2000 + i) for i in range(4))
+JAN_JUN = (date(2025, 1, 1), date(2025, 6, 30))
+JUL_DEC = (date(2025, 7, 1), date(2025, 12, 31))
+
+
+def position(key: str, amounts=(), *, gross: str = "100.00", **more) -> CostPositionInput:
+    """A cost of `gross` on `key` that states `amounts`: (unit, amount) or (unit, amount, (from, to)) rows."""
+    rows = [(row[0], D(row[1]), row[2] if len(row) > 2 else (None, None)) for row in amounts]
+    return CostPositionInput(
+        cost_entry_id=uuid.UUID(int=7000), category_id=None, category_code="GARTENPFLEGE", label="Gartenpflege",
+        gross_amount=D(gross), service_period_from=date(2025, 1, 1), service_period_to=date(2025, 12, 31),
+        tenant_distribution_key=key, tenant_apportionable=more.pop("tenant_apportionable", "UMLAGEFAEHIG"),
+        manual_amounts=tuple(ManualAmountInput(unit_id=u, amount=a) for u, a, _ in rows) if key == "MANUELLER_BETRAG" else (),
+        external_amounts=tuple(ExternalAmountInput(unit_id=u, tenant_amount=a, period_from=p[0], period_to=p[1])
+                               for u, a, p in rows) if key == "EXTERNE_ABRECHNUNG" else (),
+        **more)
+
+
+def message(cost: str, others: str, own: str, total: str, once: bool = False) -> str:
+    return (
+        f"Von der Kostenposition „Gartenpflege“ dürfen höchstens {cost} € umgelegt werden. In anderen Abrechnungen sind "
+        f"dafür schon {others} € eingetragen, in dieser Abrechnung {own} €; zusammen sind das {total} €."
+        + (" Der Betrag einer Einheit, den mehrere Abrechnungen derselben Einheit tragen, zählt nur einmal." if once else "")
+        + " Bitte korrigieren Sie die Beträge je Einheit, damit die Summe über alle Abrechnungen diesen Betrag nicht übersteigt.")
+
+
+def check(own: CostPositionInput, **others: CostPositionInput) -> None:
+    ids = {"first": FIRST, "second": SECOND, "third": THIRD}
+    require_direct_total_across_statements(own, THIS, {ids[name]: other for name, other in others.items()})
+
+
+def refused(own: CostPositionInput, **others: CostPositionInput) -> DirectAmountsAcrossStatementsExceedCostError:
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as caught:
+        check(own, **others)
+    return caught.value
+
+
+# ===========================================================================
+# The guard: every direct key, one case each; a new direct key fails here until it is given a definition and a case.
+# ===========================================================================
+def test_the_direct_keys_are_the_two_that_have_a_case_here():
+    assert DIRECT_KEYS == {"EXTERNE_ABRECHNUNG", "MANUELLER_BETRAG"}
+
+
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+def test_every_direct_key_states_facts_for_an_amount(key):
+    assert direct_amount_facts(position(key, [(UNIT_1, "80.00")]), THIS) != {}
+
+
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+def test_every_direct_key_refuses_the_amounts_of_two_statements_that_pass_the_cost(key):
+    """Hand figures: 80,00 in the other statement + 80,00 here = 160,00 on a cost of 100,00."""
+    caught = refused(position(key, [(UNIT_2, "80.00")]), first=position(key, [(UNIT_1, "80.00")]))
+    assert str(caught) == message("100,00", "80,00", "80,00", "160,00")
+    assert caught.refusal() == {
+        "code": "direct_amounts_across_statements_exceed_cost", "cost_entry_id": str(uuid.UUID(int=7000)),
+        "other_total": "80.00", "own_total": "80.00", "direct_total": "160.00", "cost_total": "100.00",
+        "message": message("100,00", "80,00", "80,00", "160,00")}
+    assert isinstance(caught, DistributionError)
+
+
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+def test_every_direct_key_accepts_amounts_that_stay_within_the_cost(key):
+    check(position(key, [(UNIT_2, "20.00")]), first=position(key, [(UNIT_1, "80.00")]))      # 100,00 = the cost
+    check(position(key, [(UNIT_2, "19.99")]), first=position(key, [(UNIT_1, "80.00")]))      # below the cost
+
+
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+def test_every_direct_key_refuses_one_cent_above_the_cost(key):
+    caught = refused(position(key, [(UNIT_2, "20.01")]), first=position(key, [(UNIT_1, "80.00")]))
+    assert (caught.other_total, caught.own_total, caught.total) == (D("80.00"), D("20.01"), D("100.01"))
+
+
+def test_a_direct_key_without_a_definition_is_refused_and_not_read_as_no_amounts():
+    with pytest.raises(DistributionError, match="has no definition of the amounts it states across statements"):
+        direct_amount_facts(replace(position("MANUELLER_BETRAG"), tenant_distribution_key="EINE_NEUE_ART"), THIS)
+
+
+# ===========================================================================
+# Many statements, the sum of all of them
+# ===========================================================================
+def test_fifty_statements_of_two_euros_pass_the_cost_of_one_hundred_and_the_next_one_does_not():
+    flats = [uuid.UUID(int=5000 + i) for i in range(51)]
+    others = {uuid.UUID(int=6000 + i): position("MANUELLER_BETRAG", [(flats[i], "2.00")]) for i in range(49)}
+    require_direct_total_across_statements(position("MANUELLER_BETRAG", [(flats[49], "2.00")]), THIS, others)  # 50 x 2,00
+    others[uuid.UUID(int=6049)] = position("MANUELLER_BETRAG", [(flats[49], "2.00")])
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as caught:
+        require_direct_total_across_statements(position("MANUELLER_BETRAG", [(flats[50], "2.00")]), THIS, others)
+    assert (caught.value.other_total, caught.value.total) == (D("100.00"), D("102.00"))
+
+
+# ===========================================================================
+# MANUELLER_BETRAG: the amount of a unit counts once
+# ===========================================================================
+class TestManualAmountOfAUnit:
+    def test_two_tenants_of_one_flat_carry_the_same_flat_amount_and_it_is_passed_on_once(self):
+        """Flat 1 changes tenants on 1 July and 60,00 is typed in both statements; flat 2 carries 40,00: 60 + 40 = 100."""
+        own = position("MANUELLER_BETRAG", [(UNIT_1, "60.00")])
+        check(own, first=position("MANUELLER_BETRAG", [(UNIT_1, "60.00")]),
+              second=position("MANUELLER_BETRAG", [(UNIT_2, "40.00")]))
+
+    def test_the_same_flat_amount_is_not_a_reason_to_refuse_even_when_the_others_are_beyond_the_cost(self):
+        """The statement adds nothing the others do not state already, so it is not what is wrong: 90 + 60 are the others'."""
+        own = position("MANUELLER_BETRAG", [(UNIT_1, "60.00")])
+        check(own, first=position("MANUELLER_BETRAG", [(UNIT_1, "60.00")]),
+              second=position("MANUELLER_BETRAG", [(UNIT_2, "90.00")]))
+
+    def test_a_larger_amount_for_the_same_flat_counts_in_full_and_the_message_says_it_counts_once(self):
+        """Flat 1: 60,00 in one statement and 80,00 here count 80,00; with flat 2's 40,00 that is 120,00 (not 180,00)."""
+        caught = refused(position("MANUELLER_BETRAG", [(UNIT_1, "80.00")]),
+                         first=position("MANUELLER_BETRAG", [(UNIT_1, "60.00")]),
+                         second=position("MANUELLER_BETRAG", [(UNIT_2, "40.00")]))
+        assert str(caught) == message("100,00", "100,00", "80,00", "120,00", once=True)
+
+    def test_a_smaller_amount_for_the_same_flat_is_covered_by_the_larger_one_that_stands(self):
+        """The other statement states 80,00 for flat 1 and 20,00 for flat 2 (100,00); 50,00 for flat 1 here adds nothing."""
+        check(position("MANUELLER_BETRAG", [(UNIT_1, "50.00")]),
+              first=position("MANUELLER_BETRAG", [(UNIT_1, "80.00"), (UNIT_2, "20.00")]))
+
+    def test_several_rows_of_one_flat_inside_a_statement_add_up_as_the_engine_adds_them(self):
+        """33,33 + 33,33 + 33,34 for flat 1 are 100,00 of the flat; another flat's 0,01 on top is one cent above the cost."""
+        flat_one = [(UNIT_1, "33.33"), (UNIT_1, "33.33"), (UNIT_1, "33.34")]
+        check(position("MANUELLER_BETRAG", flat_one), first=position("MANUELLER_BETRAG", [(UNIT_2, "0.00")]))
+        caught = refused(position("MANUELLER_BETRAG", flat_one), first=position("MANUELLER_BETRAG", [(UNIT_2, "0.01")]))
+        assert (caught.other_total, caught.own_total, caught.total) == (D("0.01"), D("100.00"), D("100.01"))
+
+    def test_amounts_of_three_statements_of_three_flats_are_summed(self):
+        """40 + 35 + 30 = 105 on 100."""
+        caught = refused(position("MANUELLER_BETRAG", [(UNIT_3, "30.00")]),
+                         first=position("MANUELLER_BETRAG", [(UNIT_1, "40.00")]),
+                         second=position("MANUELLER_BETRAG", [(UNIT_2, "35.00")]))
+        assert str(caught) == message("100,00", "75,00", "30,00", "105,00")
+
+
+# ===========================================================================
+# EXTERNE_ABRECHNUNG: undated amounts describe their own run; a dated amount is one fact
+# ===========================================================================
+class TestExternalAmounts:
+    def test_undated_amounts_of_two_tenants_of_one_flat_add_up(self):
+        """A statement per tenant of flat 1: 40,00 for the first half-year, 60,00 for the second (what the metering
+        service charged each): 100,00 on a cost of 100,00 passes, 60,01 does not."""
+        check(position("EXTERNE_ABRECHNUNG", [(UNIT_1, "60.00")]), first=position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00")]))
+        caught = refused(position("EXTERNE_ABRECHNUNG", [(UNIT_1, "60.01")]), first=position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00")]))
+        assert str(caught) == message("100,00", "40,00", "60,01", "100,01")
+
+    def test_the_dated_amounts_of_one_period_of_a_flat_are_one_fact_in_every_statement_that_carries_them(self):
+        """Both tenants' statements carry the metering service's two dated rows (40,00 Jan-Jun, 60,00 Jul-Dec): 100,00."""
+        both = [(UNIT_1, "40.00", JAN_JUN), (UNIT_1, "60.00", JUL_DEC)]
+        check(position("EXTERNE_ABRECHNUNG", both), first=position("EXTERNE_ABRECHNUNG", both))
+
+    def test_dated_amounts_of_other_periods_or_flats_add_up(self):
+        caught = refused(position("EXTERNE_ABRECHNUNG", [(UNIT_1, "60.00", JUL_DEC)]),
+                         first=position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00", JAN_JUN), (UNIT_2, "10.00", JUL_DEC)]))
+        assert (caught.other_total, caught.total) == (D("50.00"), D("110.00"))
+
+    def test_a_dated_and_an_undated_amount_of_a_flat_are_two_facts(self):
+        caught = refused(position("EXTERNE_ABRECHNUNG", [(UNIT_1, "50.00")]),
+                         first=position("EXTERNE_ABRECHNUNG", [(UNIT_1, "51.00", JAN_JUN)]))
+        assert caught.total == D("101.00")
+
+
+# ===========================================================================
+# Unknown is not zero; zero adds nothing
+# ===========================================================================
+class TestWhatAStatementStates:
+    def test_a_statement_that_states_no_amount_for_the_cost_contributes_nothing_and_is_not_refused(self):
+        """The others already pass the cost (80 + 90); a statement without an amount has not charged any of it."""
+        check(position("MANUELLER_BETRAG"), first=position("MANUELLER_BETRAG", [(UNIT_1, "80.00")]),
+              second=position("MANUELLER_BETRAG", [(UNIT_2, "90.00")]))
+
+    def test_a_zero_amount_adds_nothing_and_a_cent_does(self):
+        full = position("MANUELLER_BETRAG", [(UNIT_1, "100.00")])
+        check(position("MANUELLER_BETRAG", [(UNIT_2, "0.00")]), first=full)
+        refused(position("MANUELLER_BETRAG", [(UNIT_2, "0.01")]), first=full)
+
+    def test_a_statement_with_no_other_statement_is_the_business_of_the_check_of_one_statement(self):
+        require_direct_total_across_statements(position("MANUELLER_BETRAG", [(UNIT_1, "150.00")]), THIS, {})
+
+    def test_another_statement_that_states_nothing_for_the_cost_is_no_one(self):
+        check(position("MANUELLER_BETRAG", [(UNIT_1, "100.00")]), first=position("MANUELLER_BETRAG"))
+
+
+# ===========================================================================
+# The limit and the sign are the ones of one statement (direct_amounts_cap)
+# ===========================================================================
+class TestTheLimit:
+    @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+    def test_a_tenant_share_limits_the_amounts_of_all_statements_together(self, key):
+        """A cost of 1.000,00 with a tenant share of 700,00 (CO2): 500,00 + 200,00 pass, 500,00 + 201,00 do not."""
+        more = dict(gross="1000.00", tenant_apportionable="TEILWEISE_PRUEFEN", apportionable_tenant_amount=D("700.00"))
+        check(position(key, [(UNIT_2, "200.00")], **more), first=position(key, [(UNIT_1, "500.00")], **more))
+        caught = refused(position(key, [(UNIT_2, "201.00")], **more), first=position(key, [(UNIT_1, "500.00")], **more))
+        assert str(caught) == message("700,00", "500,00", "201,00", "701,00")
+
+    @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+    def test_a_credit_note_is_not_credited_beyond_its_amount_over_all_statements(self, key):
+        """A credit note of -100,00: -60,00 and -40,00 pass, -60,00 and -40,01 do not (beyond it is below it)."""
+        credit = dict(gross="-100.00")
+        check(position(key, [(UNIT_2, "-40.00")], **credit), first=position(key, [(UNIT_1, "-60.00")], **credit))
+        caught = refused(position(key, [(UNIT_2, "-40.01")], **credit), first=position(key, [(UNIT_1, "-60.00")], **credit))
+        assert (caught.other_total, caught.own_total, caught.total, caught.cost_total) == (
+            D("-60.00"), D("-40.01"), D("-100.01"), D("-100.00"))
+
+    def test_a_larger_amount_for_the_same_flat_counts_in_the_direction_of_a_credit_note(self):
+        """The credit counts the amount furthest below zero: -60,00 and -80,00 for flat 1 are -80,00, with -30,00 -110,00."""
+        credit = dict(gross="-100.00")
+        caught = refused(position("MANUELLER_BETRAG", [(UNIT_1, "-80.00")], **credit),
+                         first=position("MANUELLER_BETRAG", [(UNIT_1, "-60.00")], **credit),
+                         second=position("MANUELLER_BETRAG", [(UNIT_2, "-30.00")], **credit))
+        assert caught.total == D("-110.00")
+
+    def test_an_unknown_tenant_share_is_refused_as_for_one_statement(self):
+        with pytest.raises(DistributionError, match="no apportionable_tenant_amount"):
+            check(position("MANUELLER_BETRAG", [(UNIT_2, "10.00")], gross="1000.00", tenant_apportionable="TEILWEISE_PRUEFEN"),
+                  first=position("MANUELLER_BETRAG", [(UNIT_1, "10.00")], gross="1000.00", tenant_apportionable="TEILWEISE_PRUEFEN"))
+
+    def test_sub_cent_amounts_of_an_older_saved_statement_are_named_exactly(self):
+        caught = refused(position("MANUELLER_BETRAG", [(UNIT_2, "20.004")]), first=position("MANUELLER_BETRAG", [(UNIT_1, "80.00")]))
+        assert str(caught) == message("100,00", "80,00", "20,004", "100,004")
+
+
+# ===========================================================================
+# The WEG statement states no per-unit amounts today; the day it does, it needs this rule (#1357, out of scope)
+# ===========================================================================
+def test_the_weg_service_states_no_per_unit_direct_amounts_so_no_weg_instance_of_the_class_exists():
+    """The WEG engine reads `external_amounts` / `manual_amounts` of a position, but its service never fills them
+    (`weg_settlement_service.py` builds `WegCostPositionInput` without them). The day it does, owner amounts of one cost
+    are stated per statement and need their own cross-statement rule: this test fails then, on purpose, and names it."""
+    source = (Path(__file__).resolve().parents[2] / "app/services/weg_settlement_service.py").read_text()
+    found = [number for number, line in enumerate(source.splitlines(), 1)
+             if re.search(r"\b(external_amounts|manual_amounts|ExternalAmountInput|ManualAmountInput)\b", line)]
+    assert not found, (f"weg_settlement_service.py:{found} supplies per-unit direct amounts to the WEG engine: add the "
+                       f"rule of #1357 for owner statements (amounts of one cost across statements) and extend this guard")

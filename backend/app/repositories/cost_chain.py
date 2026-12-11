@@ -72,6 +72,26 @@ _COUNTED = """SELECT e.id AS id, CASE
  WHERE e.organization_id = :org AND e.id = ANY(CAST(:ids AS uuid[]))"""
 
 
+# For one item `e`: every item of the chain it belongs to, the walk of `_COUNTED` (everything it points at and everything
+# that points at it), whatever the status of the item is. One row per (item, member); an item that is neither corrected nor
+# a correction is its own chain.
+_MEMBERS = """SELECT e.id AS id, m.id AS member_id FROM cost_entry e CROSS JOIN LATERAL (
+    WITH RECURSIVE
+      forward(id) AS (
+        SELECT e.id
+        UNION
+        SELECT n.superseded_by_id FROM forward JOIN cost_entry n
+            ON n.organization_id = e.organization_id AND n.id = forward.id
+         WHERE n.superseded_by_id IS NOT NULL),
+      backward(id) AS (
+        SELECT e.id
+        UNION
+        SELECT p.id FROM backward JOIN cost_entry p
+            ON p.organization_id = e.organization_id AND p.superseded_by_id = backward.id)
+    SELECT id FROM forward UNION SELECT id FROM backward) m
+ WHERE e.organization_id = :org AND e.id = ANY(CAST(:ids AS uuid[]))"""
+
+
 def countable_sql(alias: str = "cost_entry") -> str:
     """The condition as SQL text, for a raw query that names the cost table as ``alias``."""
     return _COUNTABLE.format(a=alias)
@@ -85,6 +105,11 @@ def countable(alias: str = "cost_entry") -> TextClause:
 def counted_statement() -> TextClause:
     """``:org`` and ``:ids`` (uuid list) in, one ``(id, counted_id)`` row per visible item out."""
     return text(_COUNTED)
+
+
+def members_statement() -> TextClause:
+    """``:org`` and ``:ids`` (uuid list) in, one ``(id, member_id)`` row per visible item and member of its chain out."""
+    return text(_MEMBERS)
 
 
 async def predecessor_for_update(session: AsyncSession, org_id: uuid.UUID, entry_id: uuid.UUID) -> CostEntry | None:

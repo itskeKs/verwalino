@@ -1843,8 +1843,10 @@ financing: 700,00 € and 300,00 € on a cost of 1.000,00 € with 400,00 € f
 420,00 € and 180,00 €, whereas 700,00 € and 400,00 € are refused. A credit note may not be credited beyond its
 amount, and a sum below the cost is not refused. The WEG service does not yet supply per-unit amounts: a WEG cost on
 a direct key is refused today with "carries no per-unit amounts", so the check is an engine guard until an input
-path exists. Engine `m4.19.0` is unreleased and the check only refuses an input that charged a wrong amount before;
-no released figure changes.
+path exists. The amounts of one cost across several statements are not added up for the owners: the tenant statements
+do ([M3 §2.5](m3-abrechnungs-engine.md#25-externe_abrechnung-and-manueller_betrag-direct-per-unit-amounts), #1357), and a
+test fails the day the WEG service supplies per-unit amounts, so that this gap is closed first. The check only refuses an
+input that charged a wrong amount before, so the engine stays `m4.19.0` and no figure of an accepted statement changes.
 
 ### 4.6 [DECISION E4-4] One Run per Owner vs. One Run with All Owners
 

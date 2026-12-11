@@ -40,7 +40,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database_refusal import constraint_of, sqlstate_of
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
-from app.engine.distribution import ApportionableAmountExceedsCostError, DirectAmountsExceedCostError
+from app.engine.distribution import (
+    ApportionableAmountExceedsCostError,
+    DirectAmountsAcrossStatementsExceedCostError,
+    DirectAmountsExceedCostError,
+    direct_amount_facts,
+    require_direct_total_across_statements,
+)
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
 from app.engine.rounding import DistributionError
 from app.engine.person_days import MissingHouseholdError
@@ -49,7 +55,7 @@ from app.services.lease_rent_change_service import LeaseRentChangeService
 from app.services.heating_input_service import HeatingConfig, HeatingSliceOverride, HeatingInputService, property_period_run
 from app.engine.settlement import EngineValidationError, compute_bk_settlement
 from app.engine.snapshot import build_snapshot_payload
-from app.engine.types import HEATING_CATEGORY_CODES
+from app.engine.types import DIRECT_KEYS, HEATING_CATEGORY_CODES
 from app.engine.meter_consumption import MeterReadingInput, MeterConsumptionError, split_consumption
 from app.repositories.meter_repo import MeterRepository, MeterReadingRepository
 from app.services.render_names import (
@@ -1141,9 +1147,12 @@ class SettlementService:
             unallocated_advance_payments_total=unallocated)
         try:
             result = compute_bk_settlement(inp)
+            # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
+            await self._require_direct_amounts_across_statements(run, inp)
         except MissingHouseholdError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except (DirectAmountsExceedCostError, ApportionableAmountExceedsCostError) as exc:
+        except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
+                ApportionableAmountExceedsCostError) as exc:
             raise HTTPException(status_code=422, detail=exc.refusal()) from exc
         except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
             # Escalate fail-loud as a 422 (do not persist a wrong/partial run).
@@ -1151,6 +1160,45 @@ class SettlementService:
             # 4xx data problem, not a 500 server fault.
             raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}")
         return inp, result
+
+    async def _require_direct_amounts_across_statements(self, run: SettlementRun, inp: SettlementInput) -> None:
+        """The per-unit direct amounts of every cost, over all standing statements of its property (#1357).
+
+        A statement carries only the amounts of its own unit (the editor sends no others), so the engine, which sees one
+        statement, cannot add up what the other statements charge of the same cost. The amounts they stored
+        (`extra_inputs`) are read here for the costs that this statement states amounts for, matched through the
+        correction chain of the cost (a cost item corrected after a statement was finalized is the same cost), and the
+        pure rule (`require_direct_total_across_statements`) compares them. Which statements stand is decided by
+        `SettlementRunRepository.standing_direct_amounts`; nothing is read for a statement without direct amounts.
+        """
+        positions: dict[uuid.UUID, CostPositionInput] = {}
+        for part in (inp, *inp.allocation_inputs):
+            for position in part.cost_positions:
+                if (position.tenant_distribution_key in DIRECT_KEYS and position.cost_entry_id not in positions
+                        and direct_amount_facts(position, run.id)):
+                    positions[position.cost_entry_id] = position
+        if not positions:
+            return
+        chains = await CostEntryRepository(self._session, self._org_id).chain_member_ids(list(positions))
+        standing = await self._runs.standing_direct_amounts(
+            run.property_id, run.id,
+            min(p.service_period_from for p in positions.values()), max(p.service_period_to for p in positions.values()))
+        stated = {row.run_id: decode_compute_extras(
+            {"manual_amounts": row.manual_amounts, "external_amounts": row.external_amounts}) for row in standing}
+        for cost_id, position in positions.items():
+            members = chains.get(cost_id, frozenset({cost_id}))
+            others: dict[uuid.UUID, CostPositionInput] = {}
+            for row in standing:
+                if row.period_start > position.service_period_to or row.period_end < position.service_period_from:
+                    continue  # a statement of another period does not carry this cost
+                manual = tuple(ManualAmountInput(unit_id=m.unit_id, amount=m.amount)
+                               for m in stated[row.run_id].manual_amounts if m.cost_entry_id in members)
+                external = tuple(ExternalAmountInput(unit_id=e.unit_id, tenant_amount=e.tenant_amount,
+                                                     period_from=e.period_from, period_to=e.period_to)
+                                 for e in stated[row.run_id].external_amounts if e.cost_entry_id in members)
+                if manual or external:
+                    others[row.run_id] = replace(position, manual_amounts=manual, external_amounts=external)
+            require_direct_total_across_statements(position, run.id, others)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

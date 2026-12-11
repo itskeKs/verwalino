@@ -30,6 +30,7 @@ one split.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -173,9 +174,118 @@ def require_direct_sum_within_cost(
     negative one. A lower sum is not refused: a run may describe only a window of the cost (m3 section 5.2), a unit
     may carry no amount, and the landlord may pass on less than the cost.
     """
-    beyond = direct_total > cost_total if cost_total >= 0 else direct_total < cost_total
-    if beyond:
+    if _beyond_cost(direct_total, cost_total):
         raise DirectAmountsExceedCostError(position, direct_total, cost_total)
+
+
+def _beyond_cost(direct_total: Decimal, cost_total: Decimal) -> bool:
+    """Whether a sum passes on more than the cost, in the cost's own direction (above a positive or zero cost, below a credit)."""
+    return direct_total > cost_total if cost_total >= 0 else direct_total < cost_total
+
+
+class DirectAmountsAcrossStatementsExceedCostError(DistributionError):
+    """The per-unit direct amounts of one cost in all standing tenant statements add up to more than it may pass on (#1357).
+
+    A statement carries only the amounts of its own unit, so the check of one statement (DirectAmountsExceedCostError)
+    cannot see that two statements of 80,00 EUR each charge 160,00 EUR on a cost of 100,00 EUR. Structured like it:
+    `str(exc)` is the German message, `refusal()` the structured 422 detail. `other_total` is what the other statements
+    state, `own_total` what this one states, `total` what the cost would pass on in all (a unit's amount that several
+    statements carry counts once, so it is not always their sum).
+    """
+
+    code = "direct_amounts_across_statements_exceed_cost"
+
+    def __init__(self, position: CostPositionInput, other_total: Decimal, own_total: Decimal, total: Decimal,
+                 cost_total: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        self.other_total, self.own_total, self.total, self.cost_total = other_total, own_total, total, cost_total
+        once = ("" if total == other_total + own_total else
+                " Der Betrag einer Einheit, den mehrere Abrechnungen derselben Einheit tragen, zählt nur einmal.")
+        super().__init__(
+            f"Von der Kostenposition „{position.label}“ dürfen höchstens {_german_amount(cost_total)} € umgelegt "
+            f"werden. In anderen Abrechnungen sind dafür schon {_german_amount(other_total)} € eingetragen, in dieser "
+            f"Abrechnung {_german_amount(own_total)} €; zusammen sind das {_german_amount(total)} €.{once} "
+            f"Bitte korrigieren Sie die Beträge je Einheit, damit die Summe über alle Abrechnungen diesen Betrag "
+            f"nicht übersteigt."
+        )
+
+    def refusal(self) -> dict:
+        return {
+            "code": self.code, "cost_entry_id": str(self.cost_entry_id), "other_total": str(self.other_total),
+            "own_total": str(self.own_total), "direct_total": str(self.total), "cost_total": str(self.cost_total),
+            "message": str(self),
+        }
+
+
+def direct_amount_facts(position: CostPositionInput, statement_id: uuid.UUID) -> dict[tuple, Decimal]:
+    """The facts one statement states with the per-unit direct amounts of a position, one amount per fact (#1357).
+
+    What counts as ONE fact, however many statements carry it, follows what the engine does with the amount:
+    - MANUELLER_BETRAG: the amount of a unit for the whole service period. The engine splits it by days between the
+      unit's tenants and the vacancy (m3 section 2.5), so the statements of the tenants of one unit each carry the same
+      unit amount and it is passed on once. Key: the unit.
+    - EXTERNE_ABRECHNUNG, dated: the amount of one occupancy period of a unit, charged to that slice (section 5.2).
+      Key: unit and period.
+    - EXTERNE_ABRECHNUNG, undated: it describes the selected run and is charged in full to its tenant (section 5.2:
+      "entering the same undated amount again ... charges it again"), so every statement states its own. Key: the
+      statement and the unit.
+    Rows of one key inside a statement add up, as the engine adds them. A direct key without a definition here is
+    refused, never read as "no amounts": the guard test names every key of DIRECT_KEYS.
+    """
+    key = position.tenant_distribution_key
+    facts: dict[tuple, Decimal] = {}
+
+    def state(fact: tuple, amount: Decimal) -> None:
+        facts[fact] = facts.get(fact, Decimal(0)) + amount
+
+    if key == "MANUELLER_BETRAG":
+        for manual in position.manual_amounts:
+            state(("unit", manual.unit_id), manual.amount)
+    elif key == "EXTERNE_ABRECHNUNG":
+        for external in position.external_amounts:
+            if external.period_from is None or external.period_to is None:
+                state(("run", statement_id, external.unit_id), external.tenant_amount)
+            else:
+                state(("period", external.unit_id, external.period_from, external.period_to), external.tenant_amount)
+    else:
+        raise DistributionError(f"Position {position.category_code} ({position.cost_entry_id}): key {key} has no "
+                                f"definition of the amounts it states across statements (#1357)")
+    return facts
+
+
+def require_direct_total_across_statements(
+    position: CostPositionInput, statement_id: uuid.UUID, others: Mapping[uuid.UUID, CostPositionInput]
+) -> None:
+    """Refuse a statement whose direct amounts, with those of the other standing statements of the cost, pass on more than it may (#1357).
+
+    `position` carries the amounts of the statement `statement_id` that is being calculated; `others` maps every other
+    standing statement of the cost to a copy of the position that carries ITS amounts. The limit is the one of
+    direct_amounts_cap, and "more" is beyond it in the cost's direction (a credit note may not be credited beyond its
+    amount), both as for a single statement. Each fact (direct_amount_facts) counts once; where several statements state
+    the same one with different amounts, the one furthest in the cost's direction counts, which is the most that the
+    statements can pass on in all, as each of them charges a part of the amount.
+
+    Only an amount that this statement adds is refused: a statement without an amount for the cost contributes nothing
+    (unknown is not zero, and not a reason to refuse what it does not state), neither does one whose facts the other
+    statements state in full already. A lower sum is not refused, as for a single statement (m3 section 2.5).
+    """
+    own = direct_amount_facts(position, statement_id)
+    if not own or not others:
+        return
+    cost_total = direct_amounts_cap(position)
+    furthest = max if cost_total >= 0 else min
+    elsewhere: dict[tuple, Decimal] = {}
+    for other_id, other in others.items():
+        for fact, amount in direct_amount_facts(other, other_id).items():
+            elsewhere[fact] = furthest(elsewhere[fact], amount) if fact in elsewhere else amount
+    together = dict(elsewhere)
+    for fact, amount in own.items():
+        together[fact] = furthest(together[fact], amount) if fact in together else amount
+    other_total = sum(elsewhere.values(), Decimal(0))
+    total = sum(together.values(), Decimal(0))
+    if total != other_total and _beyond_cost(total, cost_total):
+        raise DirectAmountsAcrossStatementsExceedCostError(
+            position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
 
 
 class ApportionableAmountExceedsCostError(DistributionError):
