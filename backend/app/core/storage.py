@@ -152,6 +152,34 @@ class LocalFsDocumentStore:
             byte_size=len(data),
         )
 
+    def put_path(self, key: str, source: Path, sha256: str, *, content_type: str) -> StoredObjectRef:
+        """`put` for a file that already lies on this store's volume: renamed into `key`, never read into memory.
+
+        `source` is consumed. When `key` already holds these bytes (content addressing: a second original with the
+        same bytes) the file is removed and the stored object is shared. Otherwise the file must hash to `sha256`,
+        checked in 64 KiB chunks before the rename; a mismatch raises ValueError and leaves both paths untouched. The
+        stored file is read-only and synced like one `put` writes.
+        """
+        path = self._resolve_key(key)
+        size = source.stat().st_size
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._harden_parent_directories(path)
+        if not self._matches_expected_content(path, sha256, size):
+            with source.open("rb") as file_handle:
+                digest = hashlib.sha256()
+                while chunk := file_handle.read(64 * 1024):
+                    digest.update(chunk)
+                if digest.hexdigest() != sha256:
+                    raise ValueError("Document content does not match its storage key")
+                os.fchmod(file_handle.fileno(), stat.S_IRUSR)
+                os.fsync(file_handle.fileno())
+            os.replace(source, path)
+        else:
+            path.chmod(stat.S_IRUSR)
+            source.unlink()
+        self._fsync_parent_directory(path.parent)
+        return StoredObjectRef(backend="LOCAL_FS", uri=key, version=None, sha256=sha256, byte_size=size)
+
     def _harden_parent_directories(self, path: Path) -> None:
         directory = self._root
         directory.chmod(stat.S_IRWXU)
@@ -427,12 +455,42 @@ async def put_document(session, org_id, data: bytes, *, content_type: str,
                        store: DocumentStore | None = None) -> StoredObjectRef:
     """Check before writing; keep only originals belonging to committed writes."""
     from app.core.quotas import get_quota_plan
-    from app.services.quota_service import lock_quota, require_document_storage, require_quota
+    from app.services.quota_service import require_quota
 
     active_store = store or get_store()
     plan = get_quota_plan()
     require_quota(0, "upload_bytes", len(data), plan=plan)
     key = make_storage_key(str(org_id), compute_sha256(data))
+    await _admit_document(session, org_id, key, len(data), active_store, plan)
+    return await run_in_threadpool(active_store.put, key, data, content_type=content_type)
+
+
+async def put_document_from_path(session, org_id, source: Path, sha256: str, *, content_type: str,
+                                 store: DocumentStore | None = None) -> StoredObjectRef:
+    """`put_document` for a file already on the documents volume whose SHA-256 the caller computed (#1333).
+
+    The same checks run before any byte moves: the upload cap, the hosted quota lock and storage admission, and the
+    registration that removes a new original when the transaction rolls back. Then `LocalFsDocumentStore.put_path`
+    renames the file into place, so an original of any size costs a 64 KiB buffer instead of its size in memory.
+    """
+    from app.core.quotas import get_quota_plan
+    from app.services.quota_service import require_quota
+
+    active_store = store or get_store()
+    if not isinstance(active_store, LocalFsDocumentStore):
+        raise TypeError("Storing an original by path needs the local document store")
+    plan = get_quota_plan()
+    byte_size = source.stat().st_size
+    require_quota(0, "upload_bytes", byte_size, plan=plan)
+    key = make_storage_key(str(org_id), sha256)
+    await _admit_document(session, org_id, key, byte_size, active_store, plan)
+    return await run_in_threadpool(active_store.put_path, key, source, sha256, content_type=content_type)
+
+
+async def _admit_document(session, org_id, key: str, byte_size: int, active_store: DocumentStore, plan) -> None:
+    """The admission both forms of `put_document` pass before their bytes land in `key`."""
+    from app.services.quota_service import lock_quota, require_document_storage
+
     if plan.storage_bytes is not None:
         await lock_quota(session, org_id)
     # DB locks release before rollback callbacks; retain the hosted filesystem
@@ -446,11 +504,10 @@ async def put_document(session, org_id, data: bytes, *, content_type: str,
         # Prior writes in this transaction must be visible to the aggregate,
         # including unflushed ORM metadata in multi-document operations.
         await session.flush()
-        await require_document_storage(session, org_id, key, len(data), plan=plan)
+        await require_document_storage(session, org_id, key, byte_size, plan=plan)
     if plan.storage_bytes is not None and not existed and isinstance(active_store, LocalFsDocumentStore):
         transaction = session.sync_session.get_nested_transaction() or session.sync_session.get_transaction()
         session.info.setdefault("uncommitted_storage", []).append((active_store, key, transaction))
-    return await run_in_threadpool(active_store.put, key, data, content_type=content_type)
 
 
 def verify_document_integrity(

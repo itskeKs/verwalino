@@ -1832,6 +1832,20 @@ simple partial financing distributes only the remainder with the existing key
 and cent rounding. Finalized statements, hashes, lines and PDFs are never
 recomputed by this fix. See [ADR-0013](adr/0013-reserve-financed-owner-costs.md).
 
+**Direct per-unit amounts (#1344).** For the keys `EXTERNE_ABRECHNUNG` and `MANUELLER_BETRAG` the owner
+statement charges the amounts entered per unit, and the engine refuses amounts that add up to more than the
+cost: the sum of the entered amounts (the gross share of every unit, before reserve financing) against the
+position's `gross_amount`, with the same structured error and German message as the tenant engine
+([M3 §2.5](m3-abrechnungs-engine.md#25-externe_abrechnung-and-manueller_betrag-direct-per-unit-amounts):
+„Von der Kostenposition „…“ dürfen höchstens 100,00 € umgelegt werden, die eingetragenen Beträge je Einheit
+ergeben aber zusammen 150,00 €. …“). The limit is the gross amount, not what remains for the owners after reserve
+financing: 700,00 € and 300,00 € on a cost of 1.000,00 € with 400,00 € financed from the reserve charge the owners
+420,00 € and 180,00 €, whereas 700,00 € and 400,00 € are refused. A credit note may not be credited beyond its
+amount, and a sum below the cost is not refused. The WEG service does not yet supply per-unit amounts: a WEG cost on
+a direct key is refused today with "carries no per-unit amounts", so the check is an engine guard until an input
+path exists. Engine `m4.19.0` is unreleased and the check only refuses an input that charged a wrong amount before;
+no released figure changes.
+
 ### 4.6 [DECISION E4-4] One Run per Owner vs. One Run with All Owners
 
 **Recommendation: one `WEG_JAHRESABRECHNUNG` run per WEG (property-wide), with per-owner lines** (`addressee_owner_profile_id`). Rationale: The WEG annual settlement is, domain-wise, **one** overall document for the community (total costs, total distribution, reserve development), from which the **individual settlement** per owner is generated as a view/PDF. This deliberately differs from M3 (there: one run **per tenant**, because each tenant receives a separate document to be delivered to them and there is no "overall operating cost document"). On an **owner change during the year**, the unit gets two owner line groups (seller/buyer) in the same run: until `m4.13.0` each with the costs and the Spitze of their days, since `m4.14.0` (#899) the seller with their own Hausgeld block only and the buyer, the owner on the key date, with the unit's costs and its Spitze (the unit block, §2.4); after the link the Spitze block moves to the owners on the day of the resolution, who may have no line group in the run (§2.2, #901). The per-owner PDF filters on `addressee_owner_profile_id`. **Confirm.**

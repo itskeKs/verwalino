@@ -366,8 +366,9 @@ def test_0027_refuses_a_canonical_email_index_on_another_table(legacy_auth_datab
 
 @pytest.mark.asyncio
 async def test_app_rw_can_execute_login_lookup(app_rw_session, seed_data):
+    # The sign-in calls the versioned lookup (0138); 0237 took app_rw's EXECUTE on the 0027 lookup it wraps back.
     result = await app_rw_session.execute(
-        text("SELECT * FROM public.app_auth_lookup(:email)"),
+        text("SELECT * FROM public.app_auth_lookup_versioned(:email)"),
         {"email": "  ADMIN@ALPHA.DE  "},
     )
     row = result.one()
@@ -487,15 +488,16 @@ async def test_normalized_email_uniqueness_is_global_and_login_resolves_one_acco
 
 @pytest.mark.asyncio
 async def test_session_validation_requires_active_matching_membership(
-    app_rw_session, seed_data
+    migrator_session, seed_data
 ):
-    valid = await app_rw_session.execute(
+    # Only app_validate_session_versioned (0138), which wraps this check, is the runtime's since 0237: the owner calls it.
+    valid = await migrator_session.execute(
         text("SELECT * FROM public.app_validate_session(:user_id, :organization_id)"),
         {"user_id": seed_data["user_a_admin_id"], "organization_id": seed_data["org_a_id"]},
     )
     assert valid.scalar_one() == "OWNER_ADMIN"
 
-    wrong_org = await app_rw_session.execute(
+    wrong_org = await migrator_session.execute(
         text("SELECT * FROM public.app_validate_session(:user_id, :organization_id)"),
         {"user_id": seed_data["user_a_admin_id"], "organization_id": seed_data["org_b_id"]},
     )

@@ -1958,6 +1958,72 @@ def test_file_erasure_refuses_a_symlink_to_another_organization(tmp_path):
         set_store(previous)
 
 
+def import_run(root, organization):
+    """A run directory with a member in it, as an import killed before its cleanup leaves one (#1333)."""
+    run = root / '.organization-imports' / str(organization) / str(uuid.uuid4())
+    run.mkdir(parents=True)
+    (run / '0').write_bytes(b'extracted person row of ' + str(organization).encode())
+    return run
+
+
+def test_file_erasure_removes_the_import_runs_of_that_organization_only(tmp_path):
+    from app.core.storage import LocalFsDocumentStore, get_store, set_store
+    from app.services.organization_deletion_service import erase_unretained_files
+    previous = get_store()
+    try:
+        set_store(LocalFsDocumentStore(tmp_path))
+        erased, kept = uuid.uuid4(), uuid.uuid4()
+        killed = [import_run(tmp_path, erased), import_run(tmp_path, erased)]
+        foreign = import_run(tmp_path, kept)
+        erase_unretained_files(erased, set())
+        assert not (tmp_path / '.organization-imports' / str(erased)).exists()
+        assert not any(run.exists() for run in killed)
+        assert (foreign / '0').read_bytes() == b'extracted person row of ' + str(kept).encode()
+    finally:
+        set_store(previous)
+
+
+@pytest.mark.parametrize('place', ['organization', 'root', 'member'])
+def test_file_erasure_refuses_a_link_in_the_import_storage(tmp_path, place):
+    from app.core.storage import LocalFsDocumentStore, get_store, set_store
+    from app.services.organization_deletion_service import erase_unretained_files
+    previous = get_store()
+    try:
+        set_store(LocalFsDocumentStore(tmp_path))
+        erased, kept = uuid.uuid4(), uuid.uuid4()
+        foreign = import_run(tmp_path, kept)
+        imports = tmp_path / '.organization-imports'
+        if place == 'organization':
+            (imports / str(erased)).symlink_to(imports / str(kept), target_is_directory=True)
+        elif place == 'root':
+            moved = tmp_path / 'moved-imports'
+            imports.rename(moved)
+            imports.symlink_to(moved, target_is_directory=True)
+        else:
+            run = import_run(tmp_path, erased)
+            (run / 'link').symlink_to(foreign / '0')
+        with pytest.raises(RuntimeError, match='Unexpected link'):
+            erase_unretained_files(erased, set())
+        assert (foreign / '0').read_bytes() == b'extracted person row of ' + str(kept).encode()
+    finally:
+        set_store(previous)
+
+
+async def test_erasure_removes_the_import_runs_a_killed_import_left(rent_world, rent_db, export_store):
+    from app.services.organization_deletion_service import run_deletion
+    w = rent_world
+    killed, foreign = import_run(export_store._root, w['org']), import_run(export_store._root, w['foreign_org'])
+    async with api_client(w) as api:
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    async with rent_db.begin():
+        await rent_db.execute(text("SELECT set_config('app.current_user_id','',true)"))
+        assert await run_deletion(rent_db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert not killed.exists() and not killed.parent.exists()
+    assert (foreign / '0').is_file()
+    await rent_db.rollback()
+
+
 async def test_expired_personal_binding_is_anonymized_without_changing_voucher(rent_world, rent_db, export_store):
     from app.services.organization_deletion_service import run_deletion
     w = rent_world

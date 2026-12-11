@@ -270,7 +270,10 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
         async with get_tenant_session(w[org]) as db:
             await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor": str(w[admin])})
             await db.execute(text(f"SET LOCAL statement_timeout='{TIMEOUT}'"))
-            previews[org] = await db.scalar(text("SELECT organization_deletion_preview(:org)"), {"org": w[org]})
+            # The administrator's deletion request answers with the preview (0237 left app_rw no direct call); undone.
+            request = await db.begin_nested()
+            previews[org] = await db.scalar(text("SELECT organization_request_deletion(:org)"), {"org": w[org]})
+            await request.rollback()
     for org, facts in (("org", large), ("foreign_org", small)):
         retained = previews[org]["retained"]
         assert {entity: (item["count"], date.fromisoformat(item["until"])) for entity, item in retained.items()} == facts

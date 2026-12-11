@@ -538,9 +538,9 @@ property of the account is named, so the direct debits of its tenants can still 
 A property with a scope of its own is still read and exported through that scope, and without it is
 refused. The decision is one database function,
 `report_scope_source_access(org, sphere, capability, lease, owner, property)` (migrations 0193 and
-0199, the sixth argument is optional), next to the three-argument function that the source
-policies keep calling. Reads, the two kinds of download and the SEPA routes ask it through
-`FinancialScopeService.report_sources_open`, the downloads with the capability `export` and the
+0199, the sixth argument is optional), which falls back to the three-argument function of 0127;
+since revision 0237 the runtime role executes only the six-argument one. Reads, the two kinds of
+download and the SEPA routes ask it through `FinancialScopeService.report_sources_open`, the downloads with the capability `export` and the
 property they concern, the SEPA routes with the capability `read` and the property of the bank
 account. The downloads of the levy's own property and of a property that has classified finance or
 a scope of its own are refused without the scope as the reads are, and so are the SEPA routes of an
