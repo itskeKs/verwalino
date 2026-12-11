@@ -72,6 +72,13 @@ Feature: Organization export import
     And the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals
     And the restored binding of that payment names the clerk's account, which cannot sign in, as its reviewer
 
+  Scenario: Booked rent and an operating-cost advance on a scope-classified bank account both survive a restore
+    Given a separate organization has rent and an operating-cost advance booked on a scope-classified bank account for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported payments list shows both booked payments of 700.00 rent and 150.00 advance on 15.03.2026
+    And the import summary counts both payments and excludes the reused administrator and seeded catalog
+
   Scenario Outline: A clerk's rent payment that the administrator reversed is restored linked to its Storno whichever the archive lists first
     Given a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export
     When its administrator downloads the organization archive
