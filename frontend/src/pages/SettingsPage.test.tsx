@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
 import { api } from '../api/client';
 
@@ -8,15 +9,21 @@ vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
 vi.mock('../design/useDesignTheme', () => ({ useDesignTheme: () => ({ theme:'klar', loaded:true, loading:false, saving:false, error:null, save:vi.fn(), reload:vi.fn() }) }));
 const initial = { provider:'openai', base_url:null, key_set:false, model:null, import_enabled:false, qa_enabled:false, monthly_limit_usd:null, price_known:false, invoice_processing_enabled:true, inbox_processing_enabled:true };
 const byUrl = (value: object) => vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url.includes('/legal-assents') ? [] : value) as never);
+function renderSettings() { return render(<MemoryRouter><SettingsPage /></MemoryRouter>); }
 beforeEach(() => {
   vi.restoreAllMocks(); auth.session.role = 'OWNER_ADMIN';
   byUrl(initial);
 });
 
+it('links the owner-administrator directly to the organization data card', () => {
+  renderSettings();
+  expect(screen.getByRole('link', { name: 'Organisationsdaten exportieren' })).toHaveAttribute('href', '/users#organization-data-title');
+});
+
 it('allows every listed model, explains unknown prices and clears a saved key', async () => {
   vi.spyOn(api,'post').mockResolvedValue({models:[{id:'future-model-with-a-long-name-2026-11-07', evaluated:false, price_known:false},{id:'evaluated-model', evaluated:true, price_known:true}]});
   const save = vi.spyOn(api,'put').mockImplementation(async (_url, body) => ({...initial, ...body as object, key_set:true}));
-  render(<SettingsPage />);
+  renderSettings();
   const key = await screen.findByLabelText('API-Schlüssel');
   fireEvent.change(key,{target:{value:'synthetic-entered-key'}});
   fireEvent.click(screen.getByRole('button',{name:'Modelle laden'}));
@@ -37,7 +44,7 @@ it('allows every listed model, explains unknown prices and clears a saved key', 
 it('retains a typed key and chosen model after a failed save', async () => {
   byUrl({...initial, key_set:true,model:'gpt-5.6-luna',price_known:true});
   vi.spyOn(api,'put').mockRejectedValue(new Error('Speichern fehlgeschlagen.'));
-  render(<SettingsPage />);
+  renderSettings();
   const key = await screen.findByLabelText('API-Schlüssel');
   fireEvent.change(key,{target:{value:'synthetic-replacement'}});
   fireEvent.click(screen.getByRole('button',{name:'KI-Einstellungen speichern'}));
@@ -46,10 +53,11 @@ it('retains a typed key and chosen model after a failed save', async () => {
   expect(screen.getByLabelText('Informationen extrahieren')).toHaveValue('gpt-5.6-luna');
 });
 
-it('keeps personal settings for non-admins without fetching organization AI settings', async () => {
-  auth.session.role = 'READ_ONLY';
-  render(<SettingsPage />);
+it.each(['CLERK', 'READ_ONLY'])('keeps personal settings and hides organization actions from %s', async role => {
+  auth.session.role = role;
+  renderSettings();
   expect(screen.getByRole('heading',{name:'Persönliches Design'})).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Organisationsdaten exportieren' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('API-Schlüssel')).not.toBeInTheDocument();
   await waitFor(() => expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/ai-settings')));
 });
@@ -58,7 +66,7 @@ it('keeps personal settings for non-admins without fetching organization AI sett
 it('switches provider and endpoint without carrying the old key or model to discovery', async () => {
   byUrl({...initial, key_set:true, model:'gpt-5.6-luna'});
   const discover = vi.spyOn(api,'post').mockResolvedValue({models:[{id:'local-very-long-model-name',evaluated:false,price_known:false}]});
-  render(<SettingsPage />);
+  renderSettings();
   fireEvent.change(await screen.findByLabelText('Anbieter'), {target:{value:'openai_compatible'}});
   expect(screen.getByLabelText('Informationen extrahieren')).toHaveValue('');
   expect(screen.getByRole('button',{name:'Modelle laden'})).toBeDisabled();
@@ -73,7 +81,7 @@ it('switches provider and endpoint without carrying the old key or model to disc
 it('saves an endpoint timeout and resets it when the destination changes', async () => {
   byUrl({...initial,provider:'openai_compatible',base_url:'http://localhost:11434/v1',request_timeout_seconds:240});
   const save = vi.spyOn(api,'put').mockImplementation(async (_url,body) => ({...initial,...body as object}));
-  render(<SettingsPage />);
+  renderSettings();
   const timeout = await screen.findByLabelText('Zeitlimit pro Anfrage in Sekunden (optional)');
   expect(timeout).toHaveValue(240);
   fireEvent.change(timeout,{target:{value:'300'}});
@@ -87,7 +95,7 @@ it('saves an endpoint timeout and resets it when the destination changes', async
 
 it('words the recovery hint in German and gives the second-factor card the gap of its neighbours', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => (url.includes('/legal-assents') ? [] : url === '/api/auth/second-factor' ? { enrolled: true } : initial) as never);
-  render(<SettingsPage />);
+  renderSettings();
   const card = (await screen.findByRole('heading', { name: 'Zweiter Faktor' })).closest('section')!;
   expect(card).toHaveTextContent('Ohne Telefon melden Sie sich mit einem der zehn Wiederherstellungscodes an.');
   expect(card).not.toHaveTextContent('signieren');

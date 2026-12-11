@@ -1,13 +1,16 @@
 """Hosted signup through HTTP and real SMTP, read back from Mailpit."""
+import json
 import re
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pytest_bdd import given, then, when
+from app.core import storage
 from app.core.config import settings
 from tests.bdd.steps.second_factor import finish_sign_in
 from tests.signup_support import BODY, MESSAGE
+from tests.test_organization_export import unpack
 
 
 @given('a hosted signup form with a test mailbox')
@@ -169,3 +172,26 @@ def settings_show_assents(world):
         assert entry['version']
         assert entry['assented_at']
         assert entry['admin_name'] == BODY['admin_name']
+
+
+@when('the administrator downloads the organization archive after sign-up')
+def download_signup_archive(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, '_store', storage.LocalFsDocumentStore(tmp_path))
+    session = world.look(world.anonymous, '/api/auth/session')
+    assert session.status_code == 200, session.text
+    world.data['signup_admin'] = session.json()['user_id']
+    answer = world.send(world.anonymous, 'POST', '/api/organizations/export')
+    assert answer.status_code == 200, world.describe_response()
+    world.data['signup_export'] = unpack(answer.content)
+
+
+@then('the archive names both documents alongside their original codes, versions and administrator identifier')
+def archived_assent_labels(world):
+    files = world.data['signup_export']
+    rows = [json.loads(line) for line in files['entities/legal_document_assent.jsonl'].splitlines()]
+    assert len(rows) == 2
+    assert {row['document']: (row.get('document_label'), row['version']) for row in rows} == {
+        'TERMS': ('Nutzungsbedingungen', BODY['terms_version']),
+        'AV': ('Auftragsverarbeitungsvertrag', BODY['av_version']),
+    }
+    assert {row['user_id'] for row in rows} == {world.data['signup_admin']}
