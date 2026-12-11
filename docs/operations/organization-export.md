@@ -7,7 +7,13 @@ They contain personal data and originals. Store and transfer them privately.
 ## Delivery boundary
 
 Owner-administrators can export, import into an empty organization, and request
-organization erasure. **What the admin may see is what is exported.** Export
+organization erasure. From “Einstellungen”, “Organisationsdaten exportieren”
+leads to “Organisationsdaten” on “Benutzer”. Both export actions announce
+preparation and handoff to the browser download. A successful import clears the
+selected archive, shows a completion block, and disables another import for the
+rest of that visit. The server checks that the target is empty on every import.
+
+**What the admin may see is what is exported.** Export
 uses administrator RLS and column privileges; there is no full-transfer definer.
 Missing private provenance can therefore make an archive non-importable. The
 importer refuses missing dependencies with a German explanation and a collapsed
@@ -209,9 +215,25 @@ any other record beside saved settings still returns 409. The admission function
 reveals only this boolean and collisions of administrator-supplied UUIDs, never
 foreign row contents.
 
+The import result and its `organization.import.completed` audit event share the
+same `row_counts`. The summary in the data import card adds these counts.
+Each restored archive record counts once, including the updated organization,
+creation receipts, CSV import batches and verified document references created
+by database triggers. Reused users, reused memberships, seeded cost categories
+and skipped evidence add zero. Linking a reversal to its original adds no
+extra count, and the new completion event itself is outside the tally. The
+archive manifest and admission limits still count incoming archive records.
+
 Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
 time and administrator recorded at hosted sign-up) are exported with the
-organization but never imported: an assent is evidence this installation
+organization. Each row in `entities/legal_document_assent.jsonl` includes a
+descriptive German `document_label` alongside the stored document code.
+`TERMS` carries “Nutzungsbedingungen” and `AV` carries
+“Auftragsverarbeitungsvertrag”. The original identifiers, version and assent
+time are preserved. The importer accepts earlier assent rows without the label
+and permits the additional field only on assent rows.
+
+Assents are never imported: an assent is evidence this installation
 collected from its own sign-up, and an archive — however well hashed — must not
 be able to plant or rewrite it. An archive containing
 `entities/legal_document_assent.jsonl` therefore still imports with 200 and the
@@ -457,15 +479,28 @@ below). In practice:
   overlapping statements of one scope, or one scope and one unclassified
   statement, are restored in any row order.
 
-On a refusal the administrator sees the German message "Die Daten können unter
-den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the
-technical details (code `IMPORT_INTEGRITY_REFUSAL`, entity such as
-`accounting_scope`, `scope_grant`, `dunning_scope_context` or `attachment`,
-source IDs, count). Nothing is written: rows, files and the destination
-organization stay as they were. To restore an archive whose scopes were created
-by the archived administrator, delete the source organization first and import
-as the administrator who carries the archived address. Cloning an organization with its scopes beside
-the living original is not supported (owner decision on issue #134).
+When a database write is refused, the administrator sees "Ein Datensatz aus dem
+Archiv konnte nicht geschrieben werden." or a message naming the operation,
+with code `IMPORT_INTEGRITY_REFUSAL`. The details identify the archived record
+when its key uses the standard hyphenated UUID spelling and identifies a single
+row in the archive. A rejected dunning context insert names the archived notice
+ID. A rejected property creation or CSV receipt names the archived request key
+and includes the archived actor ID when several actors reused that request key.
+A frozen statement recipient is identified by its
+statement, unit, and owner IDs together. These details identify the attempted
+write. If the final integrity check fails, the administrator sees "Die
+abschließende Integritätsprüfung des Archivimports ist fehlgeschlagen." with the
+same code. The final check, session setup, and completion event provide no
+source ID or count. Database diagnostics stay private. A refusal rolls back the
+rows and discards new files.
+
+If the source was already erased and the archive
+meets the scope rules above, restore into an empty organization using the
+administrator's matching sign-in address. On self-hosted installations, the
+operator provisions the empty target and administrator through the
+[self-host setup](../../DEPLOY.md#portable-docker-first-installation); self-registration is
+unavailable. Cloning an organization with its scopes beside the living original
+is not supported (owner decision on issue #134).
 
 **Who is the reviewer of a restored scope binding.** The archived reviewer stays
 the reviewer. `accounting_scope_binding.reviewed_by` is the account the import
@@ -681,9 +716,10 @@ while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
 not a claim that registration occurred earlier. Files are restored through `put_document`, with upload, storage and
 property/unit quotas. Rollback removes newly written files and all inserted rows.
-The result reports archive row counts and the source-to-target entity ID map.
+The result reports restored row counts and the source-to-target entity ID map.
 
-Unresolved FK dependencies produce **422** with a German `message` and
+Missing dependencies, including a record named in a CSV import batch, produce
+**422** with a German `message` and
 `missing_dependencies` entries (`entity`, `source_ids`, `count`), also recorded
 in the application import log. No domain rows or files are committed. Cycles and
 historical configurations that cannot satisfy current custody/integrity rules

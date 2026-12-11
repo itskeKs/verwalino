@@ -115,6 +115,16 @@ def receipted_records(world, rent_world, export_client, creator):
 
 @given("a separate organization has a rent payment that a clerk booked on a scope-classified bank account for export")
 def export_organization_with_clerk_payment(world, rent_world, export_client):
+    export_organization_with_clerk_payments(world, rent_world, export_client, (("KALTMIETE", "700.00"),), "700.00")
+
+
+@given("a separate organization has rent and an operating-cost advance booked on a scope-classified bank account for export")
+def export_organization_with_rent_and_advance(world, rent_world, export_client):
+    export_organization_with_clerk_payments(world, rent_world, export_client,
+        (("KALTMIETE", "700.00"), ("NK_VORAUSZAHLUNG", "150.00")), "850.00")
+
+
+def export_organization_with_clerk_payments(world, rent_world, export_client, payments, received):
     from tests.bdd.steps.browser_setup import create
     world.actor = export_client
     world.data["export_source"] = rent_world
@@ -129,25 +139,28 @@ def export_organization_with_clerk_payment(world, rent_world, export_client):
         "label": "Mietkonto Probeweg"})
     create(world, f"/api/accounting-scopes/{scope['id']}/bindings", {
         "resource_type": "bank_account", "resource_id": bank["id"], "reason": "Konto der Mieten"})
-    # The clerk records the payment in the payment form and books it; the database names the clerk as the
-    # reviewer of the payment's binding.
+    # Booking names the clerk as reviewer of each payment's binding.
+    payment_ids = []
     clerk = api_client(rent_world, "clerk")
     try:
-        created = world.send(clerk, "POST", "/api/payments", json={
-            "bank_account_id": bank["id"], "direction": "IN", "amount": "700.00", "value_date": "2026-03-15",
-            "payment_type": "KALTMIETE", "tenant_profile_id": str(rent_world["tenant"]),
-            "lease_agreement_id": str(rent_world["lease"]), "period_year": 2026, "period_month": 3})
-        assert created.status_code == 201, world.describe_response()
-        booked = world.send(clerk, "POST", f"/api/payments/{created.json()['id']}/book")
-        assert booked.status_code == 200, world.describe_response()
+        for kind, amount in payments:
+            created = world.send(clerk, "POST", "/api/payments", json={
+                "bank_account_id": bank["id"], "direction": "IN", "amount": amount, "value_date": "2026-03-15",
+                "payment_type": kind, "tenant_profile_id": str(rent_world["tenant"]),
+                "lease_agreement_id": str(rent_world["lease"]), "period_year": 2026, "period_month": 3})
+            assert created.status_code == 201, world.describe_response()
+            payment = created.json()["id"]
+            booked = world.send(clerk, "POST", f"/api/payments/{payment}/book")
+            assert booked.status_code == 200, world.describe_response()
+            payment_ids.append(payment)
     finally:
         world.run(clerk.aclose())
-    world.data.update(scope=scope, clerk_payment=created.json()["id"])
+    world.data.update(scope=scope, clerk_payment=payment_ids[0], payment_bank=bank["id"])
     account = world.act("GET", f"/api/payments/mietkonto/lease/{rent_world['lease']}", params={
         "accounting_scope_id": scope["id"], "period_start": "2026-01-01", "period_end": "2026-12-31"})
     assert account.status_code == 200, world.describe_response()
     world.data["clerk_account"] = {key: account.json()[key] for key in ("soll_total", "ist_total", "balance")}
-    assert world.data["clerk_account"]["ist_total"] == "700.00"
+    assert world.data["clerk_account"]["ist_total"] == received
 
 
 @given("a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export")
@@ -428,6 +441,30 @@ def imported_payments_are_linked(world):
     assert (rows[storno]['reverses_id'], rows[storno]['direction']) == (original, 'OUT')
     assert {rows[original]['value_date'], rows[storno]['value_date']} == {'2026-03-15'}
     assert {rows[original]['amount'], rows[storno]['amount']} == {'700.00'}
+
+
+@then("the imported payments list shows both booked payments of 700.00 rent and 150.00 advance on 15.03.2026")
+def imported_rent_and_advance(world):
+    result = world.data['import_result']
+    async def payments():
+        async with api_client(world.data['import_target']) as target:
+            return await target.get('/api/payments')
+    answer = world.run(payments())
+    assert answer.status_code == 200, answer.text
+    bank = result['id_map']['bank_account'][world.data['payment_bank']]
+    assert sorted((row['payment_type'], row['amount'], row['value_date'], row['status'], row['bank_account_id'])
+                  for row in answer.json()) == [
+        ('KALTMIETE', '700.00', '2026-03-15', 'booked', bank),
+        ('NK_VORAUSZAHLUNG', '150.00', '2026-03-15', 'booked', bank),
+    ]
+
+
+@then("the import summary counts both payments and excludes the reused administrator and seeded catalog")
+def import_summary_counts_written_records(world):
+    counts = world.data['import_result']['row_counts']
+    expected = {'organization': 1, 'user': 2, 'membership': 2, 'cost_category': 0, 'payment': 2,
+                'bank_account': 1, 'accounting_scope': 1, 'accounting_scope_binding': 3}
+    assert {name: counts[name] for name in expected} == expected
 
 
 @then("the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals")
@@ -837,6 +874,71 @@ def importing_organization_keeps_ai_key(world):
     answer = as_import_administrator(world, world.data['import_target'], 'GET', world.data['import_target_ai_path'])
     assert answer.status_code == 200, answer.text
     assert (answer.json()['key_set'], answer.json()['model']) == (True, 'gpt-5.6-luna')
+
+
+@when('an administrator exports from the organization data card via settings')
+def browser_export_via_settings(browser_world):
+    from playwright.async_api import expect
+
+    async def operate():
+        page = browser_world.page
+        await browser_world.visit('/einstellungen')
+        await page.get_by_role('link', name='Organisationsdaten exportieren', exact=True).click()
+        card = page.get_by_role('region', name='Organisationsdaten', exact=True)
+        await expect(card.get_by_role('heading', name='Organisationsdaten', exact=True)).to_be_focused()
+        async with page.expect_download() as downloaded:
+            await card.get_by_role('button', name='Daten exportieren', exact=True).click()
+        assert (await downloaded.value).suggested_filename == 'verwalino-organisation.tar.gz'
+        await expect(card.get_by_role('status').filter(has_text='zum Download an Ihren Browser übergeben')).to_be_visible()
+
+    browser_world.run(operate())
+
+
+@when('the administrator of an empty organization restores the archive in the browser')
+def browser_restore_archive(world, browser_world, empty_import_organization):
+    from app.core.config import settings
+    from playwright.async_api import expect
+    from tests.conftest import _make_session_cookie
+    from tests.test_organization_import import repack
+
+    target = empty_import_organization
+    token = _make_session_cookie(target['admin'], target['org'])
+
+    async def operate():
+        page = browser_world.page
+        await page.context.add_cookies([{'name': settings.session_cookie_name, 'value': token,
+                                         'url': browser_world.session.base_url}])
+        await browser_world.visit('/users')
+        await page.get_by_label('Exportarchiv', exact=True).set_input_files({
+            'name': 'synthetic-organization.tar.gz', 'mimeType': 'application/gzip',
+            'buffer': repack(world.data['export_files']),
+        })
+        submit = page.get_by_role('button', name='Daten importieren', exact=True)
+        await expect(submit).to_be_enabled()
+        async with page.expect_response(lambda response: response.url.endswith('/api/organizations/import')) as imported:
+            await submit.click()
+        response = await imported.value
+        assert response.ok, await response.text()
+
+    browser_world.run(operate())
+
+
+@then('the card confirms the import, clears the file and disables another import')
+def browser_import_success(browser_world):
+    from playwright.async_api import expect
+    from tests.bdd.steps.browser_common import resize_window
+
+    async def verify():
+        page = browser_world.page
+        card = page.get_by_role('region', name='Organisationsdaten', exact=True)
+        await expect(card.get_by_role('status').filter(has_text='Import abgeschlossen')).to_be_visible()
+        await expect(card.get_by_label('Exportarchiv', exact=True)).to_have_value('')
+        await expect(card.get_by_role('button', name='Daten importieren', exact=True)).to_be_disabled()
+        for width, height in ((1280, 1000), (360, 844)):
+            await resize_window(page, width, height)
+            assert await card.evaluate('element => element.scrollWidth <= element.clientWidth')
+
+    browser_world.run(verify())
 
 
 @when('the administrator inspects the import refusal in the browser')

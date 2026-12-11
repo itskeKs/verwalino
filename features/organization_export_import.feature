@@ -72,6 +72,13 @@ Feature: Organization export import
     And the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals
     And the restored binding of that payment names the clerk's account, which cannot sign in, as its reviewer
 
+  Scenario: Booked rent and an operating-cost advance on a scope-classified bank account both survive a restore
+    Given a separate organization has rent and an operating-cost advance booked on a scope-classified bank account for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported payments list shows both booked payments of 700.00 rent and 150.00 advance on 15.03.2026
+    And the import summary counts both payments and excludes the reused administrator and seeded catalog
+
   Scenario Outline: A clerk's rent payment that the administrator reversed is restored linked to its Storno whichever the archive lists first
     Given a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export
     When its administrator downloads the organization archive
@@ -161,6 +168,14 @@ Feature: Organization export import
     And the administrator of the empty organization imports the archive
     Then the import is refused with "Daten können nur in eine leere Organisation importiert werden."
     And the Mahneinstellungen of the importing organization show 0.00, 3.00 and 4.00 with default interest
+
+  @browser
+  Scenario: Organization data actions confirm the browser download and a completed restore
+    Given a separate organization has rental records for export
+    When its administrator downloads the organization archive
+    And an administrator exports from the organization data card via settings
+    And the administrator of an empty organization restores the archive in the browser
+    Then the card confirms the import, clears the file and disables another import
 
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure

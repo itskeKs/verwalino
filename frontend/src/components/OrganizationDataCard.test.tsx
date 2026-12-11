@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiError, uploadFormData } from "../api/client";
 import { OrganizationDataCard } from "./OrganizationDataCard";
@@ -10,6 +11,8 @@ vi.mock("../api/client", async original => ({ ...await original<typeof import(".
 const archive = (headers: Record<string, string> = { "X-Export-Importable": "true" }) => ({ blob: new Blob(["archive"]), headers: new Headers(headers) });
 const TOO_LARGE = { "X-Export-Importable": "false", "X-Export-Exceeded": JSON.stringify([{ name: "archive_bytes", figure: 37_748_736, limit: 26_214_400 }]) };
 const STATEMENT = "Dieses Archiv kann auf dieser Installation nicht wieder importiert werden: Es überschreitet die Importgrenze (Archiv 36 MiB, Grenze 25 MiB). Es bleibt gültig für eine Installation mit höherer Kapazität.";
+const HANDOFF = "Das Archiv wurde zum Download an Ihren Browser übergeben.";
+const AVAILABLE = { id: "org", name: "Verwaltung", import_available: true, deletion: null };
 const PREVIEW = { status: "requested", organization_name: "Verwaltung", notice: "Hinweis.", retention: { retained: {}, erased: { person: 0 }, erased_fields: [] } };
 
 beforeEach(() => {
@@ -28,17 +31,23 @@ it("downloads the real archive only on explicit request", async () => {
   expect(api.getDownload).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+  expect(screen.getByText(HANDOFF)).toHaveAttribute("role", "status");
   expect(api.getDownload).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:organization");
 });
 
 it("preserves the server refusal and allows retry without a false download", async () => {
-  vi.mocked(api.getDownload).mockRejectedValue(new ApiError(429, "Bitte warten Sie eine Minute."));
+  vi.mocked(api.getDownload).mockRejectedValueOnce(new ApiError(429, "Bitte warten Sie eine Minute.")).mockResolvedValueOnce(archive());
   render(<OrganizationDataCard />);
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Bitte warten Sie eine Minute.");
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Daten exportieren" })).toBeEnabled();
+  expect(screen.queryByText(HANDOFF)).not.toBeInTheDocument();
+  const retry = screen.getByRole("button", { name: "Daten exportieren" });
+  expect(retry).toBeEnabled();
+  fireEvent.click(retry);
+  expect(await screen.findByText(HANDOFF)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("blocks repeated requests and ignores a result after unmount", async () => {
@@ -49,13 +58,15 @@ it("blocks repeated requests and ignores a result after unmount", async () => {
   fireEvent.click(button); fireEvent.click(button);
   expect(api.getDownload).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Export wird vorbereitet …" })).toBeDisabled();
+  expect(screen.getByText("Export wird vorbereitet …", { selector: "[role=status]" })).toBeVisible();
+  expect(screen.queryByText(HANDOFF)).not.toBeInTheDocument();
   view.unmount();
   await act(async () => { complete(archive()); });
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
 });
 
-it("offers import only for an empty organization and keeps the selected file on refusal", async () => {
-  vi.mocked(api.get).mockResolvedValue({ id: "org", name: "Verwaltung", import_available: true, deletion: null });
+it("keeps the selected file and allows retry when an available import is refused", async () => {
+  vi.mocked(api.get).mockResolvedValue(AVAILABLE);
   vi.mocked(uploadFormData).mockRejectedValue(new ApiError(422, "Fehlende Abhängigkeiten: person (2)."));
   render(<OrganizationDataCard />);
   const input = await screen.findByLabelText("Exportarchiv");
@@ -64,6 +75,45 @@ it("offers import only for an empty organization and keeps the selected file on 
   fireEvent.click(screen.getByRole("button", { name: "Daten importieren" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Fehlende Abhängigkeiten");
   expect((input as HTMLInputElement).files?.[0]).toBe(file);
+  expect(screen.getByRole("button", { name: "Daten importieren" })).toBeEnabled();
+});
+
+it("clears the file and disables more imports after success even when the lifecycle still offers the action", async () => {
+  vi.mocked(api.get).mockResolvedValue(AVAILABLE);
+  vi.mocked(uploadFormData).mockResolvedValue({ row_counts: { property: 2, person: 3 } });
+  render(<OrganizationDataCard />);
+  const input = await screen.findByLabelText<HTMLInputElement>("Exportarchiv");
+  const submit = screen.getByRole("button", { name: "Daten importieren" });
+  await userEvent.upload(input, new File(["archive"], "organisation.tar.gz"));
+  expect(input.files?.[0].name).toBe("organisation.tar.gz");
+  fireEvent.click(submit);
+  const outcome = await screen.findByText("Import abgeschlossen: 5 Datensätze aus dem Archiv verarbeitet.");
+  expect(outcome).toHaveAttribute("role", "status");
+  expect(submit.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(input).toHaveValue("");
+  expect(input.files).toHaveLength(0);
+  expect(input).toBeDisabled();
+  expect(submit).toBeDisabled();
+  fireEvent.click(submit);
+  expect(uploadFormData).toHaveBeenCalledTimes(1);
+});
+
+it.each(["IMPORT_INTEGRITY_REFUSAL", "IMPORT_USER_ADDRESS_HELD"])("gives conditional transfer guidance only for an integrity refusal (%s)", async code => {
+  vi.mocked(api.get).mockResolvedValue(AVAILABLE);
+  vi.mocked(uploadFormData).mockRejectedValue(new ApiError(422,
+    "Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.", code, "Entität: accounting_scope"));
+  render(<OrganizationDataCard />);
+  await userEvent.upload(await screen.findByLabelText("Exportarchiv"), new File(["archive"], "organisation.tar.gz"));
+  fireEvent.click(screen.getByRole("button", { name: "Daten importieren" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Die Daten können unter den aktuellen Integritäts- und Freigaberegeln nicht importiert werden.");
+  if (code === "IMPORT_INTEGRITY_REFUSAL") {
+    expect(alert).toHaveTextContent(/Falls Sie Bereiche.*bereits gelöscht.*dieselbe Anmeldeadresse/);
+    expect(alert).toHaveTextContent(/selbst gehosteten.*keine Selbstregistrierung.*Betreiber/);
+  } else {
+    expect(alert).not.toHaveTextContent("Selbstregistrierung");
+  }
+  expect(screen.getByText(new RegExp(`Fehlercode: ${code}`)).closest("details")).not.toHaveAttribute("open");
 });
 
 it("puts import entity names and source IDs in a technical disclosure", async () => {
@@ -136,11 +186,11 @@ it("keeps the deletion section after an export error", async () => {
 it("states under the button that an export above the import capacity cannot be imported here, and still downloads it", async () => {
   vi.mocked(api.getDownload).mockResolvedValue(archive(TOO_LARGE));
   render(<OrganizationDataCard />);
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
-  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  expect(await screen.findByText(STATEMENT)).toHaveAttribute("role", "status");
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Daten exportieren" }).compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Daten exportieren" }).compareDocumentPosition(screen.getByText(STATEMENT)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("shows nothing about the import when the export can be imported", async () => {
@@ -148,7 +198,7 @@ it("shows nothing about the import when the export can be imported", async () =>
   render(<OrganizationDataCard />);
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
 });
 
 it("replaces the statement when the next export fits, and drops it when the next export fails", async () => {
@@ -157,14 +207,15 @@ it("replaces the statement when the next export fits, and drops it when the next
   render(<OrganizationDataCard />);
   const button = () => screen.getByRole("button", { name: "Daten exportieren" });
   fireEvent.click(button());
-  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
-  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument());
   fireEvent.click(button());
-  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  expect(await screen.findByText(STATEMENT)).toBeVisible();
   fireEvent.click(button());
   expect(await screen.findByRole("alert")).toHaveTextContent("Export fehlgeschlagen.");
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText(STATEMENT)).not.toBeInTheDocument();
+  expect(screen.queryByText(HANDOFF)).not.toBeInTheDocument();
 });
 
 it("states in the deletion section, after „Jetzt frischen Export erstellen“, that the fresh export cannot be imported here", async () => {
@@ -173,21 +224,27 @@ it("states in the deletion section, after „Jetzt frischen Export erstellen“,
   render(<OrganizationDataCard />);
   fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
-  expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+  expect(within(dialog).queryByText(STATEMENT)).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
-  expect(await within(dialog).findByRole("status")).toHaveTextContent(STATEMENT);
+  expect(await within(dialog).findByText(STATEMENT)).toHaveAttribute("role", "status");
   const button = within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" });
-  expect(button.compareDocumentPosition(within(dialog).getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(button.compareDocumentPosition(within(dialog).getByText(STATEMENT)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: "Löschung bestätigen" })).toBeDisabled();
 });
 
-it("shows no statement in the deletion section for an export that can be imported", async () => {
+it("announces the download handoff in the deletion preview without a capacity notice when the archive fits", async () => {
   vi.mocked(api.post).mockResolvedValue(PREVIEW);
   vi.mocked(api.getDownload).mockResolvedValue(archive());
   render(<OrganizationDataCard />);
   fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
-  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+  expect(await within(dialog).findByText(HANDOFF)).toHaveAttribute("role", "status");
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+  expect(within(dialog).queryByText(STATEMENT)).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Organisation löschen" }));
+  const reopened = await screen.findByRole("dialog", { name: "Organisation löschen" });
+  expect(within(reopened).queryByText(HANDOFF)).not.toBeInTheDocument();
 });

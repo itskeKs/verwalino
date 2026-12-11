@@ -807,6 +807,13 @@ Segregation of funds is **not** implemented in M0 as a second RLS axis (that wou
 
 - Immutability is secured not just by convention but close to the DB: For finalized/locked rows, a **BEFORE UPDATE/DELETE trigger** (or revoked UPDATE/DELETE grants on the relevant tables for the app role) prevents any mutation of the content-bearing columns. The concrete mechanism (trigger vs. grants vs. a separate “frozen” table) will be finally chosen in the M2 GoBD design; M0 provides the columns and status fields for it.
 
+The [frozen ID guard](../backend/tests/test_frozen_row_ids.py) classifies enabled public user
+UPDATE triggers and checks the `app_rw` ID privilege for tables that freeze records or approval evidence.
+It probes confirmed costs and finalized settlement runs without dependent rows so their own
+immutability triggers must refuse the ID change (#920).
+The declaration probes cover an unreferenced applied import and source links in both published
+and classified states. The catalog also verifies that `organization_deletion` has no `id` column.
+
 ### 3.3 Retention (8 years) vs. GDPR erasure obligation — the area of tension
 
 SDD §6.6/§15 and §17 demand both: **at least 8 years of audit-proof voucher retention** (BEG IV from 2025) *and* GDPR-compliant erasure/access capability, “without violating audit-proof retention”. This can only be resolved if **voucher substance** and **personal master data** are cleanly separated.

@@ -2,11 +2,13 @@
 import asyncio
 import hashlib
 import json
+from datetime import datetime
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from app.core import storage
 from app.core.config import settings
 from tests.bdd.steps.second_factor import enrol_second_factor
 from tests.test_organization_export import unpack
@@ -981,22 +983,41 @@ async def test_resend_keeps_accepting_email_only_requests(signup):
 
 
 @pytest.mark.asyncio
-async def test_organization_export_contains_both_assent_records(signup):
+async def test_organization_export_labels_both_assent_records_and_allows_redownload(signup, tmp_path, monkeypatch):
     from app.core import legal_documents
+    monkeypatch.setattr(storage, '_store', storage.LocalFsDocumentStore(tmp_path))
     client, connection, mail = signup
     body = BODY | {'terms_version': legal_documents.TERMS_VERSION,
                    'av_version': legal_documents.AV_VERTRAG_VERSION}
     assert (await client.post('/api/signup', json=body)).status_code == 202
     token = confirmation_token(mail)
-    assert (await client.post('/api/signup/confirm', json={'token': token, 'password': BODY['password']})).status_code == 201
+    confirmed = await client.post('/api/signup/confirm', json={'token': token, 'password': BODY['password']})
+    assert confirmed.status_code == 201, confirmed.text
+    session = confirmed.json()
     await enrol_second_factor(client)
     answer = await client.post('/api/organizations/export')
     assert answer.status_code == 200, answer.text
     files = unpack(answer.content)
-    rows = [json.loads(line) for line in files['entities/legal_document_assent.jsonl'].decode().splitlines()]
-    assert {row['document']: row['version'] for row in rows} == {
-        'TERMS': legal_documents.TERMS_VERSION, 'AV': legal_documents.AV_VERTRAG_VERSION}
-    assert all(row['assented_at'] and row['organization_id'] for row in rows)
+    member = 'entities/legal_document_assent.jsonl'
+    rows = [json.loads(line) for line in files[member].splitlines()]
+    manifest = json.loads(files['manifest.json'])
+    assert manifest['row_counts']['legal_document_assent'] == len(rows) == 2
+    assert manifest['sha256'][member] == hashlib.sha256(files[member]).hexdigest()
+    assert {row['document']: (row.get('document_label'), row['version']) for row in rows} == {
+        'TERMS': ('Nutzungsbedingungen', legal_documents.TERMS_VERSION),
+        'AV': ('Auftragsverarbeitungsvertrag', legal_documents.AV_VERTRAG_VERSION),
+    }
+    recorded = {row['document']: row for row in (await connection.execute(text(
+        'SELECT id, document, assented_at FROM legal_document_assent WHERE organization_id=:org'),
+        {'org': session['organization_id']})).mappings()}
+    for row in rows:
+        assert row['id'] == row['source_id'] == str(recorded[row['document']]['id'])
+        assert row['user_id'] == session['user_id']
+        assert row['organization_id'] == session['organization_id']
+        assert datetime.fromisoformat(row['assented_at']) == recorded[row['document']]['assented_at']
+    downloaded = await client.get(f"/api/organizations/export/{answer.headers['X-Export-ID']}")
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == answer.content
 
 
 @pytest.mark.parametrize('statement', [

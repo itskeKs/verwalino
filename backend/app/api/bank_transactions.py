@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.bank_accounts import BankTransactionOut
-from app.api.payments import PaymentOut, _to_out
+from app.api.payments import PaymentMutationOut, payment_mutation_out
 from app.core.tenant import AuthContext, get_current_user, get_db, require_write_dep
 from app.services.bank_import_service import BankImportService
 from app.services.payment_service import OWNER_TYPES
@@ -102,7 +102,7 @@ class StatusOut(BaseModel):
 
 
 class AssignmentOut(StatusOut):
-    payments: list[PaymentOut]
+    payments: list[PaymentMutationOut]
 
 
 @router.get("", response_model=TransactionPageOut)
@@ -131,7 +131,7 @@ async def assign_transaction(
         service.assign_cost(transaction_id, body.cost_entry_id) if body.cost_entry_id is not None
         else service.assign(transaction_id, [line.model_dump() for line in body.lines]))
     return {"id": transaction.id, "status": transaction.status,
-            "payments": [_to_out(payment) for payment in payments]}
+            "payments": [payment_mutation_out(payment, warning) for payment, warning in payments]}
 
 
 @router.post("/{transaction_id}/ignore", response_model=StatusOut)
