@@ -1287,10 +1287,16 @@ class SettlementService:
                 if stated:
                     other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
+        finalized_chains = {row.statement_id for row in standing if row.finalized}
         for cost_id in chains:
             position = positions[cost_id]
+            charges = other_charges[cost_id]
+            for statement_id, versions in charges.items():
+                if statement_id not in finalized_chains:
+                    # An independent draft may never be finalized. It cannot offset a committed amount.
+                    versions.append(Decimal(0))
             require_charged_total_across_statements(
-                position, run.id, own_charges.get(cost_id, Decimal(0)), other_charges[cost_id], finalizing=finalizing)
+                position, run.id, own_charges.get(cost_id, Decimal(0)), charges, finalizing=finalizing)
             require_direct_total_across_statements(
                 position, run.id, own_inputs.get(cost_id, {}), other_inputs[cost_id], finalizing=finalizing)
 

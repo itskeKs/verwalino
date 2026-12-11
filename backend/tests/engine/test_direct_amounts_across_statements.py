@@ -25,6 +25,7 @@ import uuid
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -321,6 +322,27 @@ def test_actual_rounded_charges_use_the_cost_direction_and_add_across_chains(cap
     with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
         require_charged_total_across_statements(current, THIS, D(own), others)
     assert refused.value.total == D(total)
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["charges", "credits"])
+@pytest.mark.parametrize(("choices", "expected"), [
+    pytest.param((-100, 0), 140, id="independent-draft"),
+    pytest.param((-100,), 40, id="standing-original"),
+    pytest.param((-100, 25), 165, id="pending-correction"),
+])
+def test_rounded_charge_limit_uses_the_worst_reachable_selection(direction, choices, expected):
+    cap, own = D(120 * direction), D(40 * direction)
+    current = position("WOHNFLAECHE", gross=str(cap))
+    others = {FIRST: [D(amount * direction) for amount in choices], SECOND: [D(100 * direction)]}
+    reachable = tuple(own + sum(selection, D(0)) for selection in product(*others.values()))
+    worst = max(reachable, key=lambda total: total * direction)
+    assert worst == expected * direction
+    if worst * direction > abs(cap):
+        with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+            require_charged_total_across_statements(current, THIS, own, others, finalizing=True)
+        assert refused.value.total == worst
+    else:
+        require_charged_total_across_statements(current, THIS, own, others, finalizing=True)
 
 
 @pytest.mark.parametrize("sign", [1, -1])

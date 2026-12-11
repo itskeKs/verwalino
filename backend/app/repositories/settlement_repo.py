@@ -67,6 +67,7 @@ class StandingDirectAmounts:
     statement_id: uuid.UUID
     unit_id: uuid.UUID | None
     lease_agreement_id: uuid.UUID | None
+    finalized: bool
     period_start: date
     period_end: date
     manual_amounts: list[dict]
@@ -252,7 +253,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         legacy_positions = case((~has_extras, snapshot["inputs"]["cost_positions"]))
         stmt = (
             select(func.coalesce(SettlementRun.superseded_by_id, SettlementRun.id),
-                   SettlementRun.unit_id, SettlementRun.lease_agreement_id,
+                   SettlementRun.unit_id, SettlementRun.lease_agreement_id, SettlementRun.status == "finalized",
                    SettlementRun.period_start, SettlementRun.period_end, extras["manual_amounts"],
                    extras["external_amounts"], result["lines"], legacy_positions)
             .where(SettlementRun.organization_id == self._org_id, SettlementRun.property_id == property_id,
@@ -263,8 +264,9 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             .order_by(SettlementRun.period_start, SettlementRun.id)
         )
         return [
-            StandingDirectAmounts(chain_id, unit_id, lease_id, start, end, manual or [], external or [], lines, legacy or [])
-            for chain_id, unit_id, lease_id, start, end, manual, external, lines, legacy in
+            StandingDirectAmounts(chain_id, unit_id, lease_id, finalized, start, end,
+                                  manual or [], external or [], lines, legacy or [])
+            for chain_id, unit_id, lease_id, finalized, start, end, manual, external, lines, legacy in
             (await self._session.execute(stmt)).all()
         ]
 

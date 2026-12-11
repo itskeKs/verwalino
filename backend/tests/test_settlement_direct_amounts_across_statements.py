@@ -543,6 +543,61 @@ async def test_two_finalizations_at_once_cannot_both_pass_the_cost(client_a_admi
     assert states == ["draft", "finalized"]
 
 
+async def signed_cost_correction(api, cost, amount, **changes):
+    if amount >= 0:
+        return await correct_cost(api, cost, gross_amount=f"{amount}.00", **changes)
+
+    # Signed gross amounts are supported by reviewed invoice intake. The manual cost API accepts only
+    # nonnegative amounts, so seed the signed value before the ordinary API confirms and freezes it.
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    draft = await create(api, f"/api/cost-entries/{cost['id']}/correction", changes)
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("UPDATE cost_entry SET gross_amount = %s WHERE id = %s AND status = 'needs_review'",
+                       (amount, draft["id"]))
+        assert cursor.rowcount == 1
+    confirmed = await api.post(f"/api/cost-entries/{draft['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    return confirmed.json()
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["charges", "credits"])
+async def test_a_removable_draft_cannot_offset_standing_amounts(client_a_admin, period_data_cleanup, sign):
+    api = client_a_admin
+    weighted, direct = "WOHNFLAECHE", "EXTERNE_ABRECHNUNG"
+    house = await flats(api, 300, tenants=(1, 1, 1), cost_more={"tenant_distribution_key": weighted})
+    initial = await signed_cost_correction(api, house["cost"], -300) if sign > 0 else house["cost"]
+    first, second, third = [f"/api/settlements/{row['run']['id']}" for row in house["rows"]]
+
+    await attest_statement(api, house["rows"][0]["run"])
+    draft = await api.post(f"{first}/compute", json={})
+    assert draft.status_code == 200 and cost_lines(draft.json()) == [Decimal(-100 * sign)], draft.text
+
+    direct_version = await correct_cost(api, initial, tenant_distribution_key=direct)
+    weighted_version = await signed_cost_correction(api, direct_version, 300 * sign, tenant_distribution_key=weighted)
+    await attest_statement(api, house["rows"][1]["run"])
+    booked = await api.post(f"{second}/finalize", json={})
+    assert booked.status_code == 200 and cost_lines(booked.json()) == [Decimal(100 * sign)], booked.text
+
+    latest = await signed_cost_correction(api, weighted_version, 120 * sign)
+    await attest_statement(api, house["rows"][2]["run"])
+    frozen = await run_of(api, house, 2)
+    with_draft = await api.post(f"{third}/finalize", json={})
+    removed = await api.delete(first)
+    assert removed.status_code == 204, removed.text
+    without_draft = await api.post(f"{third}/finalize", json={})
+
+    # Three equal flats on 120.00 allocate 40.00 each. A deletable draft cannot offset a committed
+    # 100.00 from another flat to make the effective 140.00 fit.
+    for refused in (with_draft, without_draft):
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["cost_entry_id"] == latest["id"]
+        assert totals(refused) == tuple(Decimal(amount * sign) for amount in (100, 40, 140, 120))
+    assert await run_of(api, house, 2) == frozen
+    assert (await run_of(api, house, 3))["status"] == "draft"
+
+
 async def test_a_draft_that_was_only_created_states_nothing_and_a_draft_with_saved_amounts_counts_until_it_is_gone(
         client_a_admin, period_data_cleanup):
     """Changing the advance payments of a calculated draft deletes its lines but keeps the amounts it was calculated
