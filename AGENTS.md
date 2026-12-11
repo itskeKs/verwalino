@@ -121,8 +121,8 @@ enforcement; every baseline and safety rule here stays in force.
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A session pushes only its own PR branch and merges only the PR it works on: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
-  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Codex and subagents never push or
-  merge. Never push to `main`. A risky
+  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
+  Never push to `main`. A risky
   PR (migrations, isolation or RLS, money, GoBD, auth, backup and restore) gets a parallel,
   blind cross-review by independent reviewers before the merge (`.coddy/crossreview.json`);
   that is recommended, not a chain.
