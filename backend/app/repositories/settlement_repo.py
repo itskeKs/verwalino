@@ -16,7 +16,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Sequence
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, case, exists, func, or_, select, text
+from sqlalchemy.orm import aliased
 
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.cost_category import CostCategory
@@ -57,6 +58,23 @@ class FrozenAdvanceWindow:
     credits: tuple[FrozenAdvanceBucket, ...] | None
     lease_end: date | None
     total: Decimal | None
+
+
+@dataclass(frozen=True)
+class StandingDirectAmounts:
+    """Saved direct inputs and frozen result lines for one version of a tenant statement."""
+
+    statement_id: uuid.UUID
+    unit_id: uuid.UUID | None
+    lease_agreement_id: uuid.UUID | None
+    finalized: bool
+    period_start: date
+    period_end: date
+    manual_amounts: list[dict]
+    external_amounts: list[dict]
+    result_lines: list[dict] | None
+    cost_positions: list[dict] | None
+    reset_computation: list[dict] | None
 
 
 class SettlementRunRepository(TenantRepository[SettlementRun]):
@@ -215,6 +233,47 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         )
         result = await self._session.execute(stmt)
         return [(row[0], row[1]) for row in result.all()]
+
+    async def standing_direct_amounts(
+        self, property_id: uuid.UUID, run_id: uuid.UUID, span_start: date, span_end: date,
+    ) -> list[StandingDirectAmounts]:
+        """Saved amounts of visible tenant statements, grouped by the current end of each correction chain.
+
+        A finalized original and its pending correction share a statement ID. Only a finalized successor removes
+        the original. The run being calculated is omitted so its saved amounts cannot be counted twice.
+        """
+        replacement = aliased(SettlementRun)
+        replaced = exists().where(
+            replacement.organization_id == SettlementRun.organization_id,
+            replacement.id == SettlementRun.superseded_by_id,
+            replacement.status == "finalized")
+        snapshot = SettlementRun.snapshot_payload
+        has_extras = snapshot.has_key("extra_inputs")
+        extras = snapshot["extra_inputs"]
+        result = snapshot["result"]
+        inputs = snapshot["inputs"]
+        period_positions = func.jsonb_path_query_array(
+            inputs, text("'$.property_periods[*].inputs.cost_positions[*]'::jsonpath"))
+        cost_positions = inputs["cost_positions"].op("||")(period_positions)
+        reset_computation = case((result.has_key("lines"), None), else_=snapshot["computation"])
+        stmt = (
+            select(func.coalesce(SettlementRun.superseded_by_id, SettlementRun.id),
+                   SettlementRun.unit_id, SettlementRun.lease_agreement_id, SettlementRun.status == "finalized",
+                   SettlementRun.period_start, SettlementRun.period_end, extras["manual_amounts"],
+                   extras["external_amounts"], result["lines"], cost_positions, reset_computation)
+            .where(SettlementRun.organization_id == self._org_id, SettlementRun.property_id == property_id,
+                   SettlementRun.run_type == "BK_MIETER", SettlementRun.id != run_id,
+                   SettlementRun.period_start <= span_end, SettlementRun.period_end >= span_start,
+                   or_(has_extras, result.has_key("lines")),
+                   or_(SettlementRun.status == "draft", and_(SettlementRun.status == "finalized", ~replaced)))
+            .order_by(SettlementRun.period_start, SettlementRun.id)
+        )
+        return [
+            StandingDirectAmounts(chain_id, unit_id, lease_id, finalized, start, end,
+                                  manual or [], external or [], lines, positions, computation)
+            for chain_id, unit_id, lease_id, finalized, start, end, manual, external, lines, positions, computation in
+            (await self._session.execute(stmt)).all()
+        ]
 
     async def units_for_property(self, property_id: uuid.UUID) -> Sequence[Unit]:
         stmt = (
