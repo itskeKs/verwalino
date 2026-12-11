@@ -220,6 +220,15 @@ Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.
 starts no download. Changing the organization, account or role cancels an active
 request. Successful responses download `verwalino-organisation.tar.gz`; there is
 no success claim about where the browser saved it. Text wraps at 360 px.
+When the archive exceeds a limit of the import capacity of this installation, a `role="status"` box (bordered,
+`bg-secondary/40`, `text-sm`, wrapping) sits under the button row after the download: „Dieses Archiv kann auf dieser
+Installation nicht wieder importiert werden: Es überschreitet die Importgrenze (Archiv 36 MiB, Grenze 25 MiB). Es bleibt
+gültig für eine Installation mit höherer Kapazität.“ Several limits read „Importgrenzen“ and are listed with „; “, each as
+the name of what is counted, its figure and „Grenze“ (Archiv, Entpackt, Metadaten, Eingelesene Metadaten, Größtes
+Original, Dateien, Datensätze, Größte Datenzeile); sizes use the upload-limit format (two decimals, `36 MiB`), counts the
+German thousands point. The statement is read from the `X-Export-Importable` and `X-Export-Exceeded` headers of the export
+response, replaces the previous one with each export, and is absent while the archive can be imported (no „everything OK“
+text), after a failed export and before the first export.
 The card loads the lightweight organization/lifecycle status to offer
 “Daten importieren” to owner-administrators outside cooling-off. Its copy explains
 that only an empty destination is accepted; the import request checks admission.
@@ -237,7 +246,9 @@ the destructive button never sits beside “Daten exportieren”; export and imp
 together above it. The button opens a scrollable kit dialog with retained entity
 counts/deadlines, erasure categories, the German no-login/operator-retention
 notice and a prominent fresh-export recommendation/button immediately before
-confirmation. Exact typed organization name enables the destructive confirmation.
+confirmation. After „Jetzt frischen Export erstellen“ the same statement appears below that button inside the
+recommendation box (without a box of its own), so the preview says whether the fresh export can be restored here. Exact
+typed organization name enables the destructive confirmation.
 Each retention line names what the number counts and until when: “Änderungsnachweise: 6
 Datensätze, aufzubewahren bis 31.12.2034” (“1 Datensatz” for one). Entities without their
 own label are summed into one line per deadline, “Weitere historische Nachweise: 7
@@ -268,6 +279,17 @@ the fresh-export control outside the viewport.
 ![Organization data controls on a narrow screen](docs/assets/design/organization-export-360.png)
 
 ![Organization data controls on desktop](docs/assets/design/organization-data-desktop.png)
+
+Synthetic organization with three originals of 12 MiB (an archive of 36,02 MiB against the limit of 25 MiB), taken on the
+shared test database. The „before“ captures are the same screens without the statement (before the export, and the state
+every export had before #1332):
+
+| Organisationsdaten and deletion preview | 1280 px | 360 px |
+|---|---|---|
+| Card, before the export | [View](docs/assets/design/organization-import-capacity/card-before-1280.png) | [View](docs/assets/design/organization-import-capacity/card-before-360.png) |
+| Card, statement after the export | [View](docs/assets/design/organization-import-capacity/card-after-1280.png) | [View](docs/assets/design/organization-import-capacity/card-after-360.png) |
+| Deletion preview, before the export | [View](docs/assets/design/organization-import-capacity/dialog-before-1280.png) | [View](docs/assets/design/organization-import-capacity/dialog-before-360.png) |
+| Deletion preview, statement after „Jetzt frischen Export erstellen“ | [View](docs/assets/design/organization-import-capacity/dialog-after-1280.png) | [View](docs/assets/design/organization-import-capacity/dialog-after-360.png) |
 
 ![Deletion preview on desktop](docs/assets/design/organization-deletion-desktop.png)
 

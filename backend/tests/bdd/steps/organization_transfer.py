@@ -13,6 +13,7 @@ from tests.bdd.browser import browser_world as browser_world
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
 from tests.test_organization_export import export_store as export_store
 from tests.signup_support import signup_mail as signup_mail
+from tests.transfer_capacity_support import tighten
 
 
 @pytest.fixture
@@ -296,6 +297,27 @@ def download_archive(world):
     with tarfile.open(fileobj=io.BytesIO(answer.content), mode="r:gz") as archive:
         world.data["export_files"] = {member.name: archive.extractfile(member).read() for member in archive}
     world.data["export_id"] = answer.headers["X-Export-ID"]
+    world.data["export_headers"], world.data["export_size"] = answer.headers, len(answer.content)
+
+
+@given(parsers.parse("this installation can import archives of at most {kib:d} KiB"))
+def installation_capacity(world, monkeypatch, kib):
+    world.data["capacity_bytes"] = kib * 1024
+    tighten(monkeypatch, archive_bytes=kib * 1024)
+
+
+@then("the download says that the archive cannot be imported on this installation because of its archive size")
+def download_states_the_capacity(world):
+    headers = world.data["export_headers"]
+    assert headers["X-Export-Importable"] == "false"
+    assert json.loads(headers["X-Export-Exceeded"]) == [
+        {"name": "archive_bytes", "figure": world.data["export_size"], "limit": world.data["capacity_bytes"]}]
+
+
+@then("the download says nothing about the import capacity")
+def download_is_silent_about_the_capacity(world):
+    assert world.data["export_headers"]["X-Export-Importable"] == "true"
+    assert "X-Export-Exceeded" not in world.data["export_headers"]
 
 
 @then("the archive contains its rental records and the unchanged original")

@@ -4,12 +4,18 @@ import { api, ApiError, uploadFormData } from "../api/client";
 import { OrganizationDataCard } from "./OrganizationDataCard";
 
 vi.mock("../api/client", async original => ({ ...await original<typeof import("../api/client")>(),
-  api: { getBlob: vi.fn(), get: vi.fn(), post: vi.fn() }, uploadFormData: vi.fn() }));
+  api: { getDownload: vi.fn(), get: vi.fn(), post: vi.fn() }, uploadFormData: vi.fn() }));
+
+// What the export endpoint answers: the archive and the statement headers (X-Export-Importable, X-Export-Exceeded).
+const archive = (headers: Record<string, string> = { "X-Export-Importable": "true" }) => ({ blob: new Blob(["archive"]), headers: new Headers(headers) });
+const TOO_LARGE = { "X-Export-Importable": "false", "X-Export-Exceeded": JSON.stringify([{ name: "archive_bytes", figure: 37_748_736, limit: 26_214_400 }]) };
+const STATEMENT = "Dieses Archiv kann auf dieser Installation nicht wieder importiert werden: Es überschreitet die Importgrenze (Archiv 36 MiB, Grenze 25 MiB). Es bleibt gültig für eine Installation mit höherer Kapazität.";
+const PREVIEW = { status: "requested", organization_name: "Verwaltung", notice: "Hinweis.", retention: { retained: {}, erased: { person: 0 }, erased_fields: [] } };
 
 beforeEach(() => {
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:organization"), revokeObjectURL: vi.fn() }));
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  vi.mocked(api.getBlob).mockReset();
+  vi.mocked(api.getDownload).mockReset();
   vi.mocked(api.get).mockReset().mockResolvedValue({ id: "org", name: "Verwaltung", import_available: false, deletion: null });
   vi.mocked(api.post).mockReset();
   vi.mocked(uploadFormData).mockReset();
@@ -17,17 +23,17 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("downloads the real archive only on explicit request", async () => {
-  vi.mocked(api.getBlob).mockResolvedValue(new Blob(["archive"]));
+  vi.mocked(api.getDownload).mockResolvedValue(archive());
   render(<OrganizationDataCard />);
-  expect(api.getBlob).not.toHaveBeenCalled();
+  expect(api.getDownload).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
-  expect(api.getBlob).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
+  expect(api.getDownload).toHaveBeenCalledWith("/api/organizations/export", { method: "POST", signal: expect.any(AbortSignal) });
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:organization");
 });
 
 it("preserves the server refusal and allows retry without a false download", async () => {
-  vi.mocked(api.getBlob).mockRejectedValue(new ApiError(429, "Bitte warten Sie eine Minute."));
+  vi.mocked(api.getDownload).mockRejectedValue(new ApiError(429, "Bitte warten Sie eine Minute."));
   render(<OrganizationDataCard />);
   fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Bitte warten Sie eine Minute.");
@@ -36,15 +42,15 @@ it("preserves the server refusal and allows retry without a false download", asy
 });
 
 it("blocks repeated requests and ignores a result after unmount", async () => {
-  let complete!: (blob: Blob) => void;
-  vi.mocked(api.getBlob).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+  let complete!: (download: ReturnType<typeof archive>) => void;
+  vi.mocked(api.getDownload).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
   const view = render(<OrganizationDataCard />);
   const button = screen.getByRole("button", { name: "Daten exportieren" });
   fireEvent.click(button); fireEvent.click(button);
-  expect(api.getBlob).toHaveBeenCalledTimes(1);
+  expect(api.getDownload).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Export wird vorbereitet …" })).toBeDisabled();
   view.unmount();
-  await act(async () => { complete(new Blob(["late"])); });
+  await act(async () => { complete(archive()); });
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
 });
 
@@ -119,10 +125,69 @@ it("keeps export and import together and puts the destructive action in a sectio
 });
 
 it("keeps the deletion section after an export error", async () => {
-  vi.mocked(api.getBlob).mockRejectedValue(new ApiError(500, "Export fehlgeschlagen."));
+  vi.mocked(api.getDownload).mockRejectedValue(new ApiError(500, "Export fehlgeschlagen."));
   render(<OrganizationDataCard />);
   fireEvent.click(await screen.findByRole("button", { name: "Daten exportieren" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Export fehlgeschlagen.");
   const section = screen.getByRole("region", { name: "Organisation löschen" });
   expect(within(section).getByRole("button", { name: "Organisation löschen" })).toBeEnabled();
+});
+
+it("states under the button that an export above the import capacity cannot be imported here, and still downloads it", async () => {
+  vi.mocked(api.getDownload).mockResolvedValue(archive(TOO_LARGE));
+  render(<OrganizationDataCard />);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Daten exportieren" }).compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("shows nothing about the import when the export can be imported", async () => {
+  vi.mocked(api.getDownload).mockResolvedValue(archive());
+  render(<OrganizationDataCard />);
+  fireEvent.click(screen.getByRole("button", { name: "Daten exportieren" }));
+  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("replaces the statement when the next export fits, and drops it when the next export fails", async () => {
+  vi.mocked(api.getDownload).mockResolvedValueOnce(archive(TOO_LARGE)).mockResolvedValueOnce(archive()).mockResolvedValueOnce(archive(TOO_LARGE))
+    .mockRejectedValueOnce(new ApiError(500, "Export fehlgeschlagen."));
+  render(<OrganizationDataCard />);
+  const button = () => screen.getByRole("button", { name: "Daten exportieren" });
+  fireEvent.click(button());
+  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  fireEvent.click(button());
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  fireEvent.click(button());
+  expect(await screen.findByRole("status")).toHaveTextContent(STATEMENT);
+  fireEvent.click(button());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Export fehlgeschlagen.");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("states in the deletion section, after „Jetzt frischen Export erstellen“, that the fresh export cannot be imported here", async () => {
+  vi.mocked(api.post).mockResolvedValue(PREVIEW);
+  vi.mocked(api.getDownload).mockResolvedValue(archive(TOO_LARGE));
+  render(<OrganizationDataCard />);
+  fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
+  expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
+  expect(await within(dialog).findByRole("status")).toHaveTextContent(STATEMENT);
+  const button = within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" });
+  expect(button.compareDocumentPosition(within(dialog).getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Löschung bestätigen" })).toBeDisabled();
+});
+
+it("shows no statement in the deletion section for an export that can be imported", async () => {
+  vi.mocked(api.post).mockResolvedValue(PREVIEW);
+  vi.mocked(api.getDownload).mockResolvedValue(archive());
+  render(<OrganizationDataCard />);
+  fireEvent.click(await screen.findByRole("button", { name: "Organisation löschen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Organisation löschen" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Jetzt frischen Export erstellen" }));
+  await waitFor(() => expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+  expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
 });

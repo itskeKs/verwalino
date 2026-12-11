@@ -8,6 +8,18 @@ Feature: Organization export import
     Then the archive contains its rental records and the unchanged original
     And the archive contains no credentials or data of the other organization
 
+  Scenario: An export above the capacity of this installation is delivered with the statement that it cannot be imported there
+    Given a separate organization has rental records and an original for export
+    And this installation can import archives of at most 1 KiB
+    When its administrator downloads the organization archive
+    Then the archive contains its rental records and the unchanged original
+    And the download says that the archive cannot be imported on this installation because of its archive size
+
+  Scenario: An export within the capacity of this installation carries no statement
+    Given a separate organization has rental records and an original for export
+    When its administrator downloads the organization archive
+    Then the download says nothing about the import capacity
+
   Scenario: An administrator imports into an empty organization with consistent identities
     Given a separate organization has rental records and an original for export
     When its administrator downloads the organization archive
