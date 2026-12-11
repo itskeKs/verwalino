@@ -6,27 +6,33 @@ The clerk reads both scopes; the administrator holds no scope grant, so row secu
 (0034) and the request selects no scope, which `lease_frozen_advance_credits` (0216) needs to see it. Red on main:
 the clerk gets a 409 whose body is the scope-required text instead of the refusal, the others get 200.
 """
+import asyncio
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.conftest import APP_RW_URL, MIGRATOR_URL
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
-from tests.test_frozen_advance_credits_across_scopes import NK, freeze_statement, frozen
+from tests.test_frozen_advance_credits_across_scopes import HK, NK, freeze_statement, frozen
 from tests.test_reversed_advance_frozen_months import months, paid
 from tests.test_scoped_account_statements import client, fetch, mutate
+from tests.test_weg_finalize_previous_correction_draft import hold_lock, wait_for
 
 pytestmark = pytest.mark.asyncio
 
-REFUSAL = {'code': 'lease_end_conflicts_finalized_statement',
-           'message': 'Das Mietende darf keine finalisierte Abrechnung dieses Mietvertrags verkürzen.'}
+REFUSAL = {'code': 'lease_end_conflicts_finalized_statement', 'message':
+           'Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.'}
 
 
-async def world(session, seed, frozen_in):
+async def world(session, seed, frozen_in, *, kind=NK, changes=None, frozen_amounts=None, **run):
     """Twelve advances of 100.00 for 2025; the lease ends on 31.12.2025; the statement of the year froze them all."""
-    ids = await paid(session, seed, NK)
+    ids = await paid(session, seed, kind, changes)
     await mutate(text('UPDATE lease_agreement SET valid_to=:end WHERE id=:lease'), {**ids, 'end': date(2026, 1, 1)})
-    await freeze_statement(ids, frozen_in, '2025-01-01', '2025-12-31', months(1, 12))
+    await freeze_statement(ids, frozen_in, '2025-01-01', '2025-12-31',
+                           months(1, 12) if frozen_amounts is None else frozen_amounts, kind=kind, **run)
     return ids
 
 
@@ -39,10 +45,11 @@ async def lease_end(ids):
     return await fetch('SELECT CAST(valid_to AS text) FROM lease_agreement WHERE id=:lease', ids)
 
 
-@pytest.mark.parametrize('frozen_in', ['scope', 'second_scope'])
+@pytest.mark.parametrize('frozen_in', ['scope', 'second_scope', None])
 @pytest.mark.parametrize('actor', ['clerk', 'actor'])  # the clerk reads both scopes, the administrator holds no grant
-async def test_a_lease_end_before_the_finalized_statement_is_refused(migrator_session, scope_seed, frozen_in, actor):
-    ids = await world(migrator_session, scope_seed, frozen_in)
+@pytest.mark.parametrize('kind', [NK, HK])
+async def test_a_lease_end_before_the_finalized_statement_is_refused(migrator_session, scope_seed, frozen_in, actor, kind):
+    ids = await world(migrator_session, scope_seed, frozen_in, kind=kind)
     answer = await patch_end(ids, actor, '2025-09-30')
     assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
     assert await lease_end(ids) == '2026-01-01'
@@ -62,6 +69,113 @@ async def test_a_clerk_without_a_grant_for_the_scope_of_the_statement_is_refused
     await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND user_id=:clerk AND scope_id=:second_scope AND revoked_at IS NULL'), ids)
     answer = await patch_end(ids, 'clerk', '2025-09-30')
     assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
+
+
+@pytest.mark.parametrize('kind', [NK, HK])
+@pytest.mark.parametrize('removed,frozen_october,expected', [
+    ([('100.00', None), ('40.00', 'refund')], '60.00', 409),
+    ([('30.00', None), ('40.00', 'refund')], '-10.00', 409),
+    ([('100.00', None), ('100.00', 'refund')], '0.00', 200),
+    ([('100.00', 'reversed')], None, 200),
+    ([], None, 200),
+])
+async def test_a_lease_end_compares_the_net_credit_of_each_removed_bucket(
+        migrator_session, scope_seed, kind, removed, frozen_october, expected):
+    # September stays credited. Only the October bucket can change: 60, -10 or 0 euros.
+    credits = months(1, 9)
+    if frozen_october is not None:
+        credits[2025, 10] = frozen_october
+    ids = await world(migrator_session, scope_seed, 'second_scope', kind=kind,
+        changes={10: removed, 11: [], 12: []}, frozen_amounts=credits)
+    answer = await patch_end(ids, 'actor', '2025-09-30')
+    assert answer.status_code == expected, answer.text
+    if expected == 409:
+        assert answer.json()['detail'] == REFUSAL
+    assert await lease_end(ids) == ('2026-01-01' if expected == 409 else '2025-10-01')
+
+
+async def test_offsetting_months_cannot_hide_changes_to_finalized_buckets(migrator_session, scope_seed):
+    # The October advance and November refund net to zero over the period, but both month credits would change.
+    ids = await world(migrator_session, scope_seed, 'scope',
+        changes={11: [('100.00', 'refund')], 12: []}, frozen_amounts={**months(1, 10), (2025, 11): '-100.00'})
+    answer = await patch_end(ids, 'actor', '2025-09-30')
+    assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
+    assert await lease_end(ids) == '2026-01-01'
+
+
+@pytest.mark.parametrize('run', [{'superseded': True}, {'source': 'MANUAL'}, {'status': 'draft'}])
+async def test_an_inactive_or_manual_statement_does_not_block_the_lease_end(migrator_session, scope_seed, run):
+    ids = await world(migrator_session, scope_seed, 'second_scope', **run)
+    answer = await patch_end(ids, 'clerk', '2025-09-30')
+    assert answer.status_code == 200, answer.text
+    assert await lease_end(ids) == '2025-10-01'
+
+
+async def test_another_organization_cannot_probe_the_lease_period_with_an_end_edit(migrator_session, scope_seed, client_b_admin):
+    ids = await world(migrator_session, scope_seed, 'second_scope')
+    response = await client_b_admin.patch(f"/api/leases/{ids['lease']}", json={'valid_to': '2025-09-30'})
+    assert response.status_code == 404
+    assert await lease_end(ids) == '2026-01-01'
+
+
+async def test_the_period_and_aggregate_reader_requires_live_write_access_to_the_lease(migrator_session, scope_seed, seed_data):
+    ids = await world(migrator_session, scope_seed, 'second_scope', changes={10: [('100.00', None), ('40.00', 'refund')]})
+    await mutate(text("UPDATE membership SET role='READ_ONLY' WHERE organization_id=:org AND user_id=:clerk"), ids)
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with engine.begin() as connection:
+            async def context(org, actor):
+                await connection.execute(text("SELECT set_config('app.current_org_id',:org,true), "
+                                              "set_config('app.current_user_id',:actor,true)"),
+                                         {'org': str(org), 'actor': str(actor)})
+
+            async def inputs(org=ids['org'], lease=ids['lease']):
+                return await connection.execute(text('SELECT * FROM lease_end_credit_inputs(:org,:lease,:last_day)'),
+                    {'org': org, 'lease': lease, 'last_day': date(2025, 9, 30)})
+
+            await context(ids['org'], ids['actor'])
+            result = await inputs()
+            assert tuple(result.keys()) == ('window_start', 'window_end', 'payment_type', 'period_year', 'period_month', 'amount')
+            rows = result.all()
+            assert len(rows) == 12
+            assert {row[:3] for row in rows} == {(date(2025, 1, 1), date(2025, 12, 31), NK)}
+            assert {row.period_month: row.amount for row in rows} == {
+                month: Decimal('60.00' if month == 10 else '100.00') for month in range(1, 13)}
+            assert (await inputs(lease=ids['excluded_lease'])).all() == []
+
+            await context(seed_data['org_b_id'], seed_data['user_b_admin_id'])
+            assert (await inputs()).all() == []
+            assert (await inputs(org=seed_data['org_b_id'])).all() == []
+
+            await context(ids['org'], seed_data['user_b_admin_id'])
+            assert (await inputs()).all() == []
+
+            await context(ids['org'], ids['clerk'])
+            assert (await inputs()).all() == []
+    finally:
+        await engine.dispose()
+
+
+async def test_a_lease_end_waits_for_a_concurrent_statement_to_finalize(migrator_session, scope_seed):
+    ids = await paid(migrator_session, scope_seed, NK)
+    engine = create_async_engine(MIGRATOR_URL)
+    task = None
+    try:
+        async with engine.begin() as holder:
+            blocker = await hold_lock(holder, ids['org'])
+            task = asyncio.create_task(patch_end(ids, 'actor', '2025-09-30'))
+            await wait_for(holder, blocker, 1)
+            # Insert the same finalized row under the shared lock that a finalizer holds. The PATCH must read it
+            # after that lock releases, even when the caller has no scope grant.
+            await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-12-31', months(1, 12))
+        answer = await asyncio.wait_for(task, timeout=10)
+        assert (answer.status_code, answer.json().get('detail')) == (409, REFUSAL), answer.text
+        assert await lease_end(ids) is None
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await engine.dispose()
 
 
 # What the guard can reach from a lease PATCH, which selects no scope (evidence, not the fix).

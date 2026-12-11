@@ -132,7 +132,7 @@ async def test_lease_end_protects_changed_derived_buckets_before_finalized_end(
     assert answer.status_code == status, answer.text
     if status == 409:
         assert answer.json()["detail"] == {"code": "lease_end_conflicts_finalized_statement",
-            "message": "Das Mietende darf keine finalisierte Abrechnung dieses Mietvertrags verkürzen."}
+            "message": "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.03.2025 ändern."}
 
 
 async def test_december_move_out_can_be_entered_after_finalizing_the_year(client_a_admin, april):

@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from typing import Sequence
 
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, text
 
 from app.models.lease_agreement import LeaseAgreement
 from app.models.unit import Unit
@@ -73,18 +73,13 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
         ).limit(1)
         return await self._session.scalar(stmt) is not None
 
-    async def finalized_derived_statements_ending_after(self, lease_id: uuid.UUID, last_day: date):
-        """Active derived statements ending after the proposed last occupied day."""
-        from app.models.settlement_run import SettlementRun
-        stmt = select(SettlementRun).where(
-            SettlementRun.organization_id == self._org_id,
-            SettlementRun.lease_agreement_id == lease_id,
-            SettlementRun.status == "finalized", SettlementRun.superseded_by_id.is_(None),
-            or_(SettlementRun.advance_payments_source == "DERIVED",
-                SettlementRun.heating_advance_payments_source == "DERIVED"),
-            SettlementRun.period_end > last_day,
-        )
-        return (await self._session.execute(stmt)).scalars().all()
+    async def end_credit_inputs(self, lease_id: uuid.UUID, last_day: date):
+        """Candidate finalized periods and booked net buckets across all accounting scopes."""
+        rows = await self._session.execute(text(
+            'SELECT window_start,window_end,payment_type,period_year,period_month,amount '
+            'FROM public.lease_end_credit_inputs(:org,:lease,:last_day)'),
+            {'org': self._org_id, 'lease': lease_id, 'last_day': last_day})
+        return rows.all()
 
     async def matching_targets(self, property_id, period_start, period_end):
         statement = select(LeaseAgreement, Person).join(Unit, and_(

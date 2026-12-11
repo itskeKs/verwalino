@@ -6,7 +6,7 @@ import { UnitDetailPage } from "./UnitDetailPage";
 import * as endpoints from "../api/endpoints";
 import { AuthCtx } from "../auth/useAuth";
 import type { LeaseRecord, OwnershipRecord } from "../api/types";
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -68,6 +68,19 @@ it("keeps unit panels mounted while a saved lease refreshes", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent("Mietvertrag gespeichert.");
   expect(panel).toBeInTheDocument();
   await act(async () => finish({ id: "unit", number: "1" } as never));
+});
+
+it("shows the finalized statement period and retains the refused lease end", async () => {
+  const message = "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.";
+  vi.mocked(endpoints.patchLease).mockRejectedValueOnce(new ApiError(409, message, "lease_end_conflicts_finalized_statement"));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  const end = screen.getByLabelText("Vertragsende", { exact: true });
+  fireEvent.change(end, { target: { value: "2025-09-30" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Speichern$/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(end).toHaveValue("2025-09-30");
+  expect(endpoints.patchLease).toHaveBeenCalledWith("lease", expect.objectContaining({ valid_to: "2025-09-30" }));
 });
 
 it('submits separate advances in one effective-dated rent change', async () => {

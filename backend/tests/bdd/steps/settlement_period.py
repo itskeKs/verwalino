@@ -6,7 +6,7 @@ from tests.settlement_period_support import period_property, booked, statement, 
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
 from tests.bdd.steps.browser_common import browser_step, submit
-from tests.bdd.steps.browser_setup import create_scope, rental
+from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
 
 
 @given("a mixed property with a tenancy and an April settlement start")
@@ -632,6 +632,92 @@ def scoped_statement(world, scope, start, end):
 def two_scope_tenancy(world, seed_data, period_data_cleanup):
     rental(world, seed_data)
     world.data["scopes"] = [world.data["scope"], create_scope(world, world.data["user_id"], "Zweiter Mietkreis")]
+
+
+@given("twelve monthly advances of 100 euros were booked in the first scope")
+def scoped_monthly_advances(world):
+    lease, = world.data["leases"]
+    answer = world.act("PATCH", f"/api/leases/{lease['id']}", json={"valid_to": "2026-12-31"})
+    assert answer.status_code == 200, world.describe_response()
+    data = {"lease": lease, "tenant": world.data["tenants"][0], "account": bank_account(world)}
+    for month in range(1, 13):
+        world.run(booked(world.actor, data, 2026, month, value_date=f"2026-{month:02d}-05"))
+
+
+@given(parsers.parse("the annual derived statement was finalized in the {scope} scope"))
+def finalized_scoped_annual_statement(world, scope):
+    index = {"first": 0, "second": 1}[scope]
+    answer = scoped_statement(world, world.data["scopes"][index], "2026-01-01", "2026-12-31")
+    assert answer.status_code == 201, world.describe_response()
+    run_id = answer.json()["id"]
+    url = f"/api/settlements/{run_id}"
+    derived = world.act("PATCH", url + "/advance-payments-derived", params={"period_year": 2026})
+    assert derived.status_code == 200, world.describe_response()
+    values = {"advance_payments_total": "1200.00", "heating_advance_payments_total": "0.00"}
+    world.run(attest_fixture(world.actor, "settlement", run_id, {
+        **values, "advance_payments_source": "DERIVED", "heating_advance_payments_source": "DERIVED",
+    }))
+    answer = world.act("POST", url + "/finalize", json={})
+    assert answer.status_code == 200, world.describe_response()
+    assert Decimal(answer.json()["advance_payments_total"]) == Decimal("1200.00")
+
+
+LEASE_END_REFUSAL = "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2026 bis 31.12.2026 ändern."
+
+
+@when("the manager moves the lease end to 30 September 2026")
+def shorten_scoped_lease(world):
+    lease, = world.data["leases"]
+    world.act("PATCH", f"/api/leases/{lease['id']}", json={"valid_to": "2026-09-30"})
+
+
+@then("the refusal names the finalized statement's period and the lease still ends on 31 December 2026")
+def scoped_lease_end_refusal(world):
+    assert world.response.status_code == 409, world.describe_response()
+    assert world.response.json()["detail"] == {
+        "code": "lease_end_conflicts_finalized_statement", "message": LEASE_END_REFUSAL,
+    }
+    answer = world.act("GET", "/api/leases", params={"unit_id": world.data["units"][0]["id"]})
+    assert answer.status_code == 200, world.describe_response()
+    lease, = answer.json()
+    assert lease["valid_to"] == "2026-12-31"
+
+
+@when("the manager enters 30 September 2026 as the lease end in the unit page")
+@browser_step
+async def shorten_lease_in_browser(browser_world):
+    page = browser_world.page
+    data = browser_world.world.data
+    await page.goto(f"/objekte/{data['property']['id']}/einheiten/{data['units'][0]['id']}")
+    await page.get_by_role("button", name="Bearbeiten / beenden", exact=True).click()
+    await page.get_by_label("Vertragsende", exact=True).fill("2026-09-30")
+    await page.get_by_role("button", name="Speichern", exact=True).click()
+
+
+@then("the lease form shows the finalized statement's period at desktop and mobile widths")
+@browser_step
+async def lease_end_refusal_in_browser(browser_world, request):
+    from playwright.async_api import expect
+    from tests.bdd.report import artifact_directory, attach_artifact
+
+    page = browser_world.page
+    alert = page.locator("#lease-form-error")
+    await expect(alert).to_be_visible()
+    directory = artifact_directory(request.node)
+    for width in (1280, 360):
+        await page.set_viewport_size({"width": width, "height": 860})
+        await alert.evaluate("element => element.scrollIntoView({block: 'center'})")
+        if directory:
+            capture = directory / f"lease-end-refusal-{width}.png"
+            await page.screenshot(path=str(capture), animations="disabled")
+            attach_artifact(request.node, capture)
+        assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    await expect(alert).to_have_text(LEASE_END_REFUSAL)
+    await expect(page.get_by_label("Vertragsende", exact=True)).to_have_value("2026-09-30")
+    await page.reload()
+    await page.get_by_role("button", name="Bearbeiten / beenden", exact=True).click()
+    await expect(page.get_by_label("Vertragsende", exact=True)).to_have_value("2026-12-31")
+    assert not browser_world.errors
 
 
 @given("the first scope holds the January through June 2026 statement")

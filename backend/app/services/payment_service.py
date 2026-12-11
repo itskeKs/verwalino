@@ -70,6 +70,7 @@ from app.engine.mietkonto import (
 )
 from app.models.audit_event import AuditEvent
 from app.models.economic_plan import EconomicPlan
+from app.models.lease_agreement import LeaseAgreement
 from app.services.financial_scope_service import FinancialScopeService
 from app.models.payment import Payment
 from app.services.special_levy_service import SpecialLevyService
@@ -1348,19 +1349,23 @@ class PaymentService:
 
         return buckets(old_end) != buckets(new_end)
 
-    async def lease_end_conflicts_finalized_credit(self, lease_id: uuid.UUID, last_day: date) -> bool:
-        """Protect derived buckets changed by an end before the statement's last day."""
-        runs = await self._leases.finalized_derived_statements_ending_after(lease_id, last_day)
-        if not runs:
-            return False
-        for payment_type, source in (("NK_VORAUSZAHLUNG", "advance_payments_source"),
-                ("HK_VORAUSZAHLUNG", "heating_advance_payments_source")):
-            lease, inputs = await self._nk_advance_inputs(lease_id, payment_type=payment_type)
-            old_end = db_exclusive_to_engine_inclusive(lease.valid_to)
-            if any(getattr(run, source) == "DERIVED" and self._nk_credit_buckets_change(
-                    lease, inputs, run.period_start, run.period_end, old_end, last_day, payment_type) for run in runs):
-                return True
-        return False
+    async def lease_end_conflict_period(self, lease: LeaseAgreement, last_day: date) -> tuple[date, date] | None:
+        """Return the earliest finalized period whose derived credit changes with the proposed end."""
+        windows: dict[tuple[date, date, str], list[PaymentInput]] = {}
+        for row in await self._leases.end_credit_inputs(lease.id, last_day):
+            window = (row.window_start, row.window_end, row.payment_type)
+            # Only the net matters for the date comparison. A zero-net bucket has identical credit on both spans.
+            windows.setdefault(window, []).append(PaymentInput(
+                payment_id=None, payment_type=row.payment_type, direction='IN' if row.amount > 0 else 'OUT',
+                amount=abs(row.amount), period_year=row.period_year, period_month=row.period_month,
+                lease_agreement_id=lease.id,
+            ))
+        old_end = db_exclusive_to_engine_inclusive(lease.valid_to)
+        for start, end, payment_type in sorted(windows):
+            if self._nk_credit_buckets_change(
+                    lease, windows[start, end, payment_type], start, end, old_end, last_day, payment_type):
+                return start, end
+        return None
 
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,

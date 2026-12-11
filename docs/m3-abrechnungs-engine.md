@@ -285,8 +285,21 @@ non-identical periods across scopes.
 `PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
 last occupied day falls before an active finalized DERIVED statement's last day
-and changes one of its advance-credit buckets. MANUAL statements do not block date edits;
-an end equal to the statement's last day is allowed. If a statement boundary splits a month, that
+and changes one of its operating or heating advance-credit buckets. This includes
+statements and payments in accounting scopes that the lease editor cannot read,
+as well as unscoped records. The refusal identifies the affected period and the
+lease keeps its previous end date. The guard allows an end equal to the
+statement's last day and skips MANUAL and superseded statements.
+
+Revision 0242 gives the lease edit a dedicated reader because the frozen-credit
+reader used to prepare a statement requires a valid accounting-scope context.
+`lease_end_credit_inputs` checks the caller's live organization role and lease
+read and prepare access. Its result for `app_rw` is limited to candidate
+periods and net booked advance buckets by type and assigned year/month. The API
+returns the period of the first conflict. The lease edit, settlement
+finalization, and payment booking serialize on the same financial-inputs lock.
+
+If a statement boundary splits a month, that
 month's share is prorated by its days using cumulative cent boundaries, so
 adjacent partial-month statements cannot credit that share twice. The NK finalization freshness check uses the
 same derivation. **Month-assigned advances (#136)** use the same cumulative day

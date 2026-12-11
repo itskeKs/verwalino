@@ -271,15 +271,18 @@ async def update_lease(
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     if "valid_to" in body.model_fields_set:
-        if body.valid_to is not None and body.valid_to < existing.valid_from:
+        last_day = body.valid_to
+        if last_day is not None and last_day < existing.valid_from:
             raise HTTPException(422, "Lease end must not precede its start")
-        if (body.valid_to is not None
-                and inclusive_last_day_to_db_exclusive(body.valid_to) != existing.valid_to
-                and await PaymentService(db, auth.organization_id, auth.user_id).lease_end_conflicts_finalized_credit(
-                    lease_id, body.valid_to)):
-            raise HTTPException(409, {"code": "lease_end_conflicts_finalized_statement",
-                "message": "Das Mietende darf keine finalisierte Abrechnung dieses Mietvertrags verkürzen."})
-        existing.valid_to = inclusive_last_day_to_db_exclusive(body.valid_to)
+        exclusive_end = inclusive_last_day_to_db_exclusive(last_day)
+        if last_day is not None and exclusive_end != existing.valid_to:
+            period = await PaymentService(db, auth.organization_id, auth.user_id).lease_end_conflict_period(existing, last_day)
+            if period is not None:
+                start, end = period
+                raise HTTPException(409, {"code": "lease_end_conflicts_finalized_statement",
+                    "message": (f"Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom "
+                                f"{start:%d.%m.%Y} bis {end:%d.%m.%Y} ändern.")})
+        existing.valid_to = exclusive_end
     if body.notes is not None:
         existing.notes = body.notes
     for field in rate_fields & body.model_fields_set:

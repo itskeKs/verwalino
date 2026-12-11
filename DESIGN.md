@@ -2244,6 +2244,15 @@ synthetic rental records at 1280 and 360 px. After captures follow the saves wit
 | Bank accounts | [before](docs/assets/design/save-lifecycle/before-accounts-1280.png) · [after](docs/assets/design/save-lifecycle/after-accounts-1280.png) | [before](docs/assets/design/save-lifecycle/before-accounts-360.png) · [after](docs/assets/design/save-lifecycle/after-accounts-360.png) |
 | Transaction assignment | [before](docs/assets/design/save-lifecycle/before-assignment-1280.png) · [after](docs/assets/design/save-lifecycle/after-assignment-1280.png) | [before](docs/assets/design/save-lifecycle/before-assignment-360.png) · [after](docs/assets/design/save-lifecycle/after-assignment-360.png) |
 
+When a proposed lease end would change finalized advance credits, the unit's
+lease form keeps the entered date and displays the statement period in its
+inline error. For example, “Das Mietende würde Vorauszahlungen der finalisierten
+Abrechnung vom 01.01.2026 bis 31.12.2026 ändern.”
+
+| View | Desktop before / after | 360 px before / after |
+|---|---|---|
+| Lease end refusal | [before](docs/assets/design/lease-end-refusal-before-1280.png) · [after](docs/assets/design/lease-end-refusal-after-1280.png) | [before](docs/assets/design/lease-end-refusal-before-360.png) · [after](docs/assets/design/lease-end-refusal-after-360.png) |
+
 Delayed-refresh and post-import regression captures use the same synthetic test environment.
 Contact access-loss captures inject a synthetic HTTP 401 response into the delayed list read;
 they verify frontend invalidation, not a server-side permission change. Account follow-up edits
