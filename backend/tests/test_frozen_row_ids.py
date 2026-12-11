@@ -9,8 +9,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
+from tests.conftest import APP_RW_URL
 from tests.frozen_id_trigger_inventory import FROZEN_UPDATE_TRIGGERS, OTHER_UPDATE_TRIGGERS
 from tests.migration_rehearsal import lock_for_rehearsal
 
@@ -50,11 +52,15 @@ def cost_values(probe_db, seed_data):
     db = probe_db
     values = {"org": seed_data["org_a_id"], "user_id": seed_data["user_a_admin_id"]}
     with _runtime(db, values["org"]):
-        values["property"] = db.scalar(text("""
-            INSERT INTO property (organization_id, name, management_type)
-            VALUES (:org, 'Frozen ID probe', 'WEG') RETURNING id
-        """), values)
+        values["property"] = _probe_property(db, values)
     return values
+
+
+def _probe_property(db, values):
+    return db.scalar(text("""
+        INSERT INTO property (organization_id, name, management_type)
+        VALUES (:org, 'Frozen ID probe', 'WEG') RETURNING id
+    """), values)
 
 
 def _cost(db, values, status="confirmed"):
@@ -186,13 +192,76 @@ def _payment(db, values):
     """), {**values, "bank": bank, "tenant": _tenant(db, values)})
 
 
-def _settlement_run(db, values):
+def _settlement_run(db, values, status="finalized"):
     return db.scalar(text("""
         INSERT INTO settlement_run (organization_id, property_id, run_type,
             period_start, period_end, status, engine_version)
         VALUES (:org, :property, 'WEG_JAHRESABRECHNUNG', '2026-01-01', '2026-12-31',
-            'finalized', 'ID probe') RETURNING id
-    """), values)
+            :status, 'ID probe') RETURNING id
+    """), {**values, "status": status})
+
+
+@pytest.fixture
+def settlement_probe(seed_data):
+    """Log in as the runtime role and roll back the property and all probe rows."""
+    engine = create_engine(make_url(APP_RW_URL).set(drivername="postgresql+psycopg2"))
+    try:
+        with engine.connect() as db:
+            assert db.execute(text("SELECT current_user, session_user")).one() == ("app_rw", "app_rw")
+            values = {"org": seed_data["org_a_id"], "user_id": seed_data["user_a_admin_id"]}
+            with _runtime(db, values["org"], values["user_id"]):
+                values["property"] = _probe_property(db, values)
+            yield db, values
+    finally:
+        engine.dispose()
+
+
+def test_finalized_run_keeps_its_id_in_a_runtime_login(settlement_probe):
+    db, values = settlement_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        original, replacement = _settlement_run(db, values), uuid4()
+        before = _snapshot(db, "settlement_run", original)
+        assert before["status"] == "finalized"
+        # This fresh run has no dependent lines, bindings, or correction links.
+        with pytest.raises(DBAPIError, match="GoBD: Cannot change id on finalized settlement_run") as error:
+            with db.begin_nested():
+                db.execute(text("UPDATE settlement_run SET id = :new WHERE id = :old"),
+                           {"old": original, "new": replacement})
+        assert error.value.orig.pgcode == "P0001"
+        assert _snapshot(db, "settlement_run", original) == before
+        assert _snapshot(db, "settlement_run", replacement) is None
+
+
+def test_settlement_run_still_allows_draft_edits_and_correction_links(settlement_probe):
+    db, values = settlement_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        finalized = _settlement_run(db, values)
+        draft = _settlement_run(db, values, status="draft")
+        renamed = uuid4()
+        assert _id_change(db, "settlement_run", draft, renamed) == (1, None)
+        assert db.execute(text("UPDATE settlement_run SET total_cost = 125 WHERE id = :id"),
+                          {"id": renamed}).rowcount == 1
+        before = _snapshot(db, "settlement_run", finalized)
+        assert db.execute(text("""
+            UPDATE settlement_run SET id = id, superseded_by_id = :draft, updated_at = '2026-12-01T00:00:00Z'
+            WHERE id = :finalized
+        """), {"draft": renamed, "finalized": finalized}).rowcount == 1
+        assert _snapshot(db, "settlement_run", finalized) == {
+            **before, "superseded_by_id": str(renamed), "updated_at": "2026-12-01T00:00:00+00:00",
+        }
+        assert _snapshot(db, "settlement_run", renamed)["total_cost"] == 125
+
+
+def test_another_organization_cannot_address_the_finalized_run(settlement_probe, seed_data):
+    db, values = settlement_probe
+    with _runtime(db, values["org"], values["user_id"]):
+        original = _settlement_run(db, values)
+        before = _snapshot(db, "settlement_run", original)
+    with _runtime(db, seed_data["org_b_id"], seed_data["user_b_admin_id"]):
+        assert _snapshot(db, "settlement_run", original) is None
+        assert _id_change(db, "settlement_run", original, uuid4()) == (0, None)
+    with _runtime(db, values["org"], values["user_id"]):
+        assert _snapshot(db, "settlement_run", original) == before
 
 
 def _settlement_line(db, values):
@@ -466,6 +535,7 @@ def _revoked_sepa_mandate(db, values):
 FROZEN_ID_PROBES = {
     "cost_entry": (_cost, "P0001"),
     "payment": (_payment, "P0001"),
+    "settlement_run": (_settlement_run, "P0001"),
     "settlement_line": (_settlement_line, "P0001"),
     "economic_plan_line": (_economic_plan_line, "P0001"),
     "invoice_document": (_invoice_document, "23514"),  # guard_invoice_custody
@@ -482,10 +552,9 @@ FROZEN_ID_PROBES = {
     "sepa_mandate": (_revoked_sepa_mandate, "23514"),
 }
 
-# Keep these two explicit until their migrations land. Each fixture leaves the
-# finalized row unreferenced so a foreign key cannot give a false pass.
+# This fixture leaves the finalized plan unreferenced so a foreign key cannot
+# give a false pass. Remove the exception when its migration lands.
 PENDING_FROZEN_ID_PROBES = {
-    "settlement_run": (_settlement_run, 1378),
     "economic_plan": (_economic_plan, 1379),
 }
 
