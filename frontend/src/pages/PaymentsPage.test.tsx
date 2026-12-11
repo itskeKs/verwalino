@@ -196,6 +196,46 @@ describe("T40 filtered list CSV", () => {
     expect(exportCalls()[0][0]).toBe(route + "/export.csv" + listUrl.slice(route.length));
   });
 
+  it("refreshes the selected filters and their CSV when a warned draft finishes saving", async () => {
+    const save = deferred<Response>();
+    const draft = { ...row("saved-deposit", "1500.00"), payment_type: "KAUTION" };
+    const filteredList = route + "?payment_type=KAUTION";
+    const original = fetchMock.getMockImplementation()!;
+    let saved = false;
+    fetchMock.mockImplementation((url, options) => {
+      if (url === route && options?.method === "POST") return save.promise;
+      if (url === filteredList) return Promise.resolve(response(saved ? [draft] : []));
+      return original(url, options);
+    });
+    open();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Zahlung" }));
+    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "KAUTION" } });
+    const amount = screen.getByLabelText("Betrag *", { exact: true });
+    fireEvent.change(amount, { target: { value: "1.500,00" } });
+    fireEvent.submit(amount.closest("form")!);
+    expect(fetchMock).toHaveBeenCalledWith(route, expect.objectContaining({ method: "POST" }));
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Zahlungstypfilter" }), { target: { value: "KAUTION" } });
+    await screen.findByText("Keine Zahlungen vorhanden.");
+    const beforeSave = fetchMock.mock.calls.length;
+    await act(async () => {
+      saved = true;
+      save.resolve(response({ ...draft, account_type_warning: "DEPOSIT_ACCOUNT_TYPE_MISMATCH" }));
+    });
+
+    const refresh = fetchMock.mock.calls.slice(beforeSave).filter(([url]) => url.split("?")[0] === route);
+    expect(refresh.map(([url]) => url)).toEqual([filteredList]);
+    expect(screen.getByText("Kautionszahlungen gehören auf ein Kautionskonto.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Entwurf öffnen" })).toHaveAttribute("href", "/zahlungen/saved-deposit");
+    expect(await screen.findByRole("cell", { name: "Kaution" })).toBeVisible();
+    expect(screen.queryByText("Lade...")).not.toBeInTheDocument();
+    expect(csv()).toBeEnabled();
+    fireEvent.click(csv());
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(exportCalls()[0][0]).toBe(route + "/export.csv?payment_type=KAUTION");
+  });
+
   it("names each filter exactly and displays the signed sum of all displayed statuses, not a bank balance", async () => {
     open();
     for (const label of ["Statusfilter", "Bankkontofilter", "Zahlungstypfilter"]) expect(screen.getByRole("combobox", { name: label })).toBeInTheDocument();

@@ -107,6 +107,7 @@ export function PaymentsPage() {
   const [ownership, setOwnership] = useState<OwnershipRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [listRevision, setListRevision] = useState(0);
   const [showForm, setShowForm] = useState(false);
   const [savedDraft, setSavedDraft] = useState<PaymentMutationResult | null>(null);
   const [form, setForm] = useState<PaymentCreate>(makeEmptyForm());
@@ -177,7 +178,7 @@ export function PaymentsPage() {
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, listRevision]);
 
   function setFilter(key: string, value: string) {
     if ((searchParams.get(key) ?? "") === value) return;
@@ -287,7 +288,10 @@ export function PaymentsPage() {
       setShowForm(false);
       if (created.account_type_warning) {
         setSavedDraft(created);
-        reload();
+        // Discard the previous dataset immediately and refresh with the current filters.
+        lifecycle.current.generation++;
+        setLoaded(null);
+        setListRevision(revision => revision + 1);
       } else {
         navigate(`/zahlungen/${created.id}`);
       }
