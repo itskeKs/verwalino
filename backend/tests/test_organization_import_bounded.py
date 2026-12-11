@@ -15,7 +15,7 @@ import stat
 import time
 import tracemalloc
 import uuid
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 
 import pytest
@@ -455,6 +455,43 @@ async def test_import_memory_does_not_grow_with_the_number_of_originals(
     print('import peaks (MiB):', {name: round(peak / MiB, 2) for name, peak in peaks.items()})
     assert peaks['32 x 2 MiB'] <= peaks['4 x 2 MiB'] + margin, peaks
     assert peaks['4 x 16 MiB'] <= peaks['4 x 2 MiB'] + margin, peaks
+
+
+async def test_the_import_finds_the_record_of_each_original_in_linear_time(
+        rent_world, rent_db, export_store, confirmed_second_factor, monkeypatch):
+    """Reads of the archived attachment rows during a whole import of N and of 2N originals (the guard of #1333).
+
+    Each row is read a fixed number of times by the validation, so the reads grow in proportion to the rows: 2N
+    originals cost less than 2.4 times what N cost: 1.99 times today. A scan of the rows of the entity for every
+    original, which the helper test cannot see once the import stops calling it, reads N / 2 rows per original: 2.8
+    times at N = 64."""
+    count = 64
+    files = await source_with_one_attachment(rent_world)
+    archives = {size: with_attachment_originals(files, [original(number, 1024) for number in range(size)])
+                for size in (count, 2 * count)}
+    reads, read_archive = {}, service.read_archive
+
+    @contextmanager
+    def counting(*args, **kwargs):
+        with read_archive(*args, **kwargs) as (manifest, entities, members):
+            entities['attachment'] = [CountedRow(row) for row in entities['attachment']]
+            CountedRow.reads = 0
+            yield manifest, entities, members
+    monkeypatch.setattr(service, 'read_archive', counting)
+    address = await rent_db.scalar(text('SELECT email FROM "user" WHERE id=:id'), {'id': rent_world['admin']})
+    for number, (size, archive) in enumerate(archives.items()):
+        target = await empty_target(rent_db, confirmed_second_factor)
+        if number:
+            await hand_address_to(rent_db, address, target)
+        else:
+            await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], target)
+        async with api_client(target) as api:
+            response = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert response.status_code == 200, response.text
+        reads[size] = CountedRow.reads
+    print('attachment row reads:', reads)
+    assert reads[count] >= count, reads  # the rows are counted at all
+    assert reads[2 * count] < 2.4 * reads[count], reads
 
 
 async def test_two_rows_with_the_same_original_bytes_share_one_stored_object(rent_world, import_target, rent_db, export_store):

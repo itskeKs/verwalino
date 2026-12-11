@@ -81,8 +81,13 @@ run. A process that is killed during an import leaves its run directory behind. 
 holds extracted organization data, including personal data, and no process owns it.
 The same 24-hour sweep removes a run directory whose last change is more than 24
 hours old, and `python -m app.organization_export cleanup` prints the expired exports
-and import remnants it removed together. The erasure of an organization does not
-look into this directory yet; until it does, only the sweep removes such a remnant.
+and import remnants it removed together. The erasure of an organization removes
+its run directories at once, whatever their age; a link in the import storage
+(the root, the organization's directory or a member) makes the erasure refuse
+instead of following it, as for the export artifacts. Each running import needs up
+to `expanded_bytes` of free space on the documents volume (see the capacity table
+below) until it ends. Both backups archive the whole documents volume without an
+exclusion, so a remnant present at backup time is in the backup.
 
 ## Version-two format (version one remains importable)
 
