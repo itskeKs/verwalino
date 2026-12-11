@@ -299,6 +299,30 @@ async def test_weighted_and_direct_versions_share_the_cap(client_a_admin, period
         assert accepted.status_code == 200 and cost_lines(accepted.json()) == [Decimal("50.00")], accepted.text
 
 
+@pytest.mark.parametrize("direct_key", sorted(DIRECT_KEYS))
+@pytest.mark.parametrize(("previous", "expected_status"), [("40.00", 422), ("10.00", 200), ("9.99", 200)])
+async def test_a_weighted_successor_keeps_the_explicit_tenant_cap(
+        client_a_admin, period_data_cleanup, direct_key, previous, expected_status):
+    api = client_a_admin
+    house = await flats(api, 100, cost_more={"tenant_distribution_key": direct_key,
+        "tenant_apportionable": "UMLAGEFAEHIG_EXTERN_PRUEFEN", "apportionable_tenant_amount": "60.00"})
+    first = await post(api, house, 1, "finalize", [(0, previous)], direct_key)
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal(previous)], first.text
+    frozen = await run_of(api, house, 1)
+
+    await correct_cost(api, house["cost"], tenant_distribution_key="WOHNFLAECHE")
+    second = house["rows"][1]["run"]
+    await attest_statement(api, second)
+    result = await api.post(f"/api/settlements/{second['id']}/finalize", json={})
+    assert result.status_code == expected_status, result.text
+    if expected_status == 422:
+        assert totals(result) == tuple(map(Decimal, ("40.00", "50.00", "90.00", "60.00")))
+        assert (await run_of(api, house, 2))["status"] == "draft"
+    else:
+        assert cost_lines(result.json()) == [Decimal("50.00")]
+    assert await run_of(api, house, 1) == frozen
+
+
 async def test_identical_periods_of_independent_manual_statements_are_both_charged(client_a_admin, period_data_cleanup):
     api = client_a_admin
     house = await flats(api, 100, tenants=(1,))

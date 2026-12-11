@@ -322,6 +322,19 @@ def test_actual_rounded_charges_use_the_cost_direction_and_add_across_chains(cap
     assert refused.value.total == D(total)
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_weighted_successor_keeps_the_explicit_tenant_cap_in_the_cost_direction(sign):
+    current = position("WOHNFLAECHE", gross=str(100 * sign), tenant_apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN",
+                       apportionable_tenant_amount=D("60.00") * sign)
+    others = {FIRST: [D("40.00") * sign]}
+    require_charged_total_across_statements(current, THIS, D("19.99") * sign, others)
+    require_charged_total_across_statements(current, THIS, D("20.00") * sign, others)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D("50.00") * sign, others)
+    assert refused.value.total == D("90.00") * sign
+    assert refused.value.cost_total == D("60.00") * sign
+
+
 def test_the_actual_charge_uses_the_larger_pending_alternative_and_finalization_replaces_the_original():
     current = position("WOHNFLAECHE")
     pending = {FIRST: [D("70.00"), D("80.00")]}

@@ -291,8 +291,7 @@ def require_charged_total_across_statements(
     others: Mapping[uuid.UUID, Sequence[Decimal]], *, finalizing: bool = False,
 ) -> None:
     """Check rounded charges independently of their input amounts or distribution keys."""
-    cost_total = (direct_amounts_cap(position) if position.tenant_distribution_key in DIRECT_KEYS
-                  else effective_total(position))
+    cost_total = direct_amounts_cap(position)
     furthest = max if cost_total >= 0 else min
     own_original = () if finalizing else others.get(statement_id, ())
     # A calculation that adds no charge, or a correction draft that leaves its effective charge in force, adds no risk.
@@ -391,7 +390,7 @@ def required_tenant_share(position: CostPositionInput) -> Decimal:
 
 
 def direct_amounts_cap(position: CostPositionInput) -> Decimal:
-    """The amount the per-unit direct amounts of a tenant position may add up to (#1344).
+    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
 
     The explicit apportionable_tenant_amount where the cost has one that counts: for the classes whose umzulegender
     Betrag it is (required, see required_tenant_share), and for the external heating statement when one was entered
