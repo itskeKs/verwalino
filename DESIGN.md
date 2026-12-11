@@ -210,16 +210,20 @@ fallback is 25 MiB while metadata is loading or unavailable.
 
 The admin-only Users page starts with an “Organisationsdaten” kit card. Its muted
 paragraph explains that only released data/originals are included, restricted
-data may be missing, and the archive must be protected. “Daten exportieren” is a
+data may be missing, and the archive must be protected. Owner-administrators see
+“Organisationsdaten exportieren” near the top of “Einstellungen”; the link opens
+the Users page and focuses the “Organisationsdaten” heading. “Daten exportieren” is a
 large outline button. It makes no request on mount, disables while preparing,
-and reads “Export wird vorbereitet …” while busy. Server errors appear unchanged
+and reads “Export wird vorbereitet …” while busy. An adjacent status also announces preparation.
+Server errors appear unchanged
 in a German `role="alert"`; a creation that fails on the server reads
 „Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
 Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.
 (Request-ID: …)“. Failure keeps the button available for retry and
 starts no download. Changing the organization, account or role cancels an active
-request. Successful responses download `verwalino-organisation.tar.gz`; there is
-no success claim about where the browser saved it. Text wraps at 360 px.
+request. After passing `verwalino-organisation.tar.gz` to the browser's download
+mechanism, the action reports “Das Archiv wurde zum Download an Ihren Browser
+übergeben.” Text wraps at 360 px.
 When the archive exceeds a limit of the import capacity of this installation, a `role="status"` box (bordered,
 `bg-secondary/40`, `text-sm`, wrapping) sits under the button row after the download: „Dieses Archiv kann auf dieser
 Installation nicht wieder importiert werden: Es überschreitet die Importgrenze (Archiv 36 MiB, Grenze 25 MiB). Es bleibt
@@ -234,10 +238,15 @@ The card loads the lightweight organization/lifecycle status to offer
 that only an empty destination is accepted; the import request checks admission.
 The labelled archive input preserves the file on refusal. German error copy stays
 in the alert; raw entity names, source IDs and counts appear only in a collapsed
-“Technische Details” disclosure with wrapping text. Import reports the processed
-archive row count.
+“Technische Details” disclosure with wrapping text. A successful import clears
+the file field, disables the import controls for the rest of the visit, and
+reports the processed archive row count in a bordered status block beneath the
+import action.
 Structured import refusal codes are read from `ApiError.code` and appear as
 “Fehlercode: …” in that same disclosure, alongside any entity/source diagnostics.
+An `IMPORT_INTEGRITY_REFUSAL` adds conditional guidance for restoring scopes
+after a completed source erasure with the original administrator's sign-in
+address, and explains that a self-host operator provisions the empty target.
 The German alert text and selected archive remain available for retry.
 “Organisation löschen” sits in a section of its own below export and import (a border
 in the destructive tint, the heading “Organisation löschen” and one line saying that the
@@ -246,8 +255,9 @@ the destructive button never sits beside “Daten exportieren”; export and imp
 together above it. The button opens a scrollable kit dialog with retained entity
 counts/deadlines, erasure categories, the German no-login/operator-retention
 notice and a prominent fresh-export recommendation/button immediately before
-confirmation. After „Jetzt frischen Export erstellen“ the same statement appears below that button inside the
-recommendation box (without a box of its own), so the preview says whether the fresh export can be restored here. Exact
+confirmation. „Jetzt frischen Export erstellen“ shows export progress and its
+outcome below that button inside the recommendation box, alongside the same
+capacity statement when applicable. Exact
 typed organization name enables the destructive confirmation.
 Each retention line names what the number counts and until when: “Änderungsnachweise: 6
 Datensätze, aufzubewahren bis 31.12.2034” (“1 Datensatz” for one). Entities without their
@@ -275,6 +285,14 @@ The deletion dialog stays within 90dvh with internal scrolling and a 16 px
 horizontal gutter on phones. It disables CSS transitions so viewport changes
 apply the height/width bounds immediately; resizing cannot temporarily move
 the fresh-export control outside the viewport.
+
+Settings and archive feedback with synthetic organizations on the test database.
+
+| State | Before, 1280 px | After, 1280 px | Before, 360 px | After, 360 px |
+|---|---|---|---|---|
+| Settings entry | [View](docs/assets/design/organization-data-feedback/before-settings-1280.png) | [View](docs/assets/design/organization-data-feedback/after-settings-1280.png) | [View](docs/assets/design/organization-data-feedback/before-settings-360.png) | [View](docs/assets/design/organization-data-feedback/after-settings-360.png) |
+| Card after a browser download | [View](docs/assets/design/organization-data-feedback/before-export-1280.png) | [View](docs/assets/design/organization-data-feedback/after-export-1280.png) | [View](docs/assets/design/organization-data-feedback/before-export-360.png) | [View](docs/assets/design/organization-data-feedback/after-export-360.png) |
+| Successful restore | — | [View](docs/assets/design/organization-data-feedback/after-import-1280.png) | — | [View](docs/assets/design/organization-data-feedback/after-import-360.png) |
 
 ![Organization data controls on a narrow screen](docs/assets/design/organization-export-360.png)
 
