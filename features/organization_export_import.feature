@@ -163,6 +163,14 @@ Feature: Organization export import
     And the Mahneinstellungen of the importing organization show 0.00, 3.00 and 4.00 with default interest
 
   @browser
+  Scenario: Organization data actions confirm the browser download and a completed restore
+    Given a separate organization has rental records for export
+    When its administrator downloads the organization archive
+    And an administrator exports from the organization data card via settings
+    And the administrator of an empty organization restores the archive in the browser
+    Then the card confirms the import, clears the file and disables another import
+
+  @browser
   Scenario: Import refusals keep technical identifiers in a disclosure
     Given a separate organization has rental records and an original for export
     When its administrator downloads the organization archive

@@ -839,6 +839,71 @@ def importing_organization_keeps_ai_key(world):
     assert (answer.json()['key_set'], answer.json()['model']) == (True, 'gpt-5.6-luna')
 
 
+@when('an administrator exports from the organization data card via settings')
+def browser_export_via_settings(browser_world):
+    from playwright.async_api import expect
+
+    async def operate():
+        page = browser_world.page
+        await browser_world.visit('/einstellungen')
+        await page.get_by_role('link', name='Organisationsdaten exportieren', exact=True).click()
+        card = page.get_by_role('region', name='Organisationsdaten', exact=True)
+        await expect(card.get_by_role('heading', name='Organisationsdaten', exact=True)).to_be_focused()
+        async with page.expect_download() as downloaded:
+            await card.get_by_role('button', name='Daten exportieren', exact=True).click()
+        assert (await downloaded.value).suggested_filename == 'verwalino-organisation.tar.gz'
+        await expect(card.get_by_role('status').filter(has_text='zum Download an Ihren Browser übergeben')).to_be_visible()
+
+    browser_world.run(operate())
+
+
+@when('the administrator of an empty organization restores the archive in the browser')
+def browser_restore_archive(world, browser_world, empty_import_organization):
+    from app.core.config import settings
+    from playwright.async_api import expect
+    from tests.conftest import _make_session_cookie
+    from tests.test_organization_import import repack
+
+    target = empty_import_organization
+    token = _make_session_cookie(target['admin'], target['org'])
+
+    async def operate():
+        page = browser_world.page
+        await page.context.add_cookies([{'name': settings.session_cookie_name, 'value': token,
+                                         'url': browser_world.session.base_url}])
+        await browser_world.visit('/users')
+        await page.get_by_label('Exportarchiv', exact=True).set_input_files({
+            'name': 'synthetic-organization.tar.gz', 'mimeType': 'application/gzip',
+            'buffer': repack(world.data['export_files']),
+        })
+        submit = page.get_by_role('button', name='Daten importieren', exact=True)
+        await expect(submit).to_be_enabled()
+        async with page.expect_response(lambda response: response.url.endswith('/api/organizations/import')) as imported:
+            await submit.click()
+        response = await imported.value
+        assert response.ok, await response.text()
+
+    browser_world.run(operate())
+
+
+@then('the card confirms the import, clears the file and disables another import')
+def browser_import_success(browser_world):
+    from playwright.async_api import expect
+    from tests.bdd.steps.browser_common import resize_window
+
+    async def verify():
+        page = browser_world.page
+        card = page.get_by_role('region', name='Organisationsdaten', exact=True)
+        await expect(card.get_by_role('status').filter(has_text='Import abgeschlossen')).to_be_visible()
+        await expect(card.get_by_label('Exportarchiv', exact=True)).to_have_value('')
+        await expect(card.get_by_role('button', name='Daten importieren', exact=True)).to_be_disabled()
+        for width, height in ((1280, 1000), (360, 844)):
+            await resize_window(page, width, height)
+            assert await card.evaluate('element => element.scrollWidth <= element.clientWidth')
+
+    browser_world.run(verify())
+
+
 @when('the administrator inspects the import refusal in the browser')
 def browser_import_refusal(world, browser_world, empty_import_organization, tmp_path, confirmed_second_factor):
     import uuid
