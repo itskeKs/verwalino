@@ -11,6 +11,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
+from tests.frozen_id_trigger_inventory import FROZEN_UPDATE_TRIGGERS, OTHER_UPDATE_TRIGGERS
 from tests.migration_rehearsal import lock_for_rehearsal
 
 
@@ -168,11 +169,15 @@ def test_cost_revision_round_trip_restores_the_prior_guard(probe_db, cost_values
             assert _id_change(db, "cost_entry", replacement, original) == ("P0001", None)
 
 
-def _payment(db, values):
-    bank = db.scalar(text("""
+def _bank_account(db, values):
+    return db.scalar(text("""
         INSERT INTO bank_account (organization_id, property_id, account_type, label)
         VALUES (:org, :property, 'LAUFEND', 'ID probe account') RETURNING id
     """), values)
+
+
+def _payment(db, values):
+    bank = _bank_account(db, values)
     return db.scalar(text("""
         INSERT INTO payment (organization_id, property_id, bank_account_id, direction, amount,
             value_date, payment_type, tenant_profile_id, status, booked_at, booked_by, retention_until)
@@ -259,8 +264,143 @@ def _issued_notice(db, values):
     """), {**values, "tenant": _tenant(db, values)})
 
 
+def _attachment(db, values):
+    return db.scalar(text("""
+        INSERT INTO attachment (organization_id, property_id, original_filename, mime_type,
+            content_byte_size, content_sha256, storage_backend, storage_uri, uploaded_by,
+            archived_at, archived_by, archive_reason)
+        VALUES (:org, :property, 'test.pdf', 'application/pdf', 4, repeat('d', 64), 'LOCAL_FS',
+            CAST(:org AS text) || '/dd/' || repeat('d', 64) || '.bin', :user_id,
+            now(), :user_id, 'ID probe') RETURNING id
+    """), values)
+
+
+def _assigned_bank_transaction(db, values):
+    return db.scalar(text("""
+        INSERT INTO bank_transaction (organization_id, bank_account_id, booking_date,
+            value_date, amount, import_hash, status, cost_entry_id)
+        VALUES (:org, :bank, '2026-01-01', '2026-01-01', -100, repeat('d', 64),
+            'ZUGEORDNET', :cost) RETURNING id
+    """), {**values, "bank": _bank_account(db, values), "cost": _cost(db, values)})
+
+
+def _leased_tenant(db, values):
+    tenant = _tenant(db, values)
+    unit = db.scalar(text("""
+        INSERT INTO unit (organization_id, property_id, number, usage_type, area, heated_area, mea)
+        VALUES (:org, :property, '1', 'WOHNUNG', 100, 100, 1000) RETURNING id
+    """), values)
+    lease = db.scalar(text("""
+        INSERT INTO lease_agreement (organization_id, unit_id, tenant_profile_id,
+            valid_from, base_rent, advance_payment)
+        VALUES (:org, :unit, :tenant, '2026-01-01', 700, 100) RETURNING id
+    """), {**values, "unit": unit, "tenant": tenant})
+    return {"tenant": tenant, "unit": unit, "lease": lease}
+
+
+def _commercial_preallocation(db, values):
+    values = {**values, **_leased_tenant(db, values), "cost": _cost(db, values)}
+    rule = db.scalar(text("""
+        INSERT INTO commercial_preallocation (organization_id, property_id, cost_entry_id,
+            commercial_amount, commercial_reason)
+        VALUES (:org, :property, :cost, 20, 'ID probe') RETURNING id
+    """), values)
+    consumption = db.execute(text("""
+        INSERT INTO settlement_run (organization_id, property_id, run_type,
+            period_start, period_end, unit_id, lease_agreement_id, tenant_profile_id,
+            status, engine_version, snapshot_payload)
+        VALUES (:org, :property, 'BK_MIETER', '2026-01-01', '2026-12-31', :unit, :lease,
+            :tenant, 'finalized', 'ID probe', jsonb_build_object('inputs',
+                jsonb_build_object('cost_positions',
+                    jsonb_build_array(jsonb_build_object('cost_entry_id', CAST(:cost AS text))))))
+        RETURNING status, correction_snapshot_cost_ids(snapshot_payload) ? CAST(:cost AS text)
+    """), values).one()
+    assert consumption == ("finalized", True)
+    return rule
+
+
+def _property_document(db, values):
+    return db.scalar(text("""
+        INSERT INTO property_document (organization_id, property_id, doc_type, original_filename,
+            mime_type, content_byte_size, content_sha256, storage_uri, storage_backend, page_count, uploaded_by)
+        VALUES (:org, :property, 'DECLARATION', 'test.pdf', 'application/pdf', 4, repeat('d', 64),
+            'synthetic/id-probe.pdf', 'LOCAL_FS', 1, :user_id) RETURNING id
+    """), values)
+
+
+def _mandate_document(db, values):
+    mandate = db.scalar(text("""
+        INSERT INTO management_mandate (organization_id, mandate_type, label, start_date)
+        VALUES (:org, 'WEG', 'ID probe mandate', '2026-01-01') RETURNING id
+    """), values)
+    scope = db.scalar(text("""
+        INSERT INTO accounting_scope (organization_id, property_id, management_mandate_id,
+            scope_type, label, valid_from, origin, created_by)
+        VALUES (:org, :property, :mandate, 'WEG', 'ID probe scope', '2026-01-01', 'REVIEWED', :user_id)
+        RETURNING id
+    """), {**values, "mandate": mandate})
+    scope_values = {**values, "mandate": mandate, "scope": scope}
+    db.execute(text("""
+        INSERT INTO scope_grant (organization_id, scope_id, user_id, capabilities, granted_by, reason)
+        VALUES (:org, :scope, :user_id, ARRAY['read','prepare'], :user_id, 'ID probe')
+    """), scope_values)
+    with _runtime(db, values["org"], values["user_id"]):
+        return db.scalar(text("""
+            INSERT INTO mandate_document (organization_id, management_mandate_id, accounting_scope_id,
+                scope_reason, doc_type, title, original_filename, mime_type,
+                content_byte_size, content_sha256, storage_uri, storage_backend, uploaded_by)
+            VALUES (:org, :mandate, :scope, 'ID probe', 'VERWALTERVERTRAG', 'Test', 'test.pdf',
+                'application/pdf', 4, repeat('d', 64), CAST(:org AS text) || '/dd/' || repeat('d', 64) || '.bin',
+                'LOCAL_FS', :user_id) RETURNING id
+        """), scope_values)
+
+
+def _finalized_knowledge_run(db, values):
+    with _runtime(db, values["org"], values["user_id"]):
+        reservation = db.scalar(text("""
+            INSERT INTO property_knowledge_query_run (organization_id, property_id, initiated_by,
+                budget_window_start, provider, model, reserved_cost_usd, reservation_expires_at)
+            VALUES (:org, :property, :user_id, now(), 'fake', 'test', 0.01, now() + interval '1 hour')
+            RETURNING id
+        """), values)
+        status = db.scalar(text("""
+            UPDATE property_knowledge_query_run SET status = 'FINALIZED', finalized_at = now(),
+                outcome = 'ANSWER', input_tokens = 1 WHERE id = :id
+            RETURNING status
+        """), {"id": reservation})
+        assert status == "FINALIZED"
+    return reservation
+
+
+def _sepa_records(db, values, active):
+    values = {**values, **_leased_tenant(db, values), "bank": _bank_account(db, values), "active": active}
+    creditor = db.scalar(text("""
+        INSERT INTO sepa_creditor (organization_id, bank_account_id, creditor_id, name, country, town,
+            bank_fingerprint, bank_authorized)
+        VALUES (:org, :bank, 'DE98ZZZ09999999999', 'Test', 'DE', 'Berlin', repeat('d', 64), true)
+        RETURNING id
+    """), values)
+    mandate = db.scalar(text("""
+        INSERT INTO sepa_mandate (organization_id, bank_account_id, tenant_profile_id, creditor_id, reference,
+            signed_on, sequence_type, debtor_country, source_fingerprint, original_reference, revoked_at)
+        VALUES (:org, :bank, :tenant, 'DE98ZZZ09999999999', 'ID-PROBE', '2026-01-01', 'FRST', 'DE',
+            repeat('d', 64), 'ID-PROBE', CASE WHEN NOT :active THEN now() END)
+        RETURNING id
+    """), values)
+    return creditor, mandate
+
+
+def _sepa_creditor_with_active_mandate(db, values):
+    creditor, _ = _sepa_records(db, values, active=True)
+    return creditor
+
+
+def _revoked_sepa_mandate(db, values):
+    _, mandate = _sepa_records(db, values, active=False)
+    return mandate
+
+
 # All rows are frozen before the probe. Parents of the line probes are finalized.
-# The final three entries have guards outside their named immutability trigger.
 FROZEN_ID_PROBES = {
     "cost_entry": (_cost, "P0001"),
     "payment": (_payment, "P0001"),
@@ -269,6 +409,14 @@ FROZEN_ID_PROBES = {
     "invoice_document": (_invoice_document, "23514"),  # guard_invoice_custody
     "resolution_register_entry": (_register_entry, "23514"),  # protect_meeting_source_context
     "dunning_notice": (_issued_notice, "42501"),  # dunning_bound_update
+    "attachment": (_attachment, "P0001"),
+    "bank_transaction": (_assigned_bank_transaction, "23514"),
+    "commercial_preallocation": (_commercial_preallocation, "23514"),
+    "property_document": (_property_document, "P0001"),  # source-context guard
+    "mandate_document": (_mandate_document, "23514"),
+    "property_knowledge_query_run": (_finalized_knowledge_run, "P0001"),
+    "sepa_creditor": (_sepa_creditor_with_active_mandate, "23514"),
+    "sepa_mandate": (_revoked_sepa_mandate, "23514"),
 }
 
 # Keep these two explicit until their migrations land. Each fixture leaves the
@@ -307,19 +455,6 @@ def test_pending_frozen_rows_are_still_writable_until_their_revision(probe_db, c
         assert _snapshot(db, table, replacement) == {**before, "id": str(replacement)}
 
 
-# The catalog recognizes the immutability naming convention and historical guards
-# from the #920 sweep with different names. Limit the inventory to UPDATE triggers
-# that fire in a normal runtime session.
-HISTORICAL_GUARDS = (
-    "protect_scope_evidence", "protect_scope_grant", "protect_lease_rent_change",
-    "guard_special_levy", "guard_special_levy_supersession", "guard_reserve_ledger",
-    "guard_organization_ai_confirmation", "protect_person_data_setup", "protect_property_data_setup",
-    "protect_property_source_admission", "guard_property_source_admission_review",
-    "guard_property_source_classification", "protect_dunning_batch", "protect_master_import_batch",
-    "protect_property_creation_receipt", "guard_settlement_run_resolution",
-    "guard_settlement_run_recipient", "guard_invoice_model_call",
-)
-
 # #920 sweep. An exception stops being valid if app_rw receives ID UPDATE or
 # a table currently without an ID gains one. Every new table needs classification.
 NO_ID_UPDATE = set("""
@@ -342,7 +477,7 @@ NO_ID_UPDATE = set("""
     audit_event letter_document lease_rent_change special_levy special_levy_allocation
     reserve_ledger_entry organization_ai_confirmation person_data_domain person_data_grant
     property_data_domain property_data_grant property_source_admission property_source_admission_review
-    property_source_classification scope_grant
+    property_source_classification scope_grant approved_fact_source property_rule person
 """.split())
 NO_ID_COLUMN = set("""
     accounting_scope_unit invoice_upload_admission mandate_legacy_observation
@@ -354,7 +489,9 @@ NO_ID_COLUMN = set("""
 
 def _assert_catalog_coverage(db):
     rows = db.execute(text("""
-        SELECT DISTINCT c.relname,
+        SELECT c.relname, t.tgname,
+               CASE WHEN fns.nspname = 'public' THEN f.proname::text
+                    ELSE fns.nspname || '.' || f.proname END,
                CASE WHEN a.attnum IS NULL THEN 'no id'
                     WHEN has_column_privilege('app_rw', c.oid, a.attnum, 'UPDATE') THEN 'writable'
                     ELSE 'no update' END
@@ -362,14 +499,22 @@ def _assert_catalog_coverage(db):
         JOIN pg_class c ON c.oid = t.tgrelid
         JOIN pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_proc f ON f.oid = t.tgfoid
+        JOIN pg_namespace fns ON fns.oid = f.pronamespace
         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'id' AND NOT a.attisdropped
-        WHERE n.nspname = 'public' AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
-          AND t.tgtype & 16 = 16
-          AND (t.tgname ~* 'immutab|append_only'
-               OR f.proname ~* 'immutab|append_only'
-               OR f.proname = ANY(CAST(:historical AS text[])))
-    """), {"historical": list(HISTORICAL_GUARDS)})
-    actual = dict(rows.all())
+        WHERE n.nspname = 'public' AND NOT t.tgisinternal
+          AND t.tgenabled <> 'D' AND t.tgtype & 16 = 16
+    """)).all()
+    assert FROZEN_UPDATE_TRIGGERS.isdisjoint(OTHER_UPDATE_TRIGGERS)
+    classified = FROZEN_UPDATE_TRIGGERS | OTHER_UPDATE_TRIGGERS
+    registered = {(table, trigger, function) for table, trigger, function, _ in rows}
+    assert registered == classified, (
+        f"Unclassified UPDATE trigger registrations: {sorted(registered - classified)}; "
+        f"classifications without enabled registrations: {sorted(classified - registered)}"
+    )
+    actual = {
+        table: privilege for table, trigger, function, privilege in rows
+        if (table, trigger, function) in FROZEN_UPDATE_TRIGGERS
+    }
     # The model metering ledger has an app_worker-only UPDATE policy and a
     # whole-row reservation guard. An app_rw login cannot UPDATE any of its rows.
     expected = {
@@ -395,13 +540,44 @@ def test_catalog_requires_a_probe_or_checked_exclusion_for_every_immutable_table
     _assert_catalog_coverage(probe_db)
 
 
-def test_catalog_guard_fails_when_an_immutable_table_has_no_probe(probe_db):
+@pytest.mark.parametrize("table", ["approved_fact_source", "property_rule"])
+def test_catalog_rejects_a_new_id_grant_for_read_only_evidence(probe_db, table):
+    probe_db.execute(text(f"GRANT UPDATE (id) ON public.{table} TO app_rw"))
+    with pytest.raises(AssertionError, match=f"changed ID privileges:.*{table}"):
+        _assert_catalog_coverage(probe_db)
+
+
+def test_catalog_guard_fails_when_an_unfamiliar_guard_has_no_classification(probe_db):
     db = probe_db
-    db.execute(text("CREATE TABLE public.frozen_id_test_probe (id uuid PRIMARY KEY)"))
+    db.execute(text("""
+        CREATE TABLE public.frozen_id_test_probe (
+            id uuid PRIMARY KEY, confirmed boolean NOT NULL, amount numeric NOT NULL
+        )
+    """))
     db.execute(text("GRANT UPDATE ON public.frozen_id_test_probe TO app_rw"))
     db.execute(text("""
-        CREATE TRIGGER frozen_id_test_immutability BEFORE UPDATE ON public.frozen_id_test_probe
+        CREATE FUNCTION public.protect_review_record() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF OLD.confirmed AND (NOT NEW.confirmed OR NEW.amount IS DISTINCT FROM OLD.amount) THEN
+                RAISE EXCEPTION 'Confirmed review content cannot change';
+            END IF;
+            RETURN NEW;
+        END;
+        $$
+    """))
+    db.execute(text("""
+        CREATE TRIGGER check_review_record BEFORE UPDATE ON public.frozen_id_test_probe
+        FOR EACH ROW EXECUTE FUNCTION public.protect_review_record()
+    """))
+    with pytest.raises(AssertionError, match="Unclassified UPDATE trigger registrations:.*check_review_record"):
+        _assert_catalog_coverage(db)
+
+
+def test_catalog_guard_fails_when_a_classified_table_gets_an_extra_registration(probe_db):
+    db = probe_db
+    db.execute(text("""
+        CREATE TRIGGER check_extra_cost_update BEFORE UPDATE ON public.cost_entry
         FOR EACH ROW EXECUTE FUNCTION public.trg_cost_entry_immutability()
     """))
-    with pytest.raises(AssertionError, match="Immutable tables without a probe or exclusion:.*frozen_id_test_probe"):
+    with pytest.raises(AssertionError, match="Unclassified UPDATE trigger registrations:.*check_extra_cost_update"):
         _assert_catalog_coverage(db)
