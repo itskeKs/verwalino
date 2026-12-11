@@ -421,11 +421,18 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
   it: 0,00 + 0,00 + 1.200,00 = 1.200,00 €. A line that is assigned after the later statement was finalized is charged by the
   next correction of a year that closed before it (1.200,00 € by the corrected 2024), and the corrected 2025 then finds it
   charged. The reserve financing is deducted once, by the statement that charges the line (400,00 € of the 1.200,00 € by 2025).
-  Each statement keeps the bank lines it charged (#1343), so a line assigned later never takes the place of one of them:
-  Gartenpflege 200,00 €, 60,00 € of 01.05.2023 caught up by 2025, then 140,00 € of 14.06.2024 assigned after 2025 was
+  A statement finalized from #1343 on keeps the bank lines it charged, so a line assigned later never takes the place of one
+  of them: Gartenpflege 200,00 €, 60,00 € of 01.05.2023 caught up by 2025, then 140,00 € of 14.06.2024 assigned after 2025 was
   finalized. The corrections show 2023 0,00 € and 2024 140,00 € („gezahlt am 14.06.2024 (Zahlung 140,00 € von 200,00 €)“), and
-  2025 keeps 60,00 €, in either order. A statement finalized by v0.5.1 or an earlier release does not record its lines; where
-  a line was assigned after it, correct that statement first and the years before it afterwards, so that each line counts once.
+  2025 keeps 60,00 €, in either order.
+- **A cost that a statement finalized before #1343 charged** (every release up to v0.5.1) is read as before: that statement
+  recorded only its sums, so the corrections and later statements of the cost record no lines either and charge by the sums.
+  What remains is the old behaviour: in the example above with 2025 finalized before #1343, the correction of 2023 charges the
+  60,00 € a second time, and a note „gezahlt am“ can name an older line than the one paid. Where that statement is the only
+  statement in force that shows the cost, correct it first: its correction records its lines (in the example the corrected 2025
+  catches up both lines, 200,00 €, and the corrections of 2023 and 2024 then charge 0,00 €), and from then on each line counts
+  once in every order of corrections. Where two or more such statements show the cost, no order of corrections avoids it; that
+  is an open question on #1343.
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 

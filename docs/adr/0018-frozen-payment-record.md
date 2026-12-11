@@ -544,18 +544,30 @@ held a second time (Gartenpflege 200,00 €, A = 60,00 € of 01.05.2023 caught 
 the oldest lines, not off the lines it charged. The sum stayed within the gross amount, so the cost cap did not see it.
 
 - **Decision: a cost position freezes its bank lines.** `inputs.cost_positions[].evidence_lines` lists, for a position of the
-  payment-year basis, every bank line charged in `paid_in_period` and `caught_up` with the part charged (`bank_transaction_id`,
-  `amount`), oldest first; `[]` when it charged no line (a declared payment only). Ids are bare UUID strings, so the organization
-  import remaps them like every other id of a payload.
-- **A run takes of each line only what no standing statement lists**, before or after it; a line assigned after a statement was
-  finalized is in no list of it. In the case above, in either order of the corrections: 2023 0,00 €, 2024 140,00 € (B, paid in its
-  year), 2025 60,00 € (A), and a corrected 2025 catches A up again, never a part of B.
-- **A position frozen without the list is read as before.** Statements of `m4.15.0` to `m4.17.0` (v0.5.1 and earlier) and `m4.19.0`
-  statements finalized before this amendment are read by their sums (`earlier_evidence`, `later`) from what the lists leave of the
-  lines; finalized statements are never rewritten, so a line assigned after such a statement can still make room for a line it
-  caught up until that statement is corrected and freezes its list.
+  payment-year basis whose run read no position without a list, every bank line charged in `paid_in_period` and `caught_up`
+  with the part charged (`bank_transaction_id`, `amount`), oldest first; `[]` when it charged no line (a declared payment only).
+  Ids are bare UUID strings, so the organization import remaps them like every other id of a payload.
+- **Where every standing position of the chain lists its lines, a run takes of each line only what no list holds**, before or
+  after it; a line assigned after a statement was finalized is in no list of it. In the case above, in either order of the
+  corrections: 2023 0,00 €, 2024 140,00 € (B, paid in its year), 2025 60,00 € (A), and a corrected 2025 catches A up again, never
+  a part of B.
+- **A chain with a position frozen without the list is read by its sums, and its runs freeze no list.** Statements of `m4.15.0` to
+  `m4.17.0` (v0.5.1 and earlier) and `m4.19.0` statements finalized before this amendment recorded only sums. Where one of them
+  stands with a payment-year position of a cost chain, the chain is read by the sums of all its standing positions
+  (`earlier_evidence`, `later`), exactly as before, and a run freezes no `evidence_lines`: the lines a sums reading takes are a
+  guess, and a guess frozen as a list and later read as fact charged a line twice (review of PR #1354). The other designs fail:
+  freezing only the lines that are certain plus a remainder by sums leaves every line of the old years, where the defect lives,
+  to the sums, gains only lines dated after every such statement and needs a second reading rule inside one position; a list marked as dependent on named statements
+  is still a guess in the payload and needs a field whose readers fall back to the sums anyway. Lists start for a chain with the
+  first run that reads no position without one: every cost first charged from this amendment on, and an older cost whose only
+  standing position is the one being corrected. On a chain read by its sums the gap described above remains, as before; whether
+  the statements already finalized need more than that is an open question on #1343. Finalized statements are never rewritten.
 - **No migration, no new refusal, the engine stays `m4.19.0`.** No finalized statement changes (payload, digest, page, API answer,
   PDF), and no statement of a released engine is read differently; the key is added within `m4.19.0`, which no release tag carries
-  (the release rule of #916). The guard `test_every_order_of_assignments_finalizations_and_corrections_charges_each_line_once`
-  (`backend/tests/test_weg_cost_payment.py`) walks every order of assigning three lines, finalizing and correcting three years and
-  checks each run against the rule by line ids; it fails when a room is read from the lines assigned today.
+  (the release rule of #916). The guard `test_every_order_of_events_and_of_the_update_charges_each_line_once_and_never_more_than_main`
+  (`backend/tests/test_weg_cost_payment.py`) walks every order of assigning three lines, finalizing and correcting three years, with
+  this rule taking over before, between or after any of those events (statements before it frozen by the reading of `main`, without
+  a list), beside the same events under `main` alone. It checks that no line is listed beyond its amount, that the statements in
+  force never charge more than the lines assigned where `main`'s do not, that a run which read a position without a list freezes
+  none, and that a run which read only lists charges what the rule by line ids says; it fails when a room is read from the lines
+  assigned today and when a list is frozen from a reading by sums.

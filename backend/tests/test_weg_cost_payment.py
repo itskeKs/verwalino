@@ -79,6 +79,19 @@ def freeze_as_older_engine(run_id):
         cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
 
 
+def freeze_without_lines(run_id):
+    """Rewrite a finalized statement as the code before #1343 froze it (release v0.5.1, and engine m4.19.0 before the merge): its
+    payment-year positions list no bank lines. The test database cannot finalize with that code; this is the shape it wrote."""
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE settlement_run DISABLE TRIGGER USER")
+        cursor.execute(
+            "UPDATE settlement_run SET snapshot_payload=jsonb_set(snapshot_payload, '{inputs,cost_positions}', "
+            "(SELECT COALESCE(jsonb_agg(p - 'evidence_lines'), '[]'::jsonb) "
+            "FROM jsonb_array_elements(snapshot_payload->'inputs'->'cost_positions') p)) WHERE id=%s", (run_id,))
+        assert cursor.rowcount == 1
+        cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
+
+
 async def compute(client, seed, run_id, declarations=(), action="compute"):
     values = {**weg_values(seed), "cost_payments": list(declarations)}
     await attest_fixture(client, "settlement", run_id, values)
@@ -756,7 +769,7 @@ def test_a_chain_of_cost_corrections_holds_what_any_of_its_versions_caught_up():
     ], {first: current, second: current, current: current}.get, YEAR_2024[0])
     lines = [_evidence(date(2023, 5, 1), "300.00"), _evidence(date(2023, 12, 28), "600.00")]
     assert charges.of(current).charged == Decimal("1000.00") and charges.of(first) == type(charges.of(current))()
-    assert charges.evidence(current, lines, *YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), (), ())
+    assert charges.evidence(current, lines, *YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), (), None)  # by sums: no list
 
 
 @pytest.mark.no_db
@@ -824,12 +837,23 @@ def _listed(paid, *, caught_up="0.00", lines=(), declared="0.00"):
 
 HOLDS_A = _listed("0.00", caught_up="60.00", lines=[(A_ID, "60.00")])  # 2025 as finalized: it caught A up
 NOTHING = (Decimal("0.00"), Decimal("0.00"), [], [])
+LINE_C = _evidence(date(2023, 11, 2), "30.00", C_ID)
 
 
 def _charged(charges, lines, year):
-    """What a run of `year` charges and freezes: (paid in its period, caught up, the dates, the lines with the part charged)."""
+    """What a run of `year` charges and freezes: (paid in its period, caught up, the dates, the lines with the part charged, or
+    None where it freezes no list)."""
     paid, caught_up, dates, listed = charges.evidence(COST, lines, *year)
-    return paid, caught_up, [day.isoformat() for day in dates], list(listed)
+    return paid, caught_up, [day.isoformat() for day in dates], None if listed is None else list(listed)
+
+
+def _frozen(charges, lines, year):
+    """The position the run of `year` freezes, as the next run reads it: with its list, or without one where it froze none."""
+    paid, caught_up, _, listed = charges.evidence(COST, lines, *year)
+    position = _paid_position(str(paid), caught_up=str(caught_up))
+    if listed is not None:
+        position["evidence_lines"] = [{"bank_transaction_id": str(line), "amount": str(part)} for line, part in listed]
+    return position
 
 
 @pytest.mark.no_db
@@ -868,9 +892,8 @@ def test_a_line_assigned_after_the_later_statement_is_the_runs_own_and_not_the_h
     By hand: the correction of 2023 charges C, 30,00 €, its own payment, and freezes C, not 30,00 € of A, which 2025 holds:
     0,00 of A + 30,00 of C. Before, the room read from today's lines (A + C = 90,00 - 60,00) gave 2023 30,00 € of A.
     """
-    line_c = _evidence(date(2023, 11, 2), "30.00", C_ID)
     charges = _fold([(*YEAR_2024, []), (*YEAR_2025, [HOLDS_A])], start=YEAR_2023[0])
-    assert _charged(charges, [LINE_A, line_c, LINE_B], YEAR_2023) == (
+    assert _charged(charges, [LINE_A, LINE_C, LINE_B], YEAR_2023) == (
         Decimal("30.00"), Decimal("0.00"), ["2023-11-02"], [(C_ID, Decimal("30.00"))])
 
 
@@ -910,32 +933,76 @@ def test_a_statement_that_holds_part_of_a_line_leaves_the_rest_of_it():
 
 
 @pytest.mark.no_db
-def test_a_statement_frozen_without_its_lines_is_read_by_its_sums_as_before():
+def test_a_statement_frozen_without_its_lines_is_read_by_its_sums_as_before_and_the_run_freezes_no_list():
     """The case of #1039 as a statement of before #1343 froze it (no `evidence_lines`): 2025 caught up 1.200,00 € of 28.12.2023.
 
     By hand, as on `main` before: the correction of 2024 finds the line held by the room of 2025 (1.200,00 - 1.200,00 - 0,00) and
-    charges 0,00 €; a line of 300,00 € of 30.12.2023 assigned after 2025 leaves 300,00 € of room, which the run takes, and it
-    freezes what it took. The run of a statement without a list freezes its lines all the same.
+    charges 0,00 €; a line of 300,00 € of 30.12.2023 assigned after 2025 leaves 300,00 € of room, which the run takes. Which of the
+    two lines that is, the sums of 2025 do not say: the run freezes no list, and so stays a statement read by its sums.
     """
     late = _evidence(date(2023, 12, 28), "1200.00", A_ID)
     old = [_paid_position("0.00", caught_up="1200.00")]
     charges = _fold([(*YEAR_2023, []), (*YEAR_2025, old)], start=YEAR_2024[0])
-    assert _charged(charges, [late], YEAR_2024) == NOTHING
-    assert charges.of(COST).later == ((YEAR_2025[0], Decimal("1200.00"), Decimal("1200.00")),) and charges.of(COST).lines == ()
+    assert _charged(charges, [late], YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), [], None)
+    assert charges.of(COST).later == ((YEAR_2025[0], Decimal("1200.00"), Decimal("1200.00")),) and charges.of(COST).lines is None
     paid, caught_up, _, listed = _charged(charges, [late, _evidence(date(2023, 12, 30), "300.00", B_ID)], YEAR_2024)
-    assert (paid, caught_up, sum(part for _, part in listed)) == (Decimal("0.00"), Decimal("300.00"), Decimal("300.00"))
+    assert (paid, caught_up, listed) == (Decimal("0.00"), Decimal("300.00"), None)
 
 
 @pytest.mark.no_db
-def test_a_statement_with_a_list_beside_one_without_holds_each_line_once():
-    """2025 frozen before #1343 (caught up A, 60,00 €, no list); the corrected 2024 listed B (140,00 €).
+def test_a_list_beside_a_statement_without_one_is_read_by_the_sums_of_both():
+    """2025 frozen before #1343 (caught up A, 60,00 €, no list) beside a corrected 2024 that listed B (140,00 €), as a cost correction
+    that joins two chains can bring together. The chain is read by its sums, the list's included, as on `main`, and freezes no list.
 
-    By hand: the correction of 2023 charges 0,00 €: B is held by 2024's list, and the room of 2025 read from what is left of the
-    lines (A 60,00) less what 2025 caught up (60,00) is 0,00 €.
+    By hand: the correction of 2023 charges 0,00 €: 2024 charged 140,00 € and 2025 caught up 60,00 € of the 200,00 € of lines before
+    2025, so the room 2025 leaves is 200,00 - 60,00 - 140,00 = 0,00 €.
     """
     old = [_paid_position("0.00", caught_up="60.00")]
     charges = _fold([(*YEAR_2024, [_listed("140.00", lines=[(B_ID, "140.00")])]), (*YEAR_2025, old)], start=YEAR_2023[0])
-    assert _charged(charges, [LINE_A, LINE_B], YEAR_2023) == NOTHING
+    assert _charged(charges, [LINE_A, LINE_B], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [], None)
+
+
+# Review case A of PR #1354: Gartenpflege, A = 60,00 € of 01.05.2023 and B = 140,00 € of 14.06.2024; 2023 (paid A) and 2024 (paid B)
+# finalized before #1343, so without a list; C = 30,00 € of 02.11.2023 assigned after 2023 was finalized. Every line once, by hand:
+# 2023 A, 60,00 €; 2024 B, 140,00 €; C, which 2023 did not charge, caught up by 2025, 30,00 €: 230,00 €, the lines assigned.
+PAID_A, PAID_B = _paid_position("60.00"), _paid_position("140.00")
+
+
+@pytest.mark.no_db
+def test_a_run_that_reads_statements_without_a_list_freezes_none_and_the_corrections_after_it_charge_each_line_once():
+    """2025 finalized after the update: it catches up 30,00 € (230,00 € of lines of the closed years, 200,00 € charged) and cannot
+    know whether that is C or a part of A or B, so it freezes no list. The correction of 2023 charges 60,00 € (A; C is 2025's),
+    the correction of 2024 140,00 €. Before: 2025 froze 30,00 € of B, the correction of 2023 charged 90,00 € (A and C, C twice) and
+    the correction of 2024 110,00 €, 30,00 € of B short.
+    """
+    lines = [LINE_A, LINE_C, LINE_B]
+    charges = _fold([(*YEAR_2023, [PAID_A]), (*YEAR_2024, [PAID_B])])
+    paid, caught_up, _, listed = _charged(charges, lines, YEAR_2025)
+    assert (paid, caught_up, listed) == (Decimal("0.00"), Decimal("30.00"), None)
+    held_c = _frozen(charges, lines, YEAR_2025)
+    charges = _fold([(*YEAR_2024, [PAID_B]), (*YEAR_2025, [held_c])], start=YEAR_2023[0])
+    paid, caught_up, _, listed = _charged(charges, lines, YEAR_2023)
+    assert (paid, caught_up, listed) == (Decimal("60.00"), Decimal("0.00"), None)
+    corrected_2023 = _frozen(charges, lines, YEAR_2023)
+    charges = _fold([(*YEAR_2023, [corrected_2023]), (*YEAR_2025, [held_c])], start=YEAR_2024[0])
+    paid, caught_up, _, listed = _charged(charges, lines, YEAR_2024)
+    assert (paid + caught_up, listed) == (Decimal("140.00"), None)
+
+
+@pytest.mark.no_db
+def test_the_later_statement_of_before_the_update_corrected_first_freezes_no_guess_and_the_correction_of_2023_charges_a_once():
+    """Review case B of PR #1354: 2025 too was finalized before the update, when A and B were held, and has no position of the cost.
+    After C is assigned the manager corrects 2025 first: it catches up 30,00 € and freezes no list; the correction of 2023 then charges
+    60,00 €: 60,00 + 140,00 + 30,00 = 230,00 €. Before: the correction of 2025 froze 30,00 € of B, the correction of 2023 charged 90,00 €
+    and the statements in force 260,00 € against 230,00 € of lines.
+    """
+    lines = [LINE_A, LINE_C, LINE_B]
+    charges = _fold([(*YEAR_2023, [PAID_A]), (*YEAR_2024, [PAID_B])])
+    corrected_2025 = _frozen(charges, lines, YEAR_2025)
+    assert (corrected_2025["caught_up"], "evidence_lines" in corrected_2025) == ("30.00", False)
+    charges = _fold([(*YEAR_2024, [PAID_B]), (*YEAR_2025, [corrected_2025])], start=YEAR_2023[0])
+    paid, caught_up, _, listed = _charged(charges, lines, YEAR_2023)
+    assert (paid, caught_up, listed) == (Decimal("60.00"), Decimal("0.00"), None)
 
 
 @pytest.mark.no_db
@@ -960,66 +1027,130 @@ def test_a_credit_note_declared_in_a_later_statement_with_a_list_holds_no_line_a
         Decimal("140.00"), Decimal("0.00"), ["2024-06-14"], [(B_ID, Decimal("140.00"))])
 
 
-# Guard (#1343): every order of the events "assign a line", "finalize a year" (in year order) and "correct a year" over three lines
-# and three years. After each event the statements in force hold every line once at most and never more than the lines assigned,
-# and each computed run charges exactly what a statement charges by the rule: its own lines and the lines of a closed year before it
-# that no other statement in force holds. The rule is evaluated here by line ids alone, independently of the sums of the fold; a
-# room read from the lines assigned today makes a run differ from it.
+# Guard (#1343): every order of the events "assign a line", "finalize a year" (in year order) and "correct a year" (once it was
+# finalized) over three lines and three years, with the update to this reading landing before the first event, between two or after
+# the last: 7.560 orders × 10 points. A statement finalized before the update froze what `main` froze, its sums and no list; one
+# finalized after it is this reading's. Beside each history the guard walks the same events without the update: `main`'s history.
+# Without any list this reading is `main`'s (`FrozenCharges._by_sums` unchanged; with no statement of the cost both charge every
+# line), so a statement of `main` is a run of this reading frozen without its list. After every event the statements in force list
+# no line beyond its amount and none that is not assigned, and charge no more than the lines assigned wherever `main`'s statements
+# do not either. A run after the update that reads a statement without a list freezes no list: what a list names is known, not
+# guessed. A run that reads only lists charges exactly what the rule by line ids says: its own lines and the lines of a closed year
+# before it, less what the other statements list. A room read from today's lines, or a list frozen from a reading by sums, fails it.
 GUARD_LINES = {
     uuid.UUID(int=201): (date(2023, 5, 1), Decimal("60.00")),
     uuid.UUID(int=202): (date(2024, 6, 14), Decimal("140.00")),
     uuid.UUID(int=203): (date(2023, 11, 2), Decimal("30.00")),
 }
 GUARD_YEARS = {2023: YEAR_2023, 2024: YEAR_2024, 2025: YEAR_2025}
-GUARD_GROSS = sum(amount for _, amount in GUARD_LINES.values())  # 230,00 €: the cost never refuses by its cap
+GUARD_EVENTS = (*(("assign", line) for line in GUARD_LINES), *((kind, year) for kind in ("finalize", "correct") for year in GUARD_YEARS),
+                ("update", None))
 
 
-def _guard_run(year, standing, assigned):
-    """The run of `year` against the other statements in force: its frozen position (or None) and what the rule says it takes."""
+def _guard_lines(lines):
+    return sorted(lines, key=lambda line: (GUARD_LINES[line][0], line))
+
+
+def _guard_position(frozen):
+    """The position a statement froze as (paid, caught up, its list or None); no position where it charged nothing."""
+    if frozen is None:
+        return []
+    paid, caught_up, lines = (str(frozen[0]), str(frozen[1]), frozen[2])
+    return [_paid_position(paid, caught_up=caught_up) if lines is None else _listed(paid, caught_up=caught_up, lines=lines)]
+
+
+def _guard_charged(standing):
+    return sum((frozen[0] + frozen[1] for _, frozen in standing if frozen is not None), Decimal("0.00"))
+
+
+def _guard_runner():
+    """The run of a year against the other statements in force, (year, what it froze) pairs; memoized."""
+    from functools import cache
+
     from app.repositories.weg_cost_payment_repo import fold_statements
 
-    others = [(*GUARD_YEARS[other], [position] if position else []) for other, (position, _) in sorted(standing.items())
-              if other != year]
-    charges = fold_statements(others, lambda cost: cost, GUARD_YEARS[year][0])
-    lines = [_evidence(*GUARD_LINES[line], line) for line in sorted(assigned, key=lambda line: (GUARD_LINES[line][0], line))]
-    paid, caught_up, _, listed = charges.evidence(COST, lines, *GUARD_YEARS[year])
-    assert charges.of(COST).charged + paid + caught_up <= GUARD_GROSS
-    held = set().union(*(lines for other, (_, lines) in standing.items() if other != year))
-    expected = {line for line in assigned if line not in held and GUARD_LINES[line][0].year <= year}
-    own = sum((GUARD_LINES[line][1] for line in expected if GUARD_LINES[line][0].year == year), Decimal("0.00"))
-    caught = sum((GUARD_LINES[line][1] for line in expected if GUARD_LINES[line][0].year < year), Decimal("0.00"))
-    assert (paid, caught_up, dict(listed)) == (own, caught, {line: GUARD_LINES[line][1] for line in expected})
-    position = _listed(str(paid), caught_up=str(caught_up), lines=[(line, str(part)) for line, part in listed]) if listed else None
-    return position, frozenset(line for line, _ in listed)
+    @cache
+    def run(year, standing, assigned):
+        others = [(*GUARD_YEARS[other], _guard_position(frozen)) for other, frozen in standing if other != year]
+        charges = fold_statements(others, lambda cost: cost, GUARD_YEARS[year][0])
+        paid, caught_up, _, listed = charges.evidence(
+            COST, [_evidence(*GUARD_LINES[line], line) for line in _guard_lines(assigned)], *GUARD_YEARS[year])
+        return paid, caught_up, None if listed is None else tuple(listed)
+
+    return run
 
 
-def _guard_walk(done, standing, assigned, events):
-    held = [line for _, lines in standing.values() for line in lines]
-    assert len(held) == len(set(held)), f"a line is held twice after {done}"
-    assert sum((GUARD_LINES[line][1] for line in held), Decimal("0.00")) <= sum(
-        (GUARD_LINES[line][1] for line in assigned), Decimal("0.00")), f"more charged than assigned after {done}"
-    count = 1
+def _guard_run_finding(year, standing, assigned, frozen):
+    """What is wrong with the run of `year` after the update that froze `frozen`, or None."""
+    paid, caught_up, listed = frozen
+    others = [other for year_of, other in standing if year_of != year and other is not None]
+    if any(other[2] is None for other in others):  # a run that charges nothing freezes no position at all
+        return None if listed is None or not paid + caught_up else f"the run of {year} froze {listed} from a reading by sums"
+    held: dict[uuid.UUID, Decimal] = {}
+    for _, _, lines in others:
+        for line, part in lines:
+            held[line] = held.get(line, Decimal("0.00")) + part
+    rule = tuple((line, GUARD_LINES[line][1] - held.get(line, Decimal("0.00"))) for line in _guard_lines(assigned)
+                 if GUARD_LINES[line][0].year <= year and GUARD_LINES[line][1] > held.get(line, Decimal("0.00")))
+    own = sum((part for line, part in rule if GUARD_LINES[line][0].year == year), Decimal("0.00"))
+    expected = (own, sum((part for _, part in rule), Decimal("0.00")) - own, rule)
+    return None if frozen == expected else f"the run of {year} charged {frozen}, the rule by line ids {expected}"
+
+
+def _guard_state_finding(main, history, assigned):
+    """What is wrong with the statements in force of the history beside `main`'s, or None."""
+    parts: dict[uuid.UUID, Decimal] = {}
+    for _, frozen in history:
+        for line, part in frozen[2] or () if frozen is not None else ():
+            parts[line] = parts.get(line, Decimal("0.00")) + part
+    over = [line for line, part in parts.items() if line not in assigned or part > GUARD_LINES[line][1]]
+    if over:
+        return f"lines listed beyond their amount: {over}"
+    lines = sum((GUARD_LINES[line][1] for line in assigned), Decimal("0.00"))
+    if _guard_charged(history) > lines >= _guard_charged(main):
+        return f"{_guard_charged(history)} charged of {lines} assigned, main {_guard_charged(main)}"
+    return None
+
+
+def _guard_put(standing, year, frozen):
+    return tuple(sorted({**dict(standing), year: frozen if frozen[0] + frozen[1] else None}.items()))
+
+
+def _guard_walk(run, done, main, history, assigned, updated, events, found, failures):
+    """Walk every continuation of `done`; return the number of complete histories and add each failing one to `failures`."""
+    found = found or _guard_state_finding(main, history, assigned)
+    if not events:
+        if found:
+            failures.append(f"{found} ({[(kind, GUARD_LINES[x][0] if kind == 'assign' else x) for kind, x in done]})")
+        return 1
+    count = 0
     for event in events:
         kind, subject = event
         if kind == "finalize" and any(("finalize", year) in events for year in GUARD_YEARS if year < subject):
             continue
         if kind == "correct" and ("finalize", subject) in events:
             continue
-        rest = [other for other in events if other != event]
-        try:
-            if kind == "assign":
-                count += _guard_walk((*done, event), standing, assigned | {subject}, rest)
-            else:
-                count += _guard_walk((*done, event), {**standing, subject: _guard_run(subject, standing, assigned)}, assigned, rest)
-        except AssertionError as error:
-            raise AssertionError(f"{error} (events {(*done, event)})") from None
+        rest = tuple(other for other in events if other != event)
+        after_main, after, more, finding = main, history, assigned, found
+        if kind == "assign":
+            more = assigned | {subject}
+        elif kind != "update":
+            paid, caught_up, _ = run(subject, main, assigned)
+            after_main = after = _guard_put(main, subject, (paid, caught_up, None))
+            if updated:
+                frozen = run(subject, history, assigned)
+                finding = finding or _guard_run_finding(subject, history, assigned, frozen)
+                after = _guard_put(history, subject, frozen)
+        count += _guard_walk(run, (*done, event), after_main, after, more, updated or kind == "update", rest, finding, failures)
     return count
 
 
 @pytest.mark.no_db
-def test_every_order_of_assignments_finalizations_and_corrections_charges_each_line_once():
-    events = [("assign", line) for line in GUARD_LINES] + [(kind, year) for kind in ("finalize", "correct") for year in GUARD_YEARS]
-    assert _guard_walk((), {}, frozenset(), events) > 7560  # every prefix of the 7.560 orders is checked
+def test_every_order_of_events_and_of_the_update_charges_each_line_once_and_never_more_than_main():
+    failures: list[str] = []
+    histories = _guard_walk(_guard_runner(), (), (), (), frozenset(), False, GUARD_EVENTS, None, failures)
+    assert histories == 75600  # 7.560 orders of the nine events × 10 points at which the update lands
+    assert not failures, f"{len(failures)} of {histories} histories fail; the first: {failures[0]}"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1379,3 +1510,44 @@ async def test_the_correction_of_2024_alone_pays_b_and_the_correction_of_2023_af
     correction_2023 = await correct(client_a_admin, runs[2023])
     await finalize_correction(client_a_admin, m4_seed, correction_2023, "0.00")
     assert standing_charges(cost, correction_2023, correction_2024, runs[2025]) == ISSUE_CASE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finalized_2025_before_the_update", [False, True], ids=["2025-after", "2025-before-and-corrected"])
+async def test_statements_frozen_without_a_list_are_read_by_their_sums_and_no_line_is_charged_twice(
+        client_a_admin, m4_seed, finalized_2025_before_the_update):
+    """Review cases A and B of PR #1354. Gartenpflege 230,00 €; A = 60,00 € of 01.05.2023 and B = 140,00 € of 14.06.2024 assigned;
+    2023 (A) and 2024 (B) finalized with the rest declared as not paid in the year and frozen as before #1343, without a list.
+    C = 30,00 € of 02.11.2023 is assigned late. 2025 is finalized after it (case A), or was finalized before the update without the
+    cost and is corrected after C (case B, the later statement corrected first).
+
+    By hand: 2025 catches C up, 7.000,00 + 30,00 €; the correction of 2023 charges 60,00 € (A), the correction of 2024 140,00 € (B):
+    60,00 + 140,00 + 30,00 = 230,00 €, the lines assigned. Each of them read 2023 or 2024 by its sums, so none freezes a list. Before:
+    2025 froze 30,00 € of B as its list, and the correction of 2023 charged 90,00 € (A and C), 260,00 € in all.
+    """
+    cost = add_cost(m4_seed, "230.00", invoice="2023-04-20", start="2023-04-01", end="2023-04-30", number="RE-GARTEN-2023-04",
+                    paid=[("60.00", A_DAY), ("140.00", B_DAY)])
+    runs = {}
+    for year, charged in ((2023, "60.00"), (2024, "140.00")):
+        runs[year], finalized = await finalized_year(client_a_admin, m4_seed, year, [declaration(cost, None, None)])
+        assert Decimal(finalized["total_cost"]) == Decimal(charged)
+        freeze_without_lines(runs[year])
+    if finalized_2025_before_the_update:
+        runs[2025], finalized = await finalized_year(client_a_admin, m4_seed, 2025, [declaration(cost, None, None)])
+        assert Decimal(finalized["total_cost"]) == GIRO_PAID and position_of(runs[2025], cost) is None
+        freeze_without_lines(runs[2025])
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        pay_cost_sync(cursor, cost, date(2023, 11, 2), Decimal("30.00"))
+    if finalized_2025_before_the_update:
+        standing_2025 = await correct(client_a_admin, runs[2025])
+        await finalize_correction(client_a_admin, m4_seed, standing_2025, GIRO_PAID + Decimal("30.00"))
+    else:
+        standing_2025, finalized = await finalized_year(client_a_admin, m4_seed, 2025)
+        assert Decimal(finalized["total_cost"]) == GIRO_PAID + Decimal("30.00")
+    correction_2023 = await correct(client_a_admin, runs[2023])
+    await finalize_correction(client_a_admin, m4_seed, correction_2023, "60.00")
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    await finalize_correction(client_a_admin, m4_seed, correction_2024, "140.00")
+    standing = (correction_2023, correction_2024, standing_2025)
+    assert standing_charges(cost, *standing) == [Decimal("60.00"), Decimal("140.00"), Decimal("30.00")]
+    assert ["evidence_lines" in position_of(run, cost) for run in standing] == [False, False, False]

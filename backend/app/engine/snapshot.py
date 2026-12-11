@@ -360,8 +360,9 @@ def build_weg_snapshot_payload(
                     # A position charged by its payment (#903, engine m4.15.0) freezes what later statements need:
                     # what was paid in the period, the declared part, what it caught up from closed years, the
                     # reserve financing deducted and what the statements before had charged. A position charged by its service period has none.
-                    # `evidence_lines` names the bank lines it charged and the part of each (#1343); the ids are bare UUID
-                    # strings, so the organization import remaps them with every other id of a payload.
+                    # `evidence_lines` names the bank lines it charged and the part of each (#1343), and is left out where the
+                    # run knew only sums; the ids are bare UUID strings, so the organization import remaps them with every
+                    # other id of a payload.
                     **({
                         "charge_basis": p.charge_basis,
                         "paid_in_period": _m(p.paid_in_period),
@@ -369,8 +370,9 @@ def build_weg_snapshot_payload(
                         "caught_up": _m(p.caught_up),
                         "reserve_deducted": _m(payment_year_charge(p)[1]),
                         "evidence_dates": [d.isoformat() for d in p.evidence_dates],
-                        "evidence_lines": [{"bank_transaction_id": str(line), "amount": _m(amount)}
-                                           for line, amount in p.evidence_lines],
+                        **({"evidence_lines": [{"bank_transaction_id": str(line), "amount": _m(amount)}
+                                               for line, amount in p.evidence_lines]}
+                           if p.evidence_lines is not None else {}),
                         "declared_date": p.declared_date.isoformat() if p.declared_date else None,
                         "charged_before": _m(p.charged_before),
                         "reserve_deducted_before": _m(p.reserve_deducted_before),
