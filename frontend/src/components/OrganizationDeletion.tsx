@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api } from "../api/client";
 import { formatDate } from "../lib/format";
 import type { ExceededLimit } from "../lib/importCapacity";
@@ -48,13 +48,21 @@ function anonymizedPersons(count: number): string {
   return count === 1 ? "1 Person wird" : `${count.toLocaleString("de-DE")} Personen werden`;
 }
 
-export function OrganizationDeletion({ changed, download, exporting, exceeded }: { changed: () => void; download: () => Promise<void>; exporting: boolean; exceeded: ExceededLimit[] | null }) {
+export function OrganizationDeletion({ changed, download, exporting, exportFeedback, exceeded }: {
+  changed: () => void;
+  download: () => Promise<void>;
+  exporting: boolean;
+  exportFeedback: ReactNode;
+  exceeded: ExceededLimit[] | null;
+}) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exportRequested, setExportRequested] = useState(false);
   async function request() {
     setBusy(true); setError(null);
+    setExportRequested(false);
     try { setPreview(await api.post<Preview>("/api/organizations/deletion")); setName(""); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Die Vorschau konnte nicht geladen werden."); }
     finally { setBusy(false); }
@@ -78,7 +86,8 @@ export function OrganizationDeletion({ changed, download, exporting, exceeded }:
           <p className="text-sm">{preview.notice}</p>
           <div className="rounded-md border border-border bg-secondary/40 p-3 space-y-2">
             <p className="text-sm font-semibold">Wir empfehlen dringend einen frischen Export, bevor Sie die Löschung bestätigen.</p>
-            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={exporting || busy} onClick={() => void download()}>{exporting ? "Export wird vorbereitet …" : "Jetzt frischen Export erstellen"}</Button>
+            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={exporting || busy} onClick={() => { setExportRequested(true); void download(); }}>{exporting ? "Export wird vorbereitet …" : "Jetzt frischen Export erstellen"}</Button>
+            {exportRequested && exportFeedback}
             <ImportCapacityNotice limits={exceeded} bare />
           </div>
           <h3 className="font-semibold">Aufbewahrungspflichtige Unterlagen</h3>

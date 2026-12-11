@@ -1,5 +1,6 @@
 import { Check, LayoutDashboard, Building2, Inbox, House } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { useDesignTheme } from "../design/useDesignTheme";
 import type { DesignTheme } from "../api/types";
@@ -27,6 +28,9 @@ function PersonalDesign() {
   }
   return <div>
     <header className="page-heading"><div><p className="section-label">Ihr Benutzerkonto</p><h1>Einstellungen</h1><p className="text-muted-foreground">Ihr Design. Für Ihre tägliche Arbeit.</p></div></header>
+    {session?.role === "OWNER_ADMIN" && <p className="mb-4">
+      <Link to="/users#organization-data-title" className="link inline-flex min-h-11 items-center text-sm">Organisationsdaten exportieren</Link>
+    </p>}
     <section className="card personal-design" aria-labelledby="design-heading">
       <h2 id="design-heading">Persönliches Design</h2>
       <p className="text-sm text-muted-foreground">Die Auswahl gilt nur für Ihr Benutzerkonto. Andere Personen Ihrer Organisation behalten ihr eigenes Design. Alle Funktionen bleiben verfügbar.</p>
