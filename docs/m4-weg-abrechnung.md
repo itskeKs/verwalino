@@ -1627,7 +1627,27 @@ dated in its period and those of a closed year that the statements before it lef
 statement after the run that charged the cost, only what that statement leaves: the cost's lines before its period in the
 closed years (the run's own period included) less what it caught up less what the other statements before it charged as
 evidence is all that the run and the years before that statement may charge; the run keeps the oldest lines up to it. A
-statement after the run that caught nothing up, or froze no position of the cost, holds no line. Case: Gartenpflege
+statement after the run that caught nothing up, or froze no position of the cost, holds no line. (4) *A statement holds the
+lines it froze* (#1343). A payment-year position freezes the bank lines it charged and the part of each (`evidence_lines`:
+`bank_transaction_id`, `amount`); where every standing statement of the chain froze its list, a run takes of each line only what
+no list holds, before or after it, and freezes its own list, so a line assigned after a statement was finalized is in no list of
+it and makes no room for a line it holds. The room of (3) read from the lines assigned today did: Gartenpflege 200,00 €,
+A = 60,00 € of 01.05.2023 caught up by 2025, B = 140,00 € of 14.06.2024 assigned after 2025 was finalized; the correction of
+2023 charged A a second time (60,00 €) and the
+correction of 2024 kept 80,00 € of B. With the lists, in either order: 2023 0,00 €, 2024 140,00 € („gezahlt am 14.06.2024
+(Zahlung 140,00 € von 200,00 €)“), 2025 60,00 €, 200,00 € once; a corrected 2025 catches A up again, never a part of B.
+*Mixed chains.* Where a standing statement of the chain froze a payment-year position without the list (engines `m4.15.0` to
+`m4.17.0`, and `m4.19.0` statements finalized before #1343), which lines it holds is unknown: the whole chain is read by its
+sums as in (2) and (3), the sums of listed positions included, exactly as before #1343, and the run freezes no list
+(`FrozenCharge.lines` is None, the position has no `evidence_lines`), because the lines that reading takes (oldest first) are a
+guess and a list states only what a run knew. A guessed list read later as fact charged a line twice (review of PR #1354: 2023
+and 2024 frozen without lists, A and B charged, C = 30,00 € of 02.11.2023 assigned late; 2025 froze „30,00 € of B“ and the
+correction of 2023 then charged A and C, 90,00 € instead of 60,00 €, 260,00 € against 230,00 € of lines). By sums: 2025 30,00 €,
+the corrections of 2023 60,00 € and of 2024 140,00 €. A chain starts its lists with the first run that reads no position
+without a list: every cost first charged by a statement of #1343 or later, and an older cost whose only standing position is
+the statement being corrected. On a chain read by its sums the defect of (4) remains as before #1343: with 2025 frozen without a
+list holding A, the correction of 2023 after B was assigned charges A again (60,00 €), and `evidence_dates` name the oldest
+lines; open question on #1343. Case of (3): Gartenpflege
 1.200,00 €, paid 28.12.2023, its bank line assigned after 2023 and 2024 were finalized, 2025 caught it up (7.000,00 € +
 1.200,00 €). The correction of 2024 finds the line held by 2025 and charges 0,00 € (no position; cap 0,00 charged by itself
 + 1.200,00 charged by 2025 against 1.200,00), as does the correction of 2023, the year of the line, and a correction of
