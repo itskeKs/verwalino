@@ -18,13 +18,19 @@
 
 # Verwalino
 
-> **Project status (2026-11-01): not working as intended.** Verwalino is in active
-> development and does not yet work end to end the way it should. Expect broken or
-> incomplete workflows; do not rely on it for real property management until this notice
-> is removed. The hosted instance and the published releases exist to test the deployment
-> path, not the product. What exists and in which state: [docs/feature-status.md](docs/feature-status.md);
-> open work: [issues](https://github.com/itskeKs/verwalino/issues). A full functional
-> walkthrough of every screen and process follows once the open issues are fixed.
+> **Project status (2026-12-11).** Verwalino is in active development and has no 1.0
+> release; the latest release is [v0.5.1](https://github.com/itskeKs/verwalino/releases/latest)
+> (2026-11-30), and `main` is ahead of it. **In place**
+> ([docs/feature-status.md](docs/feature-status.md)): properties and units, leases, the tenant
+> ledger with bank import, operating and heating cost statements, WEG plans and settlements,
+> dunning; 127 feature files (556 scenarios) run as automated checks, and the
+> [core journeys](docs/acceptance/journeys.md) are written for blind acceptance runs.
+> **Not done:** photos, bank retrieval (PSD2/FinTS) and the tenant portal are not built, other
+> areas are partial (same file), public registration for the hosted service is not open, the
+> full functional walkthrough of every screen has not taken place yet (it follows once the open
+> issues are worked off), and [tier 1 and tier 2 issues](https://github.com/itskeKs/verwalino/issues?q=is%3Aissue%20is%3Aopen%20label%3Atier%3A1%2Ctier%3A2)
+> (launch blockers, work before launch) are open. Do not use it as the only system for real
+> property management yet; test it with a copy of your own data.
 
 Verwalino is a property-management web app for rental management, homeowners'
 associations (WEG), and individual unit management (SEV). It is intended for property
