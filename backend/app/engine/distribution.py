@@ -292,17 +292,28 @@ def require_charged_total_across_statements(
 ) -> None:
     """Check rounded charges independently of their input amounts or distribution keys."""
     cost_total = direct_amounts_cap(position)
-    furthest = max if cost_total >= 0 else min
+    zero = Decimal(0)
+    if cost_total == zero:
+        # A zero limit leaves room for neither a charge nor a credit. Report the new charge's direction first.
+        directions = (min, max) if own < zero else (max, min)
+    else:
+        directions = (min,) if cost_total < zero else (max,)
     own_original = others.get(statement_id, ())
-    baseline = Decimal(0) if finalizing else furthest((Decimal(0), *own_original))
     # Replacing a charged original requires a valid remaining total even if the replacement contributes zero.
     replacing_charge = finalizing and any(own_original)
-    if not replacing_charge and furthest(baseline, own) == baseline:
-        return
-    other_total = sum((furthest(versions) for key, versions in others.items() if key != statement_id), Decimal(0))
-    total = other_total + own
-    if _beyond_cost(total, cost_total):
-        raise DirectAmountsAcrossStatementsExceedCostError(position, other_total, own, total, cost_total, charged=True)
+    for furthest in directions:
+        baseline = zero if finalizing else furthest((zero, *own_original))
+        if not replacing_charge and furthest(baseline, own) == baseline:
+            continue
+        # At a zero limit, a credit in one statement cannot cover a charge in another.
+        other_total = sum(
+            (furthest(versions if cost_total else (zero, *versions))
+             for key, versions in others.items() if key != statement_id),
+            zero,
+        )
+        total = other_total + own
+        if furthest(total, cost_total) != cost_total:
+            raise DirectAmountsAcrossStatementsExceedCostError(position, other_total, own, total, cost_total, charged=True)
 
 
 class ManualAmountDiffersAcrossStatementsError(DistributionError):
@@ -393,12 +404,12 @@ def required_tenant_share(position: CostPositionInput) -> Decimal:
 def direct_amounts_cap(position: CostPositionInput) -> Decimal:
     """The tenant limit for direct inputs and charges across a cost chain with a direct version.
 
-    The explicit apportionable_tenant_amount where the cost has one that counts: for the classes whose umzulegender
-    Betrag it is (required, see required_tenant_share), and for the external heating statement when one was entered
-    (m3 section 5.1, "the tenant-relevant part of the external statement"; its per-unit amounts are the share, so
-    without one the gross amount limits). Otherwise the gross amount, as effective_total reads it for every other
-    key; a stale amount on a fully apportionable cost does not limit.
+    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version.
+    A recoverable version uses its explicit tenant share when required or when one was entered for external review.
+    Otherwise its gross amount limits the charge.
     """
+    if not is_billable_to_tenant(position):
+        return Decimal("0.00")
     if position.tenant_apportionable in APPORTIONABLE_AMOUNT_REQUIRED:
         return required_tenant_share(position)
     share = position.apportionable_tenant_amount

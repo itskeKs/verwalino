@@ -254,3 +254,50 @@ def finalize_tenant(world, house, tenant, amount, flat):
 def separate_statement(world, house):
     first = house["rows"][0]
     first["run"] = world.run(statement_for(world.actor, house["home"], first["lease"]))
+
+
+@given("the two finalized statements charge 49.59 euros and 50.41 euros for the cost")
+def charges_before_reclassification(world, house):
+    # The 2025 tenancy split is 181/365 and 184/365 of 100 euros.
+    for tenant, amount in ((1, "49.59"), (2, "50.41")):
+        run, amounts = costs_of(world, house, tenant)
+        assert (run["status"], amounts) == ("finalized", [Decimal(amount)])
+
+
+@given("the cost is corrected to be non-recoverable")
+def non_recoverable_cost(world, house):
+    house["cost"] = world.run(correct_cost(world.actor, house["cost"], tenant_apportionable="NICHT_UMLAGEFAEHIG"))
+
+
+@when("the manager finalizes a correction of the first statement without any amounts")
+def finalize_empty_correction(world, house):
+    created = world.act("POST", f"/api/settlements/{house['rows'][0]['run']['id']}/correction")
+    assert created.status_code == 201, world.describe_response()
+    replacement = created.json()
+    world.run(attest_statement(world.actor, replacement))
+    house["replacement"] = replacement["id"]
+    house["originals"] = [costs_of(world, house, tenant)[0] for tenant in (1, 2)]
+    house["answer"] = world.act("POST", f"/api/settlements/{replacement['id']}/finalize", json={})
+
+
+@then("finalization is refused because the other tenant's 50.41 euros exceed the zero tenant limit")
+def reclassification_refusal(world, house):
+    assert house["answer"].status_code == 422, world.describe_response()
+    detail = house["answer"].json()["detail"]
+    assert detail["code"] == "direct_amounts_across_statements_exceed_cost"
+    assert detail["cost_entry_id"] == house["cost"]["id"]
+    assert [Decimal(detail[key]) for key in ("other_total", "own_total", "direct_total", "cost_total")] == [
+        Decimal("50.41"), Decimal("0.00"), Decimal("50.41"), Decimal("0.00")]
+    assert detail["message"] == (
+        f"Von der Kostenposition „{house['category']['label']}“ dürfen höchstens 0,00 € umgelegt werden. "
+        "In anderen Abrechnungen sind dafür schon 50,41 € berechnet, in dieser Abrechnung 0,00 €; zusammen sind "
+        "das 50,41 €. Bitte korrigieren Sie die Abrechnungen, damit die Summe über alle Abrechnungen diesen Betrag "
+        "nicht übersteigt."
+    )
+
+
+@then("the correction remains a draft and both finalized statements keep their amounts")
+def unchanged_after_reclassification_refusal(world, house):
+    replacement = world.look(world.actor, f"/api/settlements/{house['replacement']}").json()
+    assert (replacement["status"], replacement["total_cost"], replacement["lines"]) == ("draft", None, [])
+    assert [costs_of(world, house, tenant)[0] for tenant in (1, 2)] == house["originals"]

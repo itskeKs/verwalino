@@ -52,7 +52,7 @@ JAN_JUN = (date(2025, 1, 1), date(2025, 6, 30))
 JUL_DEC = (date(2025, 7, 1), date(2025, 12, 31))
 
 
-def position(key: str, amounts=(), *, gross: str = "100.00", **more) -> CostPositionInput:
+def position(key: str | None, amounts=(), *, gross: str = "100.00", **more) -> CostPositionInput:
     """A cost of `gross` on `key` that states `amounts`: (unit, amount) or (unit, amount, (from, to)) rows."""
     rows = [(row[0], D(row[1]), row[2] if len(row) > 2 else (None, None)) for row in amounts]
     return CostPositionInput(
@@ -311,6 +311,7 @@ def test_the_weg_service_states_no_per_unit_direct_amounts_so_no_weg_instance_of
     ("90.05", "50.03", "30.02", "10.01", "90.06"),
     ("-100.00", "-50.00", "-10.00", "-40.01", "-100.01"),
     ("0.00", "0.00", "0.00", "0.01", "0.01"),
+    ("0.00", "0.00", "0.00", "-0.01", "-0.01"),
 ])
 def test_actual_rounded_charges_use_the_cost_direction_and_add_across_chains(cap, first, second, own, total):
     current = position("MANUELLER_BETRAG", gross=cap)
@@ -364,6 +365,24 @@ def test_finalizing_a_zero_replacement_checks_the_remaining_rounded_charges(sign
 
     fits = {**pending, FIRST: [D("40.00") * sign]}
     require_charged_total_across_statements(current, THIS, D(0), fits, finalizing=True)
+
+
+@pytest.mark.parametrize("key", [*sorted(DIRECT_KEYS), "WOHNFLAECHE", None])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_non_recoverable_cost_refuses_retained_charges_and_credits_when_replaced(key, sign):
+    current = position(key, gross=str(100 * sign), tenant_apportionable="NICHT_UMLAGEFAEHIG")
+    replacing = {THIS: [D("49.59") * sign]}
+    # The 184-day tenant still holds 50.41 euros; its draft correction at zero does not release it.
+    pending = {**replacing, FIRST: [D("50.41") * sign, D(0)]}
+    require_charged_total_across_statements(current, THIS, D(0), pending)
+    require_charged_total_across_statements(current, THIS, D(0), {**replacing, FIRST: [D(0)]}, finalizing=True)
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D(0), pending, finalizing=True)
+    assert (refused.value.other_total, refused.value.own_total, refused.value.total, refused.value.cost_total) == (
+        D("50.41") * sign, D(0), D("50.41") * sign, D(0))
+    opposite = {**pending, SECOND: [D("-50.41") * sign]}
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError):
+        require_charged_total_across_statements(current, THIS, D(0), opposite, finalizing=True)
 
 
 def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path():

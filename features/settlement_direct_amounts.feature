@@ -119,3 +119,13 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     When the manager finalizes the statement of tenant 1 with 80 euros for flat 1
     Then the calculation is refused: 80 euros in other statements and 80 euros in this one are 160 euros against 100 euros
     And the statement of tenant 1 has no cost line and no total
+
+  Scenario: A correction cannot leave another tenant charged for a non-recoverable cost
+    Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
+    And the statement of tenant 1 is finalized with 100 euros for flat 1
+    And the statement of tenant 2 is finalized with 100 euros for flat 1
+    And the two finalized statements charge 49.59 euros and 50.41 euros for the cost
+    And the cost is corrected to be non-recoverable
+    When the manager finalizes a correction of the first statement without any amounts
+    Then finalization is refused because the other tenant's 50.41 euros exceed the zero tenant limit
+    And the correction remains a draft and both finalized statements keep their amounts

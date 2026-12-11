@@ -406,6 +406,44 @@ async def test_removing_a_charge_checks_the_remaining_total_when_the_correction_
     assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
 
 
+@pytest.mark.parametrize("standing_sibling", [True, False], ids=["retained-charge", "no-remaining-charge"])
+async def test_replacing_a_charge_after_the_non_recoverable_version_moves_out_of_the_period(
+    client_a_admin, period_data_cleanup, standing_sibling,
+):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(2,))
+    first = await post(api, house, 1, "finalize", [(0, "100.00")])
+    assert first.status_code == 200 and cost_lines(first.json()) == [Decimal("49.59")], first.text
+    if standing_sibling:
+        second = await post(api, house, 2, "finalize", [(0, "100.00")])
+        assert second.status_code == 200 and cost_lines(second.json()) == [Decimal("50.41")], second.text
+
+    weighted = await correct_cost(api, house["cost"], tenant_distribution_key="WOHNFLAECHE")
+    latest = await correct_cost(
+        api, weighted, tenant_apportionable="NICHT_UMLAGEFAEHIG",
+        invoice_date="2026-12-31", service_period_from="2026-01-01", service_period_to="2026-12-31",
+    )
+    original_id = house["rows"][0]["run"]["id"]
+    replacement = await create(api, f"/api/settlements/{original_id}/correction", {})
+    await attest_statement(api, replacement)
+    endpoint = f"/api/settlements/{replacement['id']}"
+    originals = [await run_of(api, house, tenant) for tenant in (1, 2)]
+    for action in ("preview", "compute"):
+        draft = await api.post(f"{endpoint}/{action}", json={})
+        assert draft.status_code == 200 and cost_lines(draft.json()) == [], draft.text
+
+    final = await api.post(f"{endpoint}/finalize", json={})
+    if standing_sibling:
+        assert final.status_code == 422, final.text
+        assert final.json()["detail"]["cost_entry_id"] == latest["id"]
+        assert totals(final) == tuple(map(Decimal, ("50.41", "0.00", "50.41", "0.00")))
+        assert (await api.get(endpoint)).json()["status"] == "draft"
+    else:
+        assert final.status_code == 200 and cost_lines(final.json()) == [], final.text
+        assert (await api.get(endpoint)).json()["status"] == "finalized"
+    assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
+
+
 async def test_rounding_from_separate_manual_splits_cannot_exceed_the_cost(client_a_admin, period_data_cleanup):
     api = client_a_admin
     house = await flats(api, 90, tenants=(0,), cost_more={
