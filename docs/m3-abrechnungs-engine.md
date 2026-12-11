@@ -294,18 +294,28 @@ equal to the statement's last day and skips MANUAL and superseded statements.
 Revision 0242 gives the lease edit a dedicated reader because the frozen-credit
 reader used to prepare a statement requires a valid accounting-scope context.
 `lease_end_credit_inputs` checks the caller's live organization role and lease
-read and prepare access. Its evidence is limited to candidate periods, affected
-snapshot buckets, and the historical booking aggregates and earlier credits
-needed to compare those buckets. The guard uses the recorded lease span and
-existing cumulative cent rules where proration could change. It replays a
-recorded zero, since a shorter occupied month can move a rounded share from
-zero to one cent. A later reversal leaves the original booking available for
-the comparison. A bucket absent from the complete snapshot credited zero,
-including when a payment was booked afterwards. A
-legacy statement's total is checked against retained booking evidence when it
-lacks a breakdown. If the evidence cannot establish the outcome, the edit is
-refused with an incomplete-booking-history explanation. The lease edit, settlement
-finalization, and payment booking serialize on the same financial-inputs lock.
+read and prepare access. It checks which statement windows can change a bucket's
+share before reading historical booking amounts. A frozen credit for a wholly
+covered assignment can establish that its amount stays the same even when the
+original lease end is missing. Where proration matters, the guard compares the
+frozen credit with the existing cumulative-cent calculation. If necessary, it
+tests possible original end dates within the assigned month or year.
+
+A recorded zero is replayed since a shorter occupied month can move a rounded
+share from zero to one cent. A later reversal leaves the original booking
+available for that comparison. A bucket absent from the complete snapshot had
+no credit to protect from a later booking. A legacy statement's total is checked
+against retained booking evidence when it lacks a breakdown. The edit is refused
+with an incomplete-booking-history explanation when the evidence cannot establish
+the outcome.
+
+Tenant statement corrections record `superseded_after_lock_at` on the existing
+`settlement.superseded` audit event. The guard reads it to establish which earlier
+windows were active when a later statement finalized. An older correction's
+transaction-start timestamp supplies a lower bound. If the remaining interval
+spans finalization and the earlier window could affect the result, the guard
+reports incomplete history. The lease edit, finalization, reversal, and payment
+booking serialize on the same financial-inputs lock.
 
 If a statement boundary splits a month, that
 month's share is prorated by its days using cumulative cent boundaries, so

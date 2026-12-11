@@ -32,7 +32,8 @@ COLUMNS = ('lease_id', 'window_start', 'window_end', 'credits', 'legacy_lease_en
 
 
 async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='finalized', superseded=False,
-                           source='DERIVED', lease='lease', breakdown=True, lease_end='2025-06-30', payload=None):
+                           source='DERIVED', lease='lease', breakdown=True, lease_end='2025-06-30',
+                           has_finalized_at=True, payload=None):
     """A tenant statement of the lease bound to `scope`, finalized and active unless said otherwise.
 
     `credits` maps (year, month) to the amount the statement froze. `breakdown=False` leaves it out of the snapshot,
@@ -58,11 +59,12 @@ async def freeze_statement(ids, scope, start, end, credits, *, kind=NK, status='
 
     async def insert(connection, identifier, state):
         finalized = state == 'finalized'
+        finalized_values = f",:digest,{'now()' if has_finalized_at else 'NULL'},:clerk" if finalized else ''
         await connection.execute(text(f"""INSERT INTO settlement_run(id,organization_id,property_id,run_type,period_start,period_end,
             unit_id,lease_agreement_id,tenant_profile_id,status,engine_version,advance_payments_source,heating_advance_payments_source,
             snapshot_payload{',snapshot_sha256,finalized_at,finalized_by' if finalized else ''})
             VALUES (:id,:org,:property,'BK_MIETER',:start,:end,:unit_id,:lease_id,:profile,:state,'test',:nk_source,:hk_source,
-            CAST(:payload AS jsonb){',:digest,now(),:clerk' if finalized else ''})"""), {**params, 'id': identifier, 'state': state})
+            CAST(:payload AS jsonb){finalized_values})"""), {**params, 'id': identifier, 'state': state})
         if scope is not None:
             await connection.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,settlement_run_id,origin,reason,reviewed_by)
                 VALUES (:org,:property,:sphere,:id,'REVIEWED','Statement fixture',:actor)"""), {**params, 'id': identifier})

@@ -148,6 +148,49 @@ async def test_an_absent_frozen_lease_span_cannot_be_substituted_with_the_live_e
     assert await lease_end(ids) == '2025-10-03'
 
 
+async def test_a_whole_credited_month_remains_unchanged_without_its_original_lease_end(migrator_session, scope_seed):
+    ids = await paid(migrator_session, scope_seed, NK, {month: [] for month in range(2, 13)})
+    await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-12-31', {(2025, 1): '100.00'}, payload={'inputs': {
+        'advance_payments_source': 'DERIVED',
+        'lease_periods': [{'lease_agreement_id': str(ids['lease']), 'from': '2024-01-01'}],
+        'advance_payment_credits': [{'year': 2025, 'month': 1, 'amount': '100.00'}],
+    }})
+    # Every old lease span that can credit January covers some of it. The statement covers all of those days,
+    # so both the old and new lease spans credit the whole booked January amount.
+    answer = await patch_end(ids, 'actor', '2025-09-30')
+    assert answer.status_code == 200, answer.text
+    assert await lease_end(ids) == '2025-10-01'
+
+
+async def test_the_reader_omits_booking_amounts_outside_every_relevant_window(migrator_session, scope_seed):
+    ids = await paid(migrator_session, scope_seed, NK, {10: [('123.45', None)]})
+    await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-06-30',
+        {**months(1, 6), (2025, 10): '0.00'}, lease_end=None)
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("SELECT set_config('app.current_org_id',:org,true), "
+                                          "set_config('app.current_user_id',:actor,true)"),
+                                     {key: str(ids[key]) for key in ('org', 'actor')})
+            rows = (await connection.execute(text("SELECT period_month,bookings FROM lease_end_credit_inputs("
+                ":org,:lease,DATE '2025-05-31')"), ids)).all()
+            assert all(month != 10 or not booking for month, booking in rows)
+    finally:
+        await engine.dispose()
+
+
+async def test_an_unknown_finalization_time_does_not_exclude_a_possible_prior_window(migrator_session, scope_seed):
+    ids = await paid(migrator_session, scope_seed, NK, {10: [('100.00', None)]})
+    # A late October advance may have been reconciled by the earlier calendar statement while the October
+    # statement was still active. The later statement never occupied October by itself.
+    await freeze_statement(ids, 'scope', '2025-10-01', '2025-12-31', {(2025, 10): '0.00'}, superseded=True, lease_end=None)
+    await freeze_statement(ids, 'second_scope', '2025-01-01', '2025-06-30', {(2025, 10): '100.00'},
+                           lease_end=None, has_finalized_at=False)
+    answer = await patch_end(ids, 'actor', '2025-05-31')
+    assert answer.status_code == 409, answer.text
+    assert 'vom 01.01.2025 bis 30.06.2025 ist unvollständig' in answer.json()['detail']['message']
+
+
 @pytest.mark.parametrize('run', [{'superseded': True}, {'source': 'MANUAL'}, {'status': 'draft'}])
 async def test_an_inactive_or_manual_statement_does_not_block_the_lease_end(migrator_session, scope_seed, run):
     ids = await world(migrator_session, scope_seed, 'second_scope', **run)
@@ -182,7 +225,7 @@ async def test_the_period_and_aggregate_reader_requires_live_write_access_to_the
             result = await inputs()
             assert tuple(result.keys()) == ('window_number', 'window_start', 'window_end', 'payment_type', 'lease_start',
                 'lease_end', 'period_year', 'period_month', 'credit', 'legacy_total', 'bookings', 'prior_credits',
-                'incomplete', 'prior_incomplete', 'span_incomplete')
+                'incomplete', 'prior_incomplete', 'span_incomplete', 'withdrawn')
             rows = result.all()
             assert {(row.window_start, row.window_end, row.payment_type) for row in rows} == {
                 (date(2025, 1, 1), date(2025, 12, 31), NK)}

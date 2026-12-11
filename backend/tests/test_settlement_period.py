@@ -1,9 +1,14 @@
 """Property periods, validation and frozen historical periods through the API."""
+import asyncio
 from decimal import Decimal
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.conftest import MIGRATOR_URL
 from tests.settlement_period_support import period_data_cleanup  # noqa: F401
 from tests.settlement_period_support import period_property, create, statement, booked
 from tests.financial_coverage_helpers import attest_fixture
+from tests.test_weg_finalize_previous_correction_draft import hold_lock, wait_for
 
 
 pytestmark = pytest.mark.usefixtures("period_data_cleanup")
@@ -171,12 +176,27 @@ async def _finalize_derived(api, data, start, end, expected):
 
 
 @pytest.mark.parametrize('before,late,expected', [('0.02', '0.01', 200), ('0.03', None, 409)])
-async def test_partial_month_lease_end_preserves_the_original_cumulative_cents(client_a_admin, april, before, late, expected):
+@pytest.mark.parametrize('has_span', [True, False])
+async def test_partial_month_lease_end_preserves_the_original_cumulative_cents(
+        client_a_admin, april, before, late, expected, has_span, monkeypatch):
+    from app.services.settlement_service import SettlementService
+
     api = client_a_admin
     await booked(api, april, 2025, 10, amount=before)
     # 2 and 3 cents each allocate 1 cent to October 2–16. On a lease ending October 2 the allocation is
     # 2 - floor(2/2) = 1 cent or 3 - floor(3/2) = 2 cents respectively. A late cent cannot change the first case.
-    frozen = await _finalize_derived(api, april, '2025-10-02', '2025-10-16', '0.01')
+    with monkeypatch.context() as legacy:
+        if not has_span:
+            snapshot = SettlementService._snapshot_with_meter_sources
+
+            def without_recorded_end(service, inputs, result):
+                value = snapshot(service, inputs, result)
+                for lease in value['inputs']['lease_periods']:
+                    lease.pop('to')
+                return value
+
+            legacy.setattr(SettlementService, '_snapshot_with_meter_sources', without_recorded_end)
+        frozen = await _finalize_derived(api, april, '2025-10-02', '2025-10-16', '0.01')
     if late is not None:
         await booked(api, april, 2025, 10, amount=late)
     answer = await api.patch(f"/api/leases/{april['lease']['id']}", json={'valid_to': '2025-10-02'})
@@ -194,6 +214,66 @@ async def test_a_booked_cent_that_rounded_to_zero_remains_protected(client_a_adm
     assert answer.status_code == 409, answer.text
     assert 'vom 01.10.2025 bis 02.10.2025 ändern' in answer.json()['detail']['message']
     assert (await api.get(f"/api/settlements/{frozen['id']}")).json() == frozen
+
+
+@pytest.mark.parametrize('record_order', [True, False])
+async def test_lease_end_accounts_for_a_correction_waiting_during_finalization(
+        client_a_admin, april, seed_data, monkeypatch, record_order):
+    from app.repositories.audit_repo import AuditRepository
+
+    api = client_a_admin
+    await booked(api, april, 2025, 10, amount='0.02')
+    first = await _finalize_derived(api, april, '2025-10-01', '2025-10-15', '0.00')
+    draft = await create(api, '/api/settlements', statement(april, '2025-10-16', '2025-10-30'))
+    target = f"/api/settlements/{draft['id']}"
+    derived = await api.patch(target + '/advance-payments-derived', params={'period_year': 2025})
+    assert derived.status_code == 200, derived.text
+    assert Decimal(derived.json()['advance_payments_total']) == Decimal('0.01')
+    await attest_fixture(api, 'settlement', draft['id'], {
+        'advance_payments_total': '0.01', 'advance_payments_source': 'DERIVED',
+        'heating_advance_payments_total': '0.00', 'heating_advance_payments_source': 'DERIVED',
+    })
+
+    if not record_order:
+        insert_audit = AuditRepository.create
+
+        async def old_correction_audit(repo, event):
+            if event.action == 'settlement.superseded':
+                event.payload_diff.pop('superseded_after_lock_at', None)
+            await insert_audit(repo, event)
+
+        monkeypatch.setattr(AuditRepository, 'create', old_correction_audit)
+
+    engine = create_async_engine(MIGRATOR_URL)
+    tasks = []
+    try:
+        async with engine.connect() as holder:
+            blocker = await hold_lock(holder, seed_data['org_a_id'])
+            tasks.append(asyncio.create_task(api.post(target + '/finalize', json={})))
+            await wait_for(holder, blocker, 1)
+            tasks.append(asyncio.create_task(api.post(f"/api/settlements/{first['id']}/correction")))
+            await wait_for(holder, blocker, 2)
+            await holder.rollback()
+        finalized, correction = [await asyncio.wait_for(task, timeout=20) for task in tasks]
+        assert finalized.status_code == 200, finalized.text
+        assert correction.status_code == 201, correction.text
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("""SELECT later.finalized_at>correction.created_at
+                FROM settlement_run later,settlement_run correction
+                WHERE later.id=CAST(:later AS uuid) AND correction.id=CAST(:correction AS uuid)"""),
+                {'later': draft['id'], 'correction': correction.json()['id']})
+        # With the first window, the shortened lease allocates 2 cents across both windows and subtracts
+        # the frozen zero. Without the first window, the later statement would still credit only 1 cent.
+        answer = await api.patch(f"/api/leases/{april['lease']['id']}", json={'valid_to': '2025-10-29'})
+        assert answer.status_code == 409, answer.text
+        message = answer.json()['detail']['message']
+        assert 'vom 16.10.2025 bis 30.10.2025' in message
+        assert ('Buchungshistorie' in message) is not record_order
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await engine.dispose()
 
 
 async def test_partial_month_replays_the_attribution_of_an_offsetting_refund(client_a_admin, april):

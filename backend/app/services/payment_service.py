@@ -1369,17 +1369,21 @@ class PaymentService:
             # missing-history rule as advance derivation when the retained bookings cannot establish its past share.
             if window.span_incomplete:
                 return window.window_start, window.window_end, True
-            pairs = [(row, self._lease_end_replay(row, last_day)) for row in rows if row.period_year is not None]
-            old_total = sum((old[0] for _, (old, _) in pairs), Decimal('0.00'))
+            pairs = []
+            for row in rows:
+                if row.period_year is not None:
+                    replay = self._lease_end_replay(row)
+                    pairs.append((replay(row.lease_end), replay(last_day)))
+            old_total = sum((old[0] for old, _ in pairs), Decimal('0.00'))
             if old_total == window.legacy_total and all(not (row.incomplete or row.prior_incomplete) for row in rows):
-                if any(old != new for _, (old, new) in pairs):
+                if any(old != new for old, new in pairs):
                     return window.window_start, window.window_end, False
             else:
                 return window.window_start, window.window_end, True
         return None
 
     @staticmethod
-    def _lease_end_replay(row, last_day):
+    def _lease_end_replay(row):
         """Apply the existing cent allocation to the retained bookings and earlier frozen contributions."""
         start, end = row.window_start, row.window_end
         year, month = row.period_year, row.period_month
@@ -1400,38 +1404,32 @@ class PaymentService:
                 return (Decimal('0.00'),) * 3
             return bucket.amount, bucket.combined_amount, bucket.unallocated_amount
 
-        return replay(row.lease_end), replay(last_day)
+        return replay
 
     @classmethod
     def _frozen_lease_end_credit(cls, row, last_day):
-        year, month = row.period_year, row.period_month
-        first = date(year, month or 1, 1)
-        last = date(year, month, monthrange(year, month)[1]) if month else date(year, 12, 31)
-        start = max(first, row.lease_start)
-        old_end, new_end = min(last, row.lease_end or date.max), min(last, last_day)
-
-        def share_shape(left, right, end):
-            if max(start, left) > min(end, right):
-                return 'empty'
-            if left <= start and end <= right:
-                return 'whole'
-            return end
-
-        windows = [(row.window_start, row.window_end),
-                   *((date.fromisoformat(prior[0]), date.fromisoformat(prior[1])) for prior in row.prior_credits)]
         frozen = tuple(Decimal(amount) for amount in row.credit)
-        if not row.prior_credits and not row.prior_incomplete and share_shape(*windows[0], new_end) == 'empty':
+        if row.withdrawn:
             return 'changed' if any(frozen) else 'unchanged'
+        if row.incomplete or row.prior_incomplete:
+            return 'incomplete'
+        replay = cls._lease_end_replay(row)
+        proposed = replay(last_day)
         if row.span_incomplete:
+            if proposed == frozen:
+                return 'unchanged'
+            # Only ends in the assigned month or year can produce distinct shares. The day before it represents
+            # no overlap and its last day also represents an open end. Require a match to the frozen result.
+            year, month = row.period_year, row.period_month
+            first = date(year, month or 1, 1)
+            last = date(year, month, monthrange(year, month)[1]) if month else date(year, 12, 31)
+            earliest = max(row.lease_start.toordinal(), first.toordinal() - 1)
+            if any(replay(date.fromordinal(day)) == frozen for day in range(earliest, last.toordinal() + 1)):
+                return 'changed'
             return 'incomplete'
-        if old_end == new_end or (not row.prior_incomplete and all(
-                share_shape(left, right, old_end) == share_shape(left, right, new_end) for left, right in windows)):
-            return 'unchanged'
-
-        old, new = cls._lease_end_replay(row, last_day)
-        if row.incomplete or row.prior_incomplete or old != frozen:
+        if replay(row.lease_end) != frozen:
             return 'incomplete'
-        return 'changed' if old != new else 'unchanged'
+        return 'changed' if proposed != frozen else 'unchanged'
 
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,

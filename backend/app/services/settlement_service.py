@@ -957,7 +957,9 @@ class SettlementService:
                 entity_type="settlement_run",
                 entity_id=original.id,
                 action="settlement.superseded",
-                payload_diff={"superseded_by_id": str(new_run.id)},
+                payload_diff={"superseded_by_id": str(new_run.id),
+                              **({"superseded_after_lock_at": datetime.now(timezone.utc).isoformat()}
+                                 if original.run_type == "BK_MIETER" else {})},
             )
         )
         await self._audit.create(
