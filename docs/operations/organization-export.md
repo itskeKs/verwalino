@@ -209,6 +209,15 @@ any other record beside saved settings still returns 409. The admission function
 reveals only this boolean and collisions of administrator-supplied UUIDs, never
 foreign row contents.
 
+The import result and its `organization.import.completed` audit event share the
+same `row_counts`. The summary in the data import card adds these counts.
+Each restored archive record counts once, including the updated organization,
+creation receipts, CSV import batches and verified document references created
+by database triggers. Reused users, reused memberships, seeded cost categories
+and skipped evidence add zero. Linking a reversal to its original adds no
+extra count, and the new completion event itself is outside the tally. The
+archive manifest and admission limits still count incoming archive records.
+
 Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
 time and administrator recorded at hosted sign-up) are exported with the
 organization but never imported: an assent is evidence this installation
@@ -681,9 +690,10 @@ while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
 not a claim that registration occurred earlier. Files are restored through `put_document`, with upload, storage and
 property/unit quotas. Rollback removes newly written files and all inserted rows.
-The result reports archive row counts and the source-to-target entity ID map.
+The result reports restored row counts and the source-to-target entity ID map.
 
-Unresolved FK dependencies produce **422** with a German `message` and
+Missing dependencies, including a record named in a CSV import batch, produce
+**422** with a German `message` and
 `missing_dependencies` entries (`entity`, `source_ids`, `count`), also recorded
 in the application import log. No domain rows or files are committed. Cycles and
 historical configurations that cannot satisfy current custody/integrity rules

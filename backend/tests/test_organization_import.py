@@ -1342,6 +1342,68 @@ async def payment_rows(rent_db, ids):
     return {row['id']: dict(row) for row in rows}
 
 
+async def test_import_summary_and_audit_count_only_archived_rows_restored(
+    rent_world, import_target, rent_db, export_store, payment_clock,
+):
+    from app.core.storage import make_storage_key
+    from tests.test_creation_receipt_restore import made_in_the_form_and_by_csv
+
+    original = b'%PDF-1.4\nportable original\n%%EOF'
+    digest = hashlib.sha256(original).hexdigest()
+    uri = make_storage_key(str(rent_world['org']), digest)
+    export_store.put(uri, original, content_type='application/pdf')
+    await rent_db.execute(text("""INSERT INTO property_document(organization_id,property_id,doc_type,title,
+        original_filename,mime_type,content_byte_size,content_sha256,storage_uri,storage_backend,page_count)
+        VALUES (:org,:property,'DECLARATION','Portable original','original.pdf','application/pdf',:size,:digest,:uri,'LOCAL_FS',1)"""),
+        {**rent_world, 'size': len(original), 'digest': digest, 'uri': uri})
+    await rent_db.execute(text("""INSERT INTO legal_document_assent(organization_id,user_id,document,version,assented_at)
+        VALUES (:org,:admin,'TERMS','2026-11-13',now())"""), rent_world)
+    await rent_db.execute(text("""INSERT INTO organization_ai_confirmation
+        (organization_id,confirmed_by_user_id,provider,base_url,text_version)
+        VALUES (:org,:admin,'openai',NULL,'1')"""), rent_world)
+    await rent_db.commit()
+    async with api_client(rent_world) as api:
+        await made_in_the_form_and_by_csv(api, rent_world)
+        await reversed_payment_world(api, rent_world, payment_clock)
+    files = unpack(await exported(rent_world))
+    manifest = json.loads(files['manifest.json'])
+    assert manifest['row_counts']['legal_document_assent'] == manifest['row_counts']['organization_ai_confirmation'] == 1
+    assert manifest['row_counts']['user'] == manifest['row_counts']['membership'] == 3
+    assert manifest['row_counts']['cost_category'] > 0
+
+    # Deletion state is never in a current export. An empty entry remains harmless; a row is refused.
+    assert 'organization_deletion' not in manifest['row_counts']
+    manifest['entity_order'].append('organization_deletion')
+    manifest['row_counts']['organization_deletion'] = 1
+    files['entities/organization_deletion.jsonl'] = json.dumps({'organization_id': str(rent_world['org'])}).encode() + b'\n'
+    files['manifest.json'] = json.dumps(manifest).encode()
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()['detail']['entity'] == 'organization_deletion'
+        manifest['row_counts']['organization_deletion'] = 0
+        files['entities/organization_deletion.jsonl'] = b''
+        files['manifest.json'] = json.dumps(manifest).encode()
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+
+    audits = (await rent_db.execute(text("SELECT action,payload_diff FROM audit_event WHERE organization_id=:org"),
+                                    import_target)).all()
+    completion, = [payload for action, payload in audits if action == 'organization.import.completed']
+    # Each source record appears once. No new completion audit, copy of the reused admin, Storno link update,
+    # or second copy of the trigger-created document reference belongs in the tally.
+    expected = dict.fromkeys(manifest['entity_order'], 0)
+    expected.update(organization=1, user=2, membership=2, property=5, unit=4, person=4, tenant_profile=2,
+                    lease_agreement=2, property_creation_receipt=3, master_import_batch=1, bank_account=1,
+                    payment=3, property_document=1, document_ref=1,
+                    audit_event=len(audits) - 1)
+    assert answer.json()['row_counts'] == expected
+    assert completion['row_counts'] == expected
+    assert await rent_db.scalar(text("SELECT name FROM organization WHERE id=:org"), import_target) == 'T23 synthetic'
+    await rent_db.rollback()
+
+
 @pytest.mark.parametrize('rebooked_reversal', [False, True])
 async def test_import_restores_reversed_payments_with_their_storno_links(
     rent_world, import_target, rent_db, export_store, payment_clock, rebooked_reversal,
@@ -2020,6 +2082,33 @@ async def test_import_restores_an_organization_whose_master_data_came_from_the_c
             again = await apply(api, value, projected, request_id)
             assert again.status_code == 201 and again.json() == applied.json(), again.text
         assert await rent_db.scalar(text('SELECT count(*) FROM master_import_batch WHERE organization_id=:org'), rent_world) == 1
+    await rent_db.rollback()
+
+
+async def test_import_refuses_a_csv_batch_that_names_a_missing_record_and_writes_nothing(
+    rent_world, import_target, rent_db, export_store,
+):
+    from tests.test_master_import import apply, body, preview
+
+    async with api_client(rent_world) as api:
+        value = body()
+        applied = await apply(api, value, await preview(api, value))
+        assert applied.status_code == 201, applied.text
+    files = unpack(await exported(rent_world))
+    member = 'entities/master_import_batch.jsonl'
+    batch = json.loads(files[member])
+    named = batch['result']['rows'][0]
+    named['id'] = str(uuid.uuid4())
+    files[member] = json.dumps(batch).encode() + b'\n'
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail']['missing_dependencies'] == [
+        {'entity': named['kind'], 'source_ids': [named['id']], 'count': 1},
+    ]
+    assert await rent_db.scalar(text("SELECT name FROM organization WHERE id=:org"), import_target) == 'Empty target'
+    assert await rent_db.scalar(text("SELECT count(*) FROM master_import_batch WHERE organization_id=:org"), import_target) == 0
+    assert await rent_db.scalar(text("SELECT count(*) FROM audit_event WHERE organization_id=:org"), import_target) == 0
     await rent_db.rollback()
 
 
