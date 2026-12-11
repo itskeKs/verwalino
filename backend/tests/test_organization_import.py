@@ -2008,7 +2008,7 @@ async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes
         archive = await api.post('/api/organizations/export')
         assert archive.status_code == 200, archive.text
     original, storno = pairs[0]
-    source_id = original['id'] if database_error else storno['id']
+    source_id = original['id']
     content = archive.content
     if ambiguous:
         # A separate, unlinked payment has a different spelling of the refused operation's source ID.

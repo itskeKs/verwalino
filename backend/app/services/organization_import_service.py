@@ -1014,8 +1014,9 @@ async def import_organization(db, auth, source):
                 if name == 'payment' and original.get('id') in reversals:
                     # The one change the payment immutability trigger allows on a booked row.
                     archived_payment_id = reversals[original['id']]
+                    archived_payment = {'id': archived_payment_id}
                     with refuse_database_error('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
-                                               name, {'id': archived_payment_id}, entities[name]):
+                                               name, archived_payment, entities[name]):
                         linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
                             'WHERE organization_id=:org AND id=:original'),
                             {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[archived_payment_id]),
@@ -1023,7 +1024,7 @@ async def import_organization(db, auth, source):
                     if linked.rowcount != 1:
                         refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
                                code='IMPORT_PAYMENT_REVERSAL_CHAIN',
-                               **archive_write_details(name, original, entities[name]))
+                               **archive_write_details(name, archived_payment, entities[name]))
         if unresolved:
             refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
         source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
