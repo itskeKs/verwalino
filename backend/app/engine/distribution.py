@@ -30,11 +30,12 @@ one split.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
+from itertools import product
 
 from app.engine.periods import (
     CoverPeriod,
@@ -238,31 +239,105 @@ def direct_amount_facts(
                             f"definition of the amounts it states across statements (#1357)")
 
 
-def _standing_direct_total(groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal) -> Decimal:
-    """Bound the reserved direct inputs across independent statement chains.
+# Check at most this many complete selections per coupled component. Larger components get linear bounds.
+MAX_DIRECT_RESERVATION_SELECTIONS = 64
 
-    Within a chain the effective statement and its draft correction are alternatives. Shared facts count once, at
-    the amount furthest in the cost direction. If a correction changes the facts (for example it switches keys),
-    reserve its largest possible contribution over the shared facts, without summing the mutually exclusive versions.
-    """
-    furthest = max if cost_total >= 0 else min
-    shared: DirectAmountFacts = {}
-    alternatives = []
+
+def _largest_direct_facts(versions: Iterable[DirectAmountFacts]) -> DirectAmountFacts:
+    strongest: DirectAmountFacts = {}
+    for version in versions:
+        for fact, amount in version.items():
+            strongest[fact] = max(strongest.get(fact, amount), amount)
+    return strongest
+
+
+def _coupled_reservations(
+    groups: Sequence[Sequence[DirectAmountFacts]],
+) -> Iterable[list[Sequence[DirectAmountFacts]]]:
+    """Partition chains by shared facts so independent choices never multiply each other's work."""
+    chains_by_fact: dict[tuple, set[int]] = {}
+    for index, versions in enumerate(groups):
+        for version in versions:
+            for fact in version:
+                chains_by_fact.setdefault(fact, set()).add(index)
+
+    unseen = set(range(len(groups)))
+    while unseen:
+        pending = [unseen.pop()]
+        component = []
+        while pending:
+            versions = groups[pending.pop()]
+            component.append(versions)
+            for version in versions:
+                for fact in version:
+                    for index in chains_by_fact.pop(fact, ()):
+                        if index in unseen:
+                            unseen.remove(index)
+                            pending.append(index)
+        yield component
+
+
+def _reservation_component_bounds(groups: Sequence[Sequence[DirectAmountFacts]]) -> tuple[Decimal, Decimal]:
+    """Return a reachable total and an upper bound, with credits already oriented toward the limit."""
+    selections = 1
     for versions in groups:
-        first = versions[0]
-        if any(facts.keys() != first.keys() for facts in versions[1:]):
-            alternatives.append(versions)
+        selections *= len(versions)
+        if selections > MAX_DIRECT_RESERVATION_SELECTIONS:
+            break
+    else:
+        exact = max(sum(_largest_direct_facts(state).values(), Decimal(0)) for state in product(*groups))
+        return exact, exact
+
+    strongest = _largest_direct_facts(version for versions in groups for version in versions)
+    required: set[tuple] = set()
+    for versions in groups:
+        required.update(set(versions[0]).intersection(*versions[1:]))
+    # A missing fact contributes zero. Only facts present in every selection can lower the bound.
+    by_fact = sum((amount if fact in required else max(Decimal(0), amount)
+                   for fact, amount in strongest.items()), Decimal(0))
+    by_chain = sum((max(sum((amount for amount in version.values() if amount > 0), Decimal(0))
+                        for version in versions) for versions in groups), Decimal(0))
+    by_chain += sum((strongest[fact] for fact in required if strongest[fact] < 0), Decimal(0))
+
+    # Pick one actual version per chain. This can prove excess and can coincide with the bound.
+    choice = (max(versions, key=lambda version: sum(version.values(), Decimal(0))) for versions in groups)
+    reachable = sum(_largest_direct_facts(choice).values(), Decimal(0))
+    return reachable, min(by_fact, by_chain)
+
+
+def _standing_direct_bounds(
+    groups: Sequence[Sequence[DirectAmountFacts]], cost_total: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Bound the extreme signed reservation over one reachable version per statement chain."""
+    sign = -1 if cost_total < 0 else 1
+    fixed = _largest_direct_facts(
+        {fact: amount * sign for fact, amount in versions[0].items() if amount}
+        for versions in groups if len(versions) == 1
+    )
+    choices = []
+    for versions in groups:
+        if len(versions) <= 1:
             continue
-        for facts in versions:
-            for fact, amount in facts.items():
-                shared[fact] = furthest(shared[fact], amount) if fact in shared else amount
+        deltas = []
+        for version in versions:
+            delta: DirectAmountFacts = {}
+            for fact, amount in version.items():
+                if not amount:
+                    continue
+                oriented = amount * sign
+                if fact in fixed:
+                    oriented = max(Decimal(0), oriented - fixed[fact])
+                if oriented:
+                    delta[fact] = oriented
+            deltas.append(delta)
+        choices.append(deltas)
 
-    def contribution(facts: DirectAmountFacts) -> Decimal:
-        return sum((furthest(shared[fact], amount) - shared[fact] if fact in shared else amount
-                    for fact, amount in facts.items()), Decimal(0))
-
-    return sum(shared.values(), Decimal(0)) + sum(
-        (furthest(contribution(facts) for facts in versions) for versions in alternatives), Decimal(0))
+    reachable = bound = sum(fixed.values(), Decimal(0))
+    for component in _coupled_reservations(choices):
+        component_reachable, component_bound = _reservation_component_bounds(component)
+        reachable += component_reachable
+        bound += component_bound
+    return reachable * sign, bound * sign
 
 
 def require_direct_total_across_statements(
@@ -276,14 +351,35 @@ def require_direct_total_across_statements(
     """
     if not own or not others:
         return
-    own_original = () if finalizing else others.get(statement_id, ())
     other_groups = [group for slot, group in others.items() if slot != statement_id]
+    own_original = () if finalizing else others.get(statement_id, ({},))
     cost_total = direct_amounts_cap(position)
-    other_total = _standing_direct_total([*other_groups, own_original] if own_original else other_groups, cost_total)
-    total = _standing_direct_total([*other_groups, (*own_original, own)], cost_total)
-    if total != other_total and _beyond_cost(total, cost_total):
-        raise DirectAmountsAcrossStatementsExceedCostError(
-            position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
+    total, bound = _standing_direct_bounds([*other_groups, (*own_original, own)], cost_total)
+    if not _beyond_cost(bound, cost_total):
+        return
+
+    prior_groups = [*other_groups, own_original] if own_original else other_groups
+    other_total, other_bound = _standing_direct_bounds(prior_groups, cost_total)
+    sign = -1 if cost_total < 0 else 1
+    if not finalizing and (bound - other_total) * sign <= 0:
+        return  # The prior reservation still covers every option.
+    if total == bound and other_total == other_bound:
+        if total != other_total:
+            raise DirectAmountsAcrossStatementsExceedCostError(
+                position, other_total, sum(own.values(), Decimal(0)), total, cost_total)
+        return
+
+    if _beyond_cost(total, cost_total):
+        raise DistributionError(
+            f"Für die Kostenposition „{position.label}“ kann eine Kombination der Abrechnungen "
+            f"{_german_amount(total)} € erreichen. Die Umlagegrenze beträgt {_german_amount(cost_total)} €. "
+            "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
+        )
+    raise DistributionError(
+        f"Für die Kostenposition „{position.label}“ konnte nicht sicher geprüft werden, ob die Beträge "
+        f"der Abrechnungen gemeinsam innerhalb der Umlagegrenze von {_german_amount(cost_total)} € bleiben. "
+        "Bitte prüfen Sie die Beträge je Einheit und die offenen Korrekturabrechnungen."
+    )
 
 
 def require_charged_total_across_statements(

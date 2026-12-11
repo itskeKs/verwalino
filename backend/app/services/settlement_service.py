@@ -1284,21 +1284,22 @@ class SettlementService:
                         require_same_manual_unit_amount(position, previous, run.unit_id)
                     for fact, amount in direct_amount_facts(previous, row.statement_id, external_charge=charge).items():
                         stated[fact] = stated.get(fact, Decimal(0)) + amount
-                if stated:
-                    other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
+                other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
         finalized_chains = {row.statement_id for row in standing if row.finalized}
         for cost_id in chains:
             position = positions[cost_id]
-            charges = other_charges[cost_id]
+            charges, reserved = other_charges[cost_id], other_inputs[cost_id]
             for statement_id, versions in charges.items():
                 if statement_id not in finalized_chains:
                     # An independent draft may never be finalized. It cannot offset a committed amount.
                     versions.append(Decimal(0))
+                    if statement_id in reserved:
+                        reserved[statement_id].append({})
             require_charged_total_across_statements(
                 position, run.id, own_charges.get(cost_id, Decimal(0)), charges, finalizing=finalizing)
             require_direct_total_across_statements(
-                position, run.id, own_inputs.get(cost_id, {}), other_inputs[cost_id], finalizing=finalizing)
+                position, run.id, own_inputs.get(cost_id, {}), reserved, finalizing=finalizing)
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

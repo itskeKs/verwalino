@@ -202,6 +202,60 @@ async def test_a_statement_correction_using_the_new_cost_key_reserves_only_the_l
     assert (await post(api, house, 2, "finalize", [(1, "30.00")], new_key, latest)).status_code == 200
 
 
+async def test_two_pending_corrections_share_the_same_original_manual_amount(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, tenants=(2,))
+    for tenant, amount in enumerate(("29.75", "30.25"), 1):
+        original = await post(api, house, tenant, "finalize", [(0, "60.00")])
+        assert original.status_code == 200 and cost_lines(original.json()) == [Decimal(amount)], original.text
+
+    external = "EXTERNE_ABRECHNUNG"
+    latest = await correct_cost(api, house["cost"], tenant_distribution_key=external)
+    replacements = []
+    for row in house["rows"]:
+        replacement = await create(api, f"/api/settlements/{row['run']['id']}/correction", {})
+        await attest_statement(api, replacement)
+        replacements.append(replacement)
+    originals = [await run_of(api, house, tenant) for tenant in (1, 2)]
+
+    # Both original versions reserve one shared 60.00. One external replacement alongside an original
+    # reserves 80.00. Two external replacements reserve 40.00. None of the four states exceeds 100.00.
+    replacement_inputs = []
+    for replacement, (start, end) in zip(replacements, (("2025-01-01", "2025-06-30"), ("2025-07-01", "2025-12-31")),
+                                        strict=True):
+        body = amounts_body(house, [(0, "20.00")], external, latest)
+        body["external_amounts"][0].update(period_from=start, period_to=end)
+        endpoint = f"/api/settlements/{replacement['id']}"
+        computed = await api.post(f"{endpoint}/compute", json=body)
+        assert computed.status_code == 200 and cost_lines(computed.json()) == [Decimal(20)], computed.text
+        replacement_inputs.append((endpoint, body))
+
+    assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
+    for endpoint, body in replacement_inputs:
+        finalized = await api.post(f"{endpoint}/finalize", json=body)
+        assert finalized.status_code == 200 and cost_lines(finalized.json()) == [Decimal(20)], finalized.text
+
+
+async def test_overlapping_manual_reservations_fit_both_external_replacements(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 105, tenants=(1, 1, 1, 0, 0, 0))
+    for tenant, pair in enumerate(((3, 4), (4, 5), (3, 5)), 1):
+        inputs = [(tenant - 1, "1.00"), *((index, "30.00") for index in pair)]
+        original = await post(api, house, tenant, "finalize", inputs)
+        assert original.status_code == 200 and cost_lines(original.json()) == [Decimal(1)], original.text
+
+    external = "EXTERNE_ABRECHNUNG"
+    latest = await correct_cost(api, house["cost"], tenant_distribution_key=external)
+    # Keep statement 3. The four choices for statements 1 and 2 reserve 93, 102, 102 and 81 euros.
+    # In each of the 102-euro choices one statement uses external amounts and the other keeps its manual inputs.
+    for index, row in enumerate(house["rows"][:2]):
+        replacement = await create(api, f"/api/settlements/{row['run']['id']}/correction", {})
+        await attest_statement(api, replacement)
+        body = amounts_body(house, [(index, "10.00")], external, latest)
+        computed = await api.post(f"/api/settlements/{replacement['id']}/compute", json=body)
+        assert computed.status_code == 200 and cost_lines(computed.json()) == [Decimal(10)], computed.text
+
+
 async def test_dated_external_amount_charged_in_full_in_two_periods_counts_in_each(client_a_admin, period_data_cleanup):
     api = client_a_admin
     key = "EXTERNE_ABRECHNUNG"

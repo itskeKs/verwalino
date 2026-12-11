@@ -32,6 +32,7 @@ import pytest
 
 from app.engine.distribution import (
     DirectAmountsAcrossStatementsExceedCostError,
+    _standing_direct_bounds,
     direct_amount_facts,
     require_charged_total_across_statements,
     require_direct_total_across_statements,
@@ -146,6 +147,84 @@ def test_alternatives_can_reserve_external_charges_even_when_their_manual_facts_
     with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as caught:
         require_direct_total_across_statements(excessive, THIS, direct_amount_facts(excessive, THIS), pending)
     assert (caught.value.other_total, caught.value.total) == (D("90.00"), D("100.01"))
+
+
+def reserved_total_oracle(groups, direction):
+    """Enumerate one reachable selection per chain. Each flat-period or external run appears once per selection."""
+    totals = []
+    for selection in product(*groups):
+        facts = {fact for version in selection for fact in version}
+        totals.append(sum(
+            (max(version[fact] * direction for version in selection if fact in version) for fact in facts), D(0),
+        ))
+    return max(totals) * direction
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["charges", "credits"])
+def test_direct_reservations_follow_reachable_choices(direction):
+    def manual(amount, period=None):
+        cost = position("MANUELLER_BETRAG", [(UNIT_1, amount * direction)])
+        if period is not None:
+            cost = replace(cost, service_period_from=period[0], service_period_to=period[1])
+        return direct_amount_facts(cost, FIRST)
+
+    def external(statement, amount):
+        cost = position("EXTERNE_ABRECHNUNG", [(UNIT_1, amount * direction)])
+        return direct_amount_facts(cost, statement)
+
+    original = manual(60)
+    moved = manual(50, JAN_JUN)
+    first, second = external(FIRST, 20), external(SECOND, 20)
+    empty = manual(0)
+    opposing = manual(-12)
+    # Fixed statement 3 reserves X and Z as well as its own 1.00. The other options overlap in Y.
+    a, b, c, x, y, z = (("unit", uuid.UUID(int=9000 + number), *JAN_JUN) for number in range(6))
+    overlapping = (
+        ({a: D(direction), x: D(30 * direction), y: D(30 * direction)}, external(FIRST, 10)),
+        ({b: D(direction), y: D(30 * direction), z: D(30 * direction)}, external(SECOND, 10)),
+        ({c: D(direction), x: D(30 * direction), z: D(30 * direction)},),
+    )
+    cases = (
+        (overlapping, 102),
+        (((original, first), (original, second)), 80),
+        (((original, moved), (original, moved)), 110),
+        (((original, first), (original,)), 80),
+        (((original, empty), (original, empty)), 60),
+        (((original, first), (original, second), (empty,)), 80),
+        (((original, original), (empty,), (moved, empty)), 110),
+        (((empty,), (empty,)), 0),
+        (((opposing,), (moved, empty)), 38),
+        (((opposing, empty), (moved,)), 50),
+    )
+    for groups, expected in cases:
+        assert reserved_total_oracle(groups, direction) == expected * direction
+        assert _standing_direct_bounds(groups, D(100 * direction)) == (expected * direction,) * 2, groups
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["charges", "credits"])
+def test_large_coupled_reservations_accept_a_safe_bound_or_report_uncertainty(direction):
+    own_facts = {("run", THIS): D(direction)}
+    shared = ("unit", UNIT_1, *JAN_JUN)
+    others = {}
+    for number in range(7):
+        statement = uuid.UUID(int=8000 + number)
+        others[statement] = [{shared: D(30 * direction)}, {("run", statement): D(10 * direction)}]
+    groups = [*others.values(), (own_facts,)]
+    assert reserved_total_oracle(groups, direction) == 91 * direction
+    assert _standing_direct_bounds(groups, D(101 * direction)) == (31 * direction, 101 * direction)
+
+    fits = position("EXTERNE_ABRECHNUNG", gross=str(101 * direction))
+    require_direct_total_across_statements(fits, THIS, own_facts, others)
+    current = replace(fits, gross_amount=D(95 * direction))
+    with pytest.raises(DistributionError, match="nicht sicher geprüft") as refused:
+        require_direct_total_across_statements(current, THIS, own_facts, others)
+    assert not isinstance(refused.value, DirectAmountsAcrossStatementsExceedCostError)
+    assert "101,00" not in str(refused.value)
+
+    current = replace(fits, gross_amount=D(25 * direction))
+    with pytest.raises(DistributionError, match="31,00 € erreichen") as proved:
+        require_direct_total_across_statements(current, THIS, own_facts, others)
+    assert "101,00" not in str(proved.value)
 
 
 # ===========================================================================
