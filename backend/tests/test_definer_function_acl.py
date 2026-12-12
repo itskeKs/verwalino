@@ -29,8 +29,13 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
+from tests.test_invoice_source_custody import store as store, fixture
 from tests.test_m6_zahlungen import m6_seed as m6_seed  # noqa: F401  (organization A's rows the probes name)
+from tests.test_scoped_account_statements import client
+from tests.test_visual_extract_artifacts import basis
 
 RUNTIME_ROLES = ("app_rw", "app_worker", "app_review")
 REVISION = "migrations.versions.0211_definer_trigger_functions_closed"
@@ -288,7 +293,7 @@ DEFINER_ALLOW_LIST = {
     "visual_disclosure_list(uuid,uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
     "visual_disclosure_outgoing(uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
     "visual_disclosure_target(uuid,uuid,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
-    "visual_extract_content(uuid,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),  # looks its artifact up before the organization check (follow-up of #972)
+    "visual_extract_content(uuid,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),
     "visual_extract_history(uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_extract_service.py", "org"),
     "weg_draft_delete_reason(uuid,uuid)": ("app_rw", "repositories/settlement_repo.py", "org"),
     "withdraw_visual_disclosure(uuid,uuid,uuid,uuid,text,boolean)": ("app_rw", "services/visual_disclosure_service.py", "org"),
@@ -727,3 +732,39 @@ async def test_revision_0237_revokes_execute_and_its_downgrade_restores_the_gran
         assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
     finally:
         await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+async def test_visual_extract_content_refuses_foreign_and_unknown_artifacts_equally(
+    migrator_session, app_rw_session, scope_seed, store, seed_data,
+):
+    # Confirm the patch is installed before exercising runtime denials.
+    definition = await migrator_session.scalar(text(
+        "SELECT pg_get_functiondef('public.visual_extract_content(uuid,uuid)'::regprocedure)"
+    ))
+    lookup = definition.index("SELECT * INTO artifact FROM public.visual_extract_artifact")
+    role_check = definition.find("IF session_user <> 'app_rw' THEN")
+    organization_check = definition.find("PERFORM public.lock_intake(org);")
+    assert 0 <= role_check < organization_check < lookup
+
+    ids = await fixture(migrator_session, scope_seed)
+    async with client(ids) as api:
+        _, _, first, _, body = await basis(api, ids)
+        reply = await api.post('/api/logical-documents/' + first['id'] + '/visual-extracts', json=body,
+                               headers={'Idempotency-Key': str(uuid.uuid4())})
+        assert reply.status_code == 201, reply.text
+
+    artifact = uuid.UUID(reply.json()['id'])
+    unknown = uuid.uuid4()
+    session = app_rw_session
+    await session.execute(text("SELECT set_config('app.current_org_id', :org, true), "
+                               "set_config('app.current_user_id', :actor, true)"),
+                          {'org': str(seed_data['org_b_id']), 'actor': str(seed_data['user_b_admin_id'])})
+    read_content = text('SELECT public.visual_extract_content(:org,:target)')
+    for org, message in ((ids['org'], 'Intake organization required'),
+                         (seed_data['org_b_id'], 'Visual extract inaccessible')):
+        for target in (artifact, unknown):
+            with pytest.raises(DBAPIError) as error:
+                async with session.begin_nested():
+                    await session.execute(read_content, {'org': org, 'target': target})
+            assert (error.value.orig.sqlstate, error.value.orig.__cause__.message) == ('42501', message)
