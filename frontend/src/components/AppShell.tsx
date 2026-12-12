@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Building2, Inbox, LayoutDashboard, X } from "lucide-react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useDesignTheme } from "../design/useDesignTheme";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
@@ -24,7 +24,8 @@ export function AppShell({ children }: Props) {
 function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { theme } = useDesignTheme();
-  const desktopQuery = theme === "warm" ? "(min-width: 1024px)" : "(min-width: 768px)";
+  const today = useLocation().pathname === "/";
+  const desktopQuery = today ? "(min-width: 900px)" : theme === "warm" ? "(min-width: 1024px)" : "(min-width: 768px)";
   const [desktop, setDesktop] = useState(() => window.matchMedia(desktopQuery).matches);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const desktopNavRef = useRef<HTMLDivElement>(null);
@@ -70,6 +71,7 @@ function AppFrame({ children }: Props) {
       <div
         className={`app-layout app-layout--${theme}`}
         data-design-theme={theme}
+        data-page={today ? "today" : undefined}
         data-navigation={desktop ? "desktop" : "mobile"}
         onFocusCapture={(event: FocusEvent<HTMLElement>) => {
           navigationHadFocus.current = event.target === toggleRef.current
@@ -78,8 +80,8 @@ function AppFrame({ children }: Props) {
         }}
       >
         {desktop ? (
-          <div ref={desktopNavRef} className="flex min-h-0 shrink-0">
-            <Sidebar onClose={() => setSidebarOpen(false)} />
+          <div ref={desktopNavRef} className="app-desktop-nav flex min-h-0 shrink-0">
+            <Sidebar todayDesktop={today} onClose={() => setSidebarOpen(false)} />
           </div>
         ) : (
           <Dialog.Portal>
@@ -128,7 +130,7 @@ function AppFrame({ children }: Props) {
             navigationButtonRef={toggleRef}
           />
           <nav className="mobile-shortcuts" aria-label="Schnellnavigation">
-            <NavLink to="/" end><LayoutDashboard aria-hidden="true" />Übersicht</NavLink>
+            <NavLink to="/" end><LayoutDashboard aria-hidden="true" />Heute</NavLink>
             <NavLink to="/objekte"><Building2 aria-hidden="true" />Objekte</NavLink>
             <NavLink to="/posteingang"><Inbox aria-hidden="true" />Posteingang</NavLink>
           </nav>

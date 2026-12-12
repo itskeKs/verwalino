@@ -227,7 +227,6 @@ async def capture_design_table(browser_world, world, tmp_path):
     directory = ROOT / 'docs/assets/design' if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1' else tmp_path
     overflows = world.data['design_table_overflows'] = []
     screens = (
-        ('dashboard', '/', page.get_by_role('region', name='Ihr Bestand', exact=True), False),
         ('properties', '/objekte', page.get_by_role('heading', name='Objekte', exact=True), False),
         ('settings', '/einstellungen', page.get_by_role('radio', name='Klar', exact=False), True),
     )
@@ -241,9 +240,6 @@ async def capture_design_table(browser_world, world, tmp_path):
                     await browser_world.visit(path)
                     await expect(ready).to_be_visible()
                     await expect(page.locator('.app-layout')).to_have_attribute('data-design-theme', theme)
-                    if name == 'dashboard':
-                        await expect(page.get_by_text('Aufgaben werden geladen…', exact=True)).to_be_hidden()
-                        await expect(page.locator('.dashboard-portfolio-count')).not_to_contain_text('…')
                     if name == 'properties':
                         await list_until_visible(page, page.get_by_role('link', name='Musterhaus an der Musterstraße 12', exact=True))
                         await expect(page.get_by_role('link', name='Musterhaus an der Musterstraße 12', exact=True)).to_be_visible()

@@ -4,7 +4,7 @@
  * disposable test DB :55432 and isolated temporary document storage.
  * No API/SQL seeds, mocks, fixture/evidence files, cleanup deletes or unrelated
  * mutations. Synthetic records remain. Business writes need single-use permits.
- * Task listitems and the named Fällige Aufgaben dashboard region use actual
+ * Task listitems and the named Fällige Aufgaben und Fristen region use actual
  * accessible labels; no CSS-index or raw-UUID label fallbacks.
  * The dashboard window includes today+7 local calendar days. Fresh reloads
  * prove full DTO persistence; financial reads require a conscious READ scope.
@@ -373,7 +373,7 @@ let browser;
   assert.equal(await field(page, 'Abrechnungskreis').inputValue(), '', 'No automatic dashboard financial selection');
   assert.equal(dueTasks.items.filter(item => item.id === taskA.id).length, 1);
   assert.equal(dueTasks.items.some(item => [taskB.id, taskC.id].includes(item.id)), false);
-  const dashboard = () => page.getByRole('region', { name: 'Fällige Aufgaben', exact: true });
+  const dashboard = () => page.getByRole('region', { name: 'Fällige Aufgaben und Fristen', exact: true });
   const dashboardRow = () => dashboard().getByRole('listitem').filter({ has: page.getByText(expectedA.title, { exact: true }) });
   await dashboardRow().waitFor();
   assert.equal(await dashboard().getByText(expectedB.title, { exact: true }).count(), 0);
@@ -386,7 +386,8 @@ let browser;
     && new URL(response.url()).searchParams.get('accounting_scope_id') === scope.id), chooseScope()]);
   await json(scoped);
   await dashboardRow().waitFor();
-  const { data: done, payload: donePayload } = await uiWrite('PATCH', `/api/tasks/${taskA.id}`, () => button(dashboardRow(), 'Erledigen').click(), 200);
+  await dashboardRow().getByRole('button').click();
+  const { data: done, payload: donePayload } = await uiWrite('PATCH', `/api/tasks/${taskA.id}`, () => button(page, 'Erledigen').click(), 200);
   assert.deepEqual(donePayload, { completed: true });
   checkTask(done, expectedA, true, taskA);
   await dashboardRow().waitFor({ state: 'detached' });

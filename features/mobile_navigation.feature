@@ -26,7 +26,7 @@ Feature: Mobile navigation
 
     Examples:
       | method  | width |
-      | Escape  | 768   |
+      | Escape  | 900   |
       | Escape  | 1280  |
       | Objekte | 768   |
       | Objekte | 1280  |

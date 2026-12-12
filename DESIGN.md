@@ -40,26 +40,25 @@ Mobile controls have at least 44 px targets and editable fields use 16 px text.
 The mobile minimum applies to portalled dialogs too, including password
 save/cancel and the close control; it is not scoped only to the app shell.
 Navigation is at the top, with a three-route shortcut row and a menu for every
-other role-appropriate route. Property lists become labelled cards at 360 px;
-Klar retains a desktop table while Warm uses cards on desktop too. Both retain
-the existing address, type, settlement-period and edit fields/actions. Dashboard
-due tasks precede financial selectors, quotas, figures and deadline panels; only
-real API results are shown.
+other role-appropriate route. Property lists become labelled cards at 360 px.
+Klar uses a desktop table and Warm uses labelled cards. [Heute](#work-overview)
+uses the same forest-green work surface in both designs.
 
 Klar foundations: background `#f5f7fb`, sidebar `#eef2f8`, accent `#2156ca`,
 white panels, 12 px panel radius. Warm: background `#f5f3ee`, navigation `#123f40`,
 accent `#175d5b`, sage `#e8ece2`, white panels, 15 px panel radius. Text stays
 dark ink with clear muted contrast. Global legacy token aliases follow the same
-active palette. Product-specific shell, personal-preview, dashboard and property
-layout classes live in `index.css`; existing domain components remain in place.
+active palette. Product-specific shell, personal-preview and property layout classes live in `index.css`; existing domain components remain in place.
 
 The following captures use only synthetic records on the disposable test database.
 They regenerate with `make screenshots` (the design-table scenario of the personal-design
-browser feature). The before dashboard shows the previous navigation and financial-first order.
+browser feature). The older [Klar desktop](docs/assets/design/themes-klar-dashboard-1280.png),
+[Klar phone](docs/assets/design/themes-klar-dashboard-360.png),
+[Warm desktop](docs/assets/design/themes-warm-dashboard-1280.png) and
+[Warm phone](docs/assets/design/themes-warm-dashboard-360.png) captures document the earlier dashboard.
 
 | Screen | Klar desktop / phone | Warm desktop / phone |
 | --- | --- | --- |
-| Dashboard | [1280 px](docs/assets/design/themes-klar-dashboard-1280.png) · [360 px](docs/assets/design/themes-klar-dashboard-360.png) | [1280 px](docs/assets/design/themes-warm-dashboard-1280.png) · [360 px](docs/assets/design/themes-warm-dashboard-360.png) |
 | Properties | [1280 px](docs/assets/design/themes-klar-properties-1280.png) · [360 px](docs/assets/design/themes-klar-properties-360.png) | [1280 px](docs/assets/design/themes-warm-properties-1280.png) · [360 px](docs/assets/design/themes-warm-properties-360.png) |
 | Property form | [1280 px](docs/assets/design/themes-klar-form-1280.png) · [360 px](docs/assets/design/themes-klar-form-360.png) | [1280 px](docs/assets/design/themes-warm-form-1280.png) · [360 px](docs/assets/design/themes-warm-form-360.png) |
 | Personal settings | [1280 px](docs/assets/design/themes-klar-settings-1280.png) · [360 px](docs/assets/design/themes-klar-settings-360.png) | [1280 px](docs/assets/design/themes-warm-settings-1280.png) · [360 px](docs/assets/design/themes-warm-settings-360.png) |
@@ -329,7 +328,7 @@ horizontal desktop navigation with the same grouped links in dropdowns. Topbar r
 its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
 (opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
 
-Below 768 px, a shortcut row offers Übersicht, Objekte and Posteingang.
+Below 768 px, the standard shell has shortcuts for Heute, Objekte and Posteingang.
 Below 768 px in Klar and 1024 px in Warm, the hamburger opens a modal navigation drawer over a `bg-black/40`
 overlay. Closed navigation is unmounted. The existing Radix Dialog primitive moves focus to
 “Navigation schließen”, contains Tab and Shift+Tab, and hides the obscured page from assistive
@@ -344,7 +343,7 @@ toggle/drawer to the active desktop link. A focused closed toggle also transfers
 disappears: the shell remembers navigation focus and restores it after the new layout mounts.
 The drawer retains its 200 ms slide; while closing it is
 inert until unmounted. The shell uses the layout classes and drawer keyframes in `index.css`; it has no
-stylesheet of its own.
+stylesheet of its own. The scoped Heute shell rules live in `DashboardPage.css`.
 
 First-run setup opens when `GET /api/setup` reports `required: true`; the backend
 owns the deployment decision. Required setup takes precedence over login and
@@ -557,7 +556,7 @@ from every page at every width without opening a drawer.
 
 | Group | Entries | Visible to |
 |---|---|---|
-| Übersicht | Dashboard, Aufgaben, Briefe, Fristenmonitor, Berichte, Mandate | all |
+| Übersicht | Heute, Aufgaben, Briefe, Fristenmonitor, Berichte, Mandate | all |
 | Stammdaten | Objekte, Personen | all |
 | Kosten & Belege | Kostenpositionen, Belege, Posteingang, Klärungsfälle | all |
 | Abrechnungen | Betriebskosten | all |
@@ -572,15 +571,42 @@ Navigation entries are `NavItem`s in `GROUPS` (label = German noun, one lucide i
 `App.tsx`. Add a new top-level screen's nav entry to `GROUPS`; detail pages keep their parent's entry.
 `FileText` is reused for document entries; the permissions area uses `KeyRound`.
 
-### Page patterns
+### Work overview
 
-![Klar dashboard](docs/assets/design/themes-klar-dashboard-1280.png)
+Heute applies Figma Make version 6 to the signed-in work surface. It uses self-hosted
+Source Sans 3, forest green `#234535`, a light canvas `#f9fbf8` and dossier surface
+`#eff2ed`. At 900 px and wider the desktop navigation is horizontal. The list and
+file share a top edge and divide the workspace about 72:28. Below 900 px, choosing
+a row opens the file in place of the list. “Zurück zur Arbeitsübersicht” restores the
+list, active filters, search text and row focus. Long labels can wrap. The Hausgeld
+table scrolls within the file if its formatted amounts need extra room.
+
+The worklist combines open tasks due through the next seven Berlin calendar days
+and overdue or due entries from the deadline monitor. A property filter and “Meine
+Aufgaben” use the existing task API filters. “Fristen” restricts the list to deadlines.
+Search checks titles, properties, units, assignees and available context. Each search
+batch reads up to five task pages of 50, with a continuation when more are available.
+Missing deadline results and failed task requests keep their own messages.
+
+The right-hand dossier shows the selected record’s available date and context.
+For a WEG unit task, the booked unit statement provides monthly Soll, Gezahlt, Offen
+and the Hausgeld balance from the one current finalized plan. Scoped reads require the
+selected WEG accounting scope for that property. Missing or ambiguous plans, failed
+reads and unavailable inputs use explicit messages. The bottom action completes the
+selected task for writers, opens the task list for readers, or opens the deadline
+monitor for a deadline.
+
+| Synthetic browser capture | 1440 × 900 | 360 px |
+| --- | --- | --- |
+| Before | [Overview](docs/assets/design/work-overview/before-1440.png) | [Overview](docs/assets/design/work-overview/before-360.png) |
+| After | [Overview](docs/assets/design/work-overview/after-1440.png) | [Overview](docs/assets/design/work-overview/after-360.png) · [Dossier](docs/assets/design/work-overview/akte-360.png) |
+
+### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.
 
-- **Page header.** Either a date eyebrow plus optional context line and greeting `h1` (dashboard:
-  date and available organization in muted `text-sm` lines, then `h1 text-2xl` “Guten Tag”), or `h1` left and actions
-  right (`flex justify-between`, wraps): secondary actions
+- **Page header.** Heute displays the organization and date near the “Arbeitsübersicht” heading.
+  A standard page places its `h1` on the left and actions on the right, with secondary actions
   first, the single primary action last, labelled "+ Neues Objekt" (legacy) or an icon `Button` "Neues Mandat".
 - **List page** (`PropertiesPage.tsx`, `MandatePage.tsx`): header, optional import panel, `ListSearch`
   (explicit "Suchen" submit), error line, inline create/edit card, table card, "Weitere laden" for the
@@ -1056,11 +1082,11 @@ wrap when a single word exceeds the available width.
 | < 640 (`sm`) | stat tiles 1 column; `DialogFooter` stacks (Cancel under primary) |
 | < 768 (`md`) | top shortcuts and dialog menu; role chip and topbar action labels hidden; page gutter 18 px; `.form-grid` 1 column; property cards; 44 px controls |
 | 640-1023 | stat tiles 2 columns |
-| >= 1024 (`lg`) | Warm horizontal desktop navigation; stat tiles 4 columns; "Handlungsbedarf" and "Schnellzugriff" side by side (2:1) |
+| >= 1024 (`lg`) | Warm horizontal desktop navigation and four-column stat grids |
 
 Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-table` (`index.css`). Long
-content uses `min-w-0` plus `truncate` (`DashboardPage.tsx`) or `overflow-wrap: anywhere`
-(`.settlement-detail`). Property details keep the units table in an `overflow-x-auto`
+content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
+settlement details. Property details keep the units table in an `overflow-x-auto`
 container, wrap the unit actions, and allow upload fields to shrink; the upload action
 fits the card below 480 px. Dashboard due tasks wrap long text and pagination actions
 and use the existing `.btn` style for reload, completion and pagination.
@@ -1574,21 +1600,16 @@ imports and on a design token nothing reads.
   `MoreResults` in `ListSearch.tsx`. Export previews (`DatevExport`, `SepaExport`, `ReportsPage`) use
   unclassed tables inside `overflow-x-auto`.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum:
-  `STATUS_META` in `DashboardPage.tsx` (OVERDUE "Überfällig" destructive, DUE "Fällig" warning, UPCOMING
-  "Anstehend" primary, INFO "Info" info, OK "Erledigt" success); mandate types in `MandatePage.tsx`
+  Heute groups records under “Überfällig” and “Fällig”. Mandate types in `MandatePage.tsx`
   (WEG primary, MIET success, SEV warning); `components/SourceBadge.tsx` (E-Rechnung primary, PDF-Import
   info, Manuell default, unknown outline); legacy maps `STATUS_CSS` in `CostEntriesPage.tsx` and
   `SettlementsPage.tsx`. `InvoiceProcessingStatus.tsx` and the rule pill in `knowledge/RuleCard.tsx` are
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
-- **Stat cards.** `StatCard` grid `grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4` (`DashboardPage.tsx`);
-  "Fristen überfällig" uses `destructive` above 0, while "Überfällige Posten" uses `warning` above 0.
-  Both use `success` at 0 and `default` when their data is unavailable. "Überfällige Posten" reads the
-  `OFFENE_POSTEN` row of `/api/fristen` by its `status`: `DUE` shows its count with the hint "Mahnwesen
-  prüfen", `OK` shows `0` with the hint "keine offenen Posten" without a scope and in a rental scope
-  (type `MIET`, passed by `AccountingScopeSelector`), and in a WEG scope it shows `—` with "Für diesen
-  Bereich nicht ausgewiesen"; without that row the card shows the same `—`, and while the overview is
-  unavailable it shows `—` with "Nicht verfügbar", never `0`. The three rent figures in
-  `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
+- **Heute metrics.** The date and heading sit next to a four-column metric strip, which wraps to
+  two columns on phones. “Überfällige Posten” uses the existing deadline monitor count. A successful
+  no-overdue result becomes zero in an unscoped legacy or MIET view. A WEG view without a reported
+  count shows “Für diesen Bereich nicht ausgewiesen”. Failed or unavailable data shows “Nicht verfügbar”.
+  Dashboard rent metrics remain under “Mietkennzahlen”.
 
   | "Überfällige Posten" | Before at 1280 px | After at 1280 px | Before at 360 px | After at 360 px |
   | --- | --- | --- | --- | --- |
@@ -1831,7 +1852,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Date | `TT.MM.JJJJ`, e.g. `05.03.2026`, from the ISO API value | Shared `formatDate(iso)` in `lib/format.ts` |
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
-| Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `DashboardPage.tsx` |
+| Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
@@ -2355,7 +2376,7 @@ synthetic browser-intercepted API responses, without starting a backend or acces
 | Legacy source status | `/altquellen` | [Desktop](docs/assets/permissions/after-legacy-desktop.png) | [Phone](docs/assets/permissions/after-legacy-360.png) |
 | Declaration publication | `/teilungserklaerung/import/:id/review`, "Übernahme vorbereiten" | [Desktop](docs/assets/permissions/after-publication-desktop.png) | [Phone](docs/assets/permissions/after-publication-360.png) |
 | Emergency pause | `/berechtigungen` (paused) | [Desktop](docs/assets/permissions/paused-overview-desktop.png) | [Phone](docs/assets/permissions/paused-overview-360.png) |
-| Dashboard (Klar) | `/` | [desktop](docs/assets/design/themes-klar-dashboard-1280.png) | [phone](docs/assets/design/themes-klar-dashboard-360.png) |
+| Heute work overview | `/` | [desktop](docs/assets/design/work-overview/after-1440.png) | [phone](docs/assets/design/work-overview/after-360.png) |
 | Dashboard rent KPI selector | `/`, long property option | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
 | Hosted dashboard quota | `/`, free plan at 90% | [`dashboard-quota-1280.png`](docs/assets/design/dashboard-quota-1280.png) | [`dashboard-quota-360.png`](docs/assets/design/dashboard-quota-360.png) |
 | List (Klar) | `/objekte` | [desktop](docs/assets/design/themes-klar-properties-1280.png) | [phone](docs/assets/design/themes-klar-properties-360.png) |
@@ -2391,16 +2412,10 @@ account in `features/public_auth_design.feature`. That scenario verifies correct
 of an invalid password through successful login at 1280 and 360 px. Visual captures
 of registration do not prove live mail delivery or account activation.
 
-The dashboard images show the greeting and separate organization context for the
-fresh synthetic organization “Sabine Muster Hausverwaltung” at 1280 × 900 and
-360 × 900 px. The baseline captures use the dashboard source from `c8aeebe6`:
-[`issue-176-before-dashboard-desktop.png`](docs/assets/design/issue-176-before-dashboard-desktop.png)
-and [`issue-176-before-dashboard-360.png`](docs/assets/design/issue-176-before-dashboard-360.png).
-The matching current images are `dashboard-desktop.png` and `dashboard-360.png` in
-the table above. All four are unedited browser captures using the same deterministic
-synthetic organization identity and data in separately started, locked local test-harness
-runs. The exact “Guten Tag” heading assertion fails on the baseline; the corrected
-dashboard passes at both widths.
+The historical greeting captures for “Sabine Muster Hausverwaltung” are
+[desktop before](docs/assets/design/issue-176-before-dashboard-desktop.png) and
+[phone before](docs/assets/design/issue-176-before-dashboard-360.png).
+Heute now uses the work overview heading.
 
 The property-detail images focus on the units card at 360 and 1280 px, using twelve
 long synthetic unit rows from `features/responsive_property_dashboard.feature`.

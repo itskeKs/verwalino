@@ -61,7 +61,6 @@
   --sidebar-foreground: 216 24% 33%;
   --sidebar-accent: 0 0% 100%;
   --radius: 0.8rem;
-  --portfolio-surface: 221 60% 97%;
   --nav-surface: #eef2f8;
   --nav-ink: #46546a;
   --nav-hover: #e4ebf7;
@@ -85,7 +84,6 @@
   --sidebar-foreground: 150 21% 86%;
   --sidebar-accent: 177 32% 27%;
   --radius: 1rem;
-  --portfolio-surface: 91 20% 91%;
   --nav-surface: #123f40;
   --nav-ink: #d5e4df;
   --nav-hover: #2e5957;
@@ -230,25 +228,6 @@
 .property-card-actions { display: flex; flex-wrap: wrap; gap: 9px; }
 .app-layout--warm .property-table { display: none; }
 .app-layout--warm .property-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,270px),1fr)); gap: 19px; }
-.dashboard-priority { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(220px,1fr); gap: 22px; align-items: start; }
-.dashboard-portfolio { padding: 22px; background: hsl(var(--portfolio-surface)); border: 1px solid hsl(var(--ui-border)); border-radius: var(--radius); min-width: 0; }
-.dashboard-portfolio h2 { margin: 0; }
-.dashboard-portfolio-count { font-size: 2.4rem; font-weight: 600; letter-spacing: -.05em; line-height: 1.3; margin-block: 18px; }
-.dashboard-portfolio-count span { font-size: .85rem; letter-spacing: 0; font-weight: 400; color: hsl(var(--muted-foreground)); margin-left: 8px; }
-.dashboard-property-link { display: flex; justify-content: space-between; gap: 15px; align-items: center; padding: 15px 0; border-top: 1px solid hsl(var(--ui-border)); text-decoration: none; }
-.dashboard-property-link span { min-width: 0; overflow-wrap: anywhere; font-size: .88rem; font-weight: 550; }
-.dashboard-property-link small { display: block; font-size: .78rem; font-weight: 400; margin-top: 4px; color: hsl(var(--muted-foreground)); }
-.dashboard-property-link svg { width: 17px; flex-shrink: 0; color: hsl(var(--primary)); }
-.dashboard-task-list { padding: 0; list-style: none; }
-.dashboard-task-list li { border-bottom: 1px solid hsl(var(--ui-border)); align-items: flex-start; }
-.dashboard-task-list li:last-child { border-bottom: 0; }
-.dashboard-task-list li > div { min-width: 0; overflow-wrap: anywhere; }
-.dashboard-task-pages { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-.app-layout--warm .dashboard-priority { grid-template-columns: minmax(0,1.1fr) minmax(260px,1fr); gap: 28px; }
-.app-layout--warm .dashboard-due-tasks { background: transparent; border: 0; }
-.app-layout--warm .dashboard-due-tasks > div { padding-inline: 0; }
-.app-layout--warm .dashboard-task-list li { padding: 20px 17px; margin-block: 13px; background: hsl(var(--card)); border: 1px solid hsl(var(--ui-border)); border-radius: var(--radius); }
-
 @media (max-width: 1023px) {
   .topbar-settings span, .topbar-meldungen span:not(.topbar-count) { display: none; }
 }
@@ -290,10 +269,6 @@
   .property-table { display: none; }
   .property-cards, .app-layout--warm .property-cards { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
   .property-card { padding: 18px; }
-  .dashboard-priority, .app-layout--warm .dashboard-priority { grid-template-columns: minmax(0,1fr); gap: 20px; }
-  .dashboard-task-pages { gap: 8px; }
-  .dashboard-portfolio { padding: 19px; }
-  .dashboard-portfolio-count { margin-block: 10px; font-size: 2rem; }
 }
 
 @layer base {

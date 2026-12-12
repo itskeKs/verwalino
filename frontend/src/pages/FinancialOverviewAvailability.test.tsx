@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: false });
   vi.mocked(listTasks).mockResolvedValue({ items: [], next_offset: null });
   vi.mocked(getMyOrganization).mockResolvedValue({ name: "Testverwaltung" } as Awaited<ReturnType<typeof getMyOrganization>>);
-  vi.mocked(listProperties).mockResolvedValue([{}, {}] as Awaited<ReturnType<typeof listProperties>>);
+  vi.mocked(listProperties).mockResolvedValue([{ id: "p1", name: "First" }, { id: "p2", name: "Second" }] as Awaited<ReturnType<typeof listProperties>>);
   vi.mocked(listPersons).mockResolvedValue([{}] as Awaited<ReturnType<typeof listPersons>>);
 });
 const deferred = <T,>() => {
@@ -50,7 +50,7 @@ it("keeps successful master counts and marks failed dashboard finance unavailabl
   await act(async () => request.reject(new Error("Financial overview requires scope")));
   expect(await screen.findByRole("alert")).toHaveTextContent("Financial overview requires scope");
   expectNoAllClear();
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Guten Tag$/);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Arbeitsübersicht$/);
   expect(screen.getByText("Testverwaltung", { exact: true })).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("2")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Personen 1/ })).getByText("1")).toBeInTheDocument();
@@ -67,7 +67,7 @@ it("does not invent missing financial counts or failed master counts", async () 
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("—")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();
-  expect(screen.getByText(/Keine überfälligen oder fälligen Fristen. Alles erledigt/)).toBeInTheDocument();
+  expect(screen.getByText("Keine fälligen Vorgänge.")).toBeInTheDocument();
 });
 
 it("shows no clear or empty result when the deadline monitor fails", async () => {

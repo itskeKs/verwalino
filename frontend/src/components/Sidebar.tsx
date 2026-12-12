@@ -37,6 +37,7 @@ import { useDesignTheme } from "../design/useDesignTheme";
 interface Props {
   onClose: () => void;
   closeControl?: ReactNode;
+  todayDesktop?: boolean;
 }
 
 interface NavItem {
@@ -56,7 +57,7 @@ const GROUPS: NavGroup[] = [
   {
     label: "Übersicht",
     items: [
-      { to: "/", label: "Übersicht", icon: LayoutDashboard, end: true },
+      { to: "/", label: "Heute", icon: LayoutDashboard, end: true },
       { to: "/aufgaben", label: "Aufgaben", icon: ClipboardList },
       { to: "/briefe", label: "Briefe", icon: FileText },
       { to: "/fristen", label: "Fristenmonitor", icon: CalendarClock },
@@ -131,7 +132,7 @@ const GROUPS: NavGroup[] = [
   },
 ];
 
-export function Sidebar({ onClose, closeControl }: Props) {
+export function Sidebar({ onClose, closeControl, todayDesktop = false }: Props) {
   const { session } = useAuth();
   const isAdmin = session?.role === "OWNER_ADMIN";
   return (
@@ -140,27 +141,31 @@ export function Sidebar({ onClose, closeControl }: Props) {
         <span><House aria-hidden="true" /></span>verwalino
         {closeControl}
       </div>
-      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} onClose={onClose} />
+      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} todayDesktop={todayDesktop} onClose={onClose} />
     </aside>
   );
 }
 
 const PRIMARY_PATHS = ["/", "/objekte", "/posteingang"];
+const TODAY_PATHS = ["/", "/posteingang", "/objekte", "/zahlungen", "/abrechnungen", "/versammlungen", "/briefe"];
+const TODAY_LABELS: Record<string, string> = { "/objekte": "Bestand", "/abrechnungen": "Abrechnungen" };
 
-function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobile: boolean; onClose: () => void }) {
+function NavigationLinks({ isAdmin, mobile, todayDesktop, onClose }: { isAdmin: boolean; mobile: boolean; todayDesktop: boolean; onClose: () => void }) {
   const { pathname } = useLocation();
   const { theme } = useDesignTheme();
   const groups = GROUPS.filter(group => !group.adminOnly || isAdmin);
-  const primary = groups.flatMap(group => group.items).filter(item => PRIMARY_PATHS.includes(item.to));
+  const paths = todayDesktop ? TODAY_PATHS : PRIMARY_PATHS;
+  const allItems = groups.flatMap(group => group.items);
+  const primary = paths.flatMap(path => allItems.filter(item => item.to === path));
   const secondaryGroups = groups.map(group => ({
     ...group,
-    items: group.items.filter(item => !PRIMARY_PATHS.includes(item.to)),
+    items: group.items.filter(item => !paths.includes(item.to)),
   })).filter(group => group.items.length > 0);
   const activeGroup = secondaryGroups.find(group => group.items.some(item => isCurrentPath(pathname, item.to)));
   const link = (item: NavItem) => (
     <NavLink key={item.to} to={item.to} end={item.end} onClick={onClose} className="app-nav-link">
       <item.icon aria-hidden="true" />
-      <span>{item.label}</span>
+      <span>{todayDesktop ? TODAY_LABELS[item.to] ?? item.label : item.label}</span>
     </NavLink>
   );
 

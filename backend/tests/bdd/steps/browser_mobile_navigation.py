@@ -86,7 +86,7 @@ def escape(browser_world, tmp_path):
 
     async def run():
         await b.page.get_by_role("button", name="Navigation umschalten", exact=True).click()
-        await expect(b.page.get_by_role("dialog", name="Navigation").get_by_role("link", name="Übersicht", exact=True)).to_be_in_viewport(ratio=1)
+        await expect(b.page.get_by_role("dialog", name="Navigation").get_by_role("link", name="Heute", exact=True)).to_be_in_viewport(ratio=1)
         await capture(b, tmp_path, "navigation-open-360")
         await b.page.keyboard.press("Escape")
     b.run(run())
@@ -151,10 +151,10 @@ def phone_controls(browser_world, tmp_path):
 def resizing(browser_world, tmp_path):
     b = browser_world
 
-    async def desktop_navigation():
+    async def desktop_navigation(property_link_name="Objekte"):
         page = b.page
         await expect(page.get_by_role("dialog")).to_have_count(0)
-        link = page.get_by_role("link", name="Objekte", exact=True)
+        link = page.get_by_role("link", name=property_link_name, exact=True)
         await expect(link).to_be_visible()
         await link.focus()
         await visible_focus(page)
@@ -165,7 +165,7 @@ def resizing(browser_world, tmp_path):
 
     async def run():
         page = b.page
-        await desktop_navigation()
+        await desktop_navigation("Bestand")
         await capture(b, tmp_path, "list-objekte-desktop")
         await page.set_viewport_size({"width": 767, "height": 900})
         toggle = page.get_by_role("button", name="Navigation umschalten", exact=True)

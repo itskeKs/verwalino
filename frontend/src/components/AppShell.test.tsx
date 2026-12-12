@@ -83,7 +83,7 @@ it("dismisses an immediate backdrop click before outside pointer handling is reg
 
 it("keeps desktop navigation outside a modal dialog", () => {
   shell(true);
-  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Übersicht" })).toBeInTheDocument();
+  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Heute" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
@@ -95,7 +95,7 @@ it("restores navigation focus after the closed toggle becomes hidden at the desk
   // Browsers blur a display:none toggle before dispatching the media change.
   toggle.blur();
   resize(true);
-  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Übersicht" })).toHaveFocus();
+  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Heute" })).toHaveFocus();
 });
 
 it("keeps page control focus when navigation changes at the desktop breakpoint", async () => {
