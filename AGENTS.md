@@ -292,9 +292,10 @@ incomplete or another chain is running. The project's handover setting changes t
 lets the issue session start its successor as soon as its PR is open and merge its own, `none`
 starts no successor. The next issue gets a new session with an empty context, never the same chat
 and never a fork of it: every further task in the same chat pays for the whole previous history on
-every step. A session never waits for the owner; a PR that needs the owner is left with a "Not
-merged" comment, and a maintainer session that the owner starts by hand finishes it, like any
-other PR that no session works on any more.
+every step. The session that owns the open PR stays with it until it is merged or a fixed exit
+applies. It never waits for the owner; a PR that needs the owner is left with a "Not merged"
+comment, and a maintainer session that the owner starts by hand finishes it, like any other PR
+that no session works on any more.
 Sessions do not message each other; what another session must know is a comment on the
 issue or PR; an issue a session gives up before its PR gets a comment starting with `Blocked:`,
 and no session takes it again before a later "Owner decision".
