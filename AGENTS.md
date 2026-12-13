@@ -119,7 +119,7 @@ enforcement; every baseline and safety rule here stays in force.
   (before launch), `tier:3` (after launch).
 - Before a question goes to the owner, read the recorded decisions (issue comments starting
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
-- A session pushes only its own PR branch and merges only the PR it works on: after a fresh
+- A session pushes only the branch of the PR it owns and merges only that PR: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
   lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
   In the default chain the issue session opens the PR and hands it to a fresh maintainer session,
