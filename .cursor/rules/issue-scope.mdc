@@ -64,7 +64,10 @@ alwaysApply: true
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A fresh review covers the PR's diff and the code the diff calls or whose behaviour it changes. A
   finding outside that is reported only when it is in the four blocker categories, a security or
-  data-loss defect, or a step of a core journey a user cannot finish.
+  data-loss defect, or a step of a core journey a user cannot finish. For a risky change
+  (migrations, permissions, isolation or RLS, money, GoBD, authentication, backup and restore,
+  security) a second fresh reviewer runs in parallel with the same prompt, blind to the first; the
+  session reads both verdicts.
 - Three rounds, then freeze: a round is a fresh review of the open PR plus the push that fixes
   its findings; the implementer's own verifier pass before the PR does not count. After the third
   review the scope is frozen: only findings in the four blocker categories (wrong money amount,

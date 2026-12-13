@@ -124,13 +124,13 @@ enforcement; every baseline and safety rule here stays in force.
   lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
   In the default chain the issue session opens the PR and hands it to a fresh maintainer session,
   which owns review, fixes and merge from then on; the issue session never reviews or merges its
-  own. Never push to `main`. A risky
-  PR (migrations, isolation or RLS, money, GoBD, auth, backup and restore) gets a parallel,
-  blind cross-review by independent reviewers before the merge (`.coddy/crossreview.json`);
-  that is recommended, not a chain.
+  own. Never push to `main`.
 - A fresh review covers the PR's diff and the code the diff calls or whose behaviour it changes. A
   finding outside that is reported only when it is in the four blocker categories, a security or
-  data-loss defect, or a step of a core journey a user cannot finish.
+  data-loss defect, or a step of a core journey a user cannot finish. For a risky change
+  (migrations, permissions, isolation or RLS, money, GoBD, authentication, backup and restore,
+  security) a second fresh reviewer runs in parallel with the same prompt, blind to the first; the
+  session reads both verdicts.
 - Three rounds, then freeze: a round is a fresh review of the open PR plus the push that fixes
   its findings; the implementer's own verifier pass before the PR does not count. After the third
   review the scope is frozen: only findings in the four blocker categories (wrong money amount,
