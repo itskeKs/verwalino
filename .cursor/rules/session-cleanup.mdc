@@ -15,7 +15,9 @@ Check the PR state, that a merge landed on `main` when applicable, that the tree
 and that no process or other live user uses it before removal; never discard uncommitted work.
 For ordinary worktrees use `git worktree remove <dir> && git branch -D <branch>`.
 The session that merges removes the issue worktree of the merged PR, after the same checks
-(a maintainer session also its review worktree).
+(a maintainer session also its review worktree). A session removes an issue worktree it did not
+create itself only when `git -C <dir> branch --show-current` names the head branch of that PR; on
+any other branch the worktree is another session's claim and stays, named in the report.
 Use supported archival for app-managed worktrees; never bypass its primary, pinned or
 shared-worktree protections. For an abandoned task without a PR, first preserve work that must
 be kept.
