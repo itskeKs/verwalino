@@ -223,8 +223,9 @@ If `frontend/node_modules` is missing, eslint is skipped with a message.
    [DESIGN.md](DESIGN.md) is the frontend design contract: new screens follow it, and changes to the
    look or copy update it in the same PR.
 6. `make lint` green before every push; `make test` (the whole suite) before the merge — CI runs it on
-   every PR. A change is merged by the session that made it, or by a maintainer session for a PR
-   no session works on any more, after a fresh review and on green CI, with the command below;
+   every PR. A change is merged, after a fresh review and on green CI, with the command below, by
+   the fresh maintainer session that receives the open PR from the issue session, which never
+   merges its own. A maintainer session that the owner starts can take over a PR no session owns;
    the implementers a session delegates to never push or merge.
 
 **Merging a reviewed PR.** `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` is the

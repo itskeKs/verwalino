@@ -122,7 +122,9 @@ enforcement; every baseline and safety rule here stays in force.
 - A session pushes only its own PR branch and merges only the PR it works on: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
   lock (Context economy), with `scripts/merge-pr.sh` (Gates). Subagents never push or merge.
-  Never push to `main`. A risky
+  In the default chain the issue session opens the PR and hands it to a fresh maintainer session,
+  which owns review, fixes and merge from then on; the issue session never reviews or merges its
+  own. Never push to `main`. A risky
   PR (migrations, isolation or RLS, money, GoBD, auth, backup and restore) gets a parallel,
   blind cross-review by independent reviewers before the merge (`.coddy/crossreview.json`);
   that is recommended, not a chain.
@@ -154,7 +156,9 @@ Check the PR state, that a merge landed on `main` when applicable, that the tree
 and that no process or other live user uses it before removal; never discard uncommitted work.
 For ordinary worktrees use `git worktree remove <dir> && git branch -D <branch>`.
 The session that merges removes the issue worktree of the merged PR, after the same checks
-(a maintainer session also its review worktree).
+(a maintainer session also its review worktree). A session removes an issue worktree it did not
+create itself only when `git -C <dir> branch --show-current` names the head branch of that PR; on
+any other branch the worktree is another session's claim and stays, named in the report.
 Use supported archival for app-managed worktrees; never bypass its primary, pinned or
 shared-worktree protections. For an abandoned task without a PR, first preserve work that must
 be kept.
@@ -278,14 +282,20 @@ Codex hook) is subject matter, not attribution.
 One issue per session, cut to fit a 64k context. Read only the files the issue names; read large
 files with `rg -n` and line ranges.
 
-A session has exactly one task: one issue, from claim to merge. The next issue gets a new session
-with an empty context, never the same chat and never a fork of it: every further task in the same
-chat pays for the whole previous history on every step. As soon as its pull request is open, a
-session starts its successor for the next issue with the filled-in brief (or names it in its
-report), then stays with its own PR until it is merged or a fixed exit applies. It never waits
-for the owner; a PR that needs the owner is left with a "Not merged" comment, and a maintainer
-session that the owner starts by hand finishes it, like any other PR that no session works on any
-more. Sessions do not message each other; what another session must know is a comment on the
+A session has exactly one task. The issue session owns its issue up to an open pull request and
+stops writing when it hands that PR to a fresh maintainer session. That session owns review and
+merge, and after the merge or a fixed exit without one it starts the session for the next issue
+with the filled-in brief (or names it in its report); a maintainer session that the owner starts
+for a PR no session owns continues the chain the same way. The chain goes on past an issue or PR
+that ended blocked or unmerged, and ends only when no issue is left to pick, the picker's data is
+incomplete or another chain is running. The project's handover setting changes this: `after PR`
+lets the issue session start its successor as soon as its PR is open and merge its own, `none`
+starts no successor. The next issue gets a new session with an empty context, never the same chat
+and never a fork of it: every further task in the same chat pays for the whole previous history on
+every step. A session never waits for the owner; a PR that needs the owner is left with a "Not
+merged" comment, and a maintainer session that the owner starts by hand finishes it, like any
+other PR that no session works on any more.
+Sessions do not message each other; what another session must know is a comment on the
 issue or PR; an issue a session gives up before its PR gets a comment starting with `Blocked:`,
 and no session takes it again before a later "Owner decision".
 Merges are serialized by a short lock, `/tmp/hausverwaltung-merge.lock` (a `mkdir`, with the PR
