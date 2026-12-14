@@ -896,7 +896,9 @@ including the default `infra/data` itself. A configured directory must already e
 for example because its disk is mounted: otherwise both commands refuse before running
 Compose and change nothing. The containers bind these directories without letting Docker
 create them, so a missing directory stops the container instead of beginning with an
-empty database.
+empty database. An existing empty directory is not detected: when the configured path
+is the mount point of a disk that is not mounted, `start` creates the subdirectories
+there and begins with an empty database, so configure a directory below the mount point.
 
 For the portable stack, `docker compose down -v` leaves the bound PostgreSQL
 and document files on disk while removing Compose volumes such as Caddy state.

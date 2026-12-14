@@ -335,8 +335,9 @@ refuse_legacy_volumes() {
 Es wurde nichts geändert. Ein Start würde mit einer leeren Datenbank beginnen. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
 }
 
-# The data mounts never create their host path, so a wrong or unmounted directory
-# cannot start an empty database. The installer creates only the two subdirectories.
+# The data mounts never create their host path, so a missing directory cannot start
+# an empty database. The installer creates only the two subdirectories. An existing
+# empty directory (the mount point of a disk that is not mounted) is not detected.
 prepare_data_directory() {
     local directory
     if [[ -n "$VERWALINO_DATA_DIR" && ! -d "$VERWALINO_DATA_DIR" ]]; then
