@@ -102,6 +102,7 @@ def fresh():
     require(result.returncode == 0, "Fresh install command must succeed.")
     require(re.search(r"^Setup token: [a-f0-9]{64}$", result.stdout, re.M), "Installer must print a setup token.")
     require(url + "/setup" in result.stdout, "Installer must print the setup URL.")
+    require(f"Datenverzeichnis: {data_dir}" in result.stdout.splitlines(), "Installer must print the bound data directory.")
 
 
 def setup():
@@ -110,15 +111,13 @@ def setup():
 
 
 def second():
-    before = {path.relative_to(installation): path.read_bytes()
-              for path in installation.rglob("*") if path.is_file()}
+    before = {path: (installation / path).read_bytes() for path in installed_files()}
     refused = install(installation, "--port", str(port))
     require(refused.returncode != 0 and "Configuration exists; use --force" in refused.stderr,
             "Repeat install must refuse existing configuration with a clear --force message.")
     retried = install(installation, "--force")
     require(retried.returncode == 0, "Retry with --force must succeed.")
-    after = {path.relative_to(installation): path.read_bytes()
-             for path in installation.rglob("*") if path.is_file()}
+    after = {path: (installation / path).read_bytes() for path in installed_files()}
     require(before == after, "Retry must keep every installed file byte for byte.")
 
 
@@ -184,10 +183,42 @@ def login():
     principal = body
 
 
-def documents_volume():
-    require(docker("volume", "ls", "-q", "--filter", "label=com.docker.compose.project=verwalino",
-                   "--filter", "label=com.docker.compose.volume=documents").stdout.strip(),
-            "The named documents volume must still exist after container recreation.")
+def document_probe():
+    # Use the app's normal uid and mounted directory. A new install has no uploads.
+    compose("exec", "-T", "app", "python", "-c",
+            "from pathlib import Path; Path('/data/documents/.install-matrix-probe').write_text('matrix document')")
+
+
+def mounted_data(entrypoint, *options, readonly):
+    digest = (installation / "IMAGE_DIGEST").read_text().strip()
+    mount = f"type=bind,src={data_dir},dst=/data" + (",readonly" if readonly else "")
+    # PostgreSQL owns a 0700 directory on Linux. Use the already pulled image
+    # to read or clean this run's private bind without changing its permissions.
+    return docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                  "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+                  "--security-opt", "no-new-privileges", "--mount", mount, "--entrypoint", entrypoint,
+                  "ghcr.io/itskeks/verwalino@" + digest, *options)
+
+
+def check_bound_data():
+    require(data_dir.is_dir(), "The bound data directory must exist on the host.")
+    present = mounted_data("python", "-c",
+                           "from pathlib import Path; "
+                           "print(Path('/data/postgres/PG_VERSION').is_file()); "
+                           "p = Path('/data/documents/.install-matrix-probe'); "
+                           "print(p.is_file() and p.read_text() == 'matrix document')",
+                           readonly=True).stdout.splitlines()
+    require(present[:1] == ["True"], "The postgres bind directory must contain PG_VERSION.")
+    require(present[1:] == ["True"], "The documents bind directory must contain its probe file.")
+
+
+def installed_files():
+    for directory, subdirectories, files in os.walk(installation):
+        current = Path(directory)
+        if current == data_dir.parent and data_dir.name in subdirectories:
+            subdirectories.remove(data_dir.name)
+        for name in files:
+            yield (current / name).relative_to(installation).as_posix()
 
 
 # What install.sh lays out from the release payload, and nothing from a checkout: no backend/, no frontend/.
@@ -197,7 +228,7 @@ LATER_EMAIL = "later@example.org"
 
 
 def release_layout():
-    present = {path.relative_to(installation).as_posix() for path in installation.rglob("*") if path.is_file()}
+    present = set(installed_files())
     extra = sorted(present - SHIPPED)
     require(not extra, "The installation holds files a release does not ship: " + ", ".join(extra) + ".")
     require({"scripts/self-host.sh", "infra/docker-compose.yml"} <= present,
@@ -270,6 +301,7 @@ def step(row, name, action):
 
 work = None
 installation = None
+data_dir = None
 listener = None
 owned = False
 principal = None
@@ -298,6 +330,7 @@ try:
     step(active, "Require a clean Docker context", preflight)
     work = Path(tempfile.mkdtemp(prefix="verwalino-install-"))
     installation = work / "instance"
+    data_dir = installation / "infra/data"
     # Checkout bundles have checksums but no release signature. Give installer
     # children a deterministic tool PATH without cosign; release tests cover it.
     toolbin = work / "bin"
@@ -314,17 +347,19 @@ try:
     owned = True
     scenarios = [
         [("Install in one command and print setup URL/token", fresh), ("Wait for readiness", ready),
-         ("Setup is required and the setup page is reachable", setup)],
+         ("Setup is required and the setup page is reachable", setup),
+         ("Write a probe file through the app bind mount", document_probe),
+         ("Both bound data directories contain files", check_bound_data)],
         [("Refuse a repeat, then retry with --force without file changes", second), ("Instance remains ready", ready)],
         [("Stop the instance", lambda: helper("stop")), ("Occupy its port", listen),
          ("Init and start refuse the port without leaving containers running", busy), ("Stop the dummy listener", unlisten)],
         [("Start the instance", lambda: helper("start")), ("Wait for readiness", ready),
          ("Create administrator via CLI", admin), ("Log in before restart", login),
          ("Stop the instance", lambda: helper("stop")),
-         ("Remove containers while keeping named volumes", lambda: compose("down")),
+         ("Remove the disposable containers and named volumes", lambda: compose("down", "-v")),
+         ("Both bound data directories still contain their files", check_bound_data),
          ("Start the instance again", lambda: helper("start")),
-         ("Wait for readiness after restart", ready), ("Log in with the same identity after restart", login),
-         ("The named documents volume still exists", documents_volume)],
+         ("Wait for readiness after restart", ready), ("Log in with the same identity after restart", login)],
         [("The installation holds only what a release ships", release_layout),
          ("Back up the running installation", backup),
          ("Create a second organization after the backup", later_organization),
@@ -345,15 +380,28 @@ except Exception as error:
         active.update(outcome="failed", error={"type": "install." + type(error).__name__, "message": "Run setup failed."})
     print(active["error"]["message"], file=sys.stderr)
 finally:
+    initialized = owned and (installation / ".env.selfhost").exists()
+    can_remove_work = not initialized
     try:
         unlisten()
-        if owned and (installation / ".env.selfhost").exists():
+        if initialized:
             step(active, "Always stop the test installation", lambda: helper("stop"))
+            step(active, "Remove the test installation containers", lambda: compose("down"))
+            if data_dir.is_dir():
+                step(active, "Remove the test installation data",
+                     lambda: mounted_data("rm", "-rf", "/data/postgres", "/data/documents", readonly=False))
+            can_remove_work = True
     except Exception:
         exitcode = 1
     finally:
-        if work is not None:
-            shutil.rmtree(work)
+        if work is not None and can_remove_work:
+            try:
+                shutil.rmtree(work)
+            except OSError:
+                exitcode = 1
+                print(f"Could not remove temporary installation: {work}", file=sys.stderr)
+        elif work is not None:
+            print(f"Retained temporary installation after failed cleanup: {work}", file=sys.stderr)
         run["finished"] = now()
         (args.report / "scenarios.json").write_text(json.dumps({"run": run, "scenarios": rows}, indent=2) + "\n")
         lines = ["# Scenario results", "", "| Feature | Scenario | Outcome | Duration (s) |", "|---|---|---|---|"]

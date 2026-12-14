@@ -22,7 +22,8 @@ UPDATE_PREVIOUS_IMAGE=""
 UPDATE_LOCAL_ID=""
 BACKUP_ARCHIVE=""
 BACKUP_SCHEMA=""
-# Mail is configured only through the private file, never the caller's environment.
+# Storage and mail are configured only through the private file.
+export VERWALINO_DATA_DIR=''
 export HV_SMTP_HOST='' HV_SMTP_PORT='' HV_SMTP_FROM='' HV_SMTP_SECURITY=''
 export HV_SMTP_USERNAME='' HV_SMTP_PASSWORD='' HV_SMTP_TIMEOUT_SECONDS=''
 
@@ -121,6 +122,10 @@ Optional inbox-worker (profile inbox, ClamAV signatures): it inspects files and 
 the declaration-worker reads an unstructured inbox document with the organization's models, only after its opt-in; see DEPLOY.md.
 Start, stop and update also stop an existing inbox-worker; restart it after app readiness.
 VERWALINO_CONFIG selects the private config file (default: .env.selfhost).
+VERWALINO_DATA_DIR in the private config selects the host data directory
+(default: infra/data beside docker-compose.yml). Use an absolute path without
+whitespace, : or $. PostgreSQL and documents live in its postgres/ and documents/
+subdirectories. See DEPLOY.md for existing installations with named volumes.
 Update requires --image for a digest installation; a local build is rebuilt.
 No unattended update, migration downgrade or volume deletion is provided.
 Update keeps its backup; rollback discards writes made after that snapshot.
@@ -210,6 +215,8 @@ validate_settings() {
     validate_port "$VERWALINO_PORT" || fail 'Port must be between 1024 and 65535.'
     validate_image "$VERWALINO_IMAGE" || fail 'Use the local build or an explicit image SHA-256 digest.'
     validate_subnet "$VERWALINO_PROXY_SUBNET" || fail 'Proxy subnet must be an aligned private IPv4 /24 through /28.'
+    [[ -z "$VERWALINO_DATA_DIR" || "$VERWALINO_DATA_DIR" = /* && "$VERWALINO_DATA_DIR" != *[[:space:]:\$]* ]] ||
+        fail 'VERWALINO_DATA_DIR muss ein absoluter Pfad ohne Leerraum, : oder $ sein.'
     case "$VERWALINO_MODE" in
         local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Local mode must not set a domain.' ;;
         https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS requires a lowercase DNS hostname, without scheme or port.' ;;
@@ -251,12 +258,13 @@ private_config_mode() {
 }
 read_config() {
     local line key value seen='|'
+    VERWALINO_DATA_DIR=''
     while IFS= read -r line || [[ -n "$line" ]]; do
         case "$line" in ''|\#*) continue ;; esac
         [[ "$line" = *=* ]] || fail 'Invalid configuration line.'
         key="${line%%=*}"; value="${line#*=}"
         case "$key" in
-            VERWALINO_MODE|VERWALINO_DOMAIN|VERWALINO_PORT|VERWALINO_IMAGE|VERWALINO_PROXY_SUBNET|MIGRATOR_PASSWORD|APP_RW_PASSWORD|APP_WORKER_PASSWORD|APP_REVIEW_PASSWORD|SESSION_SECRET) ;;
+            VERWALINO_MODE|VERWALINO_DOMAIN|VERWALINO_PORT|VERWALINO_IMAGE|VERWALINO_PROXY_SUBNET|VERWALINO_DATA_DIR|MIGRATOR_PASSWORD|APP_RW_PASSWORD|APP_WORKER_PASSWORD|APP_REVIEW_PASSWORD|SESSION_SECRET) ;;
             HV_SMTP_HOST|HV_SMTP_PORT|HV_SMTP_FROM|HV_SMTP_SECURITY|HV_SMTP_USERNAME|HV_SMTP_PASSWORD|HV_SMTP_TIMEOUT_SECONDS) ;;
             *) fail 'Unknown configuration key.' ;;
         esac
@@ -294,6 +302,50 @@ compose() {
     if [[ "$VERWALINO_MODE" = https ]]; then profiles+=(--profile https); fi
     docker compose --project-name verwalino --env-file "$CONFIG" \
         -f "$ROOT/infra/docker-compose.yml" "${profiles[@]}" "$@"
+}
+
+data_directory() { printf '%s\n' "${VERWALINO_DATA_DIR:-$ROOT/infra/data}"; }
+
+postgres_directory_empty() (
+    local postgres="$1/postgres"
+    # PostgreSQL may have restricted access to container users. An unreadable
+    # directory is not evidence that the database is absent.
+    if [[ -d "$1" && ! -x "$1" ]]; then return 1; fi
+    [[ -e "$postgres" ]] || return 0
+    [[ -d "$postgres" && -r "$postgres" && -x "$postgres" ]] || return 1
+    set +f
+    unset GLOBIGNORE
+    shopt -u failglob
+    shopt -s dotglob nullglob
+    local entries=("$postgres"/*)
+    [[ "${#entries[@]}" = 0 ]]
+)
+
+refuse_legacy_volumes() {
+    local directory kind volumes legacy=''
+    directory=$(data_directory)
+    postgres_directory_empty "$directory" || return 0
+    for kind in pgdata documents; do
+        volumes=$(docker volume ls --quiet --filter label=com.docker.compose.project=verwalino \
+            --filter "label=com.docker.compose.volume=$kind") ||
+            fail 'Docker-Volumes konnten nicht geprüft werden. Es wurde nichts geändert.'
+        if [[ -n "$volumes" ]]; then legacy="${legacy:+$legacy, }${volumes//$'\n'/, }"; fi
+    done
+    [[ -z "$legacy" ]] || fail "Abbruch: Die Docker-Volumes $legacy sind noch vorhanden, aber $directory/postgres fehlt oder ist leer.
+Es wurde nichts geändert. Ein Start würde mit einer leeren Datenbank beginnen. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+}
+
+# The data mounts never create their host path, so a wrong or unmounted directory
+# cannot start an empty database. The installer creates only the two subdirectories.
+prepare_data_directory() {
+    local directory
+    if [[ -n "$VERWALINO_DATA_DIR" && ! -d "$VERWALINO_DATA_DIR" ]]; then
+        fail "Abbruch: Das Datenverzeichnis $VERWALINO_DATA_DIR existiert nicht oder ist kein Verzeichnis.
+Es wurde nichts geändert. Das Verzeichnis muss vor dem Befehl vorhanden sein (zum Beispiel muss die Festplatte eingebunden sein)."
+    fi
+    directory=$(data_directory)
+    mkdir -p "$directory/postgres" "$directory/documents" ||
+        fail "Abbruch: Die Unterverzeichnisse postgres und documents in $directory konnten nicht angelegt werden. Es wurde kein Container gestartet."
 }
 
 container_state() { compose ps --all --format '{{.State}}|{{.Health}}|{{.ID}}' "$1"; }
@@ -813,6 +865,7 @@ backup() {
     [[ -d "$out" ]] || mkdir -p -m 700 "$out"
     out=$(cd "$out" && pwd -P)
     [[ "$out" != "$(cd "$ROOT" && pwd -P)" ]] || fail 'Backup output must not be the checkout root.'
+    refuse_legacy_volumes
     archive="$out/verwalino-backup-$(date -u +%Y%m%dT%H%M%SZ).tar"
     TMP_DIR=$(mktemp -d "$out/.verwalino-backup.XXXXXX")
     # The installer lock excludes migrations; pg_dump takes a consistent online
@@ -864,6 +917,8 @@ restore_data() {
     command -v openssl >/dev/null || { printf 'OpenSSL is required for configuration fingerprints.\n' >&2; return 1; }
     umask 077
     [[ "$LOCKED" = 1 ]] || lock_config || return $?
+    refuse_legacy_volumes
+    prepare_data_directory
     writers_stopped || { printf 'Installation is running; first run: bash scripts/self-host.sh stop\n' >&2; return 1; }
     TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-restore.XXXXXX") || return $?
     # Work on a private copy so a changed input cannot bypass verification.
@@ -965,7 +1020,7 @@ update_recovery() {
     # Let Compose read private settings from the file, clearing caller overrides
     # as load_config/config_environment do. Print no secret values.
     printf '%q ' env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES \
-        -u VERWALINO_MODE -u VERWALINO_DOMAIN -u VERWALINO_PORT -u VERWALINO_IMAGE -u VERWALINO_PROXY_SUBNET \
+        -u VERWALINO_MODE -u VERWALINO_DOMAIN -u VERWALINO_PORT -u VERWALINO_IMAGE -u VERWALINO_PROXY_SUBNET -u VERWALINO_DATA_DIR \
         -u MIGRATOR_PASSWORD -u APP_RW_PASSWORD -u APP_WORKER_PASSWORD -u APP_REVIEW_PASSWORD -u SESSION_SECRET \
         -u HV_SMTP_HOST -u HV_SMTP_PORT -u HV_SMTP_FROM -u HV_SMTP_SECURITY \
         -u HV_SMTP_USERNAME -u HV_SMTP_PASSWORD -u HV_SMTP_TIMEOUT_SECONDS \
@@ -1055,6 +1110,7 @@ update() {
     command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
     lock_config
     load_config
+    refuse_legacy_volumes
     if ! update_doctor; then
         state=$(container_state app) || state=''
         if [[ "$state" = restarting\|* || "$state" = running\|unhealthy\|* ]]; then
@@ -1201,6 +1257,7 @@ admin() {
     # These are byte bounds; the CLI enforces the exact Unicode character policy.
     [[ ${#password} -ge 12 && ${#password} -le 512 ]] || fail 'Admin password must contain 12-128 characters.'
     lock_config
+    refuse_legacy_volumes
     printf '%s\n' "$password" | compose run --rm --no-deps -T bootstrap \
         --org "$org" --email "$email" --name "$name" --password-stdin
 }
@@ -1269,6 +1326,8 @@ command -v docker >/dev/null || fail 'Docker with Compose v2 is required.'
 case "$command" in
     start)
         lock_config
+        refuse_legacy_volumes
+        prepare_data_directory
         # A repeat start may own the listening port already. An unrelated
         # listener must fail before pulling, migrating or starting the database.
         if [[ -z "$(compose ps --status running --quiet app)" ]]; then check_port; fi
@@ -1277,6 +1336,8 @@ case "$command" in
         else
             compose pull app
         fi
+        compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --entrypoint chown \
+            app 10001:10001 /data/documents
         compose up -d --wait --wait-timeout 120 db
         # Do not run migrations alongside an already running writer.
         stop_inbox_worker
@@ -1293,6 +1354,8 @@ case "$command" in
             APP_URL="http://127.0.0.1:$VERWALINO_PORT"
             printf 'App ready: %s\n' "$APP_URL"
         fi
+        data_dir=$(data_directory)
+        printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
         if [[ -n "$SETUP_TOKEN" ]]; then
             printf 'Browser setup: %s/setup\nSetup token: %s\nValid once for 24 hours. Another start replaces this token.\n' "$APP_URL" "$SETUP_TOKEN"
             unset SETUP_TOKEN

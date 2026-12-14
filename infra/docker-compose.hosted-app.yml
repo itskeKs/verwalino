@@ -1,12 +1,27 @@
 # Managed production app only. Opt in through config/.env.hosted-app; see DEPLOY.md.
 # The portable installer never applies this overlay or accepts deployment-mode keys.
+# Production data stays in its named volumes until its own owner-approved migration.
 services:
+  db:
+    volumes:
+      - pgdata:/var/lib/postgresql/data
   app:
     environment:
       HV_DEPLOYMENT_MODE: ${HV_DEPLOYMENT_MODE:-selfhost}
       HV_PUBLIC_HOST: ${HV_PUBLIC_HOST:?set the public hostname in the private hosted app config}
       HV_ALLOWED_HOSTS: ${HV_ALLOWED_HOSTS:?include the public hostname in the private hosted app config}
+    volumes:
+      - documents:/data/documents
   declaration-worker:
     # The worker validates provider destinations by the deployment mode; it needs no host settings.
     environment:
       HV_DEPLOYMENT_MODE: ${HV_DEPLOYMENT_MODE:-selfhost}
+    volumes:
+      - documents:/data/documents
+  inbox-worker:
+    volumes:
+      - documents:/data/documents:ro
+
+volumes:
+  pgdata:
+  documents:

@@ -433,9 +433,16 @@ class InstallTests(unittest.TestCase):
         networks = [args for args in self.calls("docker") if args[0] == "network"]
         self.assertTrue(networks)
         self.assertTrue(all(args[:3] in (["network", "ls", "-q"], ["network", "inspect", "--format"]) for args in networks))
+        volumes = [args for args in self.calls("docker") if args[0] == "volume"]
+        self.assertEqual(volumes, [
+            ["volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=verwalino",
+             "--filter", f"label=com.docker.compose.volume={kind}"]
+            for kind in ("pgdata", "documents")
+        ])
         # Remaining operations use only the installer project and shipped manifest.
         calls = [args for args in self.calls("docker")[2:]
-                 if args[0] not in ("info", "run", "network") and args != ["compose", "version", "--short"]]
+                 if args[0] not in ("info", "run", "network", "volume")
+                 and args != ["compose", "version", "--short"]]
         self.assertTrue(calls)
         for args in calls:
             self.assertEqual(args[args.index("--project-name") + 1], "verwalino")

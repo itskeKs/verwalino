@@ -193,8 +193,10 @@ corrections. See the [reserve correction rules](m4-weg-abrechnung.md#maintenance
 ## Portable Operation (2026-10-23)
 
 `scripts/self-host.sh` and `infra/docker-compose.yml` provide the portable
-first-installation path (project `verwalino`). The hosted instance on the Contabo
-server uses the same installer in HTTPS mode; `scripts/deploy-server.sh` and
+first-installation path (project `verwalino`), with PostgreSQL and documents bound
+to the host's [portable data directory](../DEPLOY.md#portable-data-directory). The
+hosted instance on the Contabo server uses the managed HTTPS Compose overlay,
+which keeps the existing named volumes. `scripts/deploy-server.sh` and
 `.github/workflows/deploy.yaml` deploy published release images with a backup
 before migration. Web app, private PostgreSQL DB and one-off migration/admin jobs
 use the existing image; only Ops receives migrator rights. The default is

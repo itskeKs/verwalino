@@ -35,7 +35,11 @@ services:
       APP_WORKER_PASSWORD: ${APP_WORKER_PASSWORD:?missing secret}
       APP_REVIEW_PASSWORD: ${APP_REVIEW_PASSWORD:?missing secret}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - type: bind
+        source: ${VERWALINO_DATA_DIR:-./data}/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
       - ./db/prod-init.sh:/docker-entrypoint-initdb.d/10-app-roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app_migrator -d hausverwaltung"]
@@ -90,7 +94,11 @@ services:
     ports:
       - "127.0.0.1:${VERWALINO_PORT:?missing port}:8000"
     volumes:
-      - documents:/data/documents
+      - type: bind
+        source: ${VERWALINO_DATA_DIR:-./data}/documents
+        target: /data/documents
+        bind:
+          create_host_path: false
     user: "10001:10001"
     read_only: true
     tmpfs:
@@ -128,7 +136,11 @@ services:
       HV_ERROR_TRACKING_DSN: ${HV_ERROR_TRACKING_DSN:-}
       HV_ERROR_TRACKING_ENVIRONMENT: ${HV_ERROR_TRACKING_ENVIRONMENT:-selfhost}
     volumes:
-      - documents:/data/documents
+      - type: bind
+        source: ${VERWALINO_DATA_DIR:-./data}/documents
+        target: /data/documents
+        bind:
+          create_host_path: false
     entrypoint: ["/usr/local/bin/worker-entrypoint.sh"]
     command: []
     user: "10001:10001"
@@ -172,7 +184,12 @@ services:
       HV_ERROR_TRACKING_DSN: ${HV_ERROR_TRACKING_DSN:-}
       HV_ERROR_TRACKING_ENVIRONMENT: ${HV_ERROR_TRACKING_ENVIRONMENT:-selfhost}
     volumes:
-      - documents:/data/documents:ro
+      - type: bind
+        source: ${VERWALINO_DATA_DIR:-./data}/documents
+        target: /data/documents
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${HV_CLAMAV_DATABASE_DIR:-./clamav}
         target: /var/lib/clamav
@@ -227,7 +244,5 @@ networks:
         - subnet: ${VERWALINO_PROXY_SUBNET:?use self-host.sh}
 
 volumes:
-  pgdata:
-  documents:
   caddy_data:
   caddy_config:
