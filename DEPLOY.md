@@ -206,11 +206,11 @@ The same command removes the run directories of imports whose process was killed
 original is changed by that command. Hosted operators must keep
 archive storage private and include transient archives in their deletion and
 backup-expiry procedures. An import extracts its archive into a private run
-directory on the documents volume, not into the container's temporary directory:
+directory in the document store, with the originals it will move into place:
 each running import needs up to the capacity table's `expanded_bytes` (512 MiB
-today) of free space on that volume and gives it back when it ends; size the
-volume for one such import per organization that imports at the same time.
-Both backups archive the whole documents volume without an exclusion
+today) of free space in the document store and gives it back when it ends. Allow
+space for one such import per organization that imports at the same time.
+Both backups archive the whole document store without an exclusion
 (`scripts/server-backup.sh` runs `tar -C /data -cf - .`; `scripts/self-host.sh backup`
 archives every entry with `archive_documents`), so `.organization-imports` and
 the export artifacts are in them and fall under the same backup-expiry
@@ -682,23 +682,24 @@ anonymous downloads, multi-platform publication or public TLS.
 
 | Scenario | Pass criteria |
 | --- | --- |
-| Fresh install reaches setup | One `install.sh --version v0.0.0 --offline-bundle … --dir … --port …` command succeeds; `/api/health/ready` succeeds; `/api/setup` says `required: true`; `/setup` serves HTML; setup URL and token were printed. |
-| Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every installed file is unchanged, readiness still succeeds. |
+| Fresh install reaches setup | One `install.sh --version v0.0.0 --offline-bundle … --dir … --port …` command succeeds; `/api/health/ready` succeeds; `/api/setup` says `required: true`; `/setup` serves HTML; the setup URL, token and data directory were printed. The database and an app-written probe file are present in the two bound subdirectories. |
+| Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every release and configuration file is unchanged, and readiness still succeeds. |
 | Busy port is refused | Stop the instance and occupy its app port with a dummy listener; new init and existing start both refuse with `Port … is already in use; choose a free --port or stop its listener.`; no installation containers run. |
-| Restart keeps data | Start, create an admin through the CLI with stdin password, log in, stop, remove containers without deleting named volumes, start again, then log in with the same credentials and user/organization identity and check the named documents volume. |
-| Restore returns to the backup | The installation holds only the files a release ships (no `backend/`). `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start: that administrator's login is answered with `401`, and the first administrator logs in again with the same user and organization identity. |
+| Restart keeps data | Start, create an admin through the CLI with stdin password, log in, then stop. The disposable VM runs `docker compose down -v` and checks both bind mounts before starting again. The same administrator logs in with the same user and organization identity. |
+| Restore returns to the backup | Outside `infra/data/`, the installation holds exactly the release payload and the private configuration. `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start. That administrator's login returns `401`, and the first administrator logs in again with the same user and organization identity. |
 
-The restart scenario proves that administrator and organization data survive
-container recreation and that the named documents volume still exists. The
+The restart scenario checks that the database and document probe survive
+removal of the containers and their named volumes. The
 restore scenario runs the helper exactly as `install.sh` lays it out, so a
 helper that reads a file only a checkout has (as the archive step did before
 #880) fails its `backup` step. The archive module runs from the image under test.
 
 An existing `verwalino` container or volume blocks the run before any installation
 operation. A failed scenario fails the job and skips dependent scenarios.
-Cleanup always terminates the dummy listener, calls the installed helper's
-`stop`, and removes the temporary installation directory. Data volumes and
-stopped containers survive until the disposable VM is discarded.
+Cleanup terminates the dummy listener, calls the installed helper's
+`stop`, removes its containers and deletes the temporary installation and
+its container-owned data. A failed teardown retains the installation and
+reports its path. Use the matrix only in its disposable Docker context.
 Setup tokens, generated admin passwords and sessions are not put in the report.
 
 The Actions run contains **`install-<os>-<UTC date>`** artifacts retained for
@@ -747,9 +748,9 @@ backend tests still use **only** `infra/docker-compose.declaration-test.yml`
 and `scripts/test-env.sh`. Never run the portable stack as a test database or
 on the existing production Docker host. Agent execution of this stack or an
 isolated Caddy validation container requires separate authorization and must
-satisfy the narrow exceptions in `AGENTS.md` and the installed guard. Current
-checks use simulated Docker and static contracts; no real-container or complete
-installation test is claimed.
+satisfy the narrow exceptions in `AGENTS.md` and the installed guard. Local
+installer contracts simulate Docker. The [install matrix](#install-matrix)
+runs the portable stack on disposable CI runners.
 
 Prerequisites: Linux or macOS with Bash (including macOS Bash 3.2), OpenSSL, Docker Engine >= 24
 (or Docker Desktop with that engine) and Compose >= 2.24 (including later major releases).
@@ -782,16 +783,17 @@ not the Compose project. Only `.env.*` filenames are accepted and these are
 excluded recursively from Git and Docker build contexts. Do not run with shell
 tracing or print the environment/config in support logs.
 
-The Compose project is always **verwalino**, with project-owned `pgdata`,
-`documents`, `caddy_data` and `caddy_config` volumes, no externally owned volumes
-or networks. Only one portable installation per Docker context is supported.
+The Compose project is always **verwalino**. PostgreSQL and documents use
+[host directories](#portable-data-directory). Caddy retains the project-owned
+`caddy_data` and `caddy_config` volumes. Only one portable installation per Docker
+context is supported.
 Keep the checkout and file paths stable: moving bind-mounted infrastructure
 files may cause Docker to recreate containers. An interrupted operation can
 leave `<config>.lock`; remove that empty directory only after verifying no
 installer operation is active. A partial/absent config on an existing database
 requires restoring the original config, not regenerating different passwords.
 
-Start order is build/pull -> database readiness -> stop any existing web writer
+Start order is build/pull -> prepare document-directory ownership -> database readiness -> stop existing app writers
 -> one-shot migration -> setup-token issuance when empty -> app readiness
 (DB and document-store probe) -> optional Caddy. Migration, build, database or app failures return nonzero without a
 success message. A failed migration leaves the web app stopped; no automatic
@@ -871,6 +873,52 @@ recovery; see [portable update and recovery](#portable-update-and-recovery).
 There is deliberately no destroy command or unattended update scheduler. An older image
 is not a schema rollback. Version upgrades require a reviewed migration and
 recovery plan.
+
+### Portable data directory
+
+The default host directory is `infra/data` relative to the installation root,
+next to `infra/docker-compose.yml`. A successful `start` prints
+„Datenverzeichnis“ and the paths to both subdirectories.
+
+| Subdirectory | Holds |
+| --- | --- |
+| `postgres/` | PostgreSQL data. PostgreSQL's container entrypoint sets the required owner and permissions. |
+| `documents/` | Uploaded and generated documents. On each start the installer sets the directory owner to the app's UID and GID `10001:10001`. |
+
+For a fresh installation on another disk, add
+`VERWALINO_DATA_DIR=/absolute/path/to/data` to `.env.selfhost` after `init` and
+before `start`. The path must be absolute and contain no whitespace, colon or
+dollar sign. `init` omits this optional key. The installer reads it from the
+private configuration, ignoring values exported in the shell.
+
+`start` and `restore` create the missing `postgres/` and `documents/` subdirectories,
+including the default `infra/data` itself. A configured directory must already exist,
+for example because its disk is mounted: otherwise both commands refuse before running
+Compose and change nothing. The containers bind these directories without letting Docker
+create them, so a missing directory stops the container instead of beginning with an
+empty database. An existing empty directory is not detected: when the configured path
+is the mount point of a disk that is not mounted, `start` creates the subdirectories
+there and begins with an empty database, so configure a directory below the mount point.
+
+For the portable stack, `docker compose down -v` leaves the bound PostgreSQL
+and document files on disk while removing Compose volumes such as Caddy state.
+Use the installer's [backup and restore](#portable-backup-and-restore) and keep
+the private configuration with your backups.
+
+#### Existing installations with named volumes
+
+When the Docker project still has a named `pgdata` or `documents` volume and
+the configured `postgres/` directory is missing or empty, the portable
+installer refuses `start`, `admin`, `backup`, `restore` and `update` before
+running Compose. The message names the volumes and directory. These commands
+leave the named volumes untouched and preserve the installation's data.
+
+The original Compose file and installer from a named-volume release still start
+the existing volumes. Keep that setup and its private configuration until the
+documented migration is available ([issue #1416](https://github.com/itskeKs/verwalino/issues/1416)). The
+[managed hosted stack](#production-app-mode-and-mail-opt-in) keeps its named
+volumes until its own migration. Image-only updates of older release-bundle
+installations retain the compose file and installer they shipped with.
 
 ### Ausgehende Mail
 
@@ -1041,14 +1089,18 @@ first: see [Installations made with a release up to v0.5.0](#installations-made-
 
 `backup` works with the app and database running. It writes one private (0600)
 `verwalino-backup-YYYYMMDDTHHMMSSZ.tar`, prints its absolute path and size in
-bytes, and never overwrites a same-named archive. Its three members are:
+bytes, and never overwrites a same-named archive. Backup and restore use the
+PostgreSQL and document paths selected by the private configuration. Before
+restoring, verify these paths point to the intended installation. The archive
+format stays the same, and `VERWALINO_DATA_DIR` is excluded from the fingerprint.
+Its three members are:
 
 - `db.dump`: a consistent PostgreSQL custom-format snapshot (`pg_dump -Fc`),
   executed inside this installation's `db` container as `app_migrator`.
-- `documents.tar.gz`: the documents volume copied **after** the database dump.
+- `documents.tar.gz`: the contents of the bound documents directory copied **after** the database dump.
   A one-shot app-image helper (`python -m app.selfhost_backup`, run from the image,
   not from a file of the installation directory) overrides the web entrypoint,
-  starts no dependent services, and uses the existing project-owned documents volume. Concurrent
+  starts no dependent services, and uses the existing document mount. Concurrent
   uploads can add later files; deletions between the dump and the documents copy
   can leave restored database rows pointing at missing files. Run backup when no
   one uploads or deletes documents. For a cold backup, stop the app first, then
@@ -1100,11 +1152,11 @@ type `restore`; `--yes` explicitly skips that prompt for automation. It starts
 `pg_restore -U app_migrator -d hausverwaltung_restore --exit-on-error
 --single-transaction`. It queries that database's own `alembic_version` and
 requires exactly the manifest head. It then extracts, verifies and sets ownership
-of staged documents on the documents volume, before changing the old database
+of staged documents in the bound documents directory, before changing the old database
 or document contents. Allow free space for both databases and both document copies.
 An existing `hausverwaltung_restore` or `hausverwaltung_previous` is refused;
 inspect it and recover the intended live database before removing any leftover.
-Restore also refuses any `.restore-*` directory on the documents volume before
+Restore also refuses any `.restore-*` directory in the bound documents directory before
 creating the scratch database. Verify the live data, then remove the named
 directory, then retry; it may contain the only retained copy of previous documents.
 Before cutover, failures remove the scratch database and staged documents and
@@ -1114,7 +1166,7 @@ After staging succeeds, cutover renames `hausverwaltung` to
 `hausverwaltung_previous` (skipped if no live database exists) and
 `hausverwaltung_restore` to `hausverwaltung`, moves
 old document entries into `.restore-<id>/previous/` and staged entries into place
-on the same volume, then drops the previous database and deletes the previous
+in the same directory, then drops the previous database and deletes the previous
 documents only after the swap succeeds.
 If no live database existed, there is no previous database to drop.
 Failures before that drop attempt to rename the old database and move previous
@@ -1124,9 +1176,9 @@ and move instructions if rollback fails; keep the app stopped until recovery is 
 If interruption happens after the previous database was dropped but before
 document cleanup, the restored database and documents remain live. Verify them,
 manually remove the retained `.restore-<id>` directory (including `previous/`)
-from the documents volume, then run `bash scripts/self-host.sh start`.
+from the documents directory, then run `bash scripts/self-host.sh start`.
 Do not run the rollback SQL in this state. Avoid backups until the retained
-directory is removed: document archives include it while it remains on the volume.
+directory is removed because it is included in document archives.
 When no live database existed initially, an incomplete document swap rolls back
 to that absent-live state and retains the restored database as
 `hausverwaltung_restore`; a completed swap keeps the restored data live and
@@ -1216,6 +1268,7 @@ certificate identity and OIDC issuer. Digest pinning in the installer does not
 verify signatures or publisher identity. Pause external writers before confirming
 the update and keep them paused until the final diagnostics are accepted.
 The installer stops app writes and uploads before taking its backup.
+The update and its rollback use the same [portable data directory](#portable-data-directory).
 An installation made by `install.sh` from a release up to v0.5.0 must not run `update`
 first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
@@ -1561,9 +1614,9 @@ strings and exercise the installer with fake Docker.
 ## Hosted server
 
 The hosted service runs on the Contabo server with Debian 13; the bootstrap also accepts Ubuntu, untested.
-It uses the [portable stack](#portable-docker-first-installation)
-in HTTPS mode, updated by a GitHub workflow that logs in over a second SSH key of the admin user, restricted to
-the deploy script. Off-site encrypted backups and the restore drill belong to #42 and are not covered here.
+It uses the portable services with the [managed app overlay](#production-app-mode-and-mail-opt-in)
+in HTTPS mode. A GitHub workflow logs in over a second SSH key of the admin user, restricted to
+the deploy script. Off-site encrypted backups and the restore drill belong to #42.
 Placeholders: `SERVER_IP`, `verwaltung.example.org`; the admin user is called `chris` below.
 
 ### Bootstrap
@@ -1593,7 +1646,7 @@ Everything belongs to the admin user, who is also a member of `docker`; nothing 
 | `/srv/verwalino/config` | **700** | `.env.selfhost` (**0600**, the installer insists), `deploy_key` (read-only GitHub deploy key for `git fetch`) and the installer's lock directory |
 | `/srv/verwalino/backups` | 700 | `<timestamp>[.NNNNNN][-label]/` backups (directories 0700, files 0600) |
 | `/srv/verwalino/logs` | 750 | `deploy-<timestamp>.log` (0640), `backup.log` |
-| `/srv/verwalino/data` | 755 | reserved and empty: the stack keeps its data in the Docker volumes `verwalino_pgdata` and `verwalino_documents`, under Docker's data root |
+| `/srv/verwalino/data` | 755 | Reserved for a future owner-approved migration. The hosted app overlay keeps both named Docker volumes, `verwalino_pgdata` and `verwalino_documents`. |
 
 ```bash
 sudo install -d -o chris -g chris /srv/verwalino /srv/verwalino/{app,data}
@@ -1604,8 +1657,21 @@ git clone -c core.sshCommand='ssh -i /srv/verwalino/config/deploy_key -o Identit
   git@github.com:itskeKs/verwalino.git /srv/verwalino/app
 ```
 
-The repository is public, so an HTTPS remote works without the deploy key too. Initialise and start the stack once
-by hand with a [verified image digest](#published-image-verification):
+The repository is public, so an HTTPS remote works without the deploy key too.
+
+**Limitation.** The first-setup steps below match the managed app overlay only up to
+the last release whose base stack used the named volumes. From the release that binds the
+[portable data directory](#portable-data-directory), the manual `self-host.sh start`
+writes PostgreSQL and documents to `infra/data` under the checkout. The managed app overlay
+and `scripts/server-backup.sh` use the named volumes `verwalino_pgdata` and
+`verwalino_documents`, which a new server does not have. A new hosted server therefore
+cannot be set up this way until the hosted stack has moved to the data directory
+([issue #1416](https://github.com/itskeKs/verwalino/issues/1416) and the owner-approved
+production migration); no other procedure is documented yet. The existing production
+server is unaffected: its volumes exist and the overlay keeps them.
+
+For a release with a named-volume base stack, initialize and start the stack
+once by hand with a [verified image digest](#published-image-verification):
 
 ```bash
 cd /srv/verwalino/app; export VERWALINO_CONFIG=/srv/verwalino/config/.env.selfhost
@@ -1613,8 +1679,9 @@ bash scripts/self-host.sh init --https verwaltung.example.org --image 'ghcr.io/i
 bash scripts/self-host.sh start
 ```
 
-Create the first organization as in the [first installation](#portable-docker-first-installation). The deploy
-script masks the setup token, so always run the first `start` in a terminal. To pull the image, make the GHCR
+Create the first organization as in the [first installation](#portable-docker-first-installation).
+On a named-volume release, run the first `start` in a terminal to see the setup token that the
+deployer masks. To pull the image, make the GHCR
 package public (package settings → visibility) or run `docker login ghcr.io` once as `chris` with a `read:packages`
 token.
 
@@ -1734,7 +1801,9 @@ does not issue portable first-run setup tokens; use this opt-in for the existing
 or hosted public signup on an empty database. Keep both private configs in the operator's
 separate secure config backup; the server backup's `config.env` contains only `.env.selfhost`.
 
-The overlay forwards the three private settings to `app` and only `HV_DEPLOYMENT_MODE` to
+The overlay replaces the portable data binds at the same container paths with the existing
+hosted named volumes. The inbox worker retains read-only access to the documents and its separate
+ClamAV mount. The overlay forwards the three private settings to `app` and only `HV_DEPLOYMENT_MODE` to
 `declaration-worker`, which validates provider destinations by it. `migrate` and `inbox-worker`
 do not read this deployment policy. The installer's `bootstrap` service also retains the
 default `selfhost` policy: `admin_cli` run through that service skips hosted quota locks,
@@ -1742,11 +1811,11 @@ including during `quota-recount`. For a recount, use the configured migrator env
 and document store described above with `HV_DEPLOYMENT_MODE=hosted` explicitly set;
 the installer bootstrap service does not forward that mode or mount the document store.
 
-Without `.env.hosted-app`, the release path and its Compose command vectors remain unchanged.
-Staging, site-only deploys and portable status/restore/update behavior are unchanged.
-Use the release deploy path to apply app settings; a manual portable `start` or `update`
-starts the stock selfhost app and does not retain this overlay. Removing the opt-in takes
-effect on the next release deploy, restoring stock selfhost behavior without a public host.
+Keep `.env.hosted-app` in place while the hosted data lives in named volumes.
+Without that file the release script invokes the portable installer, which
+[refuses the legacy data layout](#existing-installations-with-named-volumes) before
+running Compose when the portable database directory is empty. Use the managed
+release deploy path to apply app settings and resume the hosted services.
 There is no automatic rollback; keep the existing schema compatibility/restore procedure.
 
 Owner acceptance on the server (these are live checks, not proven by fake-Docker contracts):
@@ -2425,7 +2494,7 @@ KI-Verarbeitung“).
 (whose invoice switch is fixed to `false` because that stack has a dedicated invoice worker; the inbox stage does not depend on
 the switch), `declaration-worker` in `infra/docker-compose.yml` (self-hosted installations and the hosted server) and in
 `infra/docker-compose.staging.yml`. It already had everything the stage needs, so **no Compose file, network, key or limit
-changed**: the documents volume it reads, the worker database role, the session secret the organization's key is stored under,
+changed**: the document mount it reads, the worker database role, the session secret the organization's key is stored under,
 the route to the provider and the PDF renderer. The `inbox-worker` keeps its privileges: no session secret, no egress, documents
 read-only; its runner has no extraction stage. Operationally this means: while no declaration worker runs, an inbox document
 stays queued (nothing fails and nothing is sent), and the inbox worker alone never ends a document with `ai_key_unreadable`.
@@ -2510,7 +2579,7 @@ The portable stack (`infra/docker-compose.yml`: self-hosted installations and th
 (`infra/docker-compose.staging.yml`) start no invoice worker. Their `declaration-worker` also processes invoices: after
 each step of the declaration import it claims and processes at most one waiting invoice, with the code, leases, bounds
 and metering of the [invoice worker](#invoice-worker-t10). No new service, network or key: the worker already had the
-worker database role, the documents volume, the session secret, the PDF renderer and the provider route, and keeps its
+worker database role, the document mount, the session secret, the PDF renderer and the provider route, and keeps its
 limits (768 MiB, one CPU), and the same loop gives the inbox's extraction stage its turn
 ([inbox documents](#inbox-documents-and-the-organizations-models)). Which process processes invoices is decided once, in `core/invoice_claimant.py`
 ([invoice extraction](docs/operations/invoice-extraction.md#worker-and-deployment)).

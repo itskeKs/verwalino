@@ -28,8 +28,10 @@ docker image ls --filter 'label=com.docker.compose.project=verwalino'
 Confirm every resource selected for removal was created by this session and no other session
 or production service uses it. Check mounts on the listed containers with
 `docker container inspect <container-id>`: anonymous volumes may have no project label and
-are removed with their owning container below. Preserve bind-mounted source files and tracked
-documents. Leave uncertain or shared resources untouched and report what remains; never infer
+are removed with their owning container below. The portable PostgreSQL and document paths are
+bind mounts under the installation's `infra/data/` or its configured `VERWALINO_DATA_DIR`.
+Confirm the data directory belongs exclusively to this disposable run. Preserve infrastructure
+bind sources and tracked documents. Leave uncertain or shared resources untouched and report what remains; never infer
 ownership from a directory, port or name prefix alone.
 
 ## Remove only the confirmed project resources
@@ -70,7 +72,10 @@ docker image ls --quiet --no-trunc --filter 'label=com.docker.compose.project=ve
 ```
 
 `--volumes` on container removal includes its anonymous volumes. The separate volume loop
-removes the project's named volumes, including `pgdata` and `documents`. Remove local images
+removes the project's named volumes, such as Caddy state. The portable database and document
+directories survive Docker resource removal. Once the confirmed disposable installation is
+gone, remove its own data directory as part of scratch cleanup. Container-owned directories
+may require elevated filesystem permissions. Remove local images
 only if this run created them and they are used exclusively by this project; leave downloaded
 base/release images, images without that project label and shared build cache alone. Never
 widen the project filter.

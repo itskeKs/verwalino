@@ -25,7 +25,7 @@ NAMES = ["Fresh install reaches setup", "Second run is harmless",
          "Busy port is refused", "Restart keeps data", "Restore returns to the backup"]
 
 SHIM = r'''
-import hashlib, json, os, pathlib, signal, socket, sys, tarfile, time
+import hashlib, json, os, pathlib, shutil, signal, socket, sys, tarfile, time
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 base = pathlib.Path(os.environ["MATRIX_TEST_STATE"])
 state_file = base / "state.json"
@@ -102,20 +102,33 @@ elif name == "docker":
         print("27.0.0" if "ServerVersion" in args[-1] else "/docker-data")
     elif args and args[0] == "run" and args[-2:] == ["-c", "from app.deployment import TARGET; print(TARGET)"]:
         print(os.environ["MATRIX_RELEASE_TARGET"])
+    elif args[0] == "run" and "--mount" in args:
+        mount = args[args.index("--mount") + 1]
+        data_dir = pathlib.Path(mount.split(",")[1].removeprefix("src="))
+        if mount.endswith(",readonly"):
+            marker = data_dir / "documents/.install-matrix-probe"
+            print((data_dir / "postgres/PG_VERSION").is_file())
+            print(marker.is_file() and marker.read_text() == "matrix document")
+        else:
+            for kind in ("postgres", "documents"):
+                directory = data_dir / kind
+                if directory.exists():
+                    shutil.rmtree(directory)
     elif args[0] in ("ps", "volume"):
         if os.environ.get("MATRIX_EXISTING"):
             print("existing-installation")
-        elif args[0] == "volume" and state.get("running"):
-            state["volume_checks"] = state.get("volume_checks", 0) + 1
-            save()
-            if not os.environ.get("MATRIX_MISSING_DOCUMENTS"):
-                print("verwalino_documents")
     elif args[0] != "compose":
         sys.exit("Unexpected Docker command")
     elif "logs" in args:
         print("synthetic compose logs")
+    elif "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "chown":
+        data_dir = pathlib.Path(args[args.index("-f") + 1]).parent / "data"
+        (data_dir / "documents").mkdir(parents=True, exist_ok=True)
     elif "--entrypoint" in args:
         archive_step(args)
+    elif "exec" in args and args[args.index("exec") + 1:args.index("exec") + 5] == ["-T", "app", "python", "-c"]:
+        data_dir = pathlib.Path(args[args.index("-f") + 1]).parent / "data"
+        (data_dir / "documents/.install-matrix-probe").write_text("matrix document")
     elif "ps" in args and "--format" in args:
         if state.get("running"):
             print("running|" + ("" if args[-1] == "caddy" else "healthy") + "|" + args[-1] + "-id")
@@ -178,9 +191,19 @@ elif name == "docker":
             state["cleanups"] = state.get("cleanups", 0) + 1
             save()
     elif "down" in args:
+        if "-v" not in args and os.environ.get("MATRIX_FAIL_TEARDOWN"):
+            sys.exit(17)
         state["running"] = False
-        state["recreations"] = state.get("recreations", 0) + 1
+        if "-v" in args:
+            state["recreations"] = state.get("recreations", 0) + 1
+            if lost := os.environ.get("MATRIX_LOST_DATA"):
+                data_dir = pathlib.Path(args[args.index("-f") + 1]).parent / "data"
+                shutil.rmtree(data_dir / lost)
         save()
+    elif "up" in args and args[-1] == "db":
+        data_dir = pathlib.Path(args[args.index("-f") + 1]).parent / "data"
+        (data_dir / "postgres").mkdir(parents=True, exist_ok=True)
+        (data_dir / "postgres/PG_VERSION").write_text("16\n")
     elif "up" in args and args[-1] == "app":
         state["running"] = True
         save()
@@ -314,16 +337,33 @@ class InstallScenarioTests(unittest.TestCase):
         self.assertEqual(list(self.base.glob("verwalino-install-*")), [])
         for name, args in self.calls():
             if name == "docker" and args[0] == "run":
-                self.assertEqual(args, [
-                    "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
-                    "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                    "--entrypoint", "python", "ghcr.io/itskeks/verwalino@" + DIGEST,
-                    "-c", "from app.deployment import TARGET; print(TARGET)"])
+                if "--mount" in args:
+                    prefix = ["run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0",
+                              "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--mount"]
+                    self.assertEqual(args[:len(prefix)], prefix)
+                    mount = args[len(prefix)]
+                    self.assertRegex(mount, r"^type=bind,src=.*/verwalino-install-[^/]+/instance/infra/data,dst=/data(?:,readonly)?$")
+                    invoke = args[len(prefix) + 1:]
+                    self.assertEqual(invoke[2], "ghcr.io/itskeks/verwalino@" + DIGEST)
+                    if mount.endswith(",readonly"):
+                        self.assertEqual(invoke[:2], ["--entrypoint", "python"])
+                        self.assertEqual(invoke[3], "-c")
+                        self.assertIn("/data/postgres/PG_VERSION", invoke[4])
+                        self.assertIn("/data/documents/.install-matrix-probe", invoke[4])
+                    else:
+                        self.assertEqual(invoke, ["--entrypoint", "rm", "ghcr.io/itskeks/verwalino@" + DIGEST,
+                                                  "-rf", "/data/postgres", "/data/documents"])
+                else:
+                    self.assertEqual(args, [
+                        "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                        "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                        "--entrypoint", "python", "ghcr.io/itskeks/verwalino@" + DIGEST,
+                        "-c", "from app.deployment import TARGET; print(TARGET)"])
             if name == "docker" and args[0] == "compose" and "-f" in args:
                 self.assertEqual(args[args.index("--project-name") + 1], "verwalino")
                 self.assertIn("verwalino-install-", args[args.index("-f") + 1])
-                self.assertNotIn("-v", args)
-                self.assertNotIn("--volumes", args)
+                if "-v" in args or "--volumes" in args:
+                    self.assertEqual(args[args.index("--profile") + 2:], ["down", "-v"])
                 self.assertEqual(args[args.index("--env-file") + 1],
                                  str(Path(args[args.index("-f") + 1]).parents[1] / ".env.selfhost"))
                 self.assertIn("--profile", args)
@@ -419,13 +459,16 @@ class InstallScenarioTests(unittest.TestCase):
         # Before the restart, after it, the organization created after the backup (twice) and the first administrator.
         self.assertEqual(state["logins"], 5)
         self.assertEqual(state["recreations"], 1)
-        self.assertEqual(state["volume_checks"], 1)
         calls = [args for name, args in self.calls() if name == "docker"]
-        removed = next(i for i, args in enumerate(calls) if "down" in args)
+        removed = next(i for i, args in enumerate(calls) if args[-2:] == ["down", "-v"])
         self.assertEqual(calls[removed - 1][-1], "stop")
-        self.assertTrue(any("up" in args and args[-1] == "app" for args in calls[removed + 1:]))
-        self.assertIn(["volume", "ls", "-q", "--filter", "label=com.docker.compose.project=verwalino",
-                       "--filter", "label=com.docker.compose.volume=documents"], calls)
+        restarted = next(i for i in range(removed + 1, len(calls)) if "up" in calls[i] and calls[i][-1] == "db")
+        reads = [index for index, args in enumerate(calls) if "--mount" in args and args[0] == "run"
+                 and args[args.index("--mount") + 1].endswith(",readonly")]
+        before, after = reads
+        self.assertLess(before, removed)
+        self.assertLess(removed, after)
+        self.assertLess(after, restarted)
         self.assertTrue((self.base / "listener.stopped").exists())
         self.assertIn("Restart keeps data | passed", (self.report / "summary.md").read_text())
         self.assertIn("Restore returns to the backup | passed", (self.report / "summary.md").read_text())
@@ -502,15 +545,30 @@ class InstallScenarioTests(unittest.TestCase):
             self.run_scenarios(checkout), "The installation holds only what a release ships",
             "install.AssertionError", "backend/app/selfhost_backup.py")
 
-    def test_restart_fails_when_documents_named_volume_is_missing(self):
-        self.env["MATRIX_MISSING_DOCUMENTS"] = "1"
+    def test_installation_with_a_file_next_to_the_data_directory_is_refused(self):
+        checkout = self.scratch_checkout(**{"install.sh": (
+            'cd "$directory"\n', 'mkdir -p "$directory/infra/data-shadow" && : > "$directory/infra/data-shadow/leak"\ncd "$directory"\n')})
+        self.assert_restore_scenario_fails(
+            self.run_scenarios(checkout), "The installation holds only what a release ships",
+            "install.AssertionError", "infra/data-shadow/leak")
+
+    def assert_restart_detects_data_loss(self, path):
+        self.env["MATRIX_LOST_DATA"] = path
         result = self.run_scenarios()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         row = self.rows()[3]
         self.assertEqual(row["outcome"], "failed")
-        self.assertEqual(row["error"]["type"], "install.AssertionError")
-        self.assertIn("documents", row["error"]["message"])
+        step, = [step for step in row["steps"] if step["outcome"] == "failed"]
+        self.assertEqual(step["name"], "Both bound data directories still contain their files")
+        self.assertEqual(step["error"]["type"], "install.AssertionError")
+        self.assertIn(path, step["error"]["message"])
         self.assert_cleaned()
+
+    def test_restart_detects_missing_documents_before_starting_again(self):
+        self.assert_restart_detects_data_loss("documents")
+
+    def test_restart_detects_missing_postgres_before_starting_again(self):
+        self.assert_restart_detects_data_loss("postgres")
 
     def test_failed_step_has_structured_error_status_logs_and_failure_cleanup(self):
         self.env["MATRIX_FAIL_LOGIN"] = "2"
@@ -553,6 +611,19 @@ class InstallScenarioTests(unittest.TestCase):
         self.assertIn("clean Docker context", result.stdout + result.stderr)
         self.assertFalse(any(name == "docker" and "stop" in args for name, args in self.calls()))
         self.assertEqual(list(self.base.glob("verwalino-install-*")), [])
+
+    def test_failed_container_teardown_retains_the_config_and_bound_data_for_cleanup(self):
+        self.env["MATRIX_FAIL_TEARDOWN"] = "1"
+        result = self.run_scenarios()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        work, = self.base.glob("verwalino-install-*")
+        installation = work / "instance"
+        self.assertIn(str(work), result.stderr)
+        for path in (".env.selfhost", "infra/data/postgres/PG_VERSION", "infra/data/documents/.install-matrix-probe"):
+            self.assertTrue((installation / path).is_file(), path)
+        last_step = self.rows()[-1]["steps"][-1]
+        self.assertEqual(last_step["name"], "Remove the test installation containers")
+        self.assertEqual(last_step["outcome"], "failed")
 
 
 if __name__ == "__main__":

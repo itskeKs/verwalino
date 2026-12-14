@@ -197,8 +197,11 @@ if args[0] == "ps":
     elif "label=com.docker.compose.service=app" in args:
         out("appcontainer\n")
     sys.exit(0)
-if args[0] == "volume":
-    out("verwalino_documents\n" + ("other_documents\n" if env.get("FAKE_TWO_VOLUMES") else ""))
+if args[:2] == ["volume", "ls"]:
+    if "label=com.docker.compose.volume=pgdata" in args:
+        out("verwalino_pgdata\n")
+    elif "label=com.docker.compose.volume=documents" in args:
+        out("verwalino_documents\n" + ("other_documents\n" if env.get("FAKE_TWO_VOLUMES") else ""))
     sys.exit(0)
 if args[0] == "inspect":
     if args[-1] == "caddycontainer":
@@ -527,8 +530,14 @@ class DeployTests(ServerCase):
     def setUp(self):
         super().setUp()
         self.install_config()
+        # Portable fallback tests model an already populated bind destination.
+        # The server backup shim independently models the hosted named volumes.
+        self.portable_data = self.base / "bound-data"
+        (self.portable_data / "postgres").mkdir(parents=True)
+        (self.portable_data / "postgres/PG_VERSION").write_text("16\n")
         with self.config.open("a") as config:
             config.write("HV_SMTP_HOST=smtp.example.org\nHV_SMTP_FROM=mail@example.org\n")
+            config.write(f"VERWALINO_DATA_DIR={self.portable_data}\n")
         self.before = self.config.read_bytes()
 
     def deploy(self, *args, **env):
@@ -563,6 +572,8 @@ class DeployTests(ServerCase):
         vectors = [c["args"] for c in self.calls("docker") if c["args"][0] == "compose"]
         self.assertEqual(vectors, [prefix + tail for tail in [
             ["ps", "--status", "running", "--quiet", "app"], ["pull", "app"],
+            ["run", "--rm", "--no-deps", "-T", "--user", "0:0", "--cap-add", "CHOWN",
+             "--entrypoint", "chown", "app", "10001:10001", "/data/documents"],
             ["up", "-d", "--wait", "--wait-timeout", "120", "db"],
             ["ps", "--all", "--quiet", "inbox-worker"], ["stop", "app", "declaration-worker"],
             ["run", "--rm", "--no-deps", "-T", "migrate"],
@@ -572,6 +583,13 @@ class DeployTests(ServerCase):
             ["up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "declaration-worker"],
             ["up", "-d", "--no-deps", "caddy"],
         ]])
+
+    def test_release_without_app_opt_in_refuses_to_start_legacy_volumes_on_empty_postgres(self):
+        (self.portable_data / "postgres/PG_VERSION").unlink()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ein Start würde mit einer leeren Datenbank beginnen.", result.stdout)
+        self.assertFalse(any(call["args"][0] == "compose" for call in self.calls("docker")))
 
     def test_app_opt_in_applies_private_settings_to_every_app_start(self):
         for mode in ("selfhost", "hosted", None):
@@ -1613,15 +1631,18 @@ class SiteDeployTests(ServerCase):
 
 @unittest.skipIf(yaml is None, "PyYAML is not installed")
 class HostedAppLayoutTests(unittest.TestCase):
-    def test_overlay_forwards_the_private_app_settings_and_only_the_mode_to_the_worker(self):
+    def test_overlay_keeps_named_data_volumes_and_forwards_private_app_settings(self):
         overlay = yaml.safe_load((ROOT / "infra/docker-compose.hosted-app.yml").read_text())
-        self.assertEqual(overlay, {"services": {
+        self.assertEqual(overlay, {"volumes": {"pgdata": None, "documents": None}, "services": {
+            "db": {"volumes": ["pgdata:/var/lib/postgresql/data"]},
             "app": {"environment": {
                 "HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}",
                 "HV_PUBLIC_HOST": "${HV_PUBLIC_HOST:?set the public hostname in the private hosted app config}",
                 "HV_ALLOWED_HOSTS": "${HV_ALLOWED_HOSTS:?include the public hostname in the private hosted app config}",
-            }},
-            "declaration-worker": {"environment": {"HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}"}},
+            }, "volumes": ["documents:/data/documents"]},
+            "declaration-worker": {"environment": {"HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}"},
+                                   "volumes": ["documents:/data/documents"]},
+            "inbox-worker": {"volumes": ["documents:/data/documents:ro"]},
         }})
         base = yaml.safe_load((ROOT / "infra/docker-compose.yml").read_text())
         for key in ("HV_DEPLOYMENT_MODE", "HV_PUBLIC_HOST"):

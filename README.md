@@ -208,9 +208,10 @@ also processes invoices and unstructured inbox documents, with the organization'
 after its opt-in; manual voucher processing always works. An optional inbox worker
 (compose profile `inbox`) inspects uploaded files with a malware scan and hands them to
 review; it has no provider key. See [DEPLOY.md](DEPLOY.md#inbox-worker) and the
-[inbox review chain](docs/operations/inbox-review-chain.md). Database and documents live in named volumes:
-back up the private configuration, database, and documents together. A signed
-multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
+[inbox review chain](docs/operations/inbox-review-chain.md). The portable installation keeps
+PostgreSQL and documents under `infra/data/` by default. Back up the private configuration,
+database and documents together; see the [portable data directory](DEPLOY.md#portable-data-directory).
+A signed multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
 The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
 ([#6](https://github.com/itskeKs/verwalino/issues/6)), and this is not yet a general production
 release. See

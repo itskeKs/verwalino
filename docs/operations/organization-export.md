@@ -73,7 +73,7 @@ downloadable. The 24-hour sweep removes it like an expired artifact, once its la
 write is more than 24 hours old: when any export starts (creation sweeps the
 directories of all organizations) or when the operator runs
 `python -m app.organization_export cleanup`; the erasure of its organization
-removes it as well. Until one of these runs it stays on the document volume. To
+removes it as well. Until one of these runs it stays in the document store. To
 remove it at once, in the app container and while no export is running (an
 export in progress keeps writing its `.pending`):
 `find "$HV_DOCUMENT_STORAGE_ROOT/.organization-exports" -name '*.pending' -mmin +15 -delete`.
@@ -91,8 +91,8 @@ and import remnants it removed together. The erasure of an organization removes
 its run directories at once, whatever their age; a link in the import storage
 (the root, the organization's directory or a member) makes the erasure refuse
 instead of following it, as for the export artifacts. Each running import needs up
-to `expanded_bytes` of free space on the documents volume (see the capacity table
-below) until it ends. Both backups archive the whole documents volume without an
+to `expanded_bytes` of free space in the document store (see the capacity table
+below) until it ends. Both backups archive the whole document store without an
 exclusion, so a remnant present at backup time is in the backup.
 
 ## Version-two format (version one remains importable)
@@ -179,7 +179,7 @@ export there (#1107). Each original is checked against its checksum through a
 copy that stays in memory up to 8 MiB and spills beyond that into an unnamed
 file in the same export directory. An export therefore holds at most one 8 MiB
 copy in memory besides the metadata rows, writes nothing to `/tmp`, and needs
-room on the document volume for two archives plus its largest original at the
+room in the document store for two archives plus its largest original at the
 peak: the previous export, if one from the last 24 hours exists, is removed only
 after the new one is committed.
 Downloads stream in 64 KiB chunks. A creation that fails anyway answers 500 with

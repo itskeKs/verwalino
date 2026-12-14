@@ -45,6 +45,11 @@ SMTP = {
 SMTP_DEFAULTS = {key: "" for key in SMTP} | {
     "HV_SMTP_PORT": "587", "HV_SMTP_SECURITY": "starttls", "HV_SMTP_TIMEOUT_SECONDS": "15",
 }
+LEGACY_VOLUME_LOOKUPS = [
+    ["volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=verwalino",
+     "--filter", f"label=com.docker.compose.volume={kind}"]
+    for kind in ("pgdata", "documents")
+]
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -203,12 +208,15 @@ if os.path.isfile(env_file):
     with open(env_file) as config:
         for line in config:
             key, _, value = line.rstrip("\\n").partition("=")
-            if key.startswith("HV_SMTP_"): os.environ.setdefault(key, value)
+            if key.startswith("HV_SMTP_") or key == "VERWALINO_DATA_DIR": os.environ.setdefault(key, value)
 smtp_password = os.environ.get("HV_SMTP_PASSWORD", "")
+data_root = os.environ.get("VERWALINO_DATA_DIR") or os.environ["FAKE_CHECKOUT"] + "/infra/data"
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
     log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
                          "smtp": {key: value for key, value in os.environ.items() if key.startswith("HV_SMTP_") and key != "HV_SMTP_PASSWORD"},
-                         "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", "")}) + "\\n")
+                         "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", ""),
+                         "data_dir": os.environ.get("VERWALINO_DATA_DIR"),
+                         "bound": {name: os.path.isdir(data_root + "/" + name) for name in ("postgres", "documents")}}) + "\\n")
 signal_stage = os.environ.get("FAKE_INTERRUPT_STAGE")
 signal_matches = (signal_stage == "stop" and "stop" in sys.argv) or (signal_stage == "writers" and "ps" in sys.argv and "--quiet" in sys.argv)
 if signal_matches and not os.path.exists(os.environ["FAKE_INTERRUPT_SENT"]):
@@ -226,6 +234,15 @@ if "stop" in sys.argv:
 if "up" in sys.argv:
     for service in ("app", "db", "caddy", "declaration-worker"):
         if service in sys.argv: containers[service] = "running|healthy|" + service + "-id"
+    if os.environ.get("FAKE_CREATE_BOUND_DATA"):
+        from pathlib import Path
+        data_dir = Path(os.environ.get("VERWALINO_DATA_DIR") or Path(os.environ["FAKE_CHECKOUT"]) / "infra/data")
+        for service, path, contents in [("db", "postgres/PG_VERSION", b"16"),
+                                        ("app", "documents/original.pdf", b"synthetic original")]:
+            if service in sys.argv:
+                target = data_dir / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(contents)
 if "run" in sys.argv and sys.argv[-1] == "migrate":
     for service in os.environ.get("FAKE_LINGERING_WRITERS", "").split():
         containers[service] = "running||" + service + "-id"
@@ -257,6 +274,12 @@ if (failure and image_matches and ((failure in sys.argv and (failure != "migrate
     sys.exit(17)
 if sys.argv[1:3] == ["image", "inspect"] and "--format" in sys.argv:
     print("sha256:" + "c" * 64)
+    sys.exit(0)
+if sys.argv[1:3] == ["volume", "ls"]:
+    labels = [arg.removeprefix("label=") for arg in sys.argv[3:] if arg.startswith("label=")]
+    for volume in json.loads(os.environ.get("FAKE_VOLUMES", "[]")):
+        if all(label in volume["labels"] for label in labels):
+            print(volume["name"])
     sys.exit(0)
 if sys.argv[1] == "info":
     if "-f" in sys.argv:
@@ -1592,6 +1615,10 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
     def test_update_manual_recovery_command_reads_mail_settings_from_the_file_not_the_caller(self):
         self.update_setup()
         self.smtp_config(SMTP)
+        configured_data = self.base / "other-disk"
+        configured_data.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={configured_data}\n")
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
@@ -1600,12 +1627,13 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         del self.env["FAKE_DOCKER_FAIL"], self.env["FAKE_ROLLBACK_FAIL"]
         self.env.update(HV_SMTP_HOST="attacker.invalid", HV_SMTP_PORT="25", HV_SMTP_FROM="attacker@attacker.invalid",
                         HV_SMTP_SECURITY="starttls", HV_SMTP_USERNAME="attacker", HV_SMTP_PASSWORD="wrong",
-                        HV_SMTP_TIMEOUT_SECONDS="5")
+                        HV_SMTP_TIMEOUT_SECONDS="5", VERWALINO_DATA_DIR="/wrong-disk")
         self.log.unlink()
         launched = run(shlex.split(command), env=self.env, text=True, capture_output=True, check=False, timeout=15)
         app, = [c for c in self.calls() if "up" in c["args"] and c["args"][-1] == "app"]
         self.assertEqual(app["smtp"], {key: value for key, value in SMTP.items() if key != "HV_SMTP_PASSWORD"})
         self.assertTrue(app["smtp_password_matches"])
+        self.assertEqual(app["data_dir"], str(configured_data))
         self.assertEqual(launched.returncode, 0, launched.stderr)
 
     def test_update_backup_failure_leaves_app_stopped_and_config_unchanged(self):
@@ -1833,9 +1861,19 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertIn("image predates backup support; update the image first", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
-    def test_release_layout_holds_only_the_files_the_release_ships(self):
+    def test_release_layout_holds_only_the_release_files_configuration_and_bound_data(self):
         files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
         self.assertEqual(files, set(RELEASE_ASSETS.values()))
+        self.assertFalse((self.root / "backend").exists())
+        self.config = self.root / ".env.selfhost"
+        self.env.update(VERWALINO_CONFIG=str(self.config), FAKE_CREATE_BOUND_DATA="1")
+        self.init()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
+        self.assertEqual(files, set(RELEASE_ASSETS.values()) | {
+            ".env.selfhost", "infra/data/postgres/PG_VERSION", "infra/data/documents/original.pdf",
+        })
         self.assertFalse((self.root / "backend").exists())
 
     def test_backup_on_the_release_layout_names_the_archive_it_wrote(self):
@@ -1897,6 +1935,13 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.assertEqual(switches, ["--no-deps", "--rm", "-T"])
                 volume, = values.pop("--volume")
                 self.assertTrue(volume.startswith("/") and volume.endswith(":/backup"), volume)
+                work_directory = Path(volume.removesuffix(":/backup"))
+                if args[args.index("app.selfhost_backup") + 1] == "pack":
+                    self.assertEqual(work_directory.parent.resolve(), (self.root / "backups").resolve())
+                    self.assertTrue(work_directory.name.startswith(".verwalino-backup."), volume)
+                else:
+                    self.assertEqual(work_directory.parent.resolve(), self.config.parent.resolve())
+                    self.assertTrue(work_directory.name.startswith(".env.verwalino-restore."), volume)
                 self.assertEqual(values, {
                     "--user": ["0:0"], "--cap-add": ["CHOWN", "DAC_OVERRIDE"], "--entrypoint": ["python"],
                     "--env": [f"BACKUP_OWNER={os.getuid()}:{os.getgid()}"]})
@@ -1968,8 +2013,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bash scripts/self-host.sh stop", result.stderr)
-        self.assertTrue(self.calls())
-        self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+        self.assert_restore_writer_probe()
 
     def test_restore_refuses_active_inbox_worker_before_any_changes(self):
         config = self.init()
@@ -1978,7 +2022,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bash scripts/self-host.sh stop", result.stderr)
-        self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+        self.assert_restore_writer_probe()
 
     def test_restore_refuses_restarting_and_paused_writers(self):
         config = self.init()
@@ -1986,9 +2030,16 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         for state in ("restarting", "paused"):
             with self.subTest(state=state):
                 self.env.update(FAKE_STATE=state, FAKE_RUNNING="app-id")
+                self.log.unlink(missing_ok=True)
                 result = self.run_script("restore", str(archive), "--yes")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+                self.assert_restore_writer_probe()
+
+    def assert_restore_writer_probe(self):
+        self.assert_legacy_volume_lookups_then_ps(
+            "--all", "--status", "running", "--status", "restarting", "--status", "paused", "--quiet",
+            "app", "declaration-worker", "migrate", "bootstrap", "inbox-worker",
+        )
 
     def test_restore_uses_image_target(self):
         config = self.init()
@@ -2375,7 +2426,14 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(f"Port {port} is already in use", result.stderr)
-            self.assertTrue(all("ps" in call["args"] for call in self.calls()))
+            self.assert_legacy_volume_lookups_then_ps("--status", "running", "--quiet", "app")
+
+    def assert_legacy_volume_lookups_then_ps(self, *options):
+        pgdata, documents, containers = [call["args"] for call in self.calls()]
+        self.assertEqual([pgdata, documents], LEGACY_VOLUME_LOOKUPS)
+        self.assertEqual(containers[0], "compose")
+        self.assertEqual(containers[containers.index("--profile"):], ["--profile", "ops", "ps", *options])
+        self.assert_isolated([containers])
 
     def test_init_and_start_succeed_when_default_port_is_occupied(self):
         with socket.socket() as listener:
@@ -2478,6 +2536,204 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.assertTrue(call["smtp_password_matches"])
         self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
         self.assert_isolated(args)
+
+    def test_start_initializes_only_the_bound_documents_directory_before_starting_the_runtime(self):
+        self.init()
+        ownership = ["run", "--rm", "--no-deps", "-T", "--user", "0:0", "--cap-add", "CHOWN",
+                     "--entrypoint", "chown", "app", "10001:10001", "/data/documents"]
+        for _ in range(2):
+            with self.subTest(start=_):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                invocations = [call["args"] for call in self.calls()]
+                runs = [(index, args[args.index("run"):]) for index, args in enumerate(invocations)
+                        if args[0] == "compose" and "run" in args]
+                (index, argv), = [(index, argv) for index, argv in runs if "--entrypoint" in argv]
+                self.assertEqual(argv, ownership)
+                self.assertLess(next(i for i, args in enumerate(invocations) if "build" in args), index)
+                self.assertLess(index, next(i for i, args in enumerate(invocations) if "up" in args and args[-1] == "app"))
+                self.assert_isolated(invocations)
+
+    def test_failed_documents_ownership_step_prevents_runtime_start(self):
+        self.init()
+        self.env["FAKE_DOCKER_FAIL"] = "chown"
+        result = self.run_script("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("App ready", result.stdout)
+        self.assertFalse(any("up" in call["args"] and call["args"][-1] in ("app", "declaration-worker")
+                             for call in self.calls()))
+
+    def test_start_reports_default_and_configured_data_paths_and_ignores_the_caller(self):
+        self.env["VERWALINO_DATA_DIR"] = "/wrong-disk"
+        self.assertNotIn("VERWALINO_DATA_DIR", self.init())
+        before = self.config.read_text()
+        custom = self.base / "other-disk"
+        custom.mkdir()
+        for value, data_dir in [(None, self.root / "infra/data"), ("", self.root / "infra/data"), (str(custom), custom)]:
+            with self.subTest(value=value):
+                self.config.write_text(before if value is None else before + f"VERWALINO_DATA_DIR={value}\n")
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Datenverzeichnis: {data_dir}\n", result.stdout)
+                self.assertIn(f"PostgreSQL: {data_dir}/postgres\n", result.stdout)
+                self.assertIn(f"Dokumente: {data_dir}/documents\n", result.stdout)
+                self.assertNotIn("/wrong-disk", result.stdout)
+                self.assertEqual({call["data_dir"] for call in self.calls() if call["args"][0] == "compose"},
+                                 {value or ""})
+
+    def test_invalid_data_path_is_refused_before_docker(self):
+        self.init()
+        before = self.config.read_text()
+        for value in ("relative/data", "/has space", "/has\ttab", "/has:colon", "/has$dollar"):
+            with self.subTest(value=value):
+                self.config.write_text(before + f"VERWALINO_DATA_DIR={value}\n")
+                result = self.run_script("start")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("VERWALINO_DATA_DIR", result.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def mounting_calls(self):
+        # Compose commands that start a container and so mount the data directories.
+        return [call for call in self.calls()
+                if call["args"][0] == "compose" and ("run" in call["args"] or "up" in call["args"])]
+
+    def test_start_creates_the_default_bound_directories_before_any_compose_command_mounts_them(self):
+        self.init()
+        data_dir = self.root / "infra/data"
+        self.assertFalse(data_dir.exists())
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+        self.assertEqual(list((data_dir / "postgres").iterdir()) + list((data_dir / "documents").iterdir()), [])
+        mounting = self.mounting_calls()
+        self.assertTrue(mounting)
+        for call in mounting:
+            self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_start_creates_the_two_subdirectories_of_an_existing_configured_directory_and_keeps_their_content(self):
+        self.init()
+        data_dir = self.base / "other-disk"
+        (data_dir / "documents").mkdir(parents=True)
+        (data_dir / "documents/one.pdf").write_bytes(b"synthetic")
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={data_dir}\n")
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+                self.assertEqual((data_dir / "documents/one.pdf").read_bytes(), b"synthetic")
+                self.assertEqual(list((data_dir / "postgres").iterdir()), [])
+                self.assertFalse((self.root / "infra/data").exists())
+                self.assertTrue(self.mounting_calls())
+                for call in self.mounting_calls():
+                    self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_missing_configured_data_directory_refuses_start_and_restore_before_compose_and_is_not_created(self):
+        archive, _ = self.archive(self.init())
+        missing = self.base / "unmounted-disk"
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={missing}\n")
+        for command in (("start",), ("restore", str(archive), "--yes")):
+            with self.subTest(command=command[0]):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(*command)
+                self.assertNotEqual(result.returncode, 0)
+                for item in (str(missing), "existiert nicht", "nichts geändert", "vor dem Befehl"):
+                    self.assertIn(item, result.stderr)
+                # Only the legacy volume lookups of the preceding check may reach Docker.
+                self.assertEqual([call["args"] for call in self.calls()], LEGACY_VOLUME_LOOKUPS)
+                self.assertFalse(missing.exists())
+                self.assertFalse((self.root / "infra/data").exists())
+                self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_restore_on_a_fresh_installation_creates_the_bound_directories_before_compose_mounts_them(self):
+        archive, _ = self.archive(self.init(), schema_head="0122")
+        self.env["FAKE_RESTORED_SCHEMA"] = "0122"
+        data_dir = self.root / "infra/data"
+        self.assertFalse(data_dir.exists())
+        result = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+        mounting = self.mounting_calls()
+        self.assertTrue(mounting)
+        for call in mounting:
+            self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_legacy_volumes_refuse_every_data_command_before_compose_on_missing_or_empty_postgres(self):
+        self.init()
+        archive = self.base / "input.tar"
+        archive.touch()
+        data_dir = self.root / "infra/data"
+        project = "com.docker.compose.project=verwalino"
+        volumes = [{"name": f"legacy_{kind}", "labels": [project, f"com.docker.compose.volume={kind}"]}
+                   for kind in ("pgdata", "documents")]
+        for postgres_exists in (False, True):
+            if postgres_exists:
+                (data_dir / "postgres").mkdir(parents=True)
+                (data_dir / "documents").mkdir()
+                (data_dir / "documents/one.pdf").touch()
+            for existing in (volumes[:1], volumes[1:], volumes):
+                self.env["FAKE_VOLUMES"] = json.dumps(existing)
+                for command in [("start",), ("admin", "--org", "Test", "--email", "admin@example.org", "--password-stdin"),
+                                ("backup",), ("restore", str(archive), "--yes"), ("update", "--yes")]:
+                    with self.subTest(command=command[0], postgres_exists=postgres_exists, volumes=existing):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_script(*command, input="long-enough-password\n" if command[0] == "admin" else None)
+                        self.assertNotEqual(result.returncode, 0)
+                        for item in [str(data_dir), "Ein Start würde mit einer leeren Datenbank beginnen.",
+                                     "nichts geändert", "DEPLOY.md",
+                                     *(volume["name"] for volume in existing)]:
+                            self.assertIn(item, result.stderr)
+                        calls = [call["args"] for call in self.calls()]
+                        self.assertEqual(calls, LEGACY_VOLUME_LOOKUPS)
+                        self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_unrelated_volumes_do_not_block_start_and_populated_postgres_allows_legacy_volumes(self):
+        self.init()
+        data_dir = self.base / "custom-data"
+        data_dir.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={data_dir}\n")
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": "unrelated_pgdata", "labels": ["com.docker.compose.project=other", "com.docker.compose.volume=pgdata"]},
+            {"name": "proxy", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=caddy_data"]},
+        ])
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": "legacy_pgdata", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=pgdata"]},
+        ])
+        postgres = data_dir / "postgres"
+        self.assertTrue(postgres.is_dir())
+        (postgres / ".populated").touch()
+        self.log.unlink()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call["args"][:2] == ["volume", "ls"] for call in self.calls()))
+        (postgres / ".populated").unlink()
+        postgres.chmod(0)
+        try:
+            if not os.access(postgres, os.R_OK | os.X_OK):
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call["args"][:2] == ["volume", "ls"] for call in self.calls()))
+        finally:
+            postgres.chmod(0o700)
+
+    def test_inherited_noglob_cannot_hide_empty_postgres_from_the_legacy_volume_guard(self):
+        self.init()
+        (self.root / "infra/data/postgres").mkdir(parents=True)
+        self.env.update(SHELLOPTS="noglob", FAKE_VOLUMES=json.dumps([
+            {"name": "legacy_pgdata", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=pgdata"]},
+        ]))
+        result = self.run_script("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ein Start würde mit einer leeren Datenbank beginnen.", result.stderr)
+        self.assertFalse(any(call["args"][0] == "compose" for call in self.calls()))
 
     def smtp_config(self, values):
         with self.config.open("a") as config:
@@ -2821,16 +3077,23 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o500)
         self.assertEqual(self.calls(), [])
 
-    def test_status_and_stop_are_non_destructive(self):
+    def test_status_and_stop_are_non_destructive_with_legacy_volumes_and_no_bind(self):
         self.init()
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": f"legacy_{kind}", "labels": ["com.docker.compose.project=verwalino", f"com.docker.compose.volume={kind}"]}
+            for kind in ("pgdata", "documents")
+        ])
         before = self.config.read_bytes()
         for command in ("status", "stop"):
             result = self.run_script(command)
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any("ps" in c["args"] for c in self.calls()))
-        self.assertTrue(any("stop" in c["args"] for c in self.calls()))
-        self.assert_isolated([c["args"] for c in self.calls()])
+        calls = [call["args"] for call in self.calls()]
+        self.assertTrue(all(args[0] == "compose" for args in calls))
+        self.assertEqual([args[args.index("--profile") + 2:] for args in calls],
+                         [["ps"], ["ps", "--all", "--quiet", "inbox-worker"], ["stop"]])
+        self.assert_isolated(calls)
         self.assertEqual(before, self.config.read_bytes())
+        self.assertFalse((self.root / "infra/data").exists())
 
     def test_start_stops_existing_inbox_worker_before_migration(self):
         self.init()
@@ -2966,6 +3229,7 @@ class StackContractTests(unittest.TestCase):
     def test_project_network_and_volume_isolation(self):
         self.assertEqual(self.stack["name"], "verwalino")
         self.assertEqual(set(self.stack["services"]), {"db", "app", "migrate", "bootstrap", "caddy", "inbox-worker", "declaration-worker"})
+        self.assertEqual(self.stack["volumes"], {"caddy_data": None, "caddy_config": None})
         for config in self.stack["volumes"].values():
             self.assertFalse(config and (config.get("external") or config.get("name")))
         self.assertTrue(self.stack["networks"]["backend"]["internal"])
@@ -2975,6 +3239,38 @@ class StackContractTests(unittest.TestCase):
                          ["127.0.0.1:${VERWALINO_PORT:?missing port}:8000"])
         self.assertEqual(self.stack["services"]["caddy"]["profiles"], ["https"])
         self.assertEqual(self.stack["services"]["caddy"]["networks"], ["proxy"])
+
+    @staticmethod
+    def data_bind(directory, target, read_only=False):
+        # Long syntax with create_host_path false: Docker must refuse a missing directory
+        # instead of creating it and letting PostgreSQL initialize an empty database.
+        mount = {"type": "bind", "source": f"${{VERWALINO_DATA_DIR:-./data}}/{directory}", "target": target,
+                 "bind": {"create_host_path": False}}
+        return mount | {"read_only": True} if read_only else mount
+
+    def test_portable_data_mounts_keep_the_same_targets_and_access(self):
+        services = self.stack["services"]
+        self.assertEqual(services["db"]["volumes"], [
+            self.data_bind("postgres", "/var/lib/postgresql/data"),
+            "./db/prod-init.sh:/docker-entrypoint-initdb.d/10-app-roles.sh:ro",
+        ])
+        for service in ("app", "declaration-worker"):
+            self.assertEqual(services[service]["volumes"], [self.data_bind("documents", "/data/documents")])
+        self.assertEqual(services["inbox-worker"]["volumes"], [
+            self.data_bind("documents", "/data/documents", read_only=True),
+            {"type": "bind", "source": "${HV_CLAMAV_DATABASE_DIR:-./clamav}", "target": "/var/lib/clamav",
+             "read_only": True, "bind": {"create_host_path": False}},
+        ])
+
+    def test_no_data_directory_mount_can_create_its_host_path(self):
+        mounts = [(name, mount) for name, service in self.stack["services"].items() for mount in service.get("volumes", [])
+                  if "VERWALINO_DATA_DIR" in (mount if isinstance(mount, str) else mount.get("source", ""))]
+        self.assertEqual(len(mounts), 4, mounts)
+        for name, mount in mounts:
+            with self.subTest(service=name):
+                self.assertIsInstance(mount, dict, "short syntax lets Docker create a missing host path")
+                self.assertEqual(mount["type"], "bind")
+                self.assertIs(mount["bind"]["create_host_path"], False)
 
     def test_declaration_worker_has_tenant_credentials_encryption_secret_and_private_egress(self):
         worker = self.stack['services']['declaration-worker']
@@ -2997,7 +3293,7 @@ class StackContractTests(unittest.TestCase):
         # reads an unstructured document with the organization's models: the documents, the worker role, the secret and the
         # route to the provider asserted above are all it needs, and the inbox worker has none of the latter two.
         self.assertEqual(worker['environment']['HV_DOCUMENT_STORAGE_ROOT'], '/data/documents')
-        self.assertIn('documents:/data/documents', worker['volumes'])
+        self.assertIn(self.data_bind("documents", "/data/documents"), worker["volumes"])
 
     def test_inbox_worker_is_opt_in_and_has_only_local_worker_authority(self):
         worker = self.stack["services"]["inbox-worker"]
@@ -3016,7 +3312,7 @@ class StackContractTests(unittest.TestCase):
         self.assertEqual(worker["networks"], ["backend"])
         self.assertNotIn("--stage", worker["command"])
         self.assertNotIn("ports", worker)
-        self.assertIn("documents:/data/documents:ro", worker["volumes"])
+        self.assertIn(self.data_bind("documents", "/data/documents", read_only=True), worker["volumes"])
         self.assertTrue(worker["read_only"])
         self.assertEqual(worker["cap_drop"], ["ALL"])
         self.assertIn("--healthcheck", worker["healthcheck"]["test"])
@@ -3050,7 +3346,7 @@ class StackContractTests(unittest.TestCase):
         self.assertTrue(app["read_only"])
         self.assertEqual(app["cap_drop"], ["ALL"])
         self.assertIn("health/ready", " ".join(app["healthcheck"]["test"]))
-        self.assertEqual(app["volumes"], ["documents:/data/documents"])
+        self.assertEqual(app["volumes"], [self.data_bind("documents", "/data/documents")])
 
     def test_app_defaults_parse_as_selfhost_with_mail_disabled(self):
         from app.core.config import Settings
@@ -3171,8 +3467,8 @@ class ReleaseBundleGuardTests(unittest.TestCase):
         # and are made by the script itself), or a path built from $0 or BASH_SOURCE (the third check
         # pins the single BASH_SOURCE that defines ROOT; an unquoted $0 is not seen).
         source = (ROOT / "scripts/self-host.sh").read_text()
-        # ROOT is the installation directory. The script creates its own configuration and backups.
-        created = {".env.selfhost", "backups"}
+        # ROOT is the installation directory. The script creates config, backups and the two data subdirectories.
+        created = {".env.selfhost", "backups", "infra/data"}
         referenced = set(re.findall(r'\$\{?ROOT\}?"?/([\w.][\w./-]*)', source))
         self.assertEqual(sorted(referenced - set(RELEASE_ASSETS.values()) - created), [])
         # A path derived another way would escape the scan above.
