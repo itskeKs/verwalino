@@ -438,16 +438,26 @@ doctor_disk() {
     fi
 }
 
+# Reads a service's container once; the findings and the checks that depend on it all decide from these values.
+# doctor_<service>_read is 1 when Compose answered, and an empty state then means that no container exists.
+doctor_container_read() {
+    local service="$1" row state health id
+    [[ "$doctor_compose_ready" = 1 ]] && row=$(container_state "$service" 2>/dev/null) || return 0
+    IFS='|' read -r state health id <<< "$row"
+    printf -v "doctor_${service}_read" '%s' 1
+    printf -v "doctor_${service}_state" '%s' "$state"
+    printf -v "doctor_${service}_health" '%s' "$health"
+    printf -v "doctor_${service}_id" '%s' "$id"
+}
+
 doctor_container() {
-    local service="$1" row state health id hint
+    local service="$1" read_key="doctor_${1}_read" state_key="doctor_${1}_state" health_key="doctor_${1}_health" hint
+    local state="${!state_key}" health="${!health_key}"
     hint="Mit bash scripts/self-host.sh start starten; Protokolle: $doctor_logs $service"
-    if [[ "$doctor_compose_ready" != 1 ]] || ! row=$(container_state "$service" 2>/dev/null); then
+    if [[ "${!read_key}" != 1 ]]; then
         doctor_report WARN "Container $service" "Status nicht prüfbar; Docker und Konfiguration prüfen. $hint"
         return
     fi
-    IFS='|' read -r state health id <<< "$row"
-    printf -v "doctor_${service}_state" '%s' "$state"
-    printf -v "doctor_${service}_id" '%s' "$id"
     case "$state:$health" in
         running:healthy|running:)
             if [[ "$health" = healthy || "$service" = caddy ]]; then
@@ -671,6 +681,7 @@ doctor_https() {
     doctor_dns
     for port in 80 443; do
         doctor_port "$port" caddy "$port"
+        if [[ "$doctor_not_started" = 1 ]]; then continue; fi
         if ! command -v nc >/dev/null; then
             doctor_report WARN "Erreichbarkeit $port" "Verbindung nicht prüfbar; nc installieren und nc -z -w 2 127.0.0.1 $port ausführen."
         elif nc -z -w 2 127.0.0.1 "$port" >/dev/null 2>&1; then
@@ -679,6 +690,8 @@ doctor_https() {
             doctor_report WARN "Erreichbarkeit $port" 'Lokal nicht erreichbar; bash scripts/self-host.sh start ausführen, danach Portfreigaben und Firewall prüfen.'
         fi
     done
+    # Before the first start there is no Caddy to reach and no certificate to read.
+    if [[ "$doctor_not_started" = 1 ]]; then return; fi
     if [[ "$doctor_caddy_state" != running ]]; then
         doctor_report WARN Zertifikat 'Caddy läuft nicht; bash scripts/self-host.sh start ausführen und Zertifikatsausstellung abwarten.'
     elif [[ "$doctor_domain_valid" != 1 ]] || ! certificate=$(compose exec -T caddy find /data/caddy/certificates -type f -name "$VERWALINO_DOMAIN.crt" 2>/dev/null) || [[ -z "$certificate" ]]; then
@@ -701,6 +714,8 @@ doctor() {
     local doctor_ok=0 doctor_warn=0 doctor_errors=0 docker_present=0 daemon_ready=0 compose_ready=0
     local config_present=0 config_private=0 config_parsed=0 config_valid=0 doctor_compose_ready=0 doctor_domain_valid=0
     local doctor_db_state='' doctor_app_state='' doctor_caddy_state='' doctor_db_id='' doctor_app_id='' doctor_caddy_id=''
+    local doctor_db_read=0 doctor_app_read=0 doctor_caddy_read=0 doctor_db_health='' doctor_app_health='' doctor_caddy_health=''
+    local doctor_not_started=0 services=(db app) service read_key state_key
     local version docker_root='' doctor_logs
     doctor_logs="docker compose --project-name verwalino --env-file \"$CONFIG\" -f \"$ROOT/infra/docker-compose.yml\" logs --tail 100"
     if command -v docker >/dev/null; then
@@ -758,16 +773,27 @@ doctor() {
     doctor_disk 'Speicher Docker' "$docker_root"
     doctor_disk 'Speicher Checkout' "$ROOT"
     if [[ "$config_valid" = 1 && "$config_private" = 1 && "$daemon_ready" = 1 && "$compose_ready" = 1 ]]; then doctor_compose_ready=1; fi
-    doctor_container db
-    doctor_container app
-    if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then doctor_container caddy; fi
+    if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then services+=(caddy); fi
+    # An installation none of whose containers exists has nothing running to check: one finding replaces the warning per
+    # container and the checks that need a running stack. An unreadable status is not "no container".
+    doctor_not_started=1
+    for service in "${services[@]}"; do
+        doctor_container_read "$service"
+        read_key="doctor_${service}_read" state_key="doctor_${service}_state"
+        [[ "${!read_key}" = 1 && -z "${!state_key}" ]] || doctor_not_started=0
+    done
+    if [[ "$doctor_not_started" = 1 ]]; then
+        doctor_report OK Installation 'Keine Container vorhanden (vor dem ersten Start oder nach dem Entfernen der Container); mit bash scripts/self-host.sh start starten, danach doctor erneut ausführen.'
+    else
+        for service in "${services[@]}"; do doctor_container "$service"; done
+    fi
     doctor_proxy_subnet
     if [[ "$config_valid" = 1 && "$VERWALINO_MODE" = local ]]; then
         doctor_port "$VERWALINO_PORT" app 8000
     elif [[ "$config_parsed" != 1 ]]; then
         doctor_report WARN Port 'Installationsmodus oder Port nicht lesbar; private Konfiguration wiederherstellen und doctor erneut ausführen.'
     fi
-    doctor_database
+    if [[ "$doctor_not_started" != 1 ]]; then doctor_database; fi
     if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then doctor_https; fi
     printf 'Zusammenfassung: %s OK, %s WARN, %s FEHLER.\n' "$doctor_ok" "$doctor_warn" "$doctor_errors"
     [[ "$doctor_errors" = 0 ]]
@@ -1093,7 +1119,7 @@ update_apply() {
 }
 
 update() {
-    local image='' yes=0 confirmation candidate target schema state database rollback_tag=''
+    local image='' yes=0 confirmation candidate target schema state database rollback_tag='' log
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --image)
@@ -1175,7 +1201,10 @@ update() {
     backup
     mkdir -p -m 700 "$(dirname "$CONFIG")/logs"
     chmod 700 "$(dirname "$CONFIG")/logs"
-    UPDATE_LOG=$(mktemp "$(dirname "$CONFIG")/logs/update-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX.log")
+    # BSD mktemp replaces only a trailing run of X, so the id ends the template and the suffix is added by renaming.
+    log=$(mktemp "$(dirname "$CONFIG")/logs/update-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+    mv "$log" "$log.log"
+    UPDATE_LOG="$log.log"
     trap '' PIPE
     printf 'Update log: %s\n' "$UPDATE_LOG" 2>/dev/null || true
     exec 3>&2

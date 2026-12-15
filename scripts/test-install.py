@@ -23,6 +23,11 @@ RELEASE_TARGET = next(ast.literal_eval(node.value) for node in ast.parse(
 TAG = "v1.2.3"
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
+ANNOUNCEMENT = (
+    "The installer will configure, check and start Verwalino.\n"
+    'If the output below tells you to run "bash scripts/self-host.sh start", '
+    "you do not need to: the installer runs it itself once its checks pass. If a check fails, it stops and says so."
+)
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -82,6 +87,7 @@ elif name == "self-host.sh":
         if not config.exists():
             config.write_text("VERWALINO_IMAGE=" + args[args.index("--image") + 1] + "\n")
             config.chmod(0o600)
+        print("Next: bash scripts/self-host.sh start")
         sys.exit(int(os.environ.get("INIT_FAIL", "0")))
     elif args == ["start"]:
         print(f"Browser setup: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
@@ -342,6 +348,65 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"], ["start"]])
+
+    def quoted(self, path):
+        """The path as Bash's printf %q renders it: what the installer prints for a command to paste."""
+        return run(["/bin/bash", "-c", 'printf %q "$1"', "quote", str(path)],
+                   text=True, capture_output=True, check=True).stdout
+
+    def test_installer_announces_automatic_start_once_before_init_and_start(self):
+        for args in ((), ("--force",)):
+            with self.subTest(args=args):
+                result = self.run_install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+                position = result.stdout.index(ANNOUNCEMENT)
+                self.assertLess(position, result.stdout.index("Next: bash scripts/self-host.sh start"))
+                self.assertLess(position, result.stdout.index("Browser setup:"))
+                self.assertNotIn("starts Verwalino itself now", result.stdout)
+
+    def test_announcement_precedes_init_even_when_doctor_stops_the_installation_before_start(self):
+        self.env.update(HAS_DOCTOR="1", DOCTOR_FAIL="1")
+        result = self.run_install()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+        self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Next: bash scripts/self-host.sh start"))
+        self.assertNotIn("starts Verwalino itself", result.stdout + result.stderr)
+        self.assertNotIn("You have nothing to run", result.stdout)
+        self.assertNotIn("Installation complete", result.stdout)
+
+    def test_closing_lines_name_the_directory_and_the_commands_to_check_the_installation(self):
+        for number, has_doctor in enumerate((True, False)):
+            with self.subTest(has_doctor=has_doctor):
+                self.dest = self.base / f"installation {number} with 'quotes' and spaces"
+                self.env.pop("HAS_DOCTOR", None)
+                if has_doctor:
+                    self.env["HAS_DOCTOR"] = "1"
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                closing = result.stdout.split("Setup token: test-terminal-token", 1)[1]
+                self.assertIn(f"\n  cd {self.quoted(self.dest)}\n", closing)
+                self.assertIn("\n  bash scripts/self-host.sh status\n", closing)
+                self.assertEqual("bash scripts/self-host.sh doctor" in closing, has_doctor, closing)
+                # The setup token goes to the terminal only; the closing lines add nothing to it.
+                self.assertNotIn("test-terminal-token", closing)
+
+    def test_closing_lines_show_the_clean_absolute_directory_for_a_relative_dir_option(self):
+        result = run(["/bin/bash", str(SCRIPT), "--dir", "./relative-install", "--version", TAG,
+                      "--offline-bundle", str(self.bundle), "--port", TEST_PORT],
+                     env=self.env, cwd=self.base, text=True, capture_output=True, timeout=15, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(line for line in result.stdout.splitlines() if line.startswith("  cd "))
+        self.assertTrue(line.startswith("  cd /") and line.endswith("/relative-install"), line)
+        self.assertNotIn("/./", line)
+
+    def test_no_closing_lines_when_start_fails(self):
+        self.env["START_FAIL"] = "1"
+        result = self.run_install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("start failed", result.stderr)
+        self.assertNotIn("self-host.sh status", result.stdout + result.stderr)
+        self.assertNotIn("\n  cd ", result.stdout)
 
     def test_truncated_piped_script_does_not_create_installation_files(self):
         script = SCRIPT.read_text().split('stage=$(mktemp', 1)[0]

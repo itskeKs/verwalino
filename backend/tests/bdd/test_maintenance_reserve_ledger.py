@@ -631,7 +631,7 @@ def plain_asset_report(world, reserve_scenario, browser_world, tmp_path):
         await browser_world.visit(f"/vermoegensberichte/{reserve_scenario['plain_report']}")
         await expect(page.get_by_role('button', name='PDF herunterladen')).to_be_visible()
         assert page.url.endswith(f"/vermoegensberichte/{reserve_scenario['plain_report']}")
-        assert await page.title() == 'Hausverwaltung'
+        assert await page.title() == 'Verwalino'
         await page.get_by_role('link').filter(has_text='Alle Vermögensberichte').click()
         await expect(page.get_by_role('heading', name='Vermögensberichte', exact=True)).to_be_visible()
         await page.go_back()
