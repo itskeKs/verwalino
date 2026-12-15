@@ -445,3 +445,28 @@ it("renders the owners' reminder fee card once after the page re-renders and log
     logged.mockRestore();
   }
 });
+
+it.each(["CLERK", "READ_ONLY"])("jumps from the header to the unit list and moves keyboard focus there (#1102, %s)", async (role) => {
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+  try {
+    renderMeaProperty("WEG", ["250.000000", "750.000000"], "CONFIRMED", role);
+    const title = await screen.findByRole("heading", { name: "Musterhaus" });
+    const jump = screen.getByRole("link", { name: "Zu den Einheiten" });
+    const documents = screen.getByRole("region", { name: "Dokumente" });
+    const units = screen.getByRole("heading", { name: "Einheiten" });
+    expect(title.compareDocumentPosition(jump) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(jump.compareDocumentPosition(documents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(jump).toHaveAttribute("href", `#${units.id}`);
+
+    fireEvent.click(jump);
+
+    expect(units).toHaveFocus();
+    expect(scrollIntoView.mock.contexts).toEqual([units]);
+    expect(screen.getByRole("link", { name: "1" })).toHaveAttribute("href", "/objekte/property/einheiten/unit-0");
+    expect(documents).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Zähler" })).toBeInTheDocument();
+  } finally {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});

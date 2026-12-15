@@ -594,6 +594,9 @@ New screens follow these page structures and use a German noun as their `h1`.
   scroll anchoring so closing an inline form does not pull the view to the top. A route
   change starts a fresh detail state; a confirmed loss of access clears protected data. Refresh
   errors stay inline beside the retained data. Initial errors and not-found replace the page.
+  On the property detail page the first action after the `h1` is the link “Zu den Einheiten” (`btn`, every role): it
+  scrolls to the `h2` “Einheiten” below the document and meter panels and moves keyboard focus
+  to that heading, so the next Tab stop is in the unit section.
   When editing a unit, a name over 50 characters shows “Die Bezeichnung darf höchstens 50 Zeichen lang sein.”
   below “Nummer *”. The field retains the entered name and clears the error when edited.
   Creating or renaming a unit to a number already in the property shows “Eine Einheit mit dieser
