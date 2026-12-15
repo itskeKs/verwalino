@@ -588,7 +588,7 @@ doctor_database() {
     if ! count=$(doctor_sql 'SELECT count(*) FROM organization') || [[ ! "$count" =~ ^[0-9]+$ ]]; then
         doctor_report WARN Organisation "Organisationen nicht lesbar; $doctor_logs db prüfen, dann start und bei Bedarf bash scripts/self-host.sh admin --org NAME --email EMAIL ausführen."
     elif [[ "$count" = 0 ]]; then
-        doctor_report WARN Organisation "Noch keine Organisation. Öffnen Sie $(application_url)/setup im Browser und geben Sie das von start ausgegebene Setup-Token ein. Ein erneuter Aufruf von start gibt ein neues Token aus. Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL"
+        doctor_report WARN Organisation "Noch keine Organisation. Öffnen Sie $(application_url)/setup im Browser und geben Sie den von start ausgegebenen Einrichtungs-Token ein. Ein erneuter Aufruf von start gibt einen neuen Token aus. Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL"
     else
         doctor_report OK Organisation "$count Organisation(en) vorhanden; Administratorzugang bei Bedarf mit bash scripts/self-host.sh admin --org NAME --email EMAIL anlegen."
     fi
@@ -1244,7 +1244,7 @@ init_config() {
     if [[ -e "$CONFIG" ]]; then
         [[ "$explicit" = 0 ]] || fail 'Configuration exists; init never reconfigures an installation.'
         load_config
-        printf 'Existing configuration kept: %s\n' "$CONFIG"
+        printf 'Vorhandene Konfiguration bleibt unverändert: %s\n' "$CONFIG"
         return
     fi
     check_port
@@ -1401,7 +1401,9 @@ case "$command" in
         data_dir=$(data_directory)
         printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
         if [[ -n "$SETUP_TOKEN" ]]; then
-            printf 'Einrichtung im Browser: %s/setup\nSetup-Token: %s\nDas Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt es.\n' "$APP_URL" "$SETUP_TOKEN"
+            # The label of the token line stays byte-identical: deploy-server.sh of the release that is
+            # being replaced redacts the token by this label, and it is parsed before the new tag is checked out.
+            printf 'Einrichtung im Browser: %s/setup\nSetup token: %s\nDer Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt ihn.\n' "$APP_URL" "$SETUP_TOKEN"
             unset SETUP_TOKEN
             printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
         fi

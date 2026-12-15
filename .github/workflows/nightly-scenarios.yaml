@@ -87,7 +87,7 @@ jobs:
           # start builds the checkout image and owns project verwalino.
           bash scripts/self-host.sh init --port 18080 2>&1 | tee -a "$RUNNER_TEMP/scenario-selfhost.log"
           bash scripts/self-host.sh start 2>&1 |
-            sed -E 's/^(Setup-Token: ).*/\1[redacted]/' |
+            sed -E 's/^(Setup token: ).*/\1[redacted]/' |
             tee -a "$RUNNER_TEMP/scenario-selfhost.log"
 
           # Use the reviewed CLI alternative after start issues a browser setup token.

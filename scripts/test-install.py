@@ -95,7 +95,7 @@ elif name == "self-host.sh":
         print("Nächster Schritt: bash scripts/self-host.sh start")
         sys.exit(int(os.environ.get("INIT_FAIL", "0")))
     elif args == ["start"]:
-        print(f"Einrichtung im Browser: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup-Token: test-terminal-token")
+        print(f"Einrichtung im Browser: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
         sys.exit(int(os.environ.get("START_FAIL", "0")))
     else:
         sys.exit("Unexpected self-host arguments")
@@ -416,7 +416,7 @@ class InstallTests(unittest.TestCase):
                     self.env["HAS_DOCTOR"] = "1"
                 result = self.run_install()
                 self.assertEqual(result.returncode, 0, result.stderr)
-                closing = result.stdout.split("Setup-Token: test-terminal-token", 1)[1]
+                closing = result.stdout.split("Setup token: test-terminal-token", 1)[1]
                 self.assertIn(f"\n  cd {self.quoted(self.dest)}\n", closing)
                 self.assertIn("\n  bash scripts/self-host.sh status\n", closing)
                 self.assertEqual("bash scripts/self-host.sh doctor" in closing, has_doctor, closing)
@@ -529,8 +529,8 @@ class InstallTests(unittest.TestCase):
         ):
             with self.subTest(old=old):
                 self.assertNotIn(old, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"(?m)^Setup-Token: [a-f0-9]{64}$")
-        token = result.stdout.split("Setup-Token: ")[1].splitlines()[0]
+        self.assertRegex(result.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
+        token = result.stdout.split("Setup token: ")[1].splitlines()[0]
         self.assertEqual(len(token), 64)
         for path in self.dest.rglob("*"):
             if path.is_file():

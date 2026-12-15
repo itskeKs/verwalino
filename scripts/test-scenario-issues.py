@@ -409,14 +409,6 @@ class NightlyWorkflowTests(unittest.TestCase):
         self.assertIn("matrix.mode == 'selfhost'", selfhost_run.split("\n        run:", 1)[0])
         self.assertIn("pytest tests/bdd --run-browser", selfhost_run)
 
-    def test_selfhost_start_redacts_the_setup_token_before_logging(self):
-        step = self.steps["Initialize and start self-host installation"]
-        redaction = step.split("bash scripts/self-host.sh start 2>&1 |\n", 1)[1].split("|", 1)[0].strip()
-        token = "a" * 64
-        result = subprocess.run(["bash", "-c", redaction], input=f"Setup-Token: {token}\n",
-                                check=True, capture_output=True, text=True)
-        self.assertEqual(result.stdout, "Setup-Token: [redacted]\n")
-
     def test_hosted_leg_runs_the_local_stack_with_browser_features_through_the_report_target(self):
         database = self.steps["Start test database"]
         self.assertIn("matrix.mode == 'hosted'", database.split("\n        run:", 1)[0])

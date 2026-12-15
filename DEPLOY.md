@@ -837,9 +837,12 @@ above; it does not replicate Traefik's separate alpha middleware.
 During `start`, a successful database migration produces one line, „Datenbank
 wurde migriert.“ If the migration fails, `start` prints its full output to stderr
 and exits with the migration's status before preparing browser setup.
+The success output of `install.sh`, `init` and `start` is German. The token line
+keeps its label `Setup token: `: `scripts/deploy-server.sh` hides the token by
+that label, and during a deploy the script of the release being replaced does so.
 
 On a database with no organization, `start` prints a `/setup` URL and a new
-256-bit **Setup-Token** exactly once after app readiness. Open that URL, enter
+256-bit **Setup token** exactly once after app readiness. Open that URL, enter
 the token, organization, administrator name/email and a password (12–128
 characters, repeated). Successful setup signs you in and opens the dashboard.
 The token is never in the URL, private config or application logs; only its

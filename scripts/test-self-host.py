@@ -1031,8 +1031,8 @@ elif name == "openssl":
                 self.config.unlink()
                 line = next(line for line in result.stdout.splitlines() if line.startswith("WARN Organisation:"))
                 self.assertIn(f"{address} im Browser", line)
-                self.assertIn("das von start ausgegebene Setup-Token", line)
-                self.assertIn("Ein erneuter Aufruf von start gibt ein neues Token aus.", line)
+                self.assertIn("den von start ausgegebenen Einrichtungs-Token", line)
+                self.assertIn("Ein erneuter Aufruf von start gibt einen neuen Token aus.", line)
                 self.assertIn("Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL", line)
                 self.assertLess(line.index(address), line.index("scripts/self-host.sh admin"))
 
@@ -3027,7 +3027,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         start = self.run_script("start")
         self.assertEqual(start.returncode, 0, start.stderr)
         for old in ("Configuration created:", "Next: bash scripts/self-host.sh start", "App ready:",
-                    "Browser setup:", "Setup token:", "Valid once for 24 hours.",
+                    "Browser setup:", "Valid once for 24 hours.",
                     "Another start replaces this token.", "CLI alternative:"):
             with self.subTest(old=old):
                 self.assertNotIn(old, init.stdout + init.stderr + start.stdout + start.stderr)
@@ -3035,11 +3035,14 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                       init.stdout)
         self.assertIn(f"Verwalino ist bereit: http://127.0.0.1:{TEST_PORT}\n", start.stdout)
         self.assertIn(f"Einrichtung im Browser: http://127.0.0.1:{TEST_PORT}/setup\n", start.stdout)
-        self.assertRegex(start.stdout, r"(?m)^Setup-Token: [a-f0-9]{64}$")
-        self.assertIn("Das Token ist 24 Stunden lang gültig und kann einmal verwendet werden. "
-                      "Ein erneuter Aufruf von start ersetzt es.\n", start.stdout)
+        self.assertRegex(start.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
+        self.assertIn("Der Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. "
+                      "Ein erneuter Aufruf von start ersetzt ihn.\n", start.stdout)
         self.assertIn("Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n",
                       start.stdout)
+        again = self.run_script("init")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout, f"Vorhandene Konfiguration bleibt unverändert: {self.config}\n")
 
     def test_start_prints_one_migration_success_line_and_hides_both_migration_streams(self):
         self.init()
@@ -3071,7 +3074,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         before = self.config.read_bytes()
         result = self.run_script("start")
         self.assertEqual(result.returncode, 0, result.stderr)
-        match = re.search(r"^Setup-Token: ([a-f0-9]{64})$", result.stdout, re.M)
+        match = re.search(r"^Setup token: ([a-f0-9]{64})$", result.stdout, re.M)
         self.assertIsNotNone(match, result.stdout)
         token = match.group(1)
         self.assertEqual(result.stdout.count(token), 1)
@@ -3099,7 +3102,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.assertIn("Verwalino ist bereit: https://verwaltung.example.org "
                           "(Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n", result.stdout)
             self.assertNotIn("App ready; Caddy certificate provisioning may still be pending", result.stdout + result.stderr)
-            tokens.append(re.search(r"^Setup-Token: ([a-f0-9]{64})$", result.stdout, re.M).group(1))
+            tokens.append(re.search(r"^Setup token: ([a-f0-9]{64})$", result.stdout, re.M).group(1))
             self.assertIn("https://verwaltung.example.org/setup", result.stdout)
         self.assertNotEqual(*tokens)
 
@@ -3107,7 +3110,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.init()
         result = self.run_script("start")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("Setup-Token:", result.stdout)
+        self.assertNotIn("Setup token:", result.stdout)
         self.assertFalse((self.base / "token.sql").exists())
 
     def test_invalid_database_count_or_failed_token_storage_never_prints_a_token(self):
@@ -3116,7 +3119,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.env.update(FAKE_ORGANIZATION_COUNT=count, FAKE_TOKEN_ISSUED=issued)
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn("Setup-Token:", result.stdout)
+            self.assertNotIn("Setup token:", result.stdout)
             self.assertNotIn("Verwalino ist bereit", result.stdout)
 
     def assert_isolated(self, calls):

@@ -559,7 +559,7 @@ except Exception as error:
     if [[ "$app_overlay" = 1 ]]; then
         start_hosted_app
     else
-        "$APP/scripts/self-host.sh" start 2>&1 | sed -E 's/^(Setup( token|-Token): )[a-f0-9]{64}$/\1[hidden by deploy-server.sh]/'
+        "$APP/scripts/self-host.sh" start 2>&1 | sed -E 's/^(Setup token: )[a-f0-9]{64}$/\1[hidden by deploy-server.sh]/'
     fi
 
     if [[ "$app_overlay" = 0 && -f "$ROOT/config/Caddyfile.hosted" ]]; then
