@@ -304,6 +304,14 @@ compose() {
         -f "$ROOT/infra/docker-compose.yml" "${profiles[@]}" "$@"
 }
 
+application_url() {
+    if [[ "$VERWALINO_MODE" = https ]]; then
+        printf 'https://%s\n' "$VERWALINO_DOMAIN"
+    else
+        printf 'http://127.0.0.1:%s\n' "$VERWALINO_PORT"
+    fi
+}
+
 data_directory() { printf '%s\n' "${VERWALINO_DATA_DIR:-$ROOT/infra/data}"; }
 
 postgres_directory_empty() (
@@ -580,7 +588,7 @@ doctor_database() {
     if ! count=$(doctor_sql 'SELECT count(*) FROM organization') || [[ ! "$count" =~ ^[0-9]+$ ]]; then
         doctor_report WARN Organisation "Organisationen nicht lesbar; $doctor_logs db prüfen, dann start und bei Bedarf bash scripts/self-host.sh admin --org NAME --email EMAIL ausführen."
     elif [[ "$count" = 0 ]]; then
-        doctor_report WARN Organisation 'Noch keine Organisation; bash scripts/self-host.sh admin --org NAME --email EMAIL ausführen.'
+        doctor_report WARN Organisation "Noch keine Organisation. Öffnen Sie $(application_url)/setup im Browser und geben Sie das von start ausgegebene Setup-Token ein. Ein erneuter Aufruf von start gibt ein neues Token aus. Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL"
     else
         doctor_report OK Organisation "$count Organisation(en) vorhanden; Administratorzugang bei Bedarf mit bash scripts/self-host.sh admin --org NAME --email EMAIL anlegen."
     fi
@@ -1258,7 +1266,7 @@ init_config() {
     } > "$TMP_DIR/config"
     # Hard-link publication fails atomically if another file appeared meanwhile.
     ln "$TMP_DIR/config" "$CONFIG" || fail 'Configuration appeared concurrently; nothing overwritten.'
-    printf 'Configuration created: %s\nNext: bash scripts/self-host.sh start\n' "$CONFIG"
+    printf 'Konfiguration erstellt: %s\nNächster Schritt: bash scripts/self-host.sh start\n' "$CONFIG"
 }
 
 admin() {
@@ -1372,24 +1380,30 @@ case "$command" in
         # Do not run migrations alongside an already running writer.
         stop_inbox_worker
         compose stop app declaration-worker
-        compose run --rm --no-deps -T migrate
+        # Keep both streams intact, including trailing newlines. The EXIT trap removes TMP_DIR.
+        TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-migrate.XXXXXX")
+        compose run --rm --no-deps -T migrate > "$TMP_DIR/migrate" 2>&1 || {
+            migration_status=$?
+            cat "$TMP_DIR/migrate" >&2 || true
+            exit "$migration_status"
+        }
+        printf 'Datenbank wurde migriert.\n'
         prepare_setup
         compose up -d --no-deps --wait --wait-timeout 120 app
         start_declaration_worker_for_schema "$(image_target)"
+        APP_URL=$(application_url)
         if [[ "$VERWALINO_MODE" = https ]]; then
             compose up -d --no-deps caddy
-            APP_URL="https://$VERWALINO_DOMAIN"
-            printf 'App ready; Caddy certificate provisioning may still be pending: %s\n' "$APP_URL"
+            printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$APP_URL"
         else
-            APP_URL="http://127.0.0.1:$VERWALINO_PORT"
-            printf 'App ready: %s\n' "$APP_URL"
+            printf 'Verwalino ist bereit: %s\n' "$APP_URL"
         fi
         data_dir=$(data_directory)
         printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
         if [[ -n "$SETUP_TOKEN" ]]; then
-            printf 'Browser setup: %s/setup\nSetup token: %s\nValid once for 24 hours. Another start replaces this token.\n' "$APP_URL" "$SETUP_TOKEN"
+            printf 'Einrichtung im Browser: %s/setup\nSetup-Token: %s\nDas Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt es.\n' "$APP_URL" "$SETUP_TOKEN"
             unset SETUP_TOKEN
-            printf 'CLI alternative: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
+            printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
         fi
         ;;
     admin) admin "$@" ;;

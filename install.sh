@@ -110,7 +110,7 @@ if [[ -z "$version" ]]; then
     fi
     stable_version "$version" || fail 'The API did not return a stable version vX.Y.Z.'
 fi
-printf 'Installing Verwalino %s in %s\n' "$version" "$directory"
+printf 'Verwalino %s wird in %s installiert.\n' "$version" "$directory"
 
 # GitHub assets are flat; the verified files are arranged for self-host.sh below.
 payload=(install.sh self-host.sh docker-compose.yml Caddyfile prod-init.sh env.example IMAGE_DIGEST)
@@ -138,8 +138,8 @@ if command -v cosign >/dev/null; then
     TUF_ROOT="$stage/.sigstore" cosign "${verify_args[@]}" "$stage/SHA256SUMS" \
         || fail 'Checksum signature verification failed.'
 else
-    printf 'Cosign is not installed; checksum signature has NOT been verified.\n'
-    printf 'Install cosign, then verify (or verify a downloaded bundle before running it):\n'
+    printf 'Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft.\n'
+    printf 'Installieren Sie Cosign und führen Sie den folgenden Befehl aus, um die Signatur zu prüfen. Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun.\n'
     printf 'cosign verify-blob --bundle %q --certificate-identity %q --certificate-oidc-issuer %q %q\n' \
         "$directory/SHA256SUMS.sigstore.json" "$identity" "$issuer" "$directory/SHA256SUMS"
 fi
@@ -162,7 +162,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${actual%% *}" = "$expected" ]] || fail "Checksum mismatch: $file."
 done < "$stage/SHA256SUMS"
 [[ "$count" = "${#payload[@]}" ]] || fail 'Checksum manifest does not cover every bundle file.'
-printf 'All %s release payload checksums verified.\n' "$count"
+printf 'Alle %s Prüfsummen der Release-Dateien wurden überprüft.\n' "$count"
 
 digest=$(cat "$stage/IMAGE_DIGEST")
 [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'IMAGE_DIGEST must contain one SHA-256 image index digest.'
@@ -182,8 +182,8 @@ for file in install.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.j
     mv "$stage/$file" "$directory/$file"
 done
 cd "$directory"
-printf '%s\n' 'The installer will configure, check and start Verwalino.' \
-    'If the output below tells you to run "bash scripts/self-host.sh start", you do not need to: the installer runs it itself once its checks pass. If a check fails, it stops and says so.'
+printf '%s\n' 'Der Installer richtet Verwalino ein, prüft die Installation und startet Verwalino.' \
+    'Wenn die Ausgabe unten „bash scripts/self-host.sh start“ empfiehlt, führt der Installer diesen Befehl nach erfolgreichen Prüfungen für Sie aus. Schlägt eine Prüfung fehl, bricht der Installer mit einer Fehlermeldung ab.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
     bash scripts/self-host.sh init </dev/null || fail 'Self-host init failed.'
 else
@@ -196,10 +196,11 @@ help_text=$(bash scripts/self-host.sh help </dev/null 2>&1 || true)
 if [[ "$help_text" == *doctor* ]]; then
     bash scripts/self-host.sh doctor </dev/null || fail 'Self-host doctor check failed.'
 fi
+printf 'Verwalino wird jetzt gestartet. Das kann einige Minuten dauern.\n'
 # Keep stdout/stderr attached: never capture or persist the setup token.
 bash scripts/self-host.sh start </dev/null || fail 'Self-host start failed; retry this release with --force after resolving the error.'
 # Only after a successful start. PWD is the cleaned absolute installation directory.
-printf 'Installation complete. To check it later, run:\n  cd %q\n  bash scripts/self-host.sh status\n' "$PWD"
+printf 'Installation abgeschlossen. Mit diesen Befehlen können Sie die Installation später prüfen.\n  cd %q\n  bash scripts/self-host.sh status\n' "$PWD"
 if [[ "$help_text" == *doctor* ]]; then
     printf '  bash scripts/self-host.sh doctor\n'
 fi

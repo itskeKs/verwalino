@@ -1112,9 +1112,24 @@ class DeployTests(ServerCase):
     def test_one_time_setup_token_never_reaches_the_output_or_the_log(self):
         result = self.deploy(FAKE_ORGANIZATION_COUNT="0")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Setup-Token: [hidden by deploy-server.sh]", result.stdout)
+        for text in (result.stdout, result.stderr, self.log_files()[0].read_text()):
+            self.assertIsNone(re.search(r"Setup-Token: [a-f0-9]{64}", text))
+
+    def test_older_release_setup_token_remains_redacted(self):
+        scripts = self.base / "old-release/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy2(DEPLOY, scripts / "deploy-server.sh")
+        shutil.copy2(BACKUP, scripts / "server-backup.sh")
+        token = "decafbad" * 8
+        installer = scripts / "self-host.sh"
+        installer.write_text(f'#!/bin/bash\nif [[ "$1" = start ]]; then printf "Setup token: {token}\\n"; fi\n')
+        installer.chmod(0o755)
+        result = self.run_script(scripts / "deploy-server.sh", self.TAG)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Setup token: [hidden by deploy-server.sh]", result.stdout)
         for text in (result.stdout, result.stderr, self.log_files()[0].read_text()):
-            self.assertIsNone(re.search(r"Setup token: [a-f0-9]{64}", text))
+            self.assertNotIn(token, text)
 
     def test_enabled_hosted_proxy_is_validated_and_reapplied_after_the_installer(self):
         (self.srv / "config/Caddyfile.hosted").write_text("import /etc/caddy/Caddyfile.production\nimport /etc/caddy/Caddyfile.staging\n")

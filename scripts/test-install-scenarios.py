@@ -472,7 +472,7 @@ class InstallScenarioTests(unittest.TestCase):
         self.assertTrue((self.base / "listener.stopped").exists())
         self.assertIn("Restart keeps data | passed", (self.report / "summary.md").read_text())
         self.assertIn("Restore returns to the backup | passed", (self.report / "summary.md").read_text())
-        self.assertNotIn("Setup token:", result.stdout + result.stderr)
+        self.assertNotIn("Setup-Token:", result.stdout + result.stderr)
         self.assert_cleaned()
 
     def archive_actions(self, calls):

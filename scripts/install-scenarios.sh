@@ -100,7 +100,7 @@ def preflight():
 def fresh():
     result = install(installation, "--port", str(port))
     require(result.returncode == 0, "Fresh install command must succeed.")
-    require(re.search(r"^Setup token: [a-f0-9]{64}$", result.stdout, re.M), "Installer must print a setup token.")
+    require(re.search(r"^Setup-Token: [a-f0-9]{64}$", result.stdout, re.M), "Installer must print a setup token.")
     require(url + "/setup" in result.stdout, "Installer must print the setup URL.")
     require(f"Datenverzeichnis: {data_dir}" in result.stdout.splitlines(), "Installer must print the bound data directory.")
 
