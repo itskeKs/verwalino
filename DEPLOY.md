@@ -563,8 +563,10 @@ The verified `IMAGE_DIGEST` pins the multi-platform GHCR image without a
 registry lookup. The script runs `scripts/self-host.sh init --image
 ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `start`.
 If that release's helper advertises `doctor` in its help, the installer runs it
-after `init` creates the config and before `start`, stopping if it fails. Right
-before `start` it says that it starts Verwalino itself, so no further command is needed.
+after `init` creates the config and before `start`, stopping if it fails. Before
+`init`, the installer explains that it will configure, check and start Verwalino
+and that if the output below tells you to run `bash scripts/self-host.sh start`,
+the installer will do that for you. You have nothing to run.
 After a successful `start` it prints the absolute installation directory as a `cd`
 command, then `bash scripts/self-host.sh status` and, when the helper has it, `doctor`.
 All installation files and any temporary signature cache stay under `--dir`;

@@ -182,6 +182,8 @@ for file in install.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.j
     mv "$stage/$file" "$directory/$file"
 done
 cd "$directory"
+printf '%s\n' 'The installer will configure, check and start Verwalino.' \
+    'If the output below tells you to run "bash scripts/self-host.sh start", the installer will do that for you. You have nothing to run.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
     bash scripts/self-host.sh init </dev/null || fail 'Self-host init failed.'
 else
@@ -194,7 +196,6 @@ help_text=$(bash scripts/self-host.sh help </dev/null 2>&1 || true)
 if [[ "$help_text" == *doctor* ]]; then
     bash scripts/self-host.sh doctor </dev/null || fail 'Self-host doctor check failed.'
 fi
-printf 'The installer starts Verwalino itself now; no further command is needed to start it.\n'
 # Keep stdout/stderr attached: never capture or persist the setup token.
 bash scripts/self-host.sh start </dev/null || fail 'Self-host start failed; retry this release with --force after resolving the error.'
 # Only after a successful start. PWD is the cleaned absolute installation directory.

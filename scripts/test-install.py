@@ -23,6 +23,11 @@ RELEASE_TARGET = next(ast.literal_eval(node.value) for node in ast.parse(
 TAG = "v1.2.3"
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
+ANNOUNCEMENT = (
+    "The installer will configure, check and start Verwalino.\n"
+    'If the output below tells you to run "bash scripts/self-host.sh start", '
+    "the installer will do that for you. You have nothing to run."
+)
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -82,6 +87,7 @@ elif name == "self-host.sh":
         if not config.exists():
             config.write_text("VERWALINO_IMAGE=" + args[args.index("--image") + 1] + "\n")
             config.chmod(0o600)
+        print("Next: bash scripts/self-host.sh start")
         sys.exit(int(os.environ.get("INIT_FAIL", "0")))
     elif args == ["start"]:
         print(f"Browser setup: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
@@ -348,18 +354,25 @@ class InstallTests(unittest.TestCase):
         return run(["/bin/bash", "-c", 'printf %q "$1"', "quote", str(path)],
                    text=True, capture_output=True, check=True).stdout
 
-    def test_installer_says_it_starts_verwalino_itself_before_it_runs_start(self):
-        result = self.run_install()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        announcement = "The installer starts Verwalino itself now; no further command is needed to start it."
-        self.assertEqual(result.stdout.count(announcement), 1, result.stdout)
-        self.assertLess(result.stdout.index(announcement), result.stdout.index("Browser setup:"))
+    def test_installer_announces_automatic_start_once_before_init_and_start(self):
+        for args in ((), ("--force",)):
+            with self.subTest(args=args):
+                result = self.run_install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+                position = result.stdout.index(ANNOUNCEMENT)
+                self.assertLess(position, result.stdout.index("Next: bash scripts/self-host.sh start"))
+                self.assertLess(position, result.stdout.index("Browser setup:"))
+                self.assertNotIn("starts Verwalino itself now", result.stdout)
 
-    def test_announcement_is_not_printed_when_doctor_stops_the_installation_before_start(self):
+    def test_announcement_precedes_init_even_when_doctor_stops_the_installation_before_start(self):
         self.env.update(HAS_DOCTOR="1", DOCTOR_FAIL="1")
         result = self.run_install()
         self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+        self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Next: bash scripts/self-host.sh start"))
         self.assertNotIn("starts Verwalino itself", result.stdout + result.stderr)
+        self.assertNotIn("Installation complete", result.stdout)
 
     def test_closing_lines_name_the_directory_and_the_commands_to_check_the_installation(self):
         for number, has_doctor in enumerate((True, False)):
