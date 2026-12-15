@@ -194,8 +194,14 @@ help_text=$(bash scripts/self-host.sh help </dev/null 2>&1 || true)
 if [[ "$help_text" == *doctor* ]]; then
     bash scripts/self-host.sh doctor </dev/null || fail 'Self-host doctor check failed.'
 fi
+printf 'The installer starts Verwalino itself now; no further command is needed to start it.\n'
 # Keep stdout/stderr attached: never capture or persist the setup token.
 bash scripts/self-host.sh start </dev/null || fail 'Self-host start failed; retry this release with --force after resolving the error.'
+# Only after a successful start. PWD is the cleaned absolute installation directory.
+printf 'Installation complete. To check it later, run:\n  cd %q\n  bash scripts/self-host.sh status\n' "$PWD"
+if [[ "$help_text" == *doctor* ]]; then
+    printf '  bash scripts/self-host.sh doctor\n'
+fi
 }
 
 main "$@"

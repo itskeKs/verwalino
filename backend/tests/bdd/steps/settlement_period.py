@@ -172,7 +172,7 @@ async def clipped_picker_widths(browser_world, request):
 
     page = browser_world.page
     assert page.url.endswith("/abrechnungen")
-    assert await page.title() == "Hausverwaltung"
+    assert await page.title() == "Verwalino"
     await expect(page.get_by_label("Abrechnungszeitraum von *", exact=True)).to_have_value("2025-01-01")
     await expect(page.get_by_label("Abrechnungszeitraum bis *", exact=True)).to_have_value("2025-09-30")
     picker = page.get_by_role("combobox", name="Abrechnungszeitraum", exact=True)
@@ -587,7 +587,7 @@ async def manual_input_hints(browser_world, request):
 
     page = browser_world.page
     assert "/abrechnungen/" in page.url
-    assert await page.title() == "Hausverwaltung"
+    assert await page.title() == "Verwalino"
     await expect(page.get_by_role("heading", name="Verbrauch", exact=True)).to_be_visible()
     directory = artifact_directory(request.node)
     for width in (1280, 360):
