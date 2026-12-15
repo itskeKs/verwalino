@@ -61,6 +61,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const requestVersion = useRef(0);
+  const unitsHeading = useRef<HTMLHeadingElement>(null);
   const [property, setProperty] = useState<Property | null>(null);
   const [units, setUnits] = useState<Unit[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -223,6 +224,13 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     }
   }
 
+  const jumpToUnits = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    unitsHeading.current?.scrollIntoView?.({ block: "start" });
+    unitsHeading.current?.focus({ preventScroll: true });
+  };
+
   if (loading && !property) return <p>Lade…</p>;
   if (error && !property) return <p className="error-text">{error}</p>;
   if (!property) return <p className="error-text">Objekt nicht gefunden.</p>;
@@ -237,6 +245,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <Link to="/objekte" className="link">&larr; Alle Objekte</Link>
       </p>
       <h1>{property.name}</h1>
+      <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
       {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
       {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
 
@@ -305,7 +314,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       <MeterPanel key={property.id} propertyId={property.id} canWrite={isWrite} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h2 style={{ margin: 0 }}>Einheiten</h2>
+        <h2 id="einheiten" ref={unitsHeading} tabIndex={-1} style={{ margin: 0 }}>Einheiten</h2>
         {isWrite && <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
           <Link className="btn btn--wrap max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>
             Nachtrag oder Teilungserklärung einlesen
