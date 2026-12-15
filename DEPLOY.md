@@ -565,8 +565,9 @@ ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `star
 If that release's helper advertises `doctor` in its help, the installer runs it
 after `init` creates the config and before `start`, stopping if it fails. Before
 `init`, the installer explains that it will configure, check and start Verwalino
-and that if the output below tells you to run `bash scripts/self-host.sh start`,
-the installer will do that for you. You have nothing to run.
+and that where the output below tells you to run `bash scripts/self-host.sh start`
+you do not need to: the installer runs it itself once its checks pass, and stops and
+says so if a check fails.
 After a successful `start` it prints the absolute installation directory as a `cd`
 command, then `bash scripts/self-host.sh status` and, when the helper has it, `doctor`.
 All installation files and any temporary signature cache stay under `--dir`;

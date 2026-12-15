@@ -26,7 +26,7 @@ IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
 ANNOUNCEMENT = (
     "The installer will configure, check and start Verwalino.\n"
     'If the output below tells you to run "bash scripts/self-host.sh start", '
-    "the installer will do that for you. You have nothing to run."
+    "you do not need to: the installer runs it itself once its checks pass. If a check fails, it stops and says so."
 )
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
@@ -372,6 +372,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
         self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Next: bash scripts/self-host.sh start"))
         self.assertNotIn("starts Verwalino itself", result.stdout + result.stderr)
+        self.assertNotIn("You have nothing to run", result.stdout)
         self.assertNotIn("Installation complete", result.stdout)
 
     def test_closing_lines_name_the_directory_and_the_commands_to_check_the_installation(self):

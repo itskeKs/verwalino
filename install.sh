@@ -183,7 +183,7 @@ for file in install.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.j
 done
 cd "$directory"
 printf '%s\n' 'The installer will configure, check and start Verwalino.' \
-    'If the output below tells you to run "bash scripts/self-host.sh start", the installer will do that for you. You have nothing to run.'
+    'If the output below tells you to run "bash scripts/self-host.sh start", you do not need to: the installer runs it itself once its checks pass. If a check fails, it stops and says so.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
     bash scripts/self-host.sh init </dev/null || fail 'Self-host init failed.'
 else
