@@ -563,7 +563,13 @@ The verified `IMAGE_DIGEST` pins the multi-platform GHCR image without a
 registry lookup. The script runs `scripts/self-host.sh init --image
 ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `start`.
 If that release's helper advertises `doctor` in its help, the installer runs it
-after `init` creates the config and before `start`, stopping if it fails.
+after `init` creates the config and before `start`, stopping if it fails. Before
+`init`, the installer explains that it will configure, check and start Verwalino
+and that where the output below tells you to run `bash scripts/self-host.sh start`
+you do not need to: the installer runs it itself once its checks pass, and stops and
+says so if a check fails.
+After a successful `start` it prints the absolute installation directory as a `cd`
+command, then `bash scripts/self-host.sh status` and, when the helper has it, `doctor`.
 All installation files and any temporary signature cache stay under `--dir`;
 the script does not send telemetry. Docker pulls images and creates the existing portable stack's
 volumes/networks as described below. It does not clone the source or build the
@@ -1001,8 +1007,11 @@ does not notice that the key and the existing network differ):
 3. Run `bash scripts/self-host.sh doctor`. It compares the range with every Docker
    network except `verwalino_proxy`, including the installation's other networks
    (`verwalino_backend`, `verwalino_egress`). When it reports `FEHLER Proxy-Subnetz`,
-   repeat step 2 with another range and run `doctor` again; go on only after
-   `OK Proxy-Subnetz`. The installation stays stopped meanwhile.
+   repeat step 2 with another range and run `doctor` again. `WARN Proxy-Subnetz` means
+   that Docker's networks could not be read or the configuration is invalid, so nothing
+   was compared: check that the Docker daemon is reachable and that `doctor` reports no
+   `FEHLER Einstellungen`, then run `doctor` again. Go on only after `OK Proxy-Subnetz`.
+   The installation stays stopped meanwhile.
 4. Remove the old network with `docker network rm verwalino_proxy`, so that `start`
    creates it with the new range. Compose 5.5.0 also replaces a network whose range
    changed by itself; older releases down to the supported 2.24 were not tested for that,
@@ -1033,13 +1042,21 @@ reported explicitly; a warning is not proof that the installation works.
 | Private configuration | Missing, symlink, unsafe filename, mode other than 0600/0400, incomplete or invalid keys/settings/secrets | Restore the original `.env.selfhost`; `chmod 600` it. Existing database credentials must not be regenerated |
 | Port occupancy | Foreign listener on the configured HTTP port, or on 80/443 in HTTPS mode | Install `ss`, `lsof` or `nc` when inspection is unavailable; identify conflicting services before changing their listeners |
 | Free disk | Less than **2 GiB** available | Less than **10 GiB**: free space before backups/updates. Both thresholds use binary GiB (1,048,576 KiB); exactly 2 GiB warns, exactly 10 GiB passes |
-| Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | Missing, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands |
+| Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | A container missing while another exists, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands. None exists yet: `OK Installation`, see below |
 | Proxy subnet | An IPv4 range of another Docker network overlaps `VERWALINO_PROXY_SUBNET`; the installation's own `proxy` network is not compared | Docker's networks or the subnet cannot be read: compare `docker network ls` ranges by hand. A change of range: [Changing the proxy subnet](#changing-the-proxy-subnet) |
 | Migration state | Database revision newer than the configured image's release target | Behind: back up, then `start` migrates. Empty/missing version table: not initialized yet, run `start`. Unknown/ambiguous/query failure or unavailable image target: inspect config/image/logs |
 | First organization | — | Count zero: `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
 | HTTPS local reachability | — | Cannot connect to 127.0.0.1:80/443 or `nc` unavailable: start Caddy, check port publishing and firewall |
 | HTTPS certificate | — | Caddy stopped, domain certificate absent/unreadable in `/data/caddy/certificates`, OpenSSL unavailable, TLS probe fails, invalid certificate or expiry within **14 days**: inspect Caddy logs, DNS and renewal access |
+
+Before the first `start`, and after the containers were removed (`docker compose down`), no
+container exists. When Compose answers and none of the checked
+containers exists, doctor prints the single line `OK Installation: Keine Container vorhanden …`
+instead of a warning per container and the `Migration` and `Organisation` lines, and in HTTPS
+mode it leaves out `Erreichbarkeit`, `Zertifikat` and `Zertifikatslaufzeit`, which need a running
+Caddy. Disk, ports, proxy subnet and, in HTTPS mode, domain and DNS are still checked. A container
+that exists, even a stopped one, or a status that cannot be read keeps every finding above.
 
 Disk is measured with `df -Pk` at both the checkout and Docker's reported data
 root (`docker info -f '{{.DockerRootDir}}'`). An inaccessible Docker data root

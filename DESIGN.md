@@ -1708,7 +1708,7 @@ the affected file.
 - Roles have one name each, in `lib/roles.ts`: "Inhaber/Admin", "Sachbearbeiter:in", "Lesender
   Benutzer". The top bar, the users page and the read-only hint of the dashboard read it.
 - The payment type is called "Zahlungstyp" everywhere (field `payment_type`), never "Zahlungsart".
-- Page titles: each page renders its own `h1`; `document.title` is the static "Hausverwaltung".
+- Page titles: each page renders its own `h1`; `document.title` is the static "Verwalino".
 - Spelling: visible copy keeps umlauts and ß ("wählen", "Rücklage", "Eigentümer", "Durchführung");
   enum values such as `UMLAGEFAEHIG`, URL paths and template placeholders stay ASCII.
   `frontend/src/lib/copyHygiene.test.ts` fails on the transliterated spellings that occurred (the word

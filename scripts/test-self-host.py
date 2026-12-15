@@ -755,6 +755,84 @@ elif name == "openssl":
         self.env["FAKE_DOCKER_FAIL"] = "ps"
         self.assert_doctor("WARN", "Container db")
 
+    NOT_STARTED = ("OK Installation: Keine Container vorhanden (vor dem ersten Start oder nach dem Entfernen der "
+                   "Container); mit bash scripts/self-host.sh start starten, danach doctor erneut ausführen.\n")
+
+    def no_containers(self):
+        """The state before the first start: Compose knows no container of any service."""
+        for service in ("DB", "APP", "CADDY"):
+            self.env["FAKE_CONTAINER_" + service] = ""
+
+    def assert_no_findings(self, result, *checks):
+        for check in checks:
+            self.assertNotRegex(result.stdout, rf"(?m)^(OK|WARN|FEHLER) {check}\b", check)
+
+    def test_doctor_never_started_local_installation_is_one_line(self):
+        self.init()
+        self.doctor_tools()
+        self.no_containers()
+        result = self.assert_doctor("OK", "Installation")
+        self.assertIn(self.NOT_STARTED, result.stdout)
+        self.assert_no_findings(result, "Container", "Migration", "Organisation")
+        self.assertNotIn("WARN ", result.stdout)
+        self.assertRegex(result.stdout, rf"(?m)^OK Port {TEST_PORT}: Frei")
+        self.assertRegex(result.stdout, r"(?m)^OK Proxy-Subnetz: ")
+        # Nothing runs, so there is nothing to query: no database statement, no image probe.
+        args = [call["args"] for call in self.calls()]
+        self.assertFalse(any(word in a for a in args for word in ("exec", "run", "psql")), args)
+
+    def test_doctor_never_started_is_not_claimed_when_any_container_exists(self):
+        self.init()
+        self.doctor_tools()
+        for db, app in (("", "exited||id"), ("exited||id", ""), ("exited||id", "exited||id")):
+            with self.subTest(db=db, app=app):
+                self.env.update(FAKE_CONTAINER_DB=db, FAKE_CONTAINER_APP=app)
+                result = self.assert_doctor("WARN", "Container db")
+                self.assertNotIn("Installation:", result.stdout)
+                for service, row in (("db", db), ("app", app)):
+                    self.assertIn(f"WARN Container {service}: Zustand {row.split('|')[0] or 'nicht angelegt'}", result.stdout)
+                self.assertIn("WARN Migration: Datenbank läuft nicht", result.stdout)
+                self.assertIn("WARN Organisation: Datenbank läuft nicht", result.stdout)
+
+    def test_doctor_never_started_is_not_claimed_for_an_unreadable_status(self):
+        self.init()
+        self.doctor_tools()
+        self.no_containers()
+        for value, severity, check, code in (("ps", "WARN", "Container db", 0), ("info", "FEHLER", "Docker-Daemon", 1)):
+            with self.subTest(failing_call=value):
+                self.env["FAKE_DOCKER_FAIL"] = value
+                result = self.assert_doctor(severity, check, code)
+                self.assertNotIn("Installation:", result.stdout)
+                del self.env["FAKE_DOCKER_FAIL"]
+
+    def test_doctor_never_started_https_skips_the_checks_of_a_running_caddy(self):
+        self.init("--https", "verwaltung.example.org")
+        self.doctor_tools()
+        self.no_containers()
+        # Nothing answers on the ports and no handshake succeeds before the first start.
+        self.env["FAKE_TLS_FAIL"] = "1"
+        for closed in ("80", "443"):
+            with self.subTest(closed=closed):
+                self.env["FAKE_LOCAL_CLOSED"] = closed
+                result = self.assert_doctor("OK", "Installation")
+                self.assertIn(self.NOT_STARTED, result.stdout)
+                self.assert_no_findings(result, "Container", "Migration", "Organisation", "Zertifikat", "Zertifikatslaufzeit",
+                                        "Erreichbarkeit")
+                self.assertNotIn("WARN ", result.stdout)
+                # What does not need a running stack stays: domain, DNS, DNS target, the two ports, the proxy subnet.
+                for check in ("Domain", "DNS", "DNS-Ziel", "Port 80", "Port 443", "Proxy-Subnetz"):
+                    self.assertRegex(result.stdout, rf"(?m)^OK {check}: ")
+        del self.env["FAKE_TLS_FAIL"], self.env["FAKE_LOCAL_CLOSED"]
+        # The ports are still checked before the first start: a foreign listener is a blocker.
+        self.env["FAKE_PORT_BUSY"] = "443"
+        self.assert_doctor("FEHLER", "Port 443", 1)
+        # A Caddy that exists, however stopped, brings the findings back.
+        self.env.pop("FAKE_PORT_BUSY")
+        self.env["FAKE_CONTAINER_CADDY"] = "exited||id"
+        result = self.assert_doctor("WARN", "Container caddy")
+        self.assertNotIn("Installation:", result.stdout)
+        self.assertIn("WARN Zertifikat: Caddy läuft nicht", result.stdout)
+
     def proxy_findings(self, result):
         return [line for line in result.stdout.splitlines() if re.match(r"(OK|WARN|FEHLER) Proxy-Subnetz: ", line)]
 
@@ -1203,6 +1281,19 @@ os.execv({str(self.base / "bin/docker")!r}, ["docker", *sys.argv[1:]])
         self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
         self.assertIn("Container verwalino-app progress", log.read_text())
         self.assert_update_rollback(subprocess.CompletedProcess(command, process.returncode, "", log.read_text()))
+
+    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_bsd_and_gnu_mktemp(self):
+        """BSD mktemp replaces only a trailing run of X: the id may not sit in front of the suffix of the template.
+        The harness runs the host's own mktemp, so on macOS this exercises the BSD one."""
+        self.update_setup()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log, = (self.base / "logs").iterdir()
+        self.assertRegex(log.name, r"^update-\d{8}T\d{6}Z\.[A-Za-z0-9_]{6}\.log$")
+        self.assertNotIn("XXXXXX", log.name)
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
+        self.assertIn(f"Update log: {log}\n", result.stdout)
 
     def test_update_preserves_read_only_config_mode_on_success(self):
         self.update_setup()
@@ -3548,7 +3639,8 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
     suite.addTests(loader.loadTestsFromTestCase(ArchiveContractTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
-                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_")))
+                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_",
+                                       "test_doctor_never_started_")))
     return suite
 
 
