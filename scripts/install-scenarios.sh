@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 - "$ROOT" "$@" <<'PY'
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -262,6 +263,216 @@ def later_organization_gone():
             f"its administrator's login answered {result.stdout}.")
 
 
+# The sixth scenario turns the installation into one on the named volumes of the releases before the data directory
+# and moves it back: Compose volumes pgdata and documents (v0.6.0), a document with known content, counts and checksums.
+NAMED_EMAIL = "named@example.org"
+NAMED_VOLUMES = {"pgdata": "verwalino_pgdata", "documents": "verwalino_documents"}
+DOCUMENTS = {"named-volume-document.pdf": b"named-volume-document.pdf\n" * 300,
+             "2026/named-volume-contract.pdf": b"2026/named-volume-contract.pdf\n" * 200}
+COUNT_SQL = ("SELECT table_name || '|' || (xpath('/row/c/text()', query_to_xml(format("
+             "'SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text "
+             "FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
+             "ORDER BY table_name")
+# One entry per path below /data: [type, uid, gid, mode, size, SHA-256 or link target, mtime in ns]. With the
+# argument "top" only the entries directly below /data, without reading anything below them.
+LISTING = """# install-matrix-listing
+import hashlib, json, os, stat, sys
+root = sys.argv[1]
+entries = {}
+for directory, names, files in ([(root, [], os.listdir(root))] if sys.argv[2:] == ['top'] else os.walk(root)):
+    for name in names + files:
+        path = os.path.join(directory, name)
+        info = os.lstat(path)
+        kind, detail = 'd', None
+        if stat.S_ISLNK(info.st_mode):
+            kind, detail = 'l', os.readlink(path)
+        elif stat.S_ISREG(info.st_mode):
+            kind = 'f'
+            with open(path, 'rb') as stream:
+                detail = hashlib.sha256(stream.read()).hexdigest()
+        entries[os.path.relpath(path, root)] = [kind, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode),
+                                                info.st_size, detail, info.st_mtime_ns]
+print(json.dumps(entries))
+"""
+named_principal = None
+original_compose = None
+before_move = {}
+
+
+def named_volume_layout(text):
+    # The storage of the releases before the data directory: the two bind mounts become Compose volumes.
+    pattern = re.compile(r"(?P<indent> +)- type: bind\n"
+                         r" +source: \$\{VERWALINO_DATA_DIR:-\./data\}/(?P<kind>postgres|documents)\n"
+                         r" +target: (?P<target>\S+)\n"
+                         r"(?P<read_only> +read_only: true\n)?"
+                         r" +bind:\n"
+                         r" +create_host_path: false\n")
+
+    def volume(match):
+        indent, name = match["indent"], "pgdata" if match["kind"] == "postgres" else "documents"
+        return (f"{indent}- type: volume\n{indent}  source: {name}\n{indent}  target: {match['target']}\n"
+                + (f"{indent}  read_only: true\n" if match["read_only"] else ""))
+
+    layout, replaced = pattern.subn(volume, text)
+    require(replaced == 4, "The Compose file must bind the database once and the documents three times.")
+    require("\nvolumes:\n  caddy_data:" in layout, "The Compose file must declare its volumes.")
+    return layout.replace("\nvolumes:\n  caddy_data:", "\nvolumes:\n  pgdata:\n  documents:\n  caddy_data:", 1)
+
+
+def use_named_volumes():
+    global original_compose
+    path = installation / "infra/docker-compose.yml"
+    original_compose = path.read_text()
+    path.write_text(named_volume_layout(original_compose))
+
+
+def use_bind_mounts():
+    global original_compose
+    if original_compose is not None:
+        (installation / "infra/docker-compose.yml").write_text(original_compose)
+        original_compose = None
+
+
+def stop_and_remove_containers():
+    helper("stop")
+    compose("down")
+
+
+def empty_data_directory():
+    mounted_data("rm", "-rf", "/data/postgres", "/data/documents", readonly=False)
+    require(not (data_dir / "postgres").exists() and not (data_dir / "documents").exists(),
+            "The data directory must be empty before the named-volume installation starts.")
+
+
+def start_named_stack():
+    # What start did in those releases: database, migration, first administrator, app and worker on the volumes.
+    compose("up", "-d", "--wait", "--wait-timeout", "120", "db")
+    compose("run", "--rm", "--no-deps", "-T", "migrate")
+    compose("run", "--rm", "--no-deps", "-T", "bootstrap", "--org", "Named volume synthetic organization",
+            "--email", NAMED_EMAIL, "--name", "Administrator", "--password-stdin", input=password + "\n")
+    compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "app")
+    compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "declaration-worker")
+
+
+def volume_names(kind):
+    return docker("volume", "ls", "-q", "--filter", "label=com.docker.compose.project=verwalino",
+                  "--filter", f"label=com.docker.compose.volume={kind}").stdout.split()
+
+
+def volumes_hold_the_installation():
+    require(all(volume_names(kind) == [name] for kind, name in NAMED_VOLUMES.items()),
+            "The installation must run on exactly the two named volumes.")
+    require(not (data_dir / "postgres").exists() and not (data_dir / "documents").exists(),
+            "The data directory must stay empty while the installation runs on the volumes.")
+
+
+def write_documents():
+    code = ("from pathlib import Path\n"
+            + "".join(f"path = Path('/data/documents/{name}')\npath.parent.mkdir(parents=True, exist_ok=True)\n"
+                      f"path.write_bytes(({name!r} + chr(10)).encode() * {len(content) // (len(name) + 1)})\n"
+                      for name, content in DOCUMENTS.items()))
+    compose("exec", "-T", "app", "python", "-c", code)
+
+
+def named_login():
+    global named_principal
+    body = json.loads(http("/api/auth/login", data={"email": NAMED_EMAIL, "password": password}))
+    require(body.get("role") == "OWNER_ADMIN" and body.get("user_id") and body.get("organization_id"),
+            "The administrator of the named-volume installation must be able to log in.")
+    if named_principal is not None:
+        require(named_principal == body, "The move must preserve administrator and organization identity.")
+    named_principal = body
+
+
+def table_counts():
+    output = compose("exec", "-T", "db", "psql", "-X", "--set", "ON_ERROR_STOP=1", "-U", "app_migrator",
+                     "-d", "hausverwaltung", "-Atc", COUNT_SQL).stdout
+    counts = dict(line.split("|", 1) for line in output.splitlines() if line)
+    require(counts.get("organization", "0") != "0", "The database must hold the organization of the administrator.")
+    return counts
+
+
+def listing(mount, top=False):
+    digest = (installation / "IMAGE_DIGEST").read_text().strip()
+    return json.loads(docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                             "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+                             "--security-opt", "no-new-privileges", "--mount", mount, "--entrypoint", "python",
+                             "ghcr.io/itskeks/verwalino@" + digest, "-c", LISTING, "/data", *(["top"] if top else [])).stdout)
+
+
+def checksums(entries, prefix=""):
+    return {path[len(prefix):]: entry[5] for path, entry in entries.items() if entry[0] == "f" and path.startswith(prefix)}
+
+
+def record_before_move():
+    # The counts are taken after the last login and request of the named-volume run and before the stop of the
+    # move; the counts after it are taken before any request: sessions, throttle and audit rows that a request
+    # writes are not what the move must keep. No table is excluded: the move writes no row of its own (the setup
+    # token is only issued while no organization exists) and the worker only deletes expired signup requests,
+    # of which there are none. A table that differs is named in the failure message.
+    before_move["counts"] = table_counts()
+    before_move["checksums"] = checksums(listing(f"type=volume,src={NAMED_VOLUMES['documents']},dst=/data,readonly,volume-nocopy"))
+    expected = {name: hashlib.sha256(content).hexdigest() for name, content in DOCUMENTS.items()}
+    require(expected.items() <= before_move["checksums"].items(),
+            "The documents volume must hold the documents the scenario wrote.")
+
+
+def move_data():
+    result = helper("move-data")
+    require(f"Die Daten wurden in das Datenverzeichnis {data_dir} verschoben." in result.stdout,
+            "move-data must report where the data went.")
+    for name in NAMED_VOLUMES.values():
+        require(name in result.stdout, "move-data must name the volumes that stay.")
+
+
+def same_data_after_the_move():
+    # The instance runs on the moved data, so nothing below postgres/ is walked or hashed here: its files change
+    # and vanish while PostgreSQL recycles WAL. The documents are listed whole, postgres/ by its own entry only.
+    after = table_counts()
+    differing = sorted(name for name in before_move["counts"].keys() | after.keys()
+                       if before_move["counts"].get(name) != after.get(name))
+    require(not differing, "Every table must hold as many rows after the move as before. Different: "
+            + ", ".join(f"{name} {before_move['counts'].get(name)} -> {after.get(name)}" for name in differing))
+    documents = listing(f"type=bind,src={data_dir}/documents,dst=/data,readonly")
+    require(checksums(documents) == before_move["checksums"],
+            "Every document must have the same SHA-256 after the move as before.")
+    require(documents and {tuple(entry[1:3]) for entry in documents.values()} == {(10001, 10001)},
+            "Everything in documents/ must belong to 10001:10001 after the move.")
+    top = listing(f"type=bind,src={data_dir},dst=/data,readonly", top=True)
+    require(tuple(top["postgres"][1:3]) == (70, 70), "The directory of PostgreSQL must belong to 70:70 after the move.")
+    require(top["postgres"][3] == 0o700, "The directory of PostgreSQL must keep the mode 0700.")
+
+
+def owners_after_the_move():
+    # With the instance stopped nothing changes under the listing, so postgres/ is walked whole.
+    entries = listing(f"type=bind,src={data_dir},dst=/data,readonly")
+    below = [entry for path, entry in entries.items() if path == "postgres" or path.startswith("postgres/")]
+    require(below and {tuple(entry[1:3]) for entry in below} == {(70, 70)},
+            "Everything in postgres/ must belong to 70:70 after the move.")
+
+
+def volumes_remain():
+    require(all(volume_names(kind) == [name] for kind, name in NAMED_VOLUMES.items()),
+            "Both named volumes must still exist after the move.")
+
+
+def second_move_is_refused():
+    mount = f"type=bind,src={data_dir},dst=/data,readonly"
+    before = listing(mount)
+    refused = helper("move-data", check=False)
+    require(refused.returncode != 0 and "enthält bereits Daten" in refused.stderr,
+            "A second move-data must refuse a data directory that holds data.")
+    require(listing(mount) == before, "The refused move-data must leave the data directory byte for byte as it was.")
+    volumes_remain()
+
+
+def remove_named_volumes():
+    # Nothing but this run's own two volumes: the installer never removes them, so the scenario does.
+    names = [name for kind in NAMED_VOLUMES for name in volume_names(kind)]
+    if names:
+        docker("volume", "rm", *names)
+
+
 def artifacts(row):
     if not owned or not (installation / ".env.selfhost").exists():
         return
@@ -313,7 +524,7 @@ run = {"started": now(), "finished": None, "git_sha": os.environ.get("GITHUB_SHA
 if not run["git_sha"] and shutil.which("git"):
     run["git_sha"] = command("git", "rev-parse", "HEAD", check=False).stdout.strip() or None
 names = ["Fresh install reaches setup", "Second run is harmless", "Busy port is refused", "Restart keeps data",
-         "Restore returns to the backup"]
+         "Restore returns to the backup", "Named volumes move into the data directory"]
 rows = [{"feature": "install", "scenario": name, "tags": [], "steps": [], "outcome": "skipped",
          "duration_s": 0.0, "error": None, "artifacts": []} for name in names]
 active = rows[0]
@@ -336,7 +547,7 @@ try:
     toolbin = work / "bin"
     toolbin.mkdir()
     for name in ("awk", "bash", "cat", "chmod", "cp", "date", "df", "dirname", "grep", "id", "ln", "mkdir", "mktemp",
-                 "mv", "openssl", "rm", "rmdir", "sed", "sha256sum", "shasum", "stat", "tr", "wc", "docker", "curl", "nc"):
+                 "mv", "openssl", "rm", "rmdir", "sed", "sha256sum", "shasum", "sleep", "stat", "tr", "wc", "docker", "curl", "nc"):
         if executable := shutil.which(name):
             (toolbin / name).symlink_to(executable)
     env["PATH"] = str(toolbin)
@@ -369,6 +580,26 @@ try:
          ("Wait for readiness after the restore", ready),
          ("The organization created after the backup is gone", later_organization_gone),
          ("Log in with the first administrator and the same identity", login)],
+        [("Stop the installation and remove its containers", stop_and_remove_containers),
+         ("Empty the bound data directory", empty_data_directory),
+         ("Lay out the Compose file of the named-volume releases", use_named_volumes),
+         ("Start the installation on the two named volumes", start_named_stack),
+         ("Wait for readiness on the named volumes", ready),
+         ("The two volumes hold the installation and the data directory is empty", volumes_hold_the_installation),
+         ("Write documents with known content as the app user", write_documents),
+         ("Log in as the administrator on the named volumes", named_login),
+         ("Record the row count of every table and the checksum of every document", record_before_move),
+         ("Put the Compose file of this release back", use_bind_mounts),
+         ("Move the data into the data directory", move_data),
+         ("Row counts and document checksums are unchanged and the documents belong to 10001", same_data_after_the_move),
+         ("Both named volumes still exist", volumes_remain),
+         ("Log in with the same identity after the move", named_login),
+         ("Stop the instance", lambda: helper("stop")),
+         ("Everything in postgres/ belongs to 70", owners_after_the_move),
+         ("A second move-data is refused and changes nothing", second_move_is_refused),
+         ("Start the instance again", lambda: helper("start")),
+         ("Wait for readiness after the refused second move", ready),
+         ("Log in with the same identity once more", named_login)],
     ]
     for active, actions in zip(rows, scenarios):
         for name, action in actions:
@@ -385,8 +616,10 @@ finally:
     try:
         unlisten()
         if initialized:
+            use_bind_mounts()
             step(active, "Always stop the test installation", lambda: helper("stop"))
             step(active, "Remove the test installation containers", lambda: compose("down"))
+            step(active, "Remove the named volumes of the move scenario", remove_named_volumes)
             if data_dir.is_dir():
                 step(active, "Remove the test installation data",
                      lambda: mounted_data("rm", "-rf", "/data/postgres", "/data/documents", readonly=False))
