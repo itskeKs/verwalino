@@ -265,6 +265,10 @@ if sys.argv[1:3] in (["image", "tag"], ["image", "rm"]) or "build" in sys.argv:
 if sys.argv[1:3] == ["image", "ls"]:
     print("\\n".join(tags))
     sys.exit(0)
+if "run" in sys.argv and sys.argv[-1] == "migrate":
+    print("Preparing migration on stdout", flush=True)
+    print("INFO [alembic.runtime.migration] Running upgrade 0138 -> 0139", file=sys.stderr, flush=True)
+    print("Final migration detail\\x00\\n", flush=True)
 failure = os.environ.get("FAKE_DOCKER_FAIL")
 image_matches = os.environ.get("FAKE_FAIL_IMAGE", os.environ.get("VERWALINO_IMAGE")) == os.environ.get("VERWALINO_IMAGE")
 if (failure and image_matches and ((failure in sys.argv and (failure != "migrate" or "run" in sys.argv)) or (failure == "app-ready" and "up" in sys.argv and sys.argv[-1] == "app") or (failure == "health" and "exec" in sys.argv and "app" in sys.argv))) or os.environ.get("FAKE_ROLLBACK_FAIL") in sys.argv:
@@ -1014,6 +1018,24 @@ elif name == "openssl":
             result = self.assert_doctor("WARN", "Organisation")
             self.assertIn("admin --org NAME --email EMAIL", result.stdout)
 
+    def test_doctor_guides_an_empty_installation_to_browser_setup_first(self):
+        path = self.env["PATH"]
+        for options, address in [((), f"http://127.0.0.1:{TEST_PORT}/setup"),
+                                 (("--https", "verwaltung.example.org"), "https://verwaltung.example.org/setup")]:
+            with self.subTest(address=address):
+                self.env["PATH"] = path
+                self.init(*options)
+                self.doctor_tools()
+                self.env["FAKE_ORGANIZATIONS"] = "0"
+                result = self.assert_doctor("WARN", "Organisation")
+                self.config.unlink()
+                line = next(line for line in result.stdout.splitlines() if line.startswith("WARN Organisation:"))
+                self.assertIn(f"{address} im Browser", line)
+                self.assertIn("den von start ausgegebenen Einrichtungs-Token", line)
+                self.assertIn("Ein erneuter Aufruf von start gibt einen neuen Token aus.", line)
+                self.assertIn("Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL", line)
+                self.assertLess(line.index(address), line.index("scripts/self-host.sh admin"))
+
     def test_doctor_image_target_probe_is_unprivileged_and_has_no_volumes(self):
         self.init()
         self.doctor_tools()
@@ -1282,10 +1304,30 @@ os.execv({str(self.base / "bin/docker")!r}, ["docker", *sys.argv[1:]])
         self.assertIn("Container verwalino-app progress", log.read_text())
         self.assert_update_rollback(subprocess.CompletedProcess(command, process.returncode, "", log.read_text()))
 
-    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_bsd_and_gnu_mktemp(self):
-        """BSD mktemp replaces only a trailing run of X: the id may not sit in front of the suffix of the template.
-        The harness runs the host's own mktemp, so on macOS this exercises the BSD one."""
+    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_host_mktemp(self):
         self.update_setup()
+        self.assert_update_log_name()
+
+    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_bsd_and_gnu_mktemp(self):
+        # Model BSD's trailing-X rule even on a host where mktemp accepts a suffix.
+        self.update_setup()
+        mktemp = Path(self.env["PATH"]) / "mktemp"
+        host_mktemp = str(mktemp.resolve())
+        mktemp.unlink()
+        mktemp.write_text(f"#!{sys.executable}\n" + f'''\
+import os, sys
+
+template = sys.argv[-1]
+if template.endswith("X"):
+    os.execv({host_mktemp!r}, [{host_mktemp!r}, *sys.argv[1:]])
+with os.fdopen(os.open(template, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"):
+    pass
+print(template)
+''')
+        mktemp.chmod(0o755)
+        self.assert_update_log_name()
+
+    def assert_update_log_name(self):
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         log, = (self.base / "logs").iterdir()
@@ -2538,7 +2580,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.init()
             result = self.run_script("start")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("App ready:", result.stdout)
+            self.assertIn("Verwalino ist bereit:", result.stdout)
 
     def test_separate_installations_get_fresh_secrets(self):
         first = self.init()
@@ -2651,7 +2693,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env["FAKE_DOCKER_FAIL"] = "chown"
         result = self.run_script("start")
         self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("App ready", result.stdout)
+        self.assertNotIn("Verwalino ist bereit", result.stdout)
         self.assertFalse(any("up" in call["args"] and call["args"][-1] in ("app", "declaration-worker")
                              for call in self.calls()))
 
@@ -2978,6 +3020,54 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                     self.assertNotIn(SMTP["HV_SMTP_PASSWORD"].encode(), bundle.extractfile(member).read())
         self.assertNotIn(SMTP["HV_SMTP_PASSWORD"], result.stdout + result.stderr + self.log.read_text())
 
+    def test_init_and_start_print_german_setup_instructions(self):
+        init = self.run_script("init")
+        self.assertEqual(init.returncode, 0, init.stderr)
+        self.env["FAKE_ORGANIZATION_COUNT"] = "0"
+        start = self.run_script("start")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        for old in ("Configuration created:", "Next: bash scripts/self-host.sh start", "App ready:",
+                    "Browser setup:", "Valid once for 24 hours.",
+                    "Another start replaces this token.", "CLI alternative:"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, init.stdout + init.stderr + start.stdout + start.stderr)
+        self.assertIn(f"Konfiguration erstellt: {self.config}\nNächster Schritt: bash scripts/self-host.sh start\n",
+                      init.stdout)
+        self.assertIn(f"Verwalino ist bereit: http://127.0.0.1:{TEST_PORT}\n", start.stdout)
+        self.assertIn(f"Einrichtung im Browser: http://127.0.0.1:{TEST_PORT}/setup\n", start.stdout)
+        self.assertRegex(start.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
+        self.assertIn("Der Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. "
+                      "Ein erneuter Aufruf von start ersetzt ihn.\n", start.stdout)
+        self.assertIn("Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n",
+                      start.stdout)
+        again = self.run_script("init")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout, f"Vorhandene Konfiguration bleibt unverändert: {self.config}\n")
+
+    def test_start_prints_one_migration_success_line_and_hides_both_migration_streams(self):
+        self.init()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stdout, stderr = result.stdout, result.stderr
+        for detail in ("Preparing migration on stdout", "Running upgrade", "Final migration detail"):
+            with self.subTest(detail=detail):
+                self.assertNotIn(detail, stdout + stderr)
+        self.assertEqual(stdout.splitlines().count("Datenbank wurde migriert."), 1)
+        self.assertEqual(list(self.base.glob(".env.verwalino-migrate.*")), [])
+
+    def test_start_reports_complete_migration_failure_before_setup_and_keeps_status(self):
+        self.init()
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ORGANIZATION_COUNT="0")
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 17)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Preparing migration on stdout\n"
+                         "INFO [alembic.runtime.migration] Running upgrade 0138 -> 0139\n"
+                         "Final migration detail\x00\n\n")
+        self.assertFalse(any("psql" in call["args"] for call in self.calls()))
+        self.assertEqual(list(self.base.glob(".env.verwalino-migrate.*")), [])
+        self.assertFalse(Path(str(self.config) + ".lock").exists())
+
     def test_fresh_start_prints_one_token_and_url_but_persists_only_its_hash(self):
         self.init()
         self.env["FAKE_ORGANIZATION_COUNT"] = "0"
@@ -3009,6 +3099,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         for _ in range(2):
             result = self.run_script("start")
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Verwalino ist bereit: https://verwaltung.example.org "
+                          "(Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n", result.stdout)
+            self.assertNotIn("App ready; Caddy certificate provisioning may still be pending", result.stdout + result.stderr)
             tokens.append(re.search(r"^Setup token: ([a-f0-9]{64})$", result.stdout, re.M).group(1))
             self.assertIn("https://verwaltung.example.org/setup", result.stdout)
         self.assertNotEqual(*tokens)
@@ -3027,7 +3120,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Setup token:", result.stdout)
-            self.assertNotIn("App ready", result.stdout)
+            self.assertNotIn("Verwalino ist bereit", result.stdout)
 
     def assert_isolated(self, calls):
         for args in calls:
@@ -3234,7 +3327,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_DOCKER_FAIL"] = stage
                 result = self.run_script("start")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("App ready", result.stdout)
+                self.assertNotIn("Verwalino ist bereit", result.stdout)
         self.assertFalse(Path(str(self.config) + ".lock").exists())
 
     def test_incomplete_config_never_uses_inherited_passwords(self):

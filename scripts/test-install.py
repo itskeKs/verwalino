@@ -24,10 +24,12 @@ TAG = "v1.2.3"
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
 ANNOUNCEMENT = (
-    "The installer will configure, check and start Verwalino.\n"
-    'If the output below tells you to run "bash scripts/self-host.sh start", '
-    "you do not need to: the installer runs it itself once its checks pass. If a check fails, it stops and says so."
+    "Der Installer richtet Verwalino ein, prüft die Installation und startet Verwalino.\n"
+    "Wenn die Ausgabe unten „bash scripts/self-host.sh start“ empfiehlt, führt der Installer diesen Befehl "
+    "nach erfolgreichen Prüfungen für Sie aus. Schlägt eine Prüfung fehl, bricht der Installer mit einer Fehlermeldung ab."
 )
+START_NOTICE = "Verwalino wird jetzt gestartet. Das kann einige Minuten dauern."
+DOCTOR_SUMMARY = "Zusammenfassung: 1 OK, 0 WARN, 0 FEHLER."
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -81,16 +83,19 @@ elif name == "self-host.sh":
     elif args == ["doctor"]:
         if os.environ.get("DOCTOR_REQUIRES_CONFIG") and not pathlib.Path(os.environ["VERWALINO_CONFIG"]).exists():
             sys.exit(1)
-        sys.exit(int(os.environ.get("DOCTOR_FAIL", "0")))
+        status = int(os.environ.get("DOCTOR_FAIL", "0"))
+        if status == 0:
+            print("Zusammenfassung: 1 OK, 0 WARN, 0 FEHLER.")
+        sys.exit(status)
     elif args and args[0] == "init":
         config = pathlib.Path(os.environ["VERWALINO_CONFIG"])
         if not config.exists():
             config.write_text("VERWALINO_IMAGE=" + args[args.index("--image") + 1] + "\n")
             config.chmod(0o600)
-        print("Next: bash scripts/self-host.sh start")
+        print("Nächster Schritt: bash scripts/self-host.sh start")
         sys.exit(int(os.environ.get("INIT_FAIL", "0")))
     elif args == ["start"]:
-        print(f"Browser setup: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
+        print(f"Einrichtung im Browser: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
         sys.exit(int(os.environ.get("START_FAIL", "0")))
     else:
         sys.exit("Unexpected self-host arguments")
@@ -269,6 +274,15 @@ class InstallTests(unittest.TestCase):
         for text in ("cosign verify-blob", "--bundle", "--certificate-identity", TAG,
                      "https://token.actions.githubusercontent.com"):
             self.assertIn(text, result.stdout)
+        for notice in ("Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft.",
+                       "Installieren Sie Cosign und führen Sie den folgenden Befehl aus, um die Signatur zu prüfen.",
+                       "Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun."):
+            with self.subTest(notice=notice):
+                self.assertIn(notice, result.stdout)
+        for old in ("Cosign is not installed; checksum signature has NOT been verified.",
+                    "Install cosign, then verify (or verify a downloaded bundle before running it):"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, result.stdout + result.stderr)
 
     def test_existing_configuration_is_refused_before_any_download(self):
         self.dest.mkdir()
@@ -361,8 +375,8 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
                 position = result.stdout.index(ANNOUNCEMENT)
-                self.assertLess(position, result.stdout.index("Next: bash scripts/self-host.sh start"))
-                self.assertLess(position, result.stdout.index("Browser setup:"))
+                self.assertLess(position, result.stdout.index("Nächster Schritt: bash scripts/self-host.sh start"))
+                self.assertLess(position, result.stdout.index("Einrichtung im Browser:"))
                 self.assertNotIn("starts Verwalino itself now", result.stdout)
 
     def test_announcement_precedes_init_even_when_doctor_stops_the_installation_before_start(self):
@@ -370,10 +384,28 @@ class InstallTests(unittest.TestCase):
         result = self.run_install()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
-        self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Next: bash scripts/self-host.sh start"))
+        self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Nächster Schritt: bash scripts/self-host.sh start"))
         self.assertNotIn("starts Verwalino itself", result.stdout + result.stderr)
         self.assertNotIn("You have nothing to run", result.stdout)
-        self.assertNotIn("Installation complete", result.stdout)
+        self.assertNotIn("Installation abgeschlossen", result.stdout)
+        self.assertNotIn(START_NOTICE, result.stdout)
+
+    def test_installer_prints_start_notice_after_checks_and_before_start_with_or_without_doctor(self):
+        for has_doctor in (True, False):
+            with self.subTest(has_doctor=has_doctor):
+                self.dest = self.base / f"installation-{has_doctor}"
+                if has_doctor:
+                    self.env["HAS_DOCTOR"] = "1"
+                else:
+                    self.env.pop("HAS_DOCTOR")
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines.count(START_NOTICE), 1)
+                start = next(index for index, line in enumerate(lines) if line.startswith("Einrichtung im Browser:"))
+                self.assertEqual(lines[start - 1], START_NOTICE)
+                if has_doctor:
+                    self.assertEqual(lines[start - 2], DOCTOR_SUMMARY)
 
     def test_closing_lines_name_the_directory_and_the_commands_to_check_the_installation(self):
         for number, has_doctor in enumerate((True, False)):
@@ -479,7 +511,25 @@ class InstallTests(unittest.TestCase):
         self.checksums()
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"Browser setup: http://127.0.0.1:{TEST_PORT}/setup", result.stdout)
+        for text in (
+            f"Verwalino {TAG} wird in {self.dest} installiert.",
+            f"Alle {len(ASSETS)} Prüfsummen der Release-Dateien wurden überprüft.",
+            ANNOUNCEMENT,
+            f"Einrichtung im Browser: http://127.0.0.1:{TEST_PORT}/setup",
+            "Installation abgeschlossen. Mit diesen Befehlen können Sie die Installation später prüfen.",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, result.stdout)
+        for old in (
+            "Installing Verwalino", "release payload checksums verified.",
+            "The installer will configure, check and start Verwalino.",
+            'If the output below tells you to run "bash scripts/self-host.sh start"',
+            "you do not need to: the installer runs it itself once its checks pass.",
+            "If a check fails, it stops and says so.", "Installation complete.", "To check it later, run:",
+        ):
+            with self.subTest(old=old):
+                self.assertNotIn(old, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
         token = result.stdout.split("Setup token: ")[1].splitlines()[0]
         self.assertEqual(len(token), 64)
         for path in self.dest.rglob("*"):
@@ -531,7 +581,7 @@ class InstallTests(unittest.TestCase):
                 listener.listen()
             result = self.run_install()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Browser setup:", result.stdout)
+            self.assertIn("Einrichtung im Browser:", result.stdout)
 
 
 if __name__ == "__main__":

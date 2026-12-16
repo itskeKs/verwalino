@@ -564,10 +564,9 @@ registry lookup. The script runs `scripts/self-host.sh init --image
 ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `start`.
 If that release's helper advertises `doctor` in its help, the installer runs it
 after `init` creates the config and before `start`, stopping if it fails. Before
-`init`, the installer explains that it will configure, check and start Verwalino
-and that where the output below tells you to run `bash scripts/self-host.sh start`
-you do not need to: the installer runs it itself once its checks pass, and stops and
-says so if a check fails.
+`init`, the installer explains that it configures, checks and starts Verwalino
+automatically. Immediately before `start`, it prints „Verwalino wird jetzt
+gestartet. Das kann einige Minuten dauern.“
 After a successful `start` it prints the absolute installation directory as a `cd`
 command, then `bash scripts/self-host.sh status` and, when the helper has it, `doctor`.
 All installation files and any temporary signature cache stay under `--dir`;
@@ -835,6 +834,13 @@ as pending, not as a successful TLS/Internet reachability check. The stock
 Caddy configuration relies on the persistent application login limiter described
 above; it does not replicate Traefik's separate alpha middleware.
 
+During `start`, a successful database migration produces one line, „Datenbank
+wurde migriert.“ If the migration fails, `start` prints its full output to stderr
+and exits with the migration's status before preparing browser setup.
+The success output of `install.sh`, `init` and `start` is German. The token line
+keeps its label `Setup token: `: `scripts/deploy-server.sh` hides the token by
+that label, and during a deploy the script of the release being replaced does so.
+
 On a database with no organization, `start` prints a `/setup` URL and a new
 256-bit **Setup token** exactly once after app readiness. Open that URL, enter
 the token, organization, administrator name/email and a password (12–128
@@ -1045,7 +1051,7 @@ reported explicitly; a warning is not proof that the installation works.
 | Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | A container missing while another exists, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands. None exists yet: `OK Installation`, see below |
 | Proxy subnet | An IPv4 range of another Docker network overlaps `VERWALINO_PROXY_SUBNET`; the installation's own `proxy` network is not compared | Docker's networks or the subnet cannot be read: compare `docker network ls` ranges by hand. A change of range: [Changing the proxy subnet](#changing-the-proxy-subnet) |
 | Migration state | Database revision newer than the configured image's release target | Behind: back up, then `start` migrates. Empty/missing version table: not initialized yet, run `start`. Unknown/ambiguous/query failure or unavailable image target: inspect config/image/logs |
-| First organization | — | Count zero: `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
+| First organization | — | Count zero: open `/setup` in a browser with the setup token printed by `start`. Run `start` again for a new token. The CLI alternative is `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
 | HTTPS local reachability | — | Cannot connect to 127.0.0.1:80/443 or `nc` unavailable: start Caddy, check port publishing and firewall |
 | HTTPS certificate | — | Caddy stopped, domain certificate absent/unreadable in `/data/caddy/certificates`, OpenSSL unavailable, TLS probe fails, invalid certificate or expiry within **14 days**: inspect Caddy logs, DNS and renewal access |
