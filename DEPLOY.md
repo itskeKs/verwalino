@@ -553,8 +553,9 @@ tag formats are refused. It verifies **every payload file** against
 `SHA256SUMS`, including `install.sh` and `IMAGE_DIGEST`, before running the
 downloaded helper. If cosign is installed, it first verifies the checksum
 signature against the exact release workflow identity and GitHub OIDC issuer;
-failure stops installation. Without cosign it prints a manual verification
-command and continues with checksum verification. Checksums detect corruption;
+failure stops installation. Without Cosign, the installer says the signature
+check is optional, prints a manual verification command and continues installing
+after verifying the checksums. Checksums detect corruption;
 the signature authenticates the checksum file. The piped bootstrap itself runs
 before it can check its downloaded copy; use the manual path below to verify
 the script before executing it.
@@ -689,7 +690,7 @@ anonymous downloads, multi-platform publication or public TLS.
 | --- | --- |
 | Fresh install reaches setup | One `install.sh --version v0.0.0 --offline-bundle … --dir … --port …` command succeeds; `/api/health/ready` succeeds; `/api/setup` says `required: true`; `/setup` serves HTML; the setup URL, token and data directory were printed. The database and an app-written probe file are present in the two bound subdirectories. |
 | Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every release and configuration file is unchanged, and readiness still succeeds. |
-| Busy port is refused | Stop the instance and occupy its app port with a dummy listener; new init and existing start both refuse with `Port … is already in use; choose a free --port or stop its listener.`; no installation containers run. |
+| Busy port is refused | Stop the instance and occupy its app port with a dummy listener. Both a new init and an existing start refuse with `Port … ist bereits belegt. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.` No installation containers run. |
 | Restart keeps data | Start, create an admin through the CLI with stdin password, log in, then stop. The disposable VM runs `docker compose down -v` and checks both bind mounts before starting again. The same administrator logs in with the same user and organization identity. |
 | Restore returns to the backup | Outside `infra/data/`, the installation holds exactly the release payload and the private configuration. `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start. That administrator's login returns `401`, and the first administrator logs in again with the same user and organization identity. |
 | Named volumes move into the data directory | The running installation is removed and the data directory emptied. With the Compose file of the older layout (derived from the installed one: the two bind mounts become the Compose volumes `pgdata` and `documents`, as in v0.6.0) the stack runs on `verwalino_pgdata` and `verwalino_documents`: administrator, documents with known content written as the app user. After the last login the row count of every table and the SHA-256 of every document are recorded, the Compose file of this release is put back, and [`move-data`](#existing-installations-with-named-volumes) runs. Before any request after it, every count is equal, every document has the same SHA-256 and belongs to 10001:10001, and the directory of PostgreSQL belongs to 70:70 with mode 0700 (read from its own entry: the files of a running PostgreSQL are never walked or hashed). Both volumes are still listed by `docker volume ls`, and the administrator logs in with the same identity. With the instance stopped, everything in `postgres/` belongs to 70:70, a second `move-data` is refused, and a listing of the data directory with owners, modes and SHA-256 is identical before and after. The instance starts again. |
@@ -811,8 +812,8 @@ PostgreSQL has no published port and runs on an internal backend network.
 
 Default local mode publishes only **127.0.0.1:18080**, without secure-cookie
 requirements over HTTP. `init --port 19080` selects another loopback port.
-Init and start refuse an occupied app port with `Port … is already in use;
-choose a free --port or stop its listener.` before creating configuration or
+Init and start refuse an occupied app port with `Port … ist bereits belegt.
+Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.` before creating configuration or
 starting services. Start permits the app's own listener on a running instance.
 Do not expose this HTTP listener publicly or tunnel it as a production endpoint.
 For a new Internet-facing installation choose HTTPS at init instead:
@@ -839,9 +840,13 @@ above; it does not replicate Traefik's separate alpha middleware.
 During `start`, a successful database migration produces one line, „Datenbank
 wurde migriert.“ If the migration fails, `start` prints its full output to stderr
 and exits with the migration's status before preparing browser setup.
-The success output of `install.sh`, `init` and `start` is German. The token line
-keeps its label `Setup token: `: `scripts/deploy-server.sh` hides the token by
-that label, and during a deploy the script of the release being replaced does so.
+The installer prints German errors and progress. The bootstrap help
+(`install.sh --help`) is in English. The portable helper prints German help
+and messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor` and
+`stop`. The output of `backup`, `restore` and `update` still includes English
+messages, and Docker prints its own output. The token line keeps its label
+`Setup token: ` so the previous release's `scripts/deploy-server.sh` can still
+redact the token during deployment.
 
 On a database with no organization, `start` prints a `/setup` URL and a new
 256-bit **Setup token** exactly once after app readiness. Open that URL, enter

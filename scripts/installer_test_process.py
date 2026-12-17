@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -20,6 +21,62 @@ RELEASE_ASSETS = {
     "env.example": "env.example",
     "IMAGE_DIGEST": "IMAGE_DIGEST",
 }
+
+
+def english_output_lines(script, *, excluded_functions, allowed_labels=None):
+    """Flag common English words in shell messages and help, with source locations."""
+    english = re.compile(
+        r"\b(?:already|and|are|before|cannot|characters|checksums?|choose|command|configuration|could|"
+        r"directory|exists|failed|first|german|invalid|is|keeps|missing|must|needs?|not|only|or|otherwise|"
+        r"password|permissions|refus(?:e|ed|es)|repeat|replace|requir(?:e|ed|es)|retry|run|setup token|"
+        r"the|this|together|unknown|usage|use|with|without|writable|you|your)\b",
+        re.IGNORECASE,
+    )
+    output = re.compile(
+        r"(?:^|[;|&{()]|\b(?:else|then)\s)\s*"
+        r"(?:fail|printf|echo|doctor_report|(?P<prompt>(?:IFS=\s+)?read\b[^'\";|&]*?\s-p))\s+"
+    )
+    labels = allowed_labels or {}
+    function = ""
+    help_text = False
+    continued = False
+    open_quote = ""
+    offenders = []
+    for number, line in enumerate(script.read_text().splitlines(), 1):
+        if definition := re.match(r"^(\w+)\(\) [({]", line):
+            function = definition[1]
+        if line in ("}", ")"):
+            function = ""
+        if "cat <<'HELP'" in line:
+            help_text = True
+            continue
+        if line == "HELP":
+            help_text = False
+            continue
+        if function in excluded_functions or line.lstrip().startswith("#"):
+            continue
+        message = output.search(line)
+        if help_text or continued or open_quote or message:
+            copy = line[message.end():] if message else line
+            if message and message["prompt"]:
+                # The read command's final argument is the variable receiving the input.
+                copy = copy.rsplit(maxsplit=1)[0]
+            # The right-hand side of a pipeline is a command, not copy.
+            copy = copy.split(" | compose ", 1)[0]
+            if open_quote and open_quote in copy:
+                copy = copy.split(open_quote, 1)[0]
+                open_quote = ""
+            elif message and copy.startswith(("'", '"')) and copy.count(copy[0]) == 1:
+                open_quote = copy[0]
+            copy = re.sub(r"\$\{?\w+|--[\w-]+", "", copy)
+            for label in labels.get(function, ()):
+                copy = copy.replace(label, "")
+            if english.search(copy.replace("\\n", " ")):
+                offenders.append(f"{script.name}:{number}: {line.strip()}")
+            continued = line.endswith("\\")
+    return offenders
+
+
 TERM_GRACE_SECONDS = 1
 KILL_WAIT_SECONDS = 5
 _signal_received = None

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, run, unittest_main
+from installer_test_process import RELEASE_ASSETS, english_output_lines, install_interrupt_handlers, managed_process, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TARGET = runpy.run_path(str(ROOT / "backend/app/deployment.py"))["TARGET"]
@@ -112,6 +112,49 @@ class FormatIsolationTests(unittest.TestCase):
 class SelfHostTests(unittest.TestCase):
     bash = PATH_BASH
 
+    def test_self_host_output_uses_german(self):
+        # Backup, restore and update messages are deferred with their recovery
+        # instructions. The move-data functions had their own translation pass.
+        excluded_functions = {
+            "archive_tool", "backup", "cleanup", "image_archive_module", "image_config", "recover_restore",
+            "restore", "restore_cleanup", "restore_data", "restore_database_ready",
+            "update", "update_apply", "update_candidate", "update_doctor",
+            "update_image_cleanup", "update_recovery", "update_rollback",
+            "legacy_archive_pack", "move_cleanup", "move_data", "move_tool", "move_tool_source",
+        }
+        source = ROOT / "scripts/self-host.sh"
+        offenders = english_output_lines(
+            source, excluded_functions=excluded_functions,
+            allowed_labels={
+                # The command synopsis, log path and section references use these exact identifiers.
+                "usage": ("COMMAND", "<config-directory>"),
+                "refuse_legacy_volumes": ("Existing installations with named volumes",),
+                "doctor_proxy_subnet": ("Changing the proxy subnet",),
+                # The previous release's deploy-server.sh uses this label to redact the token.
+                "start_stack": ("Setup token: ",),
+            },
+        )
+        self.assertFalse(offenders, "\n".join(offenders))
+
+    def test_first_time_help_and_refusals_use_german(self):
+        help_result = self.run_script("help")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("Aufruf: bash scripts/self-host.sh COMMAND", help_result.stdout)
+        self.assertIn("[--https DOMAIN] [--port PORT]", help_result.stdout)
+        for args, message in (
+            (("init", "--port", "80"), "Der Port muss zwischen 1024 und 65535 liegen."),
+            (("status",), "Führen Sie zuerst „init“ aus."),
+        ):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+        self.init()
+        result = self.run_script("admin")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Geben Sie für „admin“ die Optionen --org und --email an.", result.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_help_points_to_the_documented_unlock_command(self):
         result = self.run_script("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -146,7 +189,7 @@ class SelfHostTests(unittest.TestCase):
         for where, text in (("help", help_lines[0]), ("guide", guide_rows[0]), ("example", "\n".join(comment))):
             with self.subTest(where=where):
                 self.assertIn(str(ceiling), text)
-                self.assertIn("30 days", text)
+                self.assertIn("30 Tage" if where == "help" else "30 days", text)
         for where, text in (("help", help_lines[0]), ("guide", guide_rows[0])):
             with self.subTest(where=where):
                 self.assertIn(str(default), text)
@@ -2718,7 +2761,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             port = listener.getsockname()[1]
             result = self.run_script("init", "--port", str(port))
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(f"Port {port} is already in use", result.stderr)
+            self.assertIn(f"Port {port} ist bereits belegt", result.stderr)
             self.assertFalse(self.config.exists())
             self.assertEqual(self.calls(), [])
         self.init("--port", str(port))
@@ -2727,7 +2770,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             listener.listen()
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(f"Port {port} is already in use", result.stderr)
+            self.assertIn(f"Port {port} ist bereits belegt", result.stderr)
             self.assert_legacy_volume_lookups_then_ps("--status", "running", "--quiet", "app")
 
     def assert_legacy_volume_lookups_then_ps(self, *options):
@@ -2806,7 +2849,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.config.write_text(before + setting + "\n")
                 result = self.run_script("start")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Unknown configuration key", result.stderr)
+                self.assertIn("Unbekannter Konfigurationsschlüssel", result.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_local_start_builds_migrates_then_starts_app_without_https(self):
@@ -3180,7 +3223,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         lock.mkdir()
         result = self.run_script("move-data")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Another operation is running", result.stderr)
+        self.assertIn("Ein anderer Vorgang läuft bereits", result.stderr)
         self.assertEqual(self.calls(), [])
         self.assertTrue(lock.is_dir())
 
@@ -4389,7 +4432,7 @@ os.lstat = lstat
         self.addCleanup(output.chmod, 0o700)
         result = self.run_script("diagnose", "--out", str(output))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Output directory is not writable", result.stderr)
+        self.assertIn("Das Ausgabeverzeichnis ist nicht beschreibbar", result.stderr)
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o500)
         self.assertEqual(self.calls(), [])
 

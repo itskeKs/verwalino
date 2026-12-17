@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, run, unittest_main
+from installer_test_process import RELEASE_ASSETS as ASSETS, english_output_lines, install_interrupt_handlers, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
@@ -103,6 +103,11 @@ elif name == "self-host.sh":
 
 
 class InstallTests(unittest.TestCase):
+    def test_installer_output_uses_german(self):
+        # The bootstrap help is outside this translation pass.
+        offenders = english_output_lines(ROOT / "install.sh", excluded_functions={"usage"})
+        self.assertFalse(offenders, "\n".join(offenders))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -165,6 +170,7 @@ class InstallTests(unittest.TestCase):
 
     def assert_aborted(self, result, message):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stderr.startswith("Installation fehlgeschlagen: "), result.stderr)
         self.assertIn(message.lower(), result.stderr.lower())
         self.assertEqual(self.calls("self-host.sh"), [])
 
@@ -189,7 +195,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(asset=asset):
                 original = (self.bundle / asset).read_bytes()
                 (self.bundle / asset).write_bytes(original + b"tampered")
-                self.assert_aborted(self.run_install(), "checksum")
+                self.assert_aborted(self.run_install(), "Prüfsumme")
                 (self.bundle / asset).write_bytes(original)
 
     def test_missing_or_duplicate_checksum_entries_and_paths_fail_closed(self):
@@ -199,11 +205,11 @@ class InstallTests(unittest.TestCase):
                         original.replace("  install.sh", "  ../install.sh")):
             with self.subTest(content=content[:80]):
                 (self.bundle / "SHA256SUMS").write_text(content)
-                self.assert_aborted(self.run_install(), "checksum")
+                self.assert_aborted(self.run_install(), "Prüfsummen")
 
     def test_missing_prerequisites_have_clear_messages(self):
         for names, message in ((("docker",), "docker"), (("openssl",), "openssl"),
-                               (("curl", "wget"), "curl or wget"), (("shasum",), "sha256sum or shasum")):
+                               (("curl", "wget"), "curl oder wget"), (("shasum",), "sha256sum oder shasum")):
             with self.subTest(names=names):
                 for name in names:
                     (self.binary / name).rename(self.base / name)
@@ -249,10 +255,10 @@ class InstallTests(unittest.TestCase):
     def test_prerelease_and_invalid_tags_are_refused(self):
         for tag in ("v1.2.3-rc1", "1.2.3", "v01.2.3", "v1.2", "v1.2.3/evil"):
             with self.subTest(tag=tag):
-                self.assert_aborted(self.run_install(version=tag), "stable")
+                self.assert_aborted(self.run_install(version=tag), "stabile Version")
         for payload in ('{"tag_name":"v1.2.3-rc1"}', '{"tag_name":"v1.2.3","prerelease":true}', '{}'):
             self.env["LATEST_JSON"] = payload
-            self.assert_aborted(self.run_install(offline=False, version=None), "stable")
+            self.assert_aborted(self.run_install(offline=False, version=None), "stabile")
 
     def test_signature_identity_and_issuer_are_pinned_to_selected_release(self):
         result = self.run_install()
@@ -267,7 +273,7 @@ class InstallTests(unittest.TestCase):
 
     def test_signature_failure_aborts_and_absent_cosign_prints_manual_command(self):
         self.env["COSIGN_FAIL"] = "1"
-        self.assert_aborted(self.run_install(), "signature")
+        self.assert_aborted(self.run_install(), "Signatur")
         (self.binary / "cosign").unlink()
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -275,7 +281,8 @@ class InstallTests(unittest.TestCase):
                      "https://token.actions.githubusercontent.com"):
             self.assertIn(text, result.stdout)
         for notice in ("Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft.",
-                       "Installieren Sie Cosign und führen Sie den folgenden Befehl aus, um die Signatur zu prüfen.",
+                       "Die Signaturprüfung ist optional. Die Installation wird fortgesetzt.",
+                       "Wenn Sie die Signatur prüfen möchten, installieren Sie Cosign und führen Sie den folgenden Befehl aus.",
                        "Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun."):
             with self.subTest(notice=notice):
                 self.assertIn(notice, result.stdout)
@@ -288,7 +295,7 @@ class InstallTests(unittest.TestCase):
         self.dest.mkdir()
         config = self.dest / ".env.selfhost"
         config.write_text("preserve these bytes\n")
-        self.assert_aborted(self.run_install(offline=False), "--force")
+        self.assert_aborted(self.run_install(offline=False), "Die Konfiguration ist bereits vorhanden. Verwenden Sie --force")
         self.assertEqual(config.read_text(), "preserve these bytes\n")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
 
@@ -296,7 +303,7 @@ class InstallTests(unittest.TestCase):
         helper = self.dest / "scripts/self-host.sh"
         helper.parent.mkdir(parents=True)
         helper.write_text("preserve this helper\n")
-        self.assert_aborted(self.run_install(offline=False), "not empty")
+        self.assert_aborted(self.run_install(offline=False), "nicht leer")
         self.assertEqual(helper.read_text(), "preserve this helper\n")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
         result = self.run_install("--force")
@@ -321,7 +328,7 @@ class InstallTests(unittest.TestCase):
         config.write_text("VERWALINO_IMAGE=ghcr.io/itskeks/verwalino@sha256:" + "b" * 64 + "\n")
         self.assert_aborted(self.run_install("--force"), "image")
         config.write_text("VERWALINO_IMAGE=" + IMAGE + "\n")
-        self.assert_aborted(self.run_install("--force", "--https", "example.org"), "reconfigur")
+        self.assert_aborted(self.run_install("--force", "--https", "example.org"), "Konfiguration einer vorhandenen Installation nicht ändern")
 
     def test_https_and_port_are_passed_as_separate_arguments(self):
         result = self.run_install("--https", "verwaltung.example.org", "--port", TEST_PORT)
@@ -340,7 +347,7 @@ class InstallTests(unittest.TestCase):
         self.env.update(HAS_DOCTOR="1", DOCTOR_FAIL="1")
         result = self.run_install()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("doctor check failed", result.stderr)
+        self.assertIn("Die Prüfung mit „doctor“ ist fehlgeschlagen.", result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"]])
 
@@ -348,7 +355,7 @@ class InstallTests(unittest.TestCase):
         self.env.update(HAS_DOCTOR="1", HELP_FAIL="1", DOCTOR_FAIL="1")
         result = self.run_install()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("doctor check failed", result.stderr)
+        self.assertIn("Die Prüfung mit „doctor“ ist fehlgeschlagen.", result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"]])
 
@@ -436,7 +443,7 @@ class InstallTests(unittest.TestCase):
         self.env["START_FAIL"] = "1"
         result = self.run_install()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("start failed", result.stderr)
+        self.assertIn("Verwalino konnte nicht gestartet werden.", result.stderr)
         self.assertNotIn("self-host.sh status", result.stdout + result.stderr)
         self.assertNotIn("\n  cd ", result.stdout)
 
@@ -475,7 +482,7 @@ class InstallTests(unittest.TestCase):
         outside = self.base / "outside"
         outside.mkdir()
         (self.dest / "infra").symlink_to(outside, target_is_directory=True)
-        self.assert_aborted(self.run_install(), "symlink")
+        self.assert_aborted(self.run_install(), "symbolischer Link")
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_caller_config_override_cannot_write_outside_install_directory(self):

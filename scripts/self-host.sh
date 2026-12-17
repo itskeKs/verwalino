@@ -97,67 +97,69 @@ config_filename_valid() { [[ "${CONFIG##*/}" =~ ^\.env\.[a-zA-Z0-9._-]+$ ]]; }
 
 usage() {
     cat <<'HELP'
-Usage: bash scripts/self-host.sh COMMAND
+Aufruf: bash scripts/self-host.sh COMMAND
   init [--https DOMAIN] [--port PORT] [--image REGISTRY/IMAGE@sha256:DIGEST]
        [--proxy-subnet PRIVATE_IPV4_CIDR]
-  start                         Build/pull, migrate, start; print browser setup token if empty
+  start                         Image bauen oder laden, Datenbank migrieren, Verwalino starten
+                                Bei leerer Installation den Einrichtungs-Token für den Browser anzeigen
   admin --org NAME --email EMAIL [--name NAME] [--password-stdin]
-  diagnose [--out DIR]           Write a redacted bundle beside the config in diagnostics/
-  status                        Show this installation's containers
-  doctor                        Diagnose setup; German hints, exit 1 on blockers
-  stop                          Stop containers without deleting data
-  backup [--out DIR]            Archive the running database and documents
-  restore FILE [--yes]          Replace data in a stopped installation
+  diagnose [--out DIR]           Diagnosepaket ohne sensible Angaben in diagnostics/ neben der Konfiguration speichern
+  status                        Container dieser Installation anzeigen
+  doctor                        Installation prüfen und Hinweise ausgeben. Bei blockierenden Fehlern gilt Exit-Code 1.
+  stop                          Container anhalten, ohne Daten zu löschen
+  backup [--out DIR]            Datenbank und Dokumente im laufenden Betrieb sichern
+  restore FILE [--yes]          Daten einer angehaltenen Installation ersetzen
   update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]
-                                Back up, migrate and check; restore on failure
-  move-data                     Move the data of the named volumes into the data directory
-Default: local HTTP on 127.0.0.1:18080; AI is off until an administrator configures it in Einstellungen; no SMTP.
-Optional outbound mail: add HV_SMTP_HOST and HV_SMTP_FROM to the private config.
-HV_SMTP_PORT (587), HV_SMTP_SECURITY (starttls or tls; default starttls),
-HV_SMTP_USERNAME/HV_SMTP_PASSWORD (together), HV_SMTP_TIMEOUT_SECONDS (15; 1-60).
-SMTP port range: 1-65535. Mail settings need no re-init; see DEPLOY.md.
-SMTP values must not contain $ (Compose interpolation).
-Host and sender are trimmed; whitespace-only values are invalid.
-Invalid mail settings also block stop/status until corrected.
-Request IDs are always enabled; optional error tracking stays off.
-HV_SUPPORT_URL selects the manual report link (export it; not a private config key).
-HV_DIAGNOSTICS_DIR is an API process setting for the per-host error buffer; see DEPLOY.md.
-HV_SESSION_MAX_AGE_SECONDS is an API process setting, not a private config key and not forwarded by Compose: seconds a session cookie stays valid (default 7200; start-up refuses more than 2592000 = 30 days).
-A sign-out is kept for those 30 days whatever the value, so raising it revives no signed-out cookie; do not raise it within 30 days of upgrading from v0.5.1 or earlier (rotating SESSION_SECRET is not a remedy: it also breaks second factors and stored AI keys); see DEPLOY.md.
-HV_ERROR_TRACKING_DSN and HV_ERROR_TRACKING_ENVIRONMENT opt in the app and the workers (export them; not private config keys); see DEPLOY.md.
-Export HV_RELEASE_ID to label tracker releases (otherwise app version 0.1.0).
-The declaration-worker also processes invoices, with the organization's own models and only after its opt-in;
-export HV_INVOICE_EXTRACTION_ENABLED=false to switch that off for the app and the worker (not a private config key); see DEPLOY.md.
-Optional inbox-worker (profile inbox, ClamAV signatures): it inspects files and has no secret and no route to an AI provider;
-the declaration-worker reads an unstructured inbox document with the organization's models, only after its opt-in; see DEPLOY.md.
-Start, stop and update also stop an existing inbox-worker; restart it after app readiness.
-VERWALINO_CONFIG selects the private config file (default: .env.selfhost).
-VERWALINO_DATA_DIR in the private config selects the host data directory
-(default: infra/data beside docker-compose.yml). Use an absolute path without
-whitespace, : or $. PostgreSQL and documents live in its postgres/ and documents/
-subdirectories. For existing installations with named volumes run move-data; see DEPLOY.md.
-Update requires --image for a digest installation; a local build is rebuilt.
-No unattended update, migration downgrade or volume deletion is provided.
-Update keeps its backup; rollback discards writes made after that snapshot.
-Update downtime includes backup; app writers stop first. Pause external writers.
-Successful local updates remove temporary update tags and older rollback tags.
-Update logs the switch and recovery in <config-directory>/logs/update-*.log.
-tmux/screen is optional; a closed output pipe does not interrupt recovery.
-Init/start refuse an occupied app port: choose a free --port or stop its listener.
-Backups exclude private config/secrets and certificates; keep config separately.
-Backup output defaults to the private checkout backups/ directory; the checkout root is refused.
-Restore stages the database and documents before replacing the stopped installation.
-Leftover .restore-* directories require checking live data and removing the directory before retrying.
-On first start, open the printed /setup URL and enter the one-time token (24 h).
-Another start replaces an unused token. The token is never stored in this file.
-The admin command is the alternative to browser setup.
-Public signup requires a separate hosted deployment with HV_PUBLIC_HOST and SMTP;
-the portable selfhost installer does not enable it.
-Managed server app opt-in: config/.env.hosted-app (deploy-server.sh only; see DEPLOY.md).
-Never add HV_DEPLOYMENT_MODE, HV_PUBLIC_HOST or HV_ALLOWED_HOSTS to this installer's config.
-Login lockouts use the relaxed selfhost policy. Caddy's private proxy subnet
-supplies FORWARDED_ALLOW_IPS for client IP throttling; see DEPLOY.md for the
-admin_cli unlock command.
+                                Daten sichern, migrieren und prüfen. Bei einem Fehler Daten wiederherstellen.
+  move-data                     Daten aus den benannten Volumes ins Datenverzeichnis verschieben
+Standardmäßig läuft Verwalino lokal per HTTP auf 127.0.0.1:18080. SMTP ist aus.
+KI bleibt aus, bis ein Administrator sie in den Einstellungen konfiguriert.
+Für den optionalen Mailversand tragen Sie HV_SMTP_HOST und HV_SMTP_FROM in die private Konfiguration ein.
+Weitere Einstellungen: HV_SMTP_PORT (Standard 587, Bereich 1–65535),
+HV_SMTP_SECURITY (starttls oder tls, Standard starttls),
+HV_SMTP_USERNAME und HV_SMTP_PASSWORD (nur gemeinsam), HV_SMTP_TIMEOUT_SECONDS (Standard 15, Bereich 1–60).
+Für Änderungen an den Mail-Einstellungen ist kein erneutes „init“ erforderlich. Siehe DEPLOY.md.
+SMTP-Werte dürfen wegen der Compose-Interpolation kein $ enthalten.
+Leerraum am Anfang und Ende von Host und Absender wird entfernt. Werte, die nur aus Leerraum bestehen, sind ungültig.
+Ungültige Mail-Einstellungen blockieren auch „stop“ und „status“, bis Sie die Werte korrigiert haben.
+Anfragen erhalten immer eine ID. Die optionale Fehlerverfolgung ist standardmäßig aus.
+HV_SUPPORT_URL legt den Link für manuelle Meldungen fest. Exportieren Sie die Variable außerhalb der privaten Konfiguration.
+HV_DIAGNOSTICS_DIR legt das Verzeichnis für den Fehlerpuffer pro Host fest. Setzen Sie die Variable im API-Prozess. Siehe DEPLOY.md.
+HV_SESSION_MAX_AGE_SECONDS legt fest, wie viele Sekunden ein Sitzungs-Cookie gültig bleibt (Standard 7200, höchstens 2592000 = 30 Tage). Setzen Sie die Variable im API-Prozess außerhalb der privaten Konfiguration. Compose reicht sie nicht weiter. Bei einem höheren Wert verweigert die Anwendung den Start.
+Abmeldungen werden unabhängig vom eingestellten Wert 30 Tage lang gespeichert. Ein höherer Wert macht daher kein Cookie einer abgemeldeten Sitzung wieder gültig. Erhöhen Sie den Wert frühestens 30 Tage nach einem Upgrade von v0.5.1 oder älter. Ein Wechsel von SESSION_SECRET ist kein Ersatz, da er auch zweite Faktoren und gespeicherte KI-Schlüssel ungültig macht. Siehe DEPLOY.md.
+HV_ERROR_TRACKING_DSN und HV_ERROR_TRACKING_ENVIRONMENT aktivieren die Fehlerverfolgung für die App und die Worker. Exportieren Sie beide Variablen außerhalb der privaten Konfiguration. Siehe DEPLOY.md.
+Exportieren Sie HV_RELEASE_ID, um die Version in der Fehlerverfolgung zu kennzeichnen. Standard ist die App-Version 0.1.0.
+Der declaration-worker verarbeitet auch Rechnungen, mit den eigenen Modellen der Organisation und erst nach deren Zustimmung.
+Exportieren Sie HV_INVOICE_EXTRACTION_ENABLED=false außerhalb der privaten Konfiguration, um dies für die App und den Worker auszuschalten. Siehe DEPLOY.md.
+Der optionale inbox-worker (Profil inbox, ClamAV-Signaturen) prüft Dateien. Er hat keine Geheimnisse und keinen Netzwerkzugang zu einem KI-Anbieter.
+Der declaration-worker liest unstrukturierte Dokumente im Posteingang mit den Modellen der Organisation und erst nach deren Zustimmung. Siehe DEPLOY.md.
+Die Befehle „start“, „stop“ und „update“ halten auch einen vorhandenen inbox-worker an. Starten Sie ihn erneut, sobald die App bereit ist.
+VERWALINO_CONFIG legt den Pfad zur privaten Konfigurationsdatei fest (Standard: .env.selfhost).
+VERWALINO_DATA_DIR in der privaten Konfiguration legt das Datenverzeichnis auf dem Host fest
+(Standard: infra/data neben docker-compose.yml). Verwenden Sie einen absoluten Pfad
+ohne Leerraum, : oder $. PostgreSQL und Dokumente liegen in den Unterverzeichnissen
+postgres/ und documents/. Führen Sie für bestehende Installationen mit benannten Volumes „move-data“ aus. Siehe DEPLOY.md.
+Bei einem Image mit Digest benötigt „update“ die Option --image. Ein lokales Image wird neu gebaut.
+Der Installer bietet keine unbeaufsichtigten Updates, keine Rückstufung von Migrationen und kein Löschen von Volumes an.
+„update“ bewahrt das Backup auf. Bei einer Wiederherstellung gehen Schreibzugriffe nach dem Backup verloren.
+Die Ausfallzeit beim Update umfasst auch das Backup. Schreibende App-Dienste werden zuerst angehalten. Pausieren Sie externe Schreibzugriffe.
+Nach erfolgreichen lokalen Updates werden temporäre Update-Tags und ältere Tags für die Wiederherstellung entfernt.
+„update“ protokolliert die Umstellung und die Wiederherstellung in <config-directory>/logs/update-*.log.
+tmux oder screen sind optional. Eine geschlossene Ausgabe-Pipe unterbricht die Wiederherstellung nicht.
+„init“ und „start“ lehnen einen belegten App-Port ab. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.
+Backups enthalten weder die private Konfiguration noch Geheimnisse oder Zertifikate. Sichern Sie die Konfiguration separat.
+Backups landen standardmäßig im privaten Verzeichnis backups/ der Installation. Das Wurzelverzeichnis der Installation ist als Ziel unzulässig.
+„restore“ bereitet Datenbank und Dokumente in einem Zwischenbereich vor, bevor es die Daten der angehaltenen Installation ersetzt.
+Wenn .restore-*-Verzeichnisse übrig geblieben sind, prüfen Sie die aktiven Daten und entfernen Sie das Zwischenverzeichnis, bevor Sie „restore“ wiederholen.
+Öffnen Sie beim ersten Start die angezeigte /setup-Adresse und geben Sie den Einmal-Token ein. Er gilt 24 Stunden.
+Ein weiterer Aufruf von „start“ ersetzt einen unbenutzten Token. Der Token wird nie in dieser Datei gespeichert.
+Der Befehl „admin“ ist die Alternative zur Einrichtung im Browser.
+Für die öffentliche Registrierung benötigen Sie eine separate gehostete Installation mit HV_PUBLIC_HOST und SMTP.
+Der portable Installer aktiviert die öffentliche Registrierung nicht.
+Sie können die App für den verwalteten Server über config/.env.hosted-app aktivieren (nur deploy-server.sh). Siehe DEPLOY.md.
+Tragen Sie HV_DEPLOYMENT_MODE, HV_PUBLIC_HOST und HV_ALLOWED_HOSTS niemals in die private Konfiguration des Installers ein.
+Für Anmeldesperren gelten beim Selbsthosting weniger strenge Regeln. Caddys privates Proxy-Subnetz liefert FORWARDED_ALLOW_IPS,
+damit Anmeldeversuche pro Client-IP begrenzt werden können. Den Befehl „admin_cli unlock“ finden Sie in DEPLOY.md.
 HELP
 }
 
@@ -166,7 +168,7 @@ validate_port() {
 }
 check_port() {
     if (exec 3<>"/dev/tcp/127.0.0.1/$VERWALINO_PORT") 2>/dev/null; then
-        fail "Port $VERWALINO_PORT is already in use; choose a free --port or stop its listener."
+        fail "Port $VERWALINO_PORT ist bereits belegt. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt."
     fi
 }
 validate_domain() {
@@ -222,15 +224,15 @@ subnets_overlap() {
 validate_settings() {
     local smtp_port="${HV_SMTP_PORT:-587}" smtp_timeout="${HV_SMTP_TIMEOUT_SECONDS:-15}"
     local key
-    validate_port "$VERWALINO_PORT" || fail 'Port must be between 1024 and 65535.'
-    validate_image "$VERWALINO_IMAGE" || fail 'Use the local build or an explicit image SHA-256 digest.'
-    validate_subnet "$VERWALINO_PROXY_SUBNET" || fail 'Proxy subnet must be an aligned private IPv4 /24 through /28.'
+    validate_port "$VERWALINO_PORT" || fail 'Der Port muss zwischen 1024 und 65535 liegen.'
+    validate_image "$VERWALINO_IMAGE" || fail 'Verwenden Sie das lokal gebaute Image oder geben Sie ein Image mit SHA-256-Digest an.'
+    validate_subnet "$VERWALINO_PROXY_SUBNET" || fail 'Geben Sie für das Proxy-Subnetz die Netzadresse eines privaten IPv4-Netzes mit einem Präfix von /24 bis /28 an.'
     [[ -z "$VERWALINO_DATA_DIR" || "$VERWALINO_DATA_DIR" = /* && "$VERWALINO_DATA_DIR" != *[[:space:]:\$]* ]] ||
         fail 'VERWALINO_DATA_DIR muss ein absoluter Pfad ohne Leerraum, : oder $ sein.'
     case "$VERWALINO_MODE" in
-        local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Local mode must not set a domain.' ;;
-        https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS requires a lowercase DNS hostname, without scheme or port.' ;;
-        *) fail 'Unknown installation mode.' ;;
+        local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Im lokalen Modus darf keine Domain angegeben sein.' ;;
+        https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS benötigt einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
+        *) fail 'Unbekannter Installationsmodus.' ;;
     esac
     for key in HV_SMTP_HOST HV_SMTP_PORT HV_SMTP_FROM HV_SMTP_SECURITY HV_SMTP_USERNAME HV_SMTP_PASSWORD HV_SMTP_TIMEOUT_SECONDS; do
         [[ "${!key}" != *'$'* ]] || fail "$key darf kein \$ enthalten (Compose-Interpolation)."
@@ -251,12 +253,12 @@ validate_settings() {
     fi
 }
 lock_config() {
-    mkdir "$CONFIG.lock" 2>/dev/null || { printf 'Another operation is running (or a stale .lock directory needs operator review).\n' >&2; return 1; }
+    mkdir "$CONFIG.lock" 2>/dev/null || { printf 'Ein anderer Vorgang läuft bereits. Wenn kein Vorgang läuft, prüfen Sie, ob das .lock-Verzeichnis von einem früheren Vorgang übrig geblieben ist.\n' >&2; return 1; }
     LOCKED=1
 }
 load_config() {
-    [[ ! -L "$CONFIG" && -f "$CONFIG" ]] || fail 'Run init first; symlink configurations are refused.'
-    private_config_mode || fail 'Configuration must have permissions 0600 or 0400.'
+    [[ ! -L "$CONFIG" && -f "$CONFIG" ]] || fail 'Führen Sie zuerst „init“ aus. Die Konfigurationsdatei darf kein symbolischer Link sein.'
+    private_config_mode || fail 'Die Konfigurationsdatei muss die Dateirechte 0600 oder 0400 haben.'
     read_config
     validate_settings
     config_environment
@@ -271,22 +273,22 @@ read_config() {
     VERWALINO_DATA_DIR=''
     while IFS= read -r line || [[ -n "$line" ]]; do
         case "$line" in ''|\#*) continue ;; esac
-        [[ "$line" = *=* ]] || fail 'Invalid configuration line.'
+        [[ "$line" = *=* ]] || fail 'Ungültige Zeile in der Konfigurationsdatei.'
         key="${line%%=*}"; value="${line#*=}"
         case "$key" in
             VERWALINO_MODE|VERWALINO_DOMAIN|VERWALINO_PORT|VERWALINO_IMAGE|VERWALINO_PROXY_SUBNET|VERWALINO_DATA_DIR|MIGRATOR_PASSWORD|APP_RW_PASSWORD|APP_WORKER_PASSWORD|APP_REVIEW_PASSWORD|SESSION_SECRET) ;;
             HV_SMTP_HOST|HV_SMTP_PORT|HV_SMTP_FROM|HV_SMTP_SECURITY|HV_SMTP_USERNAME|HV_SMTP_PASSWORD|HV_SMTP_TIMEOUT_SECONDS) ;;
-            *) fail 'Unknown configuration key.' ;;
+            *) fail 'Unbekannter Konfigurationsschlüssel.' ;;
         esac
-        [[ "$seen" != *"|$key|"* ]] || fail 'Duplicate configuration key.'
+        [[ "$seen" != *"|$key|"* ]] || fail 'Doppelter Konfigurationsschlüssel.'
         seen="$seen$key|"
         export "$key=$value"
     done < "$CONFIG"
     for key in VERWALINO_MODE VERWALINO_DOMAIN VERWALINO_PORT VERWALINO_IMAGE VERWALINO_PROXY_SUBNET MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
-        [[ "$seen" = *"|$key|"* ]] || fail 'Incomplete configuration; restore the original file, do not regenerate secrets.'
+        [[ "$seen" = *"|$key|"* ]] || fail 'Die Konfigurationsdatei ist unvollständig. Stellen Sie die ursprüngliche Datei wieder her, ohne neue Geheimnisse zu erzeugen.'
     done
     for key in MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
-        [[ "${!key}" =~ ^[a-f0-9]{64}$ ]] || fail 'Secrets must be 64 lowercase hexadecimal characters.'
+        [[ "${!key}" =~ ^[a-f0-9]{64}$ ]] || fail 'Passwörter und Schlüssel müssen aus 64 Hexadezimalzeichen in Kleinbuchstaben bestehen.'
     done
 }
 config_environment() {
@@ -1256,43 +1258,43 @@ init_config() {
     VERWALINO_IMAGE=verwalino:local VERWALINO_PROXY_SUBNET=172.30.97.0/28
     while [[ "$#" -gt 0 ]]; do
         option="$1"
-        [[ "$#" -ge 2 ]] || fail 'Missing init option value.'
+        [[ "$#" -ge 2 ]] || fail 'Für eine Option von „init“ fehlt ein Wert.'
         case "$option" in
             --https) VERWALINO_MODE=https; VERWALINO_DOMAIN="$2" ;;
             --port) VERWALINO_PORT="$2" ;;
             --image) VERWALINO_IMAGE="$2" ;;
             --proxy-subnet) VERWALINO_PROXY_SUBNET="$2" ;;
-            *) fail 'Unknown init option.' ;;
+            *) fail 'Unbekannte Option für „init“.' ;;
         esac
         shift 2
     done
     validate_settings
-    [[ ! -L "$CONFIG" ]] || fail 'Symlink configurations are refused.'
+    [[ ! -L "$CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
     if [[ -e "$CONFIG" ]]; then
-        [[ "$explicit" = 0 ]] || fail 'Configuration exists; init never reconfigures an installation.'
+        [[ "$explicit" = 0 ]] || fail 'Die Konfiguration ist bereits vorhanden. „init“ ändert keine bestehende Installation.'
         load_config
         printf 'Vorhandene Konfiguration bleibt unverändert: %s\n' "$CONFIG"
         return
     fi
     check_port
-    command -v openssl >/dev/null || fail 'OpenSSL is required to generate secrets.'
-    [[ -d "$(dirname "$CONFIG")" ]] || fail 'Configuration parent directory must already exist.'
+    command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um Passwörter und Schlüssel zu erzeugen.'
+    [[ -d "$(dirname "$CONFIG")" ]] || fail 'Das Verzeichnis für die Konfigurationsdatei muss bereits vorhanden sein.'
     umask 077
     lock_config
     TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-init.XXXXXX")
     {
-        printf '# Verwalino private installation configuration. Back up with your data.\n'
+        printf '# Private Verwalino-Konfiguration. Sichern Sie diese Datei zusammen mit Ihren Daten.\n'
         for key in VERWALINO_MODE VERWALINO_DOMAIN VERWALINO_PORT VERWALINO_IMAGE VERWALINO_PROXY_SUBNET; do
             printf '%s=%s\n' "$key" "${!key}"
         done
         for key in MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
-            value=$(openssl rand -hex 32) || fail 'Secret generation failed.'
-            [[ "$value" =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid random secret.'
+            value=$(openssl rand -hex 32) || fail 'Ein Geheimnis konnte nicht erzeugt werden.'
+            [[ "$value" =~ ^[a-f0-9]{64}$ ]] || fail 'Das erzeugte Geheimnis hat ein ungültiges Format.'
             printf '%s=%s\n' "$key" "$value"
         done
     } > "$TMP_DIR/config"
     # Hard-link publication fails atomically if another file appeared meanwhile.
-    ln "$TMP_DIR/config" "$CONFIG" || fail 'Configuration appeared concurrently; nothing overwritten.'
+    ln "$TMP_DIR/config" "$CONFIG" || fail 'Die Konfigurationsdatei wurde zwischenzeitlich angelegt. Es wurde nichts überschrieben.'
     printf 'Konfiguration erstellt: %s\nNächster Schritt: bash scripts/self-host.sh start\n' "$CONFIG"
 }
 
@@ -1301,26 +1303,26 @@ admin() {
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --org|--email|--name)
-                [[ "$#" -ge 2 && -n "$2" ]] || fail 'Missing admin option value.'
+                [[ "$#" -ge 2 && -n "$2" ]] || fail 'Für eine Option von „admin“ fehlt ein Wert.'
                 case "$1" in --org) org="$2" ;; --email) email="$2" ;; --name) name="$2" ;; esac
                 shift 2 ;;
             --password-stdin) from_stdin=1; shift ;;
-            *) fail 'Unknown admin option; passwords are accepted only via terminal or stdin.' ;;
+            *) fail 'Unbekannte Option für „admin“. Geben Sie Passwörter nur im Terminal oder über die Standardeingabe ein.' ;;
         esac
     done
-    [[ -n "$org" && -n "$email" ]] || fail 'Admin requires --org and --email.'
+    [[ -n "$org" && -n "$email" ]] || fail 'Geben Sie für „admin“ die Optionen --org und --email an.'
     if [[ "$from_stdin" = 1 ]]; then
-        IFS= read -r password || fail 'Password stdin requires one newline-terminated line.'
+        IFS= read -r password || fail 'Geben Sie das Passwort über die Standardeingabe in einer Zeile mit abschließendem Zeilenumbruch ein.'
     else
-        [[ -t 0 ]] || fail 'For non-interactive bootstrap use --password-stdin.'
-        IFS= read -r -s -p 'Admin password (12-128 characters): ' password
+        [[ -t 0 ]] || fail 'Verwenden Sie für die Einrichtung ohne Terminal --password-stdin.'
+        IFS= read -r -s -p 'Administratorpasswort (12–128 Zeichen): ' password
         printf '\n' >&2
-        IFS= read -r -s -p 'Repeat password: ' confirmation
+        IFS= read -r -s -p 'Passwort wiederholen: ' confirmation
         printf '\n' >&2
-        [[ "$password" = "$confirmation" ]] || fail 'Passwords do not match.'
+        [[ "$password" = "$confirmation" ]] || fail 'Die Passwörter stimmen nicht überein.'
     fi
     # These are byte bounds; the CLI enforces the exact Unicode character policy.
-    [[ ${#password} -ge 12 && ${#password} -le 512 ]] || fail 'Admin password must contain 12-128 characters.'
+    [[ ${#password} -ge 12 && ${#password} -le 512 ]] || fail 'Das Administratorpasswort muss 12 bis 128 Zeichen enthalten.'
     lock_config
     refuse_legacy_volumes
     printf '%s\n' "$password" | compose run --rm --no-deps -T bootstrap \
@@ -1329,12 +1331,12 @@ admin() {
 
 diagnose() {
     local out="${CONFIG%/*}/diagnostics" states destination schema_head
-    if [[ "$#" != 0 ]]; then [[ "$#" = 2 && "$1" = --out && -n "$2" ]] || fail 'Use diagnose [--out DIR].'; out="$2"; fi
-    [[ ! -L "$out" ]] || fail 'Symlink output directories are refused.'
+    if [[ "$#" != 0 ]]; then [[ "$#" = 2 && "$1" = --out && -n "$2" ]] || fail 'Verwenden Sie: diagnose [--out DIR].'; out="$2"; fi
+    [[ ! -L "$out" ]] || fail 'Das Ausgabeverzeichnis darf kein symbolischer Link sein.'
     umask 077
     if [[ ! -e "$out" ]]; then mkdir -p "$out"; chmod 700 "$out"; fi
-    [[ -d "$out" ]] || fail 'Output path is not a directory.'
-    [[ -w "$out" ]] || fail 'Output directory is not writable.'
+    [[ -d "$out" ]] || fail 'Der Ausgabepfad ist kein Verzeichnis.'
+    [[ -w "$out" ]] || fail 'Das Ausgabeverzeichnis ist nicht beschreibbar.'
     TMP_DIR=$(mktemp -d "$out/.diagnose.XXXXXX")
     destination="$out/verwalino-diagnostics-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
     states=$(compose ps --all --format json)
@@ -1351,14 +1353,14 @@ prepare_setup() {
     SETUP_TOKEN=''
     count=$(compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung \
         --set ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public.organization')
-    [[ "$count" =~ ^[0-9]+$ ]] || fail 'Could not determine whether setup is required.'
+    [[ "$count" =~ ^[0-9]+$ ]] || fail 'Es konnte nicht geprüft werden, ob die Einrichtung erforderlich ist.'
     [[ "$count" = 0 ]] || return 0
-    command -v openssl >/dev/null || fail 'OpenSSL is required to generate the setup token.'
-    SETUP_TOKEN=$(openssl rand -hex 32) || fail 'Setup token generation failed.'
-    [[ "$SETUP_TOKEN" =~ ^[a-f0-9]{64}$ ]] || fail 'Invalid random setup token.'
+    command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um den Einrichtungs-Token zu erzeugen.'
+    SETUP_TOKEN=$(openssl rand -hex 32) || fail 'Der Einrichtungs-Token konnte nicht erzeugt werden.'
+    [[ "$SETUP_TOKEN" =~ ^[a-f0-9]{64}$ ]] || fail 'Der erzeugte Einrichtungs-Token hat ein ungültiges Format.'
     token_hash=$(printf '%s' "$SETUP_TOKEN" | openssl dgst -sha256)
     token_hash="${token_hash##* }"
-    [[ "$token_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Setup token hashing failed.'
+    [[ "$token_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Der Hashwert des Einrichtungs-Tokens konnte nicht berechnet werden.'
     # Only the digest reaches psql, its arguments or Docker. Recheck under the
     # same organization lock as browser setup and CLI bootstrap before rotating.
     issued=$(printf '%s\n' "BEGIN;
@@ -1370,7 +1372,7 @@ SET token_hash=EXCLUDED.token_hash,created_at=clock_timestamp(),used_at=NULL
 RETURNING singleton;
 COMMIT;" | compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung \
         --set ON_ERROR_STOP=1 -qAt)
-    [[ "$issued" = t ]] || fail 'Setup token was not issued; retry start to recheck the installation.'
+    [[ "$issued" = t ]] || fail 'Der Einrichtungs-Token wurde nicht ausgegeben. Führen Sie „start“ erneut aus, um die Installation noch einmal zu prüfen.'
 }
 
 # The start sequence of the start command and of move-data: prepare, build or pull, migrate, start, print.
@@ -1786,19 +1788,19 @@ Es wurde nichts geändert. Beenden Sie ihn und führen Sie den Befehl erneut aus
 command="${1:-help}"
 [[ "$#" = 0 ]] || shift
 if [[ "$command" != doctor ]]; then
-    config_filename_valid || fail 'Configuration filename must start with .env. (kept out of Git and image builds).'
+    config_filename_valid || fail 'Der Name der Konfigurationsdatei muss mit .env. beginnen, damit Git und Image-Builds die Datei auslassen.'
 fi
 case "$command" in
     help|--help|-h) usage; exit 0 ;;
     init) init_config "$@"; exit 0 ;;
     doctor) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.'; doctor; exit $? ;;
-    start|status|stop) [[ "$#" = 0 ]] || fail 'This command accepts no additional arguments.' ;;
+    start|status|stop) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.' ;;
     move-data) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.' ;;
     admin|diagnose|backup|restore|update) ;;
-    *) usage >&2; fail 'Unknown command.' ;;
+    *) usage >&2; fail 'Unbekannter Befehl.' ;;
 esac
 load_config
-command -v docker >/dev/null || fail 'Docker with Compose v2 is required.'
+command -v docker >/dev/null || fail 'Docker mit Compose v2 ist erforderlich.'
 case "$command" in
     start)
         lock_config
