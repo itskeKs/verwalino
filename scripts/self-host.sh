@@ -22,6 +22,14 @@ UPDATE_PREVIOUS_IMAGE=""
 UPDATE_LOCAL_ID=""
 BACKUP_ARCHIVE=""
 BACKUP_SCHEMA=""
+# move-data: the named documents volume that the backup reads, and how far the move has come.
+LEGACY_DOCUMENTS_VOLUME=""
+MOVE_DIRECTORY=""
+MOVE_PGDATA=""
+MOVE_DOCUMENTS=""
+MOVE_PHASE=""
+MOVE_COPYING=0
+MOVE_DB_STARTED=0
 # Storage and mail are configured only through the private file.
 export VERWALINO_DATA_DIR=''
 export HV_SMTP_HOST='' HV_SMTP_PORT='' HV_SMTP_FROM='' HV_SMTP_SECURITY=''
@@ -49,6 +57,7 @@ cleanup() {
             printf 'Update failed before the switch; config and data unchanged; app stopped — run start.\n' >&2
         fi
     fi
+    move_cleanup "$status"
     restore_cleanup "$status"
     [[ -z "$UPDATE_DIR" ]] || rm -rf "$UPDATE_DIR" || \
         printf 'Could not remove private update directory %s; it contains a full config copy. Remove it after inspecting recovery.\n' "$UPDATE_DIR" >&2 || true
@@ -101,6 +110,7 @@ Usage: bash scripts/self-host.sh COMMAND
   restore FILE [--yes]          Replace data in a stopped installation
   update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]
                                 Back up, migrate and check; restore on failure
+  move-data                     Move the data of the named volumes into the data directory
 Default: local HTTP on 127.0.0.1:18080; AI is off until an administrator configures it in Einstellungen; no SMTP.
 Optional outbound mail: add HV_SMTP_HOST and HV_SMTP_FROM to the private config.
 HV_SMTP_PORT (587), HV_SMTP_SECURITY (starttls or tls; default starttls),
@@ -125,7 +135,7 @@ VERWALINO_CONFIG selects the private config file (default: .env.selfhost).
 VERWALINO_DATA_DIR in the private config selects the host data directory
 (default: infra/data beside docker-compose.yml). Use an absolute path without
 whitespace, : or $. PostgreSQL and documents live in its postgres/ and documents/
-subdirectories. See DEPLOY.md for existing installations with named volumes.
+subdirectories. For existing installations with named volumes run move-data; see DEPLOY.md.
 Update requires --image for a digest installation; a local build is rebuilt.
 No unattended update, migration downgrade or volume deletion is provided.
 Update keeps its backup; rollback discards writes made after that snapshot.
@@ -314,44 +324,57 @@ application_url() {
 
 data_directory() { printf '%s\n' "${VERWALINO_DATA_DIR:-$ROOT/infra/data}"; }
 
-postgres_directory_empty() (
-    local postgres="$1/postgres"
+# A subdirectory of the data directory that is missing or holds nothing at all (hidden entries count).
+data_subdirectory_empty() (
+    local subdirectory="$1/$2"
     # PostgreSQL may have restricted access to container users. An unreadable
     # directory is not evidence that the database is absent.
     if [[ -d "$1" && ! -x "$1" ]]; then return 1; fi
-    [[ -e "$postgres" ]] || return 0
-    [[ -d "$postgres" && -r "$postgres" && -x "$postgres" ]] || return 1
+    [[ -e "$subdirectory" ]] || return 0
+    [[ -d "$subdirectory" && -r "$subdirectory" && -x "$subdirectory" ]] || return 1
     set +f
     unset GLOBIGNORE
     shopt -u failglob
     shopt -s dotglob nullglob
-    local entries=("$postgres"/*)
+    local entries=("$subdirectory"/*)
     [[ "${#entries[@]}" = 0 ]]
 )
+
+postgres_directory_empty() { data_subdirectory_empty "$1" postgres; }
+
+# The Docker volumes of the named-volume releases: one lookup for the refusal and for move-data.
+legacy_volume_names() {
+    docker volume ls --quiet --filter label=com.docker.compose.project=verwalino \
+        --filter "label=com.docker.compose.volume=$1"
+}
 
 refuse_legacy_volumes() {
     local directory kind volumes legacy=''
     directory=$(data_directory)
     postgres_directory_empty "$directory" || return 0
     for kind in pgdata documents; do
-        volumes=$(docker volume ls --quiet --filter label=com.docker.compose.project=verwalino \
-            --filter "label=com.docker.compose.volume=$kind") ||
+        volumes=$(legacy_volume_names "$kind") ||
             fail 'Docker-Volumes konnten nicht geprüft werden. Es wurde nichts geändert.'
         if [[ -n "$volumes" ]]; then legacy="${legacy:+$legacy, }${volumes//$'\n'/, }"; fi
     done
     [[ -z "$legacy" ]] || fail "Abbruch: Die Docker-Volumes $legacy sind noch vorhanden, aber $directory/postgres fehlt oder ist leer.
-Es wurde nichts geändert. Ein Start würde mit einer leeren Datenbank beginnen. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+Es wurde nichts geändert. Ein Start würde mit einer leeren Datenbank beginnen. Die Daten verschiebt: bash scripts/self-host.sh move-data
+Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
 }
 
 # The data mounts never create their host path, so a missing directory cannot start
 # an empty database. The installer creates only the two subdirectories. An existing
 # empty directory (the mount point of a disk that is not mounted) is not detected.
-prepare_data_directory() {
-    local directory
+require_data_directory() {
     if [[ -n "$VERWALINO_DATA_DIR" && ! -d "$VERWALINO_DATA_DIR" ]]; then
         fail "Abbruch: Das Datenverzeichnis $VERWALINO_DATA_DIR existiert nicht oder ist kein Verzeichnis.
 Es wurde nichts geändert. Das Verzeichnis muss vor dem Befehl vorhanden sein (zum Beispiel muss die Festplatte eingebunden sein)."
     fi
+}
+
+prepare_data_directory() {
+    local directory
+    require_data_directory
     directory=$(data_directory)
     mkdir -p "$directory/postgres" "$directory/documents" ||
         fail "Abbruch: Die Unterverzeichnisse postgres und documents in $directory konnten nicht angelegt werden. Es wurde kein Container gestartet."
@@ -900,7 +923,7 @@ backup() {
     [[ -d "$out" ]] || mkdir -p -m 700 "$out"
     out=$(cd "$out" && pwd -P)
     [[ "$out" != "$(cd "$ROOT" && pwd -P)" ]] || fail 'Backup output must not be the checkout root.'
-    refuse_legacy_volumes
+    [[ -n "$LEGACY_DOCUMENTS_VOLUME" ]] || refuse_legacy_volumes
     archive="$out/verwalino-backup-$(date -u +%Y%m%dT%H%M%SZ).tar"
     TMP_DIR=$(mktemp -d "$out/.verwalino-backup.XXXXXX")
     # The installer lock excludes migrations; pg_dump takes a consistent online
@@ -909,7 +932,11 @@ backup() {
         -Atc 'SELECT version_num FROM alembic_version')
     [[ "$schema" =~ ^[0-9]{4}$ ]] || fail 'Missing or ambiguous database schema head.'
     compose exec -T db pg_dump -U app_migrator -d hausverwaltung -Fc > "$TMP_DIR/db.dump"
-    archive_tool pack "$schema" "$VERWALINO_IMAGE" "$(config_fingerprint)"
+    if [[ -n "$LEGACY_DOCUMENTS_VOLUME" ]]; then
+        legacy_archive_pack "$schema" "$VERWALINO_IMAGE" "$(config_fingerprint)"
+    else
+        archive_tool pack "$schema" "$VERWALINO_IMAGE" "$(config_fingerprint)"
+    fi
     # Same-filesystem publication never overwrites another backup in this second.
     if ! ln "$TMP_DIR/archive.tar" "$archive" 2>/dev/null; then
         [[ ! -e "$archive" ]] || fail 'Backup destination exists; nothing overwritten.'
@@ -1346,6 +1373,416 @@ COMMIT;" | compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung
     [[ "$issued" = t ]] || fail 'Setup token was not issued; retry start to recheck the installation.'
 }
 
+# The start sequence of the start command and of move-data: prepare, build or pull, migrate, start, print.
+start_stack() {
+    local app_url data_dir migration_status
+    prepare_data_directory
+    # A repeat start may own the listening port already. An unrelated
+    # listener must fail before pulling, migrating or starting the database.
+    if [[ -z "$(compose ps --status running --quiet app)" ]]; then check_port; fi
+    if [[ "$VERWALINO_IMAGE" = verwalino:local ]]; then
+        compose build app
+    else
+        compose pull app
+    fi
+    compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --entrypoint chown \
+        app 10001:10001 /data/documents
+    compose up -d --wait --wait-timeout 120 db
+    # Do not run migrations alongside an already running writer.
+    stop_inbox_worker
+    compose stop app declaration-worker
+    # Keep both streams intact, including trailing newlines. The EXIT trap removes TMP_DIR.
+    TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-migrate.XXXXXX")
+    compose run --rm --no-deps -T migrate > "$TMP_DIR/migrate" 2>&1 || {
+        migration_status=$?
+        cat "$TMP_DIR/migrate" >&2 || true
+        exit "$migration_status"
+    }
+    printf 'Datenbank wurde migriert.\n'
+    prepare_setup
+    compose up -d --no-deps --wait --wait-timeout 120 app
+    start_declaration_worker_for_schema "$(image_target)"
+    app_url=$(application_url)
+    if [[ "$VERWALINO_MODE" = https ]]; then
+        compose up -d --no-deps caddy
+        printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$app_url"
+    else
+        printf 'Verwalino ist bereit: %s\n' "$app_url"
+    fi
+    data_dir=$(data_directory)
+    printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
+    if [[ -n "$SETUP_TOKEN" ]]; then
+        # The label of the token line stays byte-identical: deploy-server.sh of the release that is
+        # being replaced redacts the token by this label, and it is parsed before the new tag is checked out.
+        printf 'Einrichtung im Browser: %s/setup\nSetup token: %s\nDer Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt ihn.\n' "$app_url" "$SETUP_TOKEN"
+        unset SETUP_TOKEN
+        printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
+    fi
+}
+
+# ---- move-data: from the named volumes of the older releases into the data directory ----
+
+# The program the copy runs with in the installation's own image: any image of a release with named volumes has
+# Python, and nothing here depends on code that only a newer image would carry. Actions: probe (checks whether the
+# staging directory retains ownership and prints the option for copy and verify if it does not), copy (makes the copy
+# directories itself, and refuses one that exists) and verify (both take pairs of source and copy directories),
+# place (puts the verified copies in place with one rename each: staging, data directory, names) and clean
+# (removes the directories it is given whole, and accepts one that is not there).
+move_tool_source() {
+    cat <<'PY'
+import hashlib
+import os
+import shutil
+import stat
+import sys
+
+BLOCK = 1024 * 1024
+
+
+def probe_ownership(staging):
+    os.mkdir(staging, 0o700)
+    path = os.path.join(staging, '.ownership-probe')
+    with open(path, 'xb'):
+        pass
+    try:
+        before = os.lstat(path)
+        uid = 70 if before.st_uid != 70 else 0
+        gid = 70 if before.st_gid != 70 else 0
+        os.lchown(path, uid, gid)
+        after = os.lstat(path)
+    finally:
+        os.unlink(path)
+    if (after.st_uid, after.st_gid) != (uid, gid):
+        print('--ignore-owners')
+
+
+def keep(path, info, keep_owners):
+    # Keep numeric ownership when supported, along with modes and times. A link has no mode of its own.
+    if keep_owners:
+        os.lchown(path, info.st_uid, info.st_gid)
+    if not stat.S_ISLNK(info.st_mode):
+        os.chmod(path, stat.S_IMODE(info.st_mode))
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns), follow_symlinks=False)
+
+
+def copy_tree(source, target, keep_owners):
+    for name in sorted(os.listdir(source)):
+        origin, destination = os.path.join(source, name), os.path.join(target, name)
+        info = os.lstat(origin)
+        if stat.S_ISDIR(info.st_mode):
+            os.mkdir(destination)
+            copy_tree(origin, destination, keep_owners)
+        elif stat.S_ISREG(info.st_mode):
+            shutil.copyfile(origin, destination)
+        elif stat.S_ISLNK(info.st_mode):
+            os.symlink(os.readlink(origin), destination)
+        else:
+            raise SystemExit('Nicht kopierbarer Eintrag (weder Datei noch Verzeichnis noch Link): ' + origin)
+        # A directory last: its own times change while its entries are made.
+        keep(destination, info, keep_owners)
+
+
+def signature(path, keep_owners):
+    info = os.lstat(path)
+    mode = info.st_mode
+    owners = (info.st_uid, info.st_gid) if keep_owners else ()
+    if stat.S_ISDIR(mode):
+        return ('d', *owners, stat.S_IMODE(mode)), 0
+    if stat.S_ISLNK(mode):
+        return ('l', *owners, os.readlink(path)), 0
+    if stat.S_ISREG(mode):
+        digest = hashlib.sha256()
+        with open(path, 'rb') as stream:
+            for block in iter(lambda: stream.read(BLOCK), b''):
+                digest.update(block)
+        return ('f', *owners, stat.S_IMODE(mode), info.st_size, digest.hexdigest()), info.st_size
+    return ('?', stat.S_IFMT(mode)), 0
+
+
+def compare(source, target, relative, found, totals, keep_owners):
+    # found is [number of differences, the first of them]; totals is [entries, bytes] of what was compared.
+    left, right = set(os.listdir(source)), set(os.listdir(target))
+    for name in sorted(left | right):
+        path = relative + name
+        if name not in left or name not in right:
+            found[0] += 1
+            found[1].append(path)
+            continue
+        origin, copy = os.path.join(source, name), os.path.join(target, name)
+        first, size = signature(origin, keep_owners)
+        second, _ = signature(copy, keep_owners)
+        totals[0] += 1
+        totals[1] += size
+        if first != second:
+            found[0] += 1
+            found[1].append(path)
+        elif first[0] == 'd':
+            compare(origin, copy, path + '/', found, totals, keep_owners)
+
+
+def main():
+    action, *arguments = sys.argv[1:]
+    if action == 'probe':
+        probe_ownership(*arguments)
+        return 0
+    if action == 'clean':
+        for path in arguments:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.unlink(path)
+        return 0
+    if action == 'place':
+        staging, root, *names = arguments
+        # Nothing moves unless every target is still empty (hidden entries count): two installations are never mixed.
+        for name in names:
+            target = os.path.join(root, name)
+            if os.path.lexists(target) and (os.path.islink(target) or not os.path.isdir(target) or os.listdir(target)):
+                print('Das Zielverzeichnis ist nicht leer: ' + target, file=sys.stderr)
+                return 3
+        for name in names:
+            os.rename(os.path.join(staging, name), os.path.join(root, name))
+        os.rmdir(staging)
+        return 0
+    keep_owners = arguments[-1:] != ['--ignore-owners']
+    if not keep_owners:
+        arguments.pop()
+    pairs = [(arguments[index], arguments[index + 1]) for index in range(0, len(arguments), 2)]
+    if action == 'copy':
+        for source, target in pairs:
+            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+            os.mkdir(target)
+            copy_tree(source, target, keep_owners)
+            keep(target, os.lstat(source), keep_owners)
+        return 0
+    if action == 'verify':
+        found = [0, []]
+        for source, target in pairs:
+            totals = [0, 0]
+            if signature(source, keep_owners)[0] != signature(target, keep_owners)[0]:
+                found[0] += 1
+                found[1].append('.')
+            compare(source, target, '', found, totals, keep_owners)
+            print(totals[0], totals[1])
+        for path in found[1][:10]:
+            print('Unterschied zwischen Volume und Kopie: ' + path, file=sys.stderr)
+        if found[0] > 10:
+            print('... und %d weitere Unterschiede.' % (found[0] - 10), file=sys.stderr)
+        return 1 if found[0] else 0
+    raise SystemExit('Unbekannte Aktion: ' + action)
+
+
+sys.exit(main())
+PY
+}
+
+# Runs the program above on the data directory, mounted at /to. copy writes below it and reads both volumes;
+# verify only reads all of it. Probe, place and clean mount the data directory alone, as root, because a host user
+# cannot rename the directory of PostgreSQL (uid 70, mode 0700). The volumes are always mounted read-only.
+move_tool() {
+    local action="$1" suffix='' mounts
+    shift
+    if [[ "$action" = verify ]]; then suffix=',readonly'; fi
+    mounts=(--mount "type=bind,src=$MOVE_DIRECTORY,dst=/to$suffix")
+    if [[ "$action" = copy || "$action" = verify ]]; then
+        mounts+=(--mount "type=volume,src=$MOVE_PGDATA,dst=/from/postgres,readonly,volume-nocopy"
+                 --mount "type=volume,src=$MOVE_DOCUMENTS,dst=/from/documents,readonly,volume-nocopy")
+    fi
+    docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL \
+        --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID \
+        --security-opt no-new-privileges "${mounts[@]}" \
+        --entrypoint python "$VERWALINO_IMAGE" -c "$(move_tool_source)" "$action" "$@" < /dev/null
+}
+
+# The archive module in the image packs the documents of the named volume, mounted read-only at a path of its
+# own: the data directory, still empty, takes no part in the backup of a move.
+legacy_archive_pack() {
+    local status=0 probe=0
+    docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL \
+        --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+        --env "BACKUP_OWNER=$(id -u):$(id -g)" --volume "$TMP_DIR:/backup" \
+        --mount "type=volume,src=$LEGACY_DOCUMENTS_VOLUME,dst=/legacy/documents,readonly,volume-nocopy" \
+        --entrypoint python "$VERWALINO_IMAGE" -m app.selfhost_backup pack "$@" /backup /legacy/documents \
+        < /dev/null || status=$?
+    if [[ "$status" != 0 ]]; then
+        image_archive_module || probe=$?
+        [[ "$probe" != 3 ]] || printf 'image predates backup support; update the image first\n' >&2
+    fi
+    return "$status"
+}
+
+database_ready() {
+    local attempt=0
+    until compose exec -T db pg_isready -q -U app_migrator -d hausverwaltung; do
+        attempt=$((attempt + 1))
+        (( attempt < 60 )) || return 1
+        sleep 2
+    done
+}
+
+# What an interrupted or failed move leaves behind. The copy is staged in <data>/.move-data and put in place last, so a
+# failure or a signal before that removes the staging directory and nothing else: the two directories of the
+# installation stay what they were (empty) and the command can be repeated. A hard crash leaves the staging directory
+# for the next run to remove. The volumes are never written.
+move_cleanup() {
+    local status="$1" cleaned=''
+    [[ "$status" != 0 && -n "$MOVE_PHASE" ]] || return 0
+    if [[ "$MOVE_COPYING" = 1 ]]; then
+        if move_tool clean /to/.move-data; then
+            MOVE_COPYING=0
+            # A failure between the two renames leaves the documents in place; the cleanup never empties them.
+            if data_subdirectory_empty "$MOVE_DIRECTORY" postgres && data_subdirectory_empty "$MOVE_DIRECTORY" documents; then
+                cleaned=1
+            else
+                cleaned=2
+            fi
+        else
+            cleaned=0
+        fi
+    fi
+    case "$MOVE_PHASE" in
+        checked)
+            if [[ "$MOVE_DB_STARTED" = 1 ]]; then compose stop db || printf 'Could not stop db; run: bash scripts/self-host.sh stop\n' >&2 || true; fi
+            printf 'Abgebrochen, bevor etwas angehalten wurde. Installation, Datenverzeichnis und Docker-Volumes sind unverändert.\n' >&2 || true ;;
+        stopped)
+            {
+                printf 'Abgebrochen, nachdem die Installation angehalten wurde. Die Docker-Volumes wurden nicht verändert. '
+                case "$cleaned" in
+                    1) printf 'Das Datenverzeichnis ist wieder leer. ' ;;
+                    2) printf 'Das Datenverzeichnis enthält Daten (%s/postgres oder %s/documents ist nicht leer); leeren Sie beide Verzeichnisse, bevor Sie move-data wiederholen (DEPLOY.md, Abschnitt Existing installations with named volumes). ' "$MOVE_DIRECTORY" "$MOVE_DIRECTORY" ;;
+                    0) printf 'Das Zwischenverzeichnis %s/.move-data konnte nicht entfernt werden; move-data entfernt es beim nächsten Lauf. ' "$MOVE_DIRECTORY" ;;
+                    *) printf 'Das Datenverzeichnis wurde nicht verändert. ' ;;
+                esac
+                printf 'Zurück zum bisherigen Betrieb: Installer und Compose-Datei des bisherigen Releases zurücklegen und bash scripts/self-host.sh start ausführen (DEPLOY.md, Abschnitt Existing installations with named volumes), oder die Ursache beheben und move-data wiederholen.\n'
+                if [[ -n "$BACKUP_ARCHIVE" ]]; then printf 'Backup: %s\n' "$BACKUP_ARCHIVE"; fi
+            } >&2 || true ;;
+        copied)
+            printf 'Die Kopie in %s ist geprüft und bleibt dort; die Docker-Volumes wurden nicht verändert. Der Start oder die abschließende Prüfung ist fehlgeschlagen: Ursache beheben und bash scripts/self-host.sh start ausführen. Zurück zum bisherigen Release (Schreibzugriffe nach dem Verschieben liegen nur im Datenverzeichnis): DEPLOY.md, Abschnitt Existing installations with named volumes.\n' "$MOVE_DIRECTORY" >&2 || true
+            if [[ -n "$BACKUP_ARCHIVE" ]]; then printf 'Backup: %s\n' "$BACKUP_ARCHIVE" >&2 || true; fi ;;
+    esac
+    return 0
+}
+
+# Order: questions that refuse and change nothing; backup; stop; copy into <data>/.move-data; verify there; put the
+# copy in place (documents first, PostgreSQL last, so that start refuses until the very last step); start; check.
+# Until the stop a failure leaves the installation running; from the stop on it stays stopped, and the message says so.
+move_data() {
+    local directory kind names pgdata='' documents='' state running everyone volume schema counts entries bytes identifier after owner_option
+    command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
+    umask 077
+    lock_config
+    require_data_directory
+    directory=$(data_directory)
+    # A comma ends the src= of a --mount option. The general rule for the path stays as it is.
+    [[ "$directory" != *,* ]] ||
+        fail "Abbruch: Der Pfad des Datenverzeichnisses $directory enthält ein Komma; Docker kann ihn in einer --mount-Angabe nicht verwenden.
+Es wurde nichts geändert. Setzen Sie VERWALINO_DATA_DIR in der privaten Konfiguration auf einen Pfad ohne Komma und führen Sie den Befehl erneut aus."
+    data_subdirectory_empty "$directory" postgres && data_subdirectory_empty "$directory" documents ||
+        fail "Abbruch: Das Datenverzeichnis $directory enthält bereits Daten ($directory/postgres oder $directory/documents ist nicht leer oder nicht lesbar).
+Es wurde nichts geändert. Der Befehl kopiert nur in leere Verzeichnisse, damit sich die Daten zweier Installationen nie mischen."
+    for kind in pgdata documents; do
+        names=$(legacy_volume_names "$kind") ||
+            fail 'Docker-Volumes konnten nicht geprüft werden. Es wurde nichts geändert.'
+        printf -v "$kind" '%s' "$names"
+    done
+    for kind in pgdata documents; do
+        names="${!kind}"
+        [[ "$names" != *$'\n'* ]] ||
+            fail "Abbruch: Es gibt mehrere Docker-Volumes $kind des Projekts verwalino (${names//$'\n'/, }); der Befehl kann nicht wissen, welches gemeint ist.
+Es wurde nichts geändert. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+    done
+    [[ -n "$pgdata" ]] || fail 'Abbruch: Es gibt kein Docker-Volume pgdata des Projekts verwalino; es gibt nichts zu verschieben.
+Es wurde nichts geändert.'
+    [[ -n "$documents" ]] || fail "Abbruch: Das Docker-Volume $pgdata ist vorhanden, aber das Volume documents des Projekts verwalino fehlt.
+Datenbank und Dokumente werden nur gemeinsam verschoben, weil sie sonst nicht zusammenpassen. Es wurde nichts geändert. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+    state=$(container_state db) || fail 'Docker-Container konnten nicht geprüft werden. Es wurde nichts geändert.'
+    [[ -n "$state" ]] || fail 'Abbruch: Der Datenbank-Container (Dienst db) der Installation existiert nicht mehr, zum Beispiel nach docker compose down.
+Es wurde nichts geändert. Starten Sie die Installation einmal mit dem Installer und der Compose-Datei des Releases, mit dem sie installiert wurde, und führen Sie den Befehl danach erneut aus. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes.'
+    running=$(docker ps --all --quiet --filter label=com.docker.compose.project=verwalino \
+        --filter label=com.docker.compose.service=db --filter "volume=$pgdata") ||
+        fail 'Docker-Container konnten nicht geprüft werden. Es wurde nichts geändert.'
+    [[ -n "$running" ]] || fail "Abbruch: Der Datenbank-Container (Dienst db) nutzt das Docker-Volume $pgdata nicht.
+Es wurde nichts geändert. Die Installation lief nicht auf den Volumes, die der Befehl verschieben würde. Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+    # Only the services of the installation are stopped below: a container of anyone else on a volume is refused now.
+    for volume in "$pgdata" "$documents"; do
+        { everyone=$(docker ps --quiet --filter "volume=$volume") &&
+            running=$(docker ps --quiet --filter "volume=$volume" --filter label=com.docker.compose.project=verwalino); } ||
+            fail 'Docker-Container konnten nicht geprüft werden. Es wurde nichts geändert.'
+        [[ "$everyone" = "$running" ]] || fail "Abbruch: Auf dem Docker-Volume $volume läuft ein Container, der nicht zur Installation gehört.
+Es wurde nichts geändert. Beenden Sie ihn und führen Sie den Befehl erneut aus; der Befehl hält nur die Dienste der Installation an."
+    done
+
+    MOVE_DIRECTORY="$directory" MOVE_PGDATA="$pgdata" MOVE_DOCUMENTS="$documents" MOVE_PHASE=checked
+    # The database of the installation is dumped from its own container. Never up: that would create it again on the empty directory.
+    if [[ "$state" != running\|* ]]; then
+        MOVE_DB_STARTED=1
+        compose start db
+        database_ready || fail 'Die Datenbank wurde nicht rechtzeitig bereit.'
+    fi
+    # The identity of the cluster that is moved. After the start the same one must answer: a schema check alone
+    # passes for a new, empty and migrated database too.
+    identifier=$(doctor_sql 'SELECT system_identifier FROM pg_control_system()') && [[ "$identifier" =~ ^[0-9]+$ ]] ||
+        fail 'Die Kennung der Datenbank (system_identifier) konnte nicht gelesen werden; ohne sie ließe sich nach dem Start nicht prüfen, ob die verschobene Datenbank läuft.'
+    LEGACY_DOCUMENTS_VOLUME="$documents"
+    backup
+    LEGACY_DOCUMENTS_VOLUME=''
+    # The start below uses TMP_DIR for the migration output.
+    rm -rf "$TMP_DIR"
+    TMP_DIR=''
+
+    printf 'Die Installation wird angehalten.\n'
+    MOVE_PHASE=stopped
+    stop_writers
+    compose stop db
+    MOVE_DB_STARTED=0
+    for volume in "$pgdata" "$documents"; do
+        running=$(docker ps --quiet --filter "volume=$volume") ||
+            fail 'Docker-Container konnten nicht geprüft werden.'
+        [[ -z "$running" ]] || fail "Abbruch: Auf dem Docker-Volume $volume läuft nach dem Anhalten noch ein Container. Er muss vor dem Kopieren beendet werden."
+    done
+
+    prepare_data_directory
+    # Only this command writes there, so what is left is its own earlier copy, never verified: not data of the installation.
+    if [[ -e "$directory/.move-data" || -L "$directory/.move-data" ]]; then
+        printf 'Ein früherer, abgebrochener Lauf hat ein unvollständiges Zwischenverzeichnis hinterlassen; es wird entfernt: %s\n' "$directory/.move-data"
+        move_tool clean /to/.move-data
+    fi
+    MOVE_COPYING=1
+    owner_option=$(move_tool probe /to/.move-data)
+    printf 'Die Docker-Volumes werden nach %s kopiert.\n' "$directory"
+    move_tool copy /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents ${owner_option:+"$owner_option"}
+    printf 'Die Kopie wird mit den Docker-Volumes verglichen.\n'
+    if [[ -n "$owner_option" ]]; then
+        printf '%s\n' 'Das Dateisystem des Datenverzeichnisses speichert keine Eigentümer (wie bei Docker unter macOS). Eigentümer und Gruppe werden beim Vergleich ausgelassen.'
+    fi
+    counts=$(move_tool verify /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents ${owner_option:+"$owner_option"}) ||
+        fail 'Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.'
+    for kind in postgres documents; do
+        read -r entries bytes
+        printf 'Geprüft: %s, %s Einträge, %s Bytes sind in Volume und Datenverzeichnis gleich.\n' "$kind" "$entries" "$bytes"
+    done <<< "$counts"
+    # One rename per directory, inside the container as root; the tool looks at both targets once more first.
+    move_tool place /to/.move-data /to documents postgres ||
+        fail 'Die geprüfte Kopie konnte nicht an ihren Platz gestellt werden.'
+    MOVE_COPYING=0
+    MOVE_PHASE=copied
+
+    start_stack
+    schema=$(doctor_sql 'SELECT version_num FROM alembic_version') && [[ "$schema" =~ ^[0-9]{4}$ ]] ||
+        fail 'Das Schema der Datenbank konnte nach dem Start nicht gelesen werden.'
+    # The start migrates to the release target: the schema may have moved on since the backup, but not back.
+    [[ ! "$schema" < "$BACKUP_SCHEMA" ]] ||
+        fail "Das Schema der Datenbank ($schema) ist älter als das des Backups ($BACKUP_SCHEMA)."
+    after=$(doctor_sql 'SELECT system_identifier FROM pg_control_system()') && [[ "$after" =~ ^[0-9]+$ ]] ||
+        fail 'Die Kennung der Datenbank (system_identifier) konnte nach dem Start nicht gelesen werden.'
+    [[ "$after" = "$identifier" ]] ||
+        fail "Die gestartete Datenbank ist nicht die verschobene: ihre Kennung (system_identifier) ist $after, die der verschobenen Datenbank war $identifier."
+    app_health || fail 'Die Anwendung ist nach dem Start nicht bereit.'
+    MOVE_PHASE=''
+    printf 'Die Daten wurden in das Datenverzeichnis %s verschoben.\nBackup vor dem Verschieben: %s\n' "$directory" "$BACKUP_ARCHIVE"
+    printf 'Die Docker-Volumes %s und %s bestehen unverändert weiter und werden nicht mehr benutzt. Der Installer entfernt sie nie; wann Sie sie entfernen können, steht in DEPLOY.md, Abschnitt Existing installations with named volumes.\n' "$pgdata" "$documents"
+}
+
 command="${1:-help}"
 [[ "$#" = 0 ]] || shift
 if [[ "$command" != doctor ]]; then
@@ -1356,6 +1793,7 @@ case "$command" in
     init) init_config "$@"; exit 0 ;;
     doctor) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.'; doctor; exit $? ;;
     start|status|stop) [[ "$#" = 0 ]] || fail 'This command accepts no additional arguments.' ;;
+    move-data) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.' ;;
     admin|diagnose|backup|restore|update) ;;
     *) usage >&2; fail 'Unknown command.' ;;
 esac
@@ -1365,54 +1803,14 @@ case "$command" in
     start)
         lock_config
         refuse_legacy_volumes
-        prepare_data_directory
-        # A repeat start may own the listening port already. An unrelated
-        # listener must fail before pulling, migrating or starting the database.
-        if [[ -z "$(compose ps --status running --quiet app)" ]]; then check_port; fi
-        if [[ "$VERWALINO_IMAGE" = verwalino:local ]]; then
-            compose build app
-        else
-            compose pull app
-        fi
-        compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --entrypoint chown \
-            app 10001:10001 /data/documents
-        compose up -d --wait --wait-timeout 120 db
-        # Do not run migrations alongside an already running writer.
-        stop_inbox_worker
-        compose stop app declaration-worker
-        # Keep both streams intact, including trailing newlines. The EXIT trap removes TMP_DIR.
-        TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-migrate.XXXXXX")
-        compose run --rm --no-deps -T migrate > "$TMP_DIR/migrate" 2>&1 || {
-            migration_status=$?
-            cat "$TMP_DIR/migrate" >&2 || true
-            exit "$migration_status"
-        }
-        printf 'Datenbank wurde migriert.\n'
-        prepare_setup
-        compose up -d --no-deps --wait --wait-timeout 120 app
-        start_declaration_worker_for_schema "$(image_target)"
-        APP_URL=$(application_url)
-        if [[ "$VERWALINO_MODE" = https ]]; then
-            compose up -d --no-deps caddy
-            printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$APP_URL"
-        else
-            printf 'Verwalino ist bereit: %s\n' "$APP_URL"
-        fi
-        data_dir=$(data_directory)
-        printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
-        if [[ -n "$SETUP_TOKEN" ]]; then
-            # The label of the token line stays byte-identical: deploy-server.sh of the release that is
-            # being replaced redacts the token by this label, and it is parsed before the new tag is checked out.
-            printf 'Einrichtung im Browser: %s/setup\nSetup token: %s\nDer Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt ihn.\n' "$APP_URL" "$SETUP_TOKEN"
-            unset SETUP_TOKEN
-            printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
-        fi
+        start_stack
         ;;
     admin) admin "$@" ;;
     diagnose) diagnose "$@" ;;
     backup) backup "$@" ;;
     restore) restore "$@" ;;
     update) update "$@" ;;
+    move-data) move_data ;;
     status) compose ps ;;
     stop) lock_config; stop_inbox_worker; compose stop ;;
 esac

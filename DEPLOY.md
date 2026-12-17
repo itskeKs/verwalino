@@ -683,7 +683,7 @@ scenario children omit cosign from PATH; release signature verification remains
 covered by the existing installer contracts. This does not verify release signing,
 anonymous downloads, multi-platform publication or public TLS.
 
-`scripts/install-scenarios.sh` runs these five dependent scenarios in order:
+`scripts/install-scenarios.sh` runs these six dependent scenarios in order:
 
 | Scenario | Pass criteria |
 | --- | --- |
@@ -692,6 +692,7 @@ anonymous downloads, multi-platform publication or public TLS.
 | Busy port is refused | Stop the instance and occupy its app port with a dummy listener; new init and existing start both refuse with `Port … is already in use; choose a free --port or stop its listener.`; no installation containers run. |
 | Restart keeps data | Start, create an admin through the CLI with stdin password, log in, then stop. The disposable VM runs `docker compose down -v` and checks both bind mounts before starting again. The same administrator logs in with the same user and organization identity. |
 | Restore returns to the backup | Outside `infra/data/`, the installation holds exactly the release payload and the private configuration. `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start. That administrator's login returns `401`, and the first administrator logs in again with the same user and organization identity. |
+| Named volumes move into the data directory | The running installation is removed and the data directory emptied. With the Compose file of the older layout (derived from the installed one: the two bind mounts become the Compose volumes `pgdata` and `documents`, as in v0.6.0) the stack runs on `verwalino_pgdata` and `verwalino_documents`: administrator, documents with known content written as the app user. After the last login the row count of every table and the SHA-256 of every document are recorded, the Compose file of this release is put back, and [`move-data`](#existing-installations-with-named-volumes) runs. Before any request after it, every count is equal, every document has the same SHA-256 and belongs to 10001:10001, and the directory of PostgreSQL belongs to 70:70 with mode 0700 (read from its own entry: the files of a running PostgreSQL are never walked or hashed). Both volumes are still listed by `docker volume ls`, and the administrator logs in with the same identity. With the instance stopped, everything in `postgres/` belongs to 70:70, a second `move-data` is refused, and a listing of the data directory with owners, modes and SHA-256 is identical before and after. The instance starts again. |
 
 The restart scenario checks that the database and document probe survive
 removal of the containers and their named volumes. The
@@ -702,7 +703,8 @@ helper that reads a file only a checkout has (as the archive step did before
 An existing `verwalino` container or volume blocks the run before any installation
 operation. A failed scenario fails the job and skips dependent scenarios.
 Cleanup terminates the dummy listener, calls the installed helper's
-`stop`, removes its containers and deletes the temporary installation and
+`stop`, removes its containers, removes the two named volumes of the sixth
+scenario (the installer never does) and deletes the temporary installation and
 its container-owned data. A failed teardown retains the installation and
 reports its path. Use the matrix only in its disposable Docker context.
 Setup tokens, generated admin passwords and sessions are not put in the report.
@@ -738,7 +740,7 @@ bash scripts/install-scenarios.sh --version v0.0.0 \
   --bundle ./checkout-bundle --report ./report
 ```
 
-The command runs the five scenarios together against that VM's Docker daemon.
+The command runs the six scenarios together against that VM's Docker daemon.
 Inspect `report/summary.md` and failure artifacts, then discard the VM. Do not
 reuse retained volumes as a fresh-install test. On the development machine,
 run only `python3 -B scripts/test-install-scenarios.py` or `make test-installer`:
@@ -919,18 +921,117 @@ the private configuration with your backups.
 
 #### Existing installations with named volumes
 
-When the Docker project still has a named `pgdata` or `documents` volume and
-the configured `postgres/` directory is missing or empty, the portable
-installer refuses `start`, `admin`, `backup`, `restore` and `update` before
-running Compose. The message names the volumes and directory. These commands
-leave the named volumes untouched and preserve the installation's data.
+Releases before the portable data directory keep the database and the documents in the Docker
+volumes `verwalino_pgdata` and `verwalino_documents`. When the Docker project still has such a
+volume and the configured `postgres/` directory is missing or empty, the installer refuses
+`start`, `admin`, `backup`, `restore` and `update` before running Compose: a start would begin
+with an empty database. The message names the volumes, the directory and the command that moves
+the data: `bash scripts/self-host.sh move-data`. `status` and `stop` still work. The original
+Compose file and installer of a named-volume release keep starting the volumes, and the volumes
+stay untouched by everything described here. Image-only updates of older release-bundle
+installations retain the compose file and installer they shipped with. The
+[managed hosted stack](#production-app-mode-and-mail-opt-in) keeps its named volumes: the move is
+not part of any deploy, and for the hosted production instance and the instance on the owner's Mac
+it runs only on the owner's explicit go-ahead, never automatically.
 
-The original Compose file and installer from a named-volume release still start
-the existing volumes. Keep that setup and its private configuration until the
-documented migration is available ([issue #1416](https://github.com/itskeKs/verwalino/issues/1416)). The
-[managed hosted stack](#production-app-mode-and-mail-opt-in) keeps its named
-volumes until its own migration. Image-only updates of older release-bundle
-installations retain the compose file and installer they shipped with.
+**Prerequisites.**
+
+- The installer (`scripts/self-host.sh`) and the Compose file (`infra/docker-compose.yml`) of the
+  release that has the data directory are in place, with the private configuration unchanged. A Git
+  checkout gets them with the release tag. For an installation made by `install.sh` from an older
+  release no procedure is documented that brings both files onto a newer release: `install.sh --force`
+  refuses another version, and [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050)
+  replaces the script only.
+- The image named by `VERWALINO_IMAGE` in the private configuration is on this host: the backup and the
+  copy run in it and pull nothing. `move-data` does not change the image. The start at the end migrates the
+  database to the release target of that image. A newer image comes after the move, with
+  [`update`](#portable-update-and-recovery), which refuses until the data has been moved.
+- The containers of the old installation still exist, the database container at least. After
+  `docker compose down` start the installation once with the installer and Compose file of the
+  release it was installed with; `move-data` refuses without the container and starts no database of its own
+  on the old volume.
+- `<data>/postgres` and `<data>/documents` are missing or empty, and a configured `VERWALINO_DATA_DIR`
+  exists and has no comma in its path (a comma ends the `--mount` option Docker is given). Both volumes exist
+  (a volume of only one kind is refused: database and documents move together).
+- Free disk space of about twice the size of the data: the copy in the data directory and the backup in `backups/`.
+
+**The command.** `bash scripts/self-host.sh move-data` takes no options. It holds the installer lock and
+runs, in this order:
+
+1. Checks that change nothing. It refuses a data directory whose `postgres/` or `documents/` is not empty
+   or not readable (a `.move-data` directory of an earlier run does not count), a missing configured data
+   directory or one with a comma in its path, a missing or ambiguous volume, a database container that does
+   not exist or does not use the volume, and a running container of someone else (not of the project
+   `verwalino`) on either volume.
+2. Backup, while the installation runs: an ordinary archive in `backups/` that [`restore`](#portable-backup-and-restore)
+   accepts. The database is dumped from the installation's own database container (started again if it is
+   stopped, never recreated) and the documents are read from the named volume, mounted read-only.
+   A volume with symbolic links or special files among the documents stops the move here, as it stops `backup`.
+   Before the dump the command reads PostgreSQL's system identifier from that container
+   (`SELECT system_identifier FROM pg_control_system()`); a database that cannot answer refuses the move here.
+3. Stop: every container of the project that mounts one of the volumes (app, workers, database). A container
+   that still runs on a volume afterwards, whoever it belongs to, stops the move.
+4. Copy of both volumes, mounted read-only, into the staging directory `<data>/.move-data` (`postgres` and
+   `documents` below it), in a container of the installation's image without network: numeric owner and
+   group where supported (the database files belong to 70, the documents to 10001), modes, times and links. A leftover
+   `<data>/.move-data` of an earlier crashed run is the command's own unverified copy: it is removed first, and
+   the command says so in one line. Before copying, the command tests whether the staging directory retains a change
+   to numeric owner and group.
+5. Verification before the start: every entry of both volumes and of its copy agrees in path, type, size,
+   mode, SHA-256 (files) and link target, plus owner and group where supported. When the filesystem drops ownership,
+   as can happen with Docker on macOS, the installer reports that it skips comparing owner and group.
+6. Placement, in a container as root (a host user cannot rename the directory of PostgreSQL, uid 70, mode 0700):
+   both target directories are looked at once more and must still be empty, then `documents/` and last
+   `postgres/` are each renamed onto the empty target directory, and the empty staging directory is removed.
+   Until the last rename `postgres/` is empty, so `start` keeps refusing.
+7. Start, exactly as `start` does it (pull or build, migrate to the release target, app, workers, proxy), and a
+   final check: the schema head is not older than the one of the backup (the start may have migrated further), the
+   database that answers has the system identifier read in step 2, which proves that the moved database runs and not
+   a new, empty one, and the app is ready.
+
+The command then prints the data directory, the backup file and the volumes that still exist.
+**Downtime** runs from step 3 to the end of step 7: the copy and the verification read every byte once, so
+plan for the time a copy of the data takes. Writes between the backup and the stop are in the data directory
+and not in the backup.
+
+**If it fails.** Before the stop nothing changed (a database container started for the dump is stopped
+again). After the stop and before the copy is in place, a failed or interrupted step (error, Ctrl-C, closed
+terminal) removes the staging directory and nothing else: `postgres/` and `documents/` are never emptied by
+the command and stay empty, the installation stays stopped, the volumes are untouched, and the message names
+the backup. Repeat `move-data` after fixing the cause, or go back as below. If removing the staging directory
+fails the message says so, and the next run removes it. After the copy is in place the data stays in the data
+directory whatever the start or the final check says; fix the cause and run `start`.
+
+**After a crash.** A killed installer (SIGKILL, power loss) runs no clean-up and leaves its lock; verify that no
+installer is active before removing the empty `<config>.lock` directory (see
+[Portable Docker first installation](#portable-docker-first-installation)). The volumes are untouched in every
+state, and `start` still refuses while `postgres/` is empty, so a half-finished move never starts an empty
+database. Two states are possible:
+
+- `<data>/.move-data` exists and `postgres/` and `documents/` are empty: nothing was placed. Run `move-data` again;
+  it removes the staging directory, says so, and starts over.
+- `documents/` holds files and `postgres/` is empty (a crash between the two renames; the unplaced copy of the
+  database is `<data>/.move-data/postgres`): `move-data` refuses, because `documents/` is not empty, and so does
+  `start`. Nothing is lost, because the volumes hold everything: empty `documents/` (its files belong to uid
+  10001, so this needs root) and run `move-data` again.
+
+**The way back.** The named volumes are never written or removed. Stop the installation, put the installer and
+Compose file of the previous release back and run its `start`: the old containers run on the old volumes again.
+Whatever was written after the move exists only in the data directory; keep it (and a fresh `backup`) before
+deciding to go back.
+
+**Removing the old volumes.** The installer never does it; it is your decision, after the installation has run on
+the data directory long enough, `doctor` reports no blocker and a fresh `backup` of the moved installation exists.
+Remove exactly the volumes the command printed, once no container references them (also a stopped one, which
+`docker ps -a --filter volume=verwalino_pgdata` and `--filter volume=verwalino_documents` list; `start` recreates
+the database, app and worker, and a stopped inbox-worker is recreated by its next start or removed with `docker rm`):
+
+```bash
+docker volume rm verwalino_pgdata verwalino_documents
+```
+
+This cannot be undone. The [install matrix](#install-matrix) runs the move on a clean Docker context and compares
+the row count of every table and the SHA-256 of every document before and after.
 
 ### Ausgehende Mail
 
@@ -1688,10 +1789,10 @@ the last release whose base stack used the named volumes. From the release that 
 writes PostgreSQL and documents to `infra/data` under the checkout. The managed app overlay
 and `scripts/server-backup.sh` use the named volumes `verwalino_pgdata` and
 `verwalino_documents`, which a new server does not have. A new hosted server therefore
-cannot be set up this way until the hosted stack has moved to the data directory
-([issue #1416](https://github.com/itskeKs/verwalino/issues/1416) and the owner-approved
-production migration); no other procedure is documented yet. The existing production
-server is unaffected: its volumes exist and the overlay keeps them.
+cannot be set up this way until the hosted stack has moved to the data directory. The
+[`move-data` command](#existing-installations-with-named-volumes) exists, but the production migration is
+a separate step that runs only on the owner's explicit go-ahead; no other procedure is documented yet.
+The existing production server is unaffected: its volumes exist and the overlay keeps them.
 
 For a release with a named-volume base stack, initialize and start the stack
 once by hand with a [verified image digest](#published-image-verification):
