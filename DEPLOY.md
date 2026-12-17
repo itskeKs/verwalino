@@ -842,15 +842,17 @@ wurde migriert.“ If the migration fails, `start` prints its full output to std
 and exits with the migration's status before preparing browser setup.
 The installer prints German errors and progress. The bootstrap help
 (`install.sh --help`) is in English. The portable helper's own help and
-messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`, `stop`
-and `move-data` are in German. The app container still uses English
+messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`, `stop`,
+`move-data`, `backup`, `restore` and `update` are in German, including recovery
+instructions and exit messages about cleanup or the installation lock.
+The app container still uses English
 for `admin` results (organization created or user already exists), `admin`
 argument and password policy errors, and the `diagnose` failure message
 `Diagnostics collection failed; no bundle created.`
-The messages of `backup`, `restore` and `update` are still English,
-including the notes printed at exit when one of them or the release of the
-installation lock fails. Any command, including `init` and `diagnose`, can print
-an English exit note if it fails to remove its private staging directory.
+The image's archive module (`app.selfhost_backup`), which `backup`, `restore`
+and `update` run in the app container, also still prints English: its refusals
+of an archive or of a leftover `.restore-*` directory, its warnings and the
+document state lines inside the helper's German recovery output.
 Docker prints its own output. The token line keeps
 its label `Setup token: ` so the previous release's
 `scripts/deploy-server.sh` can still redact the token during deployment.
@@ -1252,8 +1254,11 @@ Its three members are:
 The helper runs as root with only `CHOWN` and `DAC_OVERRIDE` added to the app's
 otherwise dropped capabilities, so it can access the private staging bind and
 restore app-owned files (UID/GID 10001). It uses the app image's Python; host
-Python is not required. An image without the archive module or the document
-helpers fails with `image predates backup support; update the image first`. If
+Python is not required. If the helper confirms that the image lacks the
+archive module, it prints
+`Dieses Image unterstützt noch keine Backups. Aktualisieren Sie zuerst das Image.`
+If the module exists but cannot import the document helpers, the image's Python
+module prints `image predates backup support; update the image first`. If
 rootless Docker or user-namespace remapping prevents host ownership changes, the
 helper warns; publication copies the archive privately if hard-linking is refused. The archive contains application data, including account
 and session data; protect it accordingly. Installation passwords, session signing
@@ -1360,9 +1365,10 @@ automation remains outstanding; this is not yet a general production release.
 In an installation made by the `install.sh` of any release from v0.1.0 to v0.5.0,
 `backup`, `update` and `restore` do not work. The `scripts/self-host.sh` of these
 releases reads `backend/app/selfhost_backup.py` from the installation directory, and
-no release ships that file. `backup` ends with `Could not copy backup for publication.`
-and writes no archive; `restore` ends with `Cannot read the image release target.`
-before it changes anything; `update` stops the app and then fails at its automatic
+no release ships that file. In these releases `backup` ends with
+`Could not copy backup for publication.` and writes no archive; `restore` ends with
+`Cannot read the image release target.` before it changes anything; `update` stops
+the app and then fails at its automatic
 backup, leaving configuration and data unchanged and the app stopped until
 `bash scripts/self-host.sh start`. Do not run `update` before the script is replaced
 or the workaround below is in place. Later releases run `python -m app.selfhost_backup`
@@ -1474,7 +1480,7 @@ previous documents. A cutover failure calls `recover_restore()` to rename the
 previous database back and move the previous documents back, retaining staged
 data for inspection and reporting the exact state. After restore succeeds,
 update starts db and the previous app and runs the same health probes. A successful recovery prints
-`rolled back to <previous image>, data from <archive>` and still exits nonzero.
+`Zurückgesetzt auf <previous image>, Daten aus <archive>` and still exits nonzero.
 No Alembic downgrade is run. The archive is kept after success and failure;
 choose archive retention/off-site storage yourself. Local image tags follow the
 cleanup rule above.
