@@ -96,7 +96,7 @@ docker compose --project-name verwalino --env-file .env.selfhost \
   --email admin@example.org --reason "<date, channel, ticket>"
 ```
 
-HTTPS mode and the hosted server use other values for the three variables and
+HTTPS mode, proxy mode and the hosted server use other values for the three variables and
 their own paths; both calls are in
 [DEPLOY.md](../../DEPLOY.md#second-factor-reset-by-the-operator). The command
 removes the factor and the recovery codes of that sign-in address, ends the

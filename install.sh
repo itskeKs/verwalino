@@ -7,24 +7,23 @@ export LC_ALL=C
 fail() { printf 'Installation fehlgeschlagen: %s\n' "$1" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-Aufruf: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN | --proxy DOMAIN] [--port PORT]
+Usage: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN | --proxy DOMAIN] [--port PORT]
                        [--offline-bundle DIR] [--force]
-Standard: neueste stabile Version, ./verwalino, HTTP auf 127.0.0.1:18080.
-Voraussetzungen: Bash, Docker mit Compose ab 2.24 und erreichbarem Daemon,
-OpenSSL, curl oder wget sowie sha256sum oder shasum.
-Cosign ist optional und prüft die Signatur.
---https verwendet den mitgelieferten Caddy für TLS.
---proxy erwartet einen eigenen Reverse-Proxy, der TLS übernimmt.
---offline-bundle liest Release-Dateien direkt aus DIR und benötigt --version.
-  Der Installer lädt dabei keine Release-Dateien herunter. „start“ benötigt
-  weiterhin Zugriff auf die Registry, um Images zu laden. Legen Sie für die
-  lokale Prüfung mit Cosign eine vertrauenswürdige trusted_root.json in DIR ab.
---force wiederholt die Installation desselben Images mit der vorhandenen
-  Konfiguration. Lassen Sie dabei --https, --proxy und --port weg.
-  In einem nicht leeren DIR ohne .env.selfhost erlaubt --force das Ersetzen von Dateien.
-Der Installer führt „init“, dann das verfügbare „doctor“ und bei Erfolg „start“ aus.
-Er schreibt Installationsdateien nur in DIR und erhält eine vorhandene .env.selfhost.
-Die Einrichtungsadresse und der Token erscheinen im Terminal. Halten Sie diese Ausgabe geheim.
+Default: latest stable release, ./verwalino, HTTP on 127.0.0.1:18080.
+Requires Bash, Docker/Compose >= 2.24 with a reachable daemon, OpenSSL,
+curl or wget, and sha256sum or shasum. Cosign is optional for signature checks.
+--https uses the bundled Caddy for TLS; --proxy expects your own reverse proxy
+  to terminate TLS and leaves ports 80/443 free. Use one of the two.
+--offline-bundle reads flat release assets locally and requires --version.
+  No download/registry lookup is made by this wrapper; start still pulls images
+  and needs registry access. With cosign, supply trusted trusted_root.json
+  in the offline bundle directory to verify without fetching service keys.
+--force retries an existing config with the same image, preserving its bytes.
+  It cannot upgrade or reconfigure; omit --https, --proxy and --port when retrying.
+A non-empty DIR without .env.selfhost also requires --force to replace files.
+Runs init, then doctor if available (failure stops installation), then start.
+Writes installation files only under DIR; never overwrites .env.selfhost.
+Setup URL/token pass directly to your terminal. Keep that output private.
 HELP
 }
 

@@ -845,8 +845,8 @@ above; it does not replicate Traefik's separate alpha middleware.
 During `start`, a successful database migration produces one line, „Datenbank
 wurde migriert.“ If the migration fails, `start` prints its full output to stderr
 and exits with the migration's status before preparing browser setup.
-The installer prints German errors, progress and help (`install.sh --help`).
-The portable helper's own help and
+The installer prints German errors and progress. The bootstrap help
+(`install.sh --help`) is in English. The portable helper's own help and
 messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`, `stop`,
 `move-data`, `backup`, `restore` and `update` are in German, including recovery
 instructions and exit messages about cleanup or the installation lock.
@@ -936,7 +936,9 @@ VERWALINO_DOMAIN=verwaltung.example.org
 
 Run `bash scripts/self-host.sh start`. `init` never reconfigures an installation.
 Everyone signs in again once because the cookie name changes from `hv_session`
-to `__Host-hv_session`.
+to `__Host-hv_session`. An installation in HTTPS mode runs
+`bash scripts/self-host.sh stop` before the change; otherwise the bundled Caddy
+keeps running on ports 80 and 443.
 
 **Proxy settings.** Point DNS at the proxy and serve the domain over HTTPS.
 Forward all paths to the printed upstream, preserving `Host`. Replace incoming
