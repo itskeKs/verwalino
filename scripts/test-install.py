@@ -419,6 +419,28 @@ class InstallTests(unittest.TestCase):
         self.assertIn(["init", "--image", IMAGE, "--https", "verwaltung.example.org", "--port", TEST_PORT],
                       self.calls("self-host.sh"))
 
+    def test_proxy_and_port_are_passed_as_separate_arguments(self):
+        result = self.run_install("--proxy", "verwaltung.example.org", "--port", TEST_PORT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("self-host.sh"), [
+            ["init", "--image", IMAGE, "--proxy", "verwaltung.example.org", "--port", TEST_PORT], ["help"], ["start"],
+        ])
+
+    def test_proxy_and_https_conflict_before_download_or_configuration(self):
+        result = self.run_install("--proxy", "verwaltung.example.org", "--https", "verwaltung.example.org", offline=False)
+        self.assert_aborted(result, "--https und --proxy")
+        self.assertFalse(self.calls("curl") + self.calls("wget") + self.calls("docker"))
+        self.assertFalse(self.dest.exists())
+
+    def test_force_refuses_changing_existing_configuration_to_proxy(self):
+        self.dest.mkdir()
+        config = self.dest / ".env.selfhost"
+        original = f"VERWALINO_MODE=local\nVERWALINO_IMAGE={IMAGE}\n"
+        config.write_text(original)
+        self.assert_aborted(self.run_install("--force", "--proxy", "verwaltung.example.org"),
+                            "Konfiguration einer vorhandenen Installation nicht ändern")
+        self.assertEqual(config.read_text(), original)
+
     def test_doctor_runs_after_init_creates_configuration_and_before_start(self):
         self.env.update(HAS_DOCTOR="1", DOCTOR_REQUIRES_CONFIG="1")
         result = self.run_install()
@@ -672,6 +694,20 @@ class InstallTests(unittest.TestCase):
             result = self.run_install()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Einrichtung im Browser:", result.stdout)
+
+    def test_real_helper_creates_and_starts_a_proxy_installation(self):
+        (self.bundle / "self-host.sh").write_bytes((ROOT / "scripts/self-host.sh").read_bytes())
+        self.checksums()
+        result = self.run_install("--proxy", "verwaltung.example.org")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        config = (self.dest / ".env.selfhost").read_text()
+        self.assertIn("VERWALINO_MODE=proxy\n", config)
+        self.assertIn("VERWALINO_DOMAIN=verwaltung.example.org\n", config)
+        self.assertIn("Einrichtung im Browser: https://verwaltung.example.org/setup", result.stdout)
+        self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
+        calls = self.calls("docker")
+        self.assertTrue(any("up" in args and args[-1] == "app" for args in calls))
+        self.assertFalse(any("https" in args or "caddy" in args for args in calls))
 
 
 if __name__ == "__main__":

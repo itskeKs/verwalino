@@ -7,36 +7,40 @@ export LC_ALL=C
 fail() { printf 'Installation fehlgeschlagen: %s\n' "$1" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-Usage: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN] [--port PORT]
+Aufruf: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN | --proxy DOMAIN] [--port PORT]
                        [--offline-bundle DIR] [--force]
-Default: latest stable release, ./verwalino, HTTP on 127.0.0.1:18080.
-Requires Bash, Docker/Compose >= 2.24 with a reachable daemon, OpenSSL,
-curl or wget, and sha256sum or shasum. Cosign is optional for signature checks.
---offline-bundle reads flat release assets locally and requires --version.
-  No download/registry lookup is made by this wrapper; start still pulls images
-  and needs registry access. With cosign, supply trusted trusted_root.json
-  in the offline bundle directory to verify without fetching service keys.
---force retries an existing config with the same image, preserving its bytes.
-  It cannot upgrade or reconfigure; omit --https and --port when retrying.
-A non-empty DIR without .env.selfhost also requires --force to replace files.
-Runs init, then doctor if available (failure stops installation), then start.
-Writes installation files only under DIR; never overwrites .env.selfhost.
-Setup URL/token pass directly to your terminal. Keep that output private.
+Standard: neueste stabile Version, ./verwalino, HTTP auf 127.0.0.1:18080.
+Voraussetzungen: Bash, Docker mit Compose ab 2.24 und erreichbarem Daemon,
+OpenSSL, curl oder wget sowie sha256sum oder shasum.
+Cosign ist optional und prüft die Signatur.
+--https verwendet den mitgelieferten Caddy für TLS.
+--proxy erwartet einen eigenen Reverse-Proxy, der TLS übernimmt.
+--offline-bundle liest Release-Dateien direkt aus DIR und benötigt --version.
+  Der Installer lädt dabei keine Release-Dateien herunter. „start“ benötigt
+  weiterhin Zugriff auf die Registry, um Images zu laden. Legen Sie für die
+  lokale Prüfung mit Cosign eine vertrauenswürdige trusted_root.json in DIR ab.
+--force wiederholt die Installation desselben Images mit der vorhandenen
+  Konfiguration. Lassen Sie dabei --https, --proxy und --port weg.
+  In einem nicht leeren DIR ohne .env.selfhost erlaubt --force das Ersetzen von Dateien.
+Der Installer führt „init“, dann das verfügbare „doctor“ und bei Erfolg „start“ aus.
+Er schreibt Installationsdateien nur in DIR und erhält eine vorhandene .env.selfhost.
+Die Einrichtungsadresse und der Token erscheinen im Terminal. Halten Sie diese Ausgabe geheim.
 HELP
 }
 
 version='' directory=./verwalino offline='' force=0
-https='' port='' stage=''
+https='' proxy='' port='' stage=''
 while [[ "$#" -gt 0 ]]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --force) force=1; shift ;;
-        --version|--dir|--https|--port|--offline-bundle)
+        --version|--dir|--https|--proxy|--port|--offline-bundle)
             [[ "$#" -ge 2 && -n "$2" && "$2" != --* ]] || fail "Für $1 fehlt ein Wert."
             case "$1" in
                 --version) version="$2" ;;
                 --dir) directory="$2" ;;
                 --https) https="$2" ;;
+                --proxy) proxy="$2" ;;
                 --port) port="$2" ;;
                 --offline-bundle) offline="$2" ;;
             esac
@@ -44,6 +48,7 @@ while [[ "$#" -gt 0 ]]; do
         *) fail "Unbekannte Option: $1. Siehe --help." ;;
     esac
 done
+[[ -z "$https" || -z "$proxy" ]] || fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
 [[ -z "$offline" || -n "$version" ]] || fail 'Geben Sie für --offline-bundle auch --version vX.Y.Z an.'
 stable_version() { [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
 [[ -z "$version" ]] || stable_version "$version" || fail 'Geben Sie eine stabile Version im Format vX.Y.Z an. Vorabversionen und führende Nullen sind nicht erlaubt.'
@@ -56,7 +61,7 @@ export VERWALINO_CONFIG="$directory/.env.selfhost"
 [[ ! -L "$VERWALINO_CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
     [[ "$force" = 1 ]] || fail 'Die Konfiguration ist bereits vorhanden. Verwenden Sie --force, um die Installation derselben Version zu wiederholen, ohne die Konfiguration zu ändern.'
-    [[ -z "$https" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
+    [[ -z "$https" && -z "$proxy" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
 fi
 for path in scripts infra infra/db install.sh scripts/self-host.sh infra/docker-compose.yml \
             infra/Caddyfile infra/db/prod-init.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.json; do
@@ -189,6 +194,7 @@ if [[ -e "$VERWALINO_CONFIG" ]]; then
 else
     init_args=(--image "$image")
     [[ -z "$https" ]] || init_args+=(--https "$https")
+    [[ -z "$proxy" ]] || init_args+=(--proxy "$proxy")
     [[ -z "$port" ]] || init_args+=(--port "$port")
     bash scripts/self-host.sh init "${init_args[@]}" </dev/null || fail 'Die Einrichtung mit „init“ ist fehlgeschlagen.'
 fi
