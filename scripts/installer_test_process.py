@@ -24,14 +24,14 @@ RELEASE_ASSETS = {
 
 
 def output_guard_violations(script, approved_file, *, excluded_functions):
-    """Compare direct shell output and heredoc bodies with reviewed source lines.
+    """Compare shell source with reviewed output lines outside excluded functions.
 
-    The scanner checks the source of each output statement, including continuations.
-    It does not resolve shell variables.
+    Check non-comment lines containing an output command word anywhere, including
+    prompted reads, plus their quoted or backslash continuations and heredoc bodies.
+    This deliberately includes some lines that do not produce user-facing output.
     """
     output = re.compile(
-        r"(?:^|[;|&{()]|\b(?:else|then)\s)\s*(?:\d*>>?&?\S*\s+)*"
-        r"(?:fail|printf|echo|doctor_report|(?P<prompt>(?:IFS=\s+)?read\b[^'\";|&]*?\s-[a-zA-Z]*p))\s+"
+        r"\b(?:fail|printf|echo|doctor_report)\b|\bread\b.*?\s-[a-zA-Z]*p"
     )
     # Here-strings (<<<) and arithmetic shifts (<< 8) are not heredocs.
     heredoc = re.compile(r"(?<!<)<<(?!<)-?\s*(?:(['\"])(\w+)\1|([A-Z_][A-Z0-9_]*))")
@@ -49,8 +49,8 @@ def output_guard_violations(script, approved_file, *, excluded_functions):
         if in_heredoc and line.lstrip("\t") == terminator:
             terminator = ""
             continue
-        comment = line.lstrip().startswith("#") and not in_heredoc
-        if not in_heredoc:
+        comment = line.lstrip().startswith("#") and not (in_heredoc or open_quote)
+        if not (in_heredoc or open_quote):
             if definition := re.match(r"^(\w+)\(\) [({]", line):
                 function = definition[1]
                 functions.add(function)
@@ -60,23 +60,26 @@ def output_guard_violations(script, approved_file, *, excluded_functions):
                 terminator = opener[2] or opener[3]
         if function in excluded_functions or comment:
             continue
-        message = None if in_heredoc else output.search(line)
-        if in_heredoc or continued or open_quote or message:
+        if in_heredoc or continued or open_quote or output.search(line):
             stripped = line.strip()
             checked.add(stripped)
             if stripped not in approved:
                 offenders.append(f"{script.name}:{number}: {stripped}")
-            quote_source = line[message.end():] if message else line
-            if message and message["prompt"]:
-                # The read command's final argument is the variable receiving the input.
-                quote_source = quote_source.rsplit(maxsplit=1)[0]
-            # The right-hand side of a pipeline is a command, not copy.
-            quote_source = re.split(r" \| compose |(?<=['\"]) \| ", quote_source, maxsplit=1)[0]
-            if open_quote and open_quote in quote_source:
-                open_quote = ""
-            elif message and quote_source.startswith(("'", '"')) and quote_source.count(quote_source[0]) == 1:
-                open_quote = quote_source[0]
-            continued = line.endswith("\\")
+            if in_heredoc:
+                continue
+            escaped = False
+            for index, character in enumerate(line):
+                if escaped:
+                    escaped = False
+                elif character == "\\" and open_quote != "'":
+                    escaped = True
+                elif character == open_quote:
+                    open_quote = ""
+                elif not open_quote and character in ("'", '"'):
+                    open_quote = character
+                elif not open_quote and character == "#" and (index == 0 or line[index - 1].isspace()):
+                    break
+            continued = escaped
     offenders.extend(f"{approved_file.name}:{number}: Stale approval: {line}"
                      for number, line in enumerate(approved_lines, 1) if line not in checked)
     offenders.extend(f"{script.name}: Excluded function not found: {name}"

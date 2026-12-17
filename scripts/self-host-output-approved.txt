@@ -96,6 +96,7 @@ fail "Abbruch: Das Datenverzeichnis $VERWALINO_DATA_DIR existiert nicht oder ist
 Es wurde nichts geändert. Das Verzeichnis muss vor dem Befehl vorhanden sein (zum Beispiel muss die Festplatte eingebunden sein)."
 fail "Abbruch: Die Unterverzeichnisse postgres und documents in $directory konnten nicht angelegt werden. Es wurde kein Container gestartet."
 printf '%s=%s\n' "$key" "${!key}"
+doctor_report() {
 printf '%s %s: %s\n' "$1" "$2" "$3"
 doctor_report WARN "$label" 'Speicher nicht messbar; freien Platz am Docker-Host bzw. in Docker Desktop und im Checkout mit df -Pk prüfen.'
 doctor_report FEHLER "$label" 'Weniger als 2 GiB frei; Speicher freigeben oder Datenträger vergrößern, dann doctor erneut ausführen.'
@@ -151,7 +152,9 @@ doctor_report WARN "Erreichbarkeit $port" 'Lokal nicht erreichbar; bash scripts/
 doctor_report WARN Zertifikat 'Caddy läuft nicht; bash scripts/self-host.sh start ausführen und Zertifikatsausstellung abwarten.'
 doctor_report WARN Zertifikat "Kein Domainzertifikat lesbar; DNS und Portfreigaben prüfen, dann $doctor_logs caddy ausführen und Ausstellung abwarten."
 doctor_report OK Zertifikat "Domainzertifikat im Caddy-Datenvolume vorhanden; bei TLS-Problemen $doctor_logs caddy ausführen."
+! printf '%s\n' "$certificate" | openssl x509 -noout -enddate >/dev/null 2>&1; then
 doctor_report WARN Zertifikatslaufzeit 'TLS-Zertifikat nicht prüfbar; OpenSSL installieren, Caddy starten und Verbindung zu 127.0.0.1:443 mit der Domain als SNI prüfen.'
+elif ! printf '%s\n' "$certificate" | openssl x509 -checkend 1209600 -noout >/dev/null 2>&1; then
 doctor_report WARN Zertifikatslaufzeit "Zertifikat läuft innerhalb von 14 Tagen ab oder ist abgelaufen; DNS/Ports und Erneuerungsfehler mit $doctor_logs caddy prüfen."
 doctor_report OK Zertifikatslaufzeit 'Zertifikat noch mindestens 14 Tage gültig; automatische Erneuerung in den Caddy-Protokollen beobachten.'
 doctor_report OK Docker 'Docker vorhanden; bei Problemen Docker-Daemon und Kontext prüfen.'
@@ -210,6 +213,14 @@ SETUP_TOKEN=$(openssl rand -hex 32) || fail 'Der Einrichtungs-Token konnte nicht
 token_hash=$(printf '%s' "$SETUP_TOKEN" | openssl dgst -sha256)
 [[ "$token_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Der Hashwert des Einrichtungs-Tokens konnte nicht berechnet werden.'
 issued=$(printf '%s\n' "BEGIN;
+LOCK TABLE public.organization IN SHARE ROW EXCLUSIVE MODE;
+INSERT INTO public.setup_token(token_hash)
+SELECT decode('$token_hash','hex') WHERE NOT EXISTS(SELECT 1 FROM public.organization)
+ON CONFLICT (singleton) DO UPDATE
+SET token_hash=EXCLUDED.token_hash,created_at=clock_timestamp(),used_at=NULL
+RETURNING singleton;
+COMMIT;" | compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung \
+--set ON_ERROR_STOP=1 -qAt)
 [[ "$issued" = t ]] || fail 'Der Einrichtungs-Token wurde nicht ausgegeben. Führen Sie „start“ erneut aus, um die Installation noch einmal zu prüfen.'
 printf 'Datenbank wurde migriert.\n'
 printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$app_url"

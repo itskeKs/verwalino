@@ -849,7 +849,9 @@ argument and password policy errors, and the `diagnose` failure message
 `Diagnostics collection failed; no bundle created.`
 The messages of `backup`, `restore` and `update` are still English,
 including the notes printed at exit when one of them or the release of the
-installation lock fails. Docker prints its own output. The token line keeps
+installation lock fails. Any command, including `init` and `diagnose`, can print
+an English exit note if it fails to remove its private staging directory.
+Docker prints its own output. The token line keeps
 its label `Setup token: ` so the previous release's
 `scripts/deploy-server.sh` can still redact the token during deployment.
 

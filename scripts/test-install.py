@@ -117,6 +117,12 @@ class InstallTests(unittest.TestCase):
             r"printf 'CLI alternative: bash scripts/self-host.sh admin\n'",
             "fail 'Wrong image digest.'",
             'fail "Port $X busy; pick another."',
+            "for f in a b; do echo 'The file is missing.'; done",
+            "while true; do fail 'The file is missing.'; done",
+            r"if printf 'The file is missing.\n'; then :; fi",
+            r"command printf 'The file is missing.\n'",
+            r'''printf '%s\n' "Das Verzeichnis''',
+            'The file is missing."',
         )
         script = self.base / "guard-samples.sh"
         script.write_text("samples() {\n" + "".join(f"    {sample}\n" for sample in samples) + "}\n")
