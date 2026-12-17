@@ -347,7 +347,7 @@ if sys.argv[1] == "run" and "--mount" in sys.argv and "-c" in sys.argv:
     position = sys.argv.index("-c")
     if os.environ.get("FAKE_COPY_SIGNAL"):
         signal.signal(getattr(signal, os.environ["FAKE_COPY_SIGNAL"]), signal.SIG_IGN)
-    wrapper = """import atexit, json, os, shutil, signal, sys
+    wrapper = """import atexit, json, os, shutil, signal, stat, sys
 owners_path = os.environ['FAKE_OWNERS']
 def owners():
     if os.path.exists(owners_path):
@@ -368,7 +368,13 @@ def lstat(path, *args, **kwargs):
     extra = {name: getattr(info, name) for name in dir(info) if name.startswith('st_') and not isinstance(getattr(info, name), type(None))}
     return os.stat_result(tuple(values), extra)
 def lchown(path, uid, gid):
-    if os.environ.get('FAKE_COPY_SKIP_CHOWN') and sys.argv[1] == 'copy':
+    behavior = os.environ.get('FAKE_COPY_SKIP_CHOWN')
+    if sys.argv[1] == 'probe':
+        info = os.lstat(path)
+        assert uid != info.st_uid and gid != info.st_gid, 'the probe must change both IDs'
+        if behavior == 'probe-error':
+            raise PermissionError(1, 'Operation not permitted')
+    if behavior == 'all' or (behavior == '1' and sys.argv[1] == 'copy'):
         return
     table = owners()
     table[key(path)] = [uid, gid]
@@ -417,18 +423,24 @@ if sys.argv[2] == 'place' and os.environ.get('FAKE_FILL_TARGET'):
     with open(os.path.join(sys.argv[4], os.environ['FAKE_FILL_TARGET'], 'appeared-later'), 'w') as stream:
         stream.write('x')
 def corrupt():
-    # A byte of one file differs after the copy: same size, same mode, same names.
-    part = os.environ.get('FAKE_COPY_CORRUPT')
+    # A property of one file differs after the copy.
+    part, _, difference = os.environ.get('FAKE_COPY_CORRUPT', '').partition('-')
     if part and sys.argv[1] == 'copy':
         root = sys.argv[3 if part == 'postgres' else 5]
         for directory, names, files in os.walk(root):
             for name in sorted(files):
                 path = os.path.join(directory, name)
                 if not os.path.islink(path) and os.path.getsize(path):
-                    with open(path, 'r+b') as stream:
-                        first = stream.read(1)
-                        stream.seek(0)
-                        stream.write(bytes([first[0] ^ 1]))
+                    if difference == 'mode':
+                        os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) ^ 0o100)
+                    elif difference == 'size':
+                        with open(path, 'ab') as stream:
+                            stream.write(b'x')
+                    else:
+                        with open(path, 'r+b') as stream:
+                            first = stream.read(1)
+                            stream.seek(0)
+                            stream.write(bytes([first[0] ^ 1]))
                     return
 atexit.register(corrupt)
 exec(compile(sys.argv.pop(1), '<move-tool>', 'exec'))"""
@@ -3028,6 +3040,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
     # ---- move-data: from the named volumes into the data directory (issue #1416) ----
     PGDATA_VOLUME, DOCUMENTS_VOLUME = "verwalino_pgdata", "verwalino_documents"
     IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
+    MOVE_NO_OWNERS = ("Das Dateisystem des Datenverzeichnisses speichert keine Eigentümer (wie bei Docker unter macOS). "
+                      "Eigentümer und Gruppe werden beim Vergleich ausgelassen.")
     # The options of every docker run that touches the data: nothing pulled, no network, no capability beyond ownership and modes.
     MOVE_TOOL_FLAGS = ["--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0", "--cap-drop", "ALL",
                        "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "FSETID",
@@ -3279,6 +3293,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         before = [self.tree(volume) for volume in volumes]
         result = self.run_script("move-data")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(self.MOVE_NO_OWNERS, result.stdout)
         calls = self.calls()
         args = [call["args"] for call in calls]
         archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
@@ -3302,6 +3317,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             "stop database": stop_database,
             "nothing runs on the volumes": next(index for index, a in enumerate(args) if index > stop_database
                                                 and a == ["ps", "--quiet", "--filter", f"volume={self.DOCUMENTS_VOLUME}"]),
+            "probe owners": first(lambda a: a in self.move_tool_calls("probe")),
             "copy": first(lambda a: a in self.move_tool_calls("copy")),
             "verify": first(lambda a: a in self.move_tool_calls("verify")),
             "place": first(lambda a: a in self.move_tool_calls("place")),
@@ -3340,8 +3356,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual(pack[pack.index("-m") + 1:pack.index("-m") + 4], ["app.selfhost_backup", "pack", "0139"])
         self.assertEqual(pack[-2:], ["/backup", "/legacy/documents"])
         self.assertFalse(any(a[0] == "compose" and "pack" in a for a in args))
-        # Both volumes are mounted read-only; the copy writes only the staging directory in the data directory, the
-        # verification nothing, and the placement (no volume at all) moves the verified copy onto the two empty directories.
+        # The probe uses the staging directory alone; both volumes are mounted read-only during copy and verification.
+        # The verification writes nothing, and the placement moves the verified copies onto the two empty directories.
+        probe, = self.move_tool_calls("probe")
         copy, = self.move_tool_calls("copy")
         verify, = self.move_tool_calls("verify")
         place, = self.move_tool_calls("place")
@@ -3350,6 +3367,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                    f"type=volume,src={self.DOCUMENTS_VOLUME},dst=/from/documents,readonly,volume-nocopy"]
         staged = ["/from/postgres", "/to/.move-data/postgres", "/from/documents", "/to/.move-data/documents"]
         for call, suffix, mounts, arguments in (
+                (probe, "", [], ["probe", "/to/.move-data"]),
                 (copy, "", sources, ["copy", *staged]), (verify, ",readonly", sources, ["verify", *staged]),
                 (place, "", [], ["place", "/to/.move-data", "/to", "documents", "postgres"])):
             self.assertEqual(call[:len(self.MOVE_TOOL_FLAGS) + 1], ["run", *self.MOVE_TOOL_FLAGS])
@@ -3580,6 +3598,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 with self.environment(**setting):
                     result = self.run_script("move-data")
                 self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(self.MOVE_NO_OWNERS, result.stdout)
                 self.assertIn("Unterschied zwischen Volume und Kopie: ", result.stderr)
                 self.assertIn("Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.", result.stderr)
                 self.assertIn("Das Datenverzeichnis ist wieder leer.", result.stderr)
@@ -3590,6 +3609,50 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.assertEqual(before, [self.tree(volume) for volume in volumes])
                 tails = [self.compose_tail(call["args"]) for call in self.calls()]
                 self.assertFalse([tail for tail in tails if tail and tail[0] in ("up", "start", "run")])
+
+    def test_move_data_compares_the_copies_when_the_data_directory_drops_owners(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        with self.environment(FAKE_COPY_SKIP_CHOWN="all"):
+            result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines().count(self.MOVE_NO_OWNERS), 1)
+        self.assertIn("Geprüft: postgres,", result.stdout)
+        self.assertIn("Geprüft: documents,", result.stdout)
+        self.assertFalse((self.data / ".move-data").exists())
+        for name, source in zip(("postgres", "documents"), before):
+            target = self.tree(self.data / name)
+            self.assertNotEqual(source["."][2:4], target["."][2:4])
+            self.assertEqual({key: entry[:2] + entry[4:] for key, entry in source.items()},
+                             {key: entry[:2] + entry[4:] for key, entry in target.items()})
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_still_refuses_different_modes_sizes_and_contents_when_owners_are_dropped(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for difference in ("postgres-mode", "postgres-size", "postgres"):
+            with self.subTest(difference=difference):
+                self.reset_move_data_run()
+                with self.environment(FAKE_COPY_SKIP_CHOWN="all", FAKE_COPY_CORRUPT=difference):
+                    result = self.run_script("move-data")
+                self.assertEqual(result.stdout.splitlines().count(self.MOVE_NO_OWNERS), 1)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unterschied zwischen Volume und Kopie: .s.hidden\n", result.stderr)
+                self.assertIn("Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.", result.stderr)
+                self.assertEqual(self.move_tool_calls("place"), [])
+                self.assert_data_directory_empty_again()
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_cleans_the_staging_directory_when_the_ownership_probe_fails(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        with self.environment(FAKE_COPY_SKIP_CHOWN="probe-error"):
+            result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Das Datenverzeichnis ist wieder leer.", result.stderr)
+        self.assertEqual(self.move_tool_calls("copy") + self.move_tool_calls("verify") + self.move_tool_calls("place"), [])
+        self.assert_data_directory_empty_again()
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
 
     def test_move_data_removes_the_staging_directory_of_an_earlier_run_only_after_every_check(self):
         volumes = self.legacy_setup()
@@ -3786,6 +3849,35 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
 
     def run_move_tool(self, *arguments):
         return run([sys.executable, "-c", self.move_tool_source(), *arguments], capture_output=True, text=True, timeout=30)
+
+    def test_move_data_tool_excludes_ownership_for_the_roots_and_entries_only_when_requested(self):
+        source, target = self.base / "tool-source", self.base / "tool-target"
+        source.mkdir()
+        (source / "file").write_bytes(b"data")
+        copy = self.run_move_tool("copy", str(source), str(target))
+        self.assertEqual(copy.returncode, 0, copy.stderr)
+        # Show different ownership on the scratch source without requiring root or changing any real owner.
+        preamble = """
+import os, sys
+source = sys.argv.pop(1)
+real_lstat = os.lstat
+def lstat(path, *args, **kwargs):
+    info = real_lstat(path, *args, **kwargs)
+    if path == source or path.startswith(source + os.sep):
+        values = list(info)
+        values[4:6] = [info.st_uid + 1, info.st_gid + 1]
+        return os.stat_result(values)
+    return info
+os.lstat = lstat
+"""
+        command = [sys.executable, "-c", preamble + self.move_tool_source(), str(source), "verify", str(source), str(target)]
+        strict = run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(strict.returncode, 1, strict.stderr)
+        self.assertIn("Unterschied zwischen Volume und Kopie: .\n", strict.stderr)
+        self.assertIn("Unterschied zwischen Volume und Kopie: file\n", strict.stderr)
+        relaxed = run([*command, "--ignore-owners"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(relaxed.returncode, 0, relaxed.stderr)
+        self.assertEqual(relaxed.stdout, "1 4\n")
 
     def test_move_data_tool_copies_every_kind_of_entry_and_verifies_each_property(self):
         source, target = self.base / "tool-source", self.base / "tool-target"

@@ -1423,7 +1423,8 @@ start_stack() {
 # ---- move-data: from the named volumes of the older releases into the data directory ----
 
 # The program the copy runs with in the installation's own image: any image of a release with named volumes has
-# Python, and nothing here depends on code that only a newer image would carry. Actions: copy (makes the copy
+# Python, and nothing here depends on code that only a newer image would carry. Actions: probe (checks whether the
+# staging directory retains ownership and prints the option for copy and verify if it does not), copy (makes the copy
 # directories itself, and refuses one that exists) and verify (both take pairs of source and copy directories),
 # place (puts the verified copies in place with one rename each: staging, data directory, names) and clean
 # (removes the directories it is given whole, and accepts one that is not there).
@@ -1438,21 +1439,39 @@ import sys
 BLOCK = 1024 * 1024
 
 
-def keep(path, info):
-    # Owner and group by number, mode and times as the source has them; a link has no mode of its own.
-    os.lchown(path, info.st_uid, info.st_gid)
+def probe_ownership(staging):
+    os.mkdir(staging, 0o700)
+    path = os.path.join(staging, '.ownership-probe')
+    with open(path, 'xb'):
+        pass
+    try:
+        before = os.lstat(path)
+        uid = 70 if before.st_uid != 70 else 0
+        gid = 70 if before.st_gid != 70 else 0
+        os.lchown(path, uid, gid)
+        after = os.lstat(path)
+    finally:
+        os.unlink(path)
+    if (after.st_uid, after.st_gid) != (uid, gid):
+        print('--ignore-owners')
+
+
+def keep(path, info, keep_owners):
+    # Keep numeric ownership when supported, along with modes and times. A link has no mode of its own.
+    if keep_owners:
+        os.lchown(path, info.st_uid, info.st_gid)
     if not stat.S_ISLNK(info.st_mode):
         os.chmod(path, stat.S_IMODE(info.st_mode))
     os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns), follow_symlinks=False)
 
 
-def copy_tree(source, target):
+def copy_tree(source, target, keep_owners):
     for name in sorted(os.listdir(source)):
         origin, destination = os.path.join(source, name), os.path.join(target, name)
         info = os.lstat(origin)
         if stat.S_ISDIR(info.st_mode):
             os.mkdir(destination)
-            copy_tree(origin, destination)
+            copy_tree(origin, destination, keep_owners)
         elif stat.S_ISREG(info.st_mode):
             shutil.copyfile(origin, destination)
         elif stat.S_ISLNK(info.st_mode):
@@ -1460,26 +1479,27 @@ def copy_tree(source, target):
         else:
             raise SystemExit('Nicht kopierbarer Eintrag (weder Datei noch Verzeichnis noch Link): ' + origin)
         # A directory last: its own times change while its entries are made.
-        keep(destination, info)
+        keep(destination, info, keep_owners)
 
 
-def signature(path):
+def signature(path, keep_owners):
     info = os.lstat(path)
     mode = info.st_mode
+    owners = (info.st_uid, info.st_gid) if keep_owners else ()
     if stat.S_ISDIR(mode):
-        return ('d', info.st_uid, info.st_gid, stat.S_IMODE(mode)), 0
+        return ('d', *owners, stat.S_IMODE(mode)), 0
     if stat.S_ISLNK(mode):
-        return ('l', info.st_uid, info.st_gid, os.readlink(path)), 0
+        return ('l', *owners, os.readlink(path)), 0
     if stat.S_ISREG(mode):
         digest = hashlib.sha256()
         with open(path, 'rb') as stream:
             for block in iter(lambda: stream.read(BLOCK), b''):
                 digest.update(block)
-        return ('f', info.st_uid, info.st_gid, stat.S_IMODE(mode), info.st_size, digest.hexdigest()), info.st_size
+        return ('f', *owners, stat.S_IMODE(mode), info.st_size, digest.hexdigest()), info.st_size
     return ('?', stat.S_IFMT(mode)), 0
 
 
-def compare(source, target, relative, found, totals):
+def compare(source, target, relative, found, totals, keep_owners):
     # found is [number of differences, the first of them]; totals is [entries, bytes] of what was compared.
     left, right = set(os.listdir(source)), set(os.listdir(target))
     for name in sorted(left | right):
@@ -1489,19 +1509,22 @@ def compare(source, target, relative, found, totals):
             found[1].append(path)
             continue
         origin, copy = os.path.join(source, name), os.path.join(target, name)
-        first, size = signature(origin)
-        second, _ = signature(copy)
+        first, size = signature(origin, keep_owners)
+        second, _ = signature(copy, keep_owners)
         totals[0] += 1
         totals[1] += size
         if first != second:
             found[0] += 1
             found[1].append(path)
         elif first[0] == 'd':
-            compare(origin, copy, path + '/', found, totals)
+            compare(origin, copy, path + '/', found, totals, keep_owners)
 
 
 def main():
     action, *arguments = sys.argv[1:]
+    if action == 'probe':
+        probe_ownership(*arguments)
+        return 0
     if action == 'clean':
         for path in arguments:
             if os.path.isdir(path) and not os.path.islink(path):
@@ -1521,22 +1544,25 @@ def main():
             os.rename(os.path.join(staging, name), os.path.join(root, name))
         os.rmdir(staging)
         return 0
+    keep_owners = arguments[-1:] != ['--ignore-owners']
+    if not keep_owners:
+        arguments.pop()
     pairs = [(arguments[index], arguments[index + 1]) for index in range(0, len(arguments), 2)]
     if action == 'copy':
         for source, target in pairs:
             os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
             os.mkdir(target)
-            copy_tree(source, target)
-            keep(target, os.lstat(source))
+            copy_tree(source, target, keep_owners)
+            keep(target, os.lstat(source), keep_owners)
         return 0
     if action == 'verify':
         found = [0, []]
         for source, target in pairs:
             totals = [0, 0]
-            if signature(source)[0] != signature(target)[0]:
+            if signature(source, keep_owners)[0] != signature(target, keep_owners)[0]:
                 found[0] += 1
                 found[1].append('.')
-            compare(source, target, '', found, totals)
+            compare(source, target, '', found, totals, keep_owners)
             print(totals[0], totals[1])
         for path in found[1][:10]:
             print('Unterschied zwischen Volume und Kopie: ' + path, file=sys.stderr)
@@ -1551,8 +1577,8 @@ PY
 }
 
 # Runs the program above on the data directory, mounted at /to. copy writes below it and reads both volumes;
-# verify only reads all of it; place and clean mount the data directory alone, as root, because a host user cannot
-# rename the directory of PostgreSQL (uid 70, mode 0700). The volumes are always mounted read-only.
+# verify only reads all of it. Probe, place and clean mount the data directory alone, as root, because a host user
+# cannot rename the directory of PostgreSQL (uid 70, mode 0700). The volumes are always mounted read-only.
 move_tool() {
     local action="$1" suffix='' mounts
     shift
@@ -1641,7 +1667,7 @@ move_cleanup() {
 # copy in place (documents first, PostgreSQL last, so that start refuses until the very last step); start; check.
 # Until the stop a failure leaves the installation running; from the stop on it stays stopped, and the message says so.
 move_data() {
-    local directory kind names pgdata='' documents='' state running everyone volume schema counts entries bytes identifier after
+    local directory kind names pgdata='' documents='' state running everyone volume schema counts entries bytes identifier after owner_option
     command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
     umask 077
     lock_config
@@ -1722,10 +1748,14 @@ Es wurde nichts geändert. Beenden Sie ihn und führen Sie den Befehl erneut aus
         move_tool clean /to/.move-data
     fi
     MOVE_COPYING=1
+    owner_option=$(move_tool probe /to/.move-data)
     printf 'Die Docker-Volumes werden nach %s kopiert.\n' "$directory"
-    move_tool copy /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents
+    move_tool copy /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents ${owner_option:+"$owner_option"}
     printf 'Die Kopie wird mit den Docker-Volumes verglichen.\n'
-    counts=$(move_tool verify /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents) ||
+    if [[ -n "$owner_option" ]]; then
+        printf '%s\n' 'Das Dateisystem des Datenverzeichnisses speichert keine Eigentümer (wie bei Docker unter macOS). Eigentümer und Gruppe werden beim Vergleich ausgelassen.'
+    fi
+    counts=$(move_tool verify /from/postgres /to/.move-data/postgres /from/documents /to/.move-data/documents ${owner_option:+"$owner_option"}) ||
         fail 'Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.'
     for kind in postgres documents; do
         read -r entries bytes

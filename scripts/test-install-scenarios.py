@@ -79,9 +79,13 @@ def host_path(table, value):
             return table[target] / value[len(target):].lstrip("/")
     return pathlib.Path(value)
 def move_tool(args):
-    # The program of self-host.sh that copies, compares, places and cleans, run on the host with the mounts as directories.
+    # The self-host.sh helper, run on the host with the mounts as directories.
     table, position = mounts_of(args), args.index("-c") + 2
     action, rest = args[position], args[position + 1:]
+    if action == "probe":
+        # This scenario models a filesystem that keeps numeric ownership.
+        host_path(table, rest[0]).mkdir(mode=0o700)
+        return
     if action == "clean":
         for path in map(lambda value: host_path(table, value), rest):
             if path.is_dir() and not path.is_symlink():

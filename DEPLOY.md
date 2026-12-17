@@ -973,11 +973,13 @@ runs, in this order:
    that still runs on a volume afterwards, whoever it belongs to, stops the move.
 4. Copy of both volumes, mounted read-only, into the staging directory `<data>/.move-data` (`postgres` and
    `documents` below it), in a container of the installation's image without network: numeric owner and
-   group (the database files belong to 70, the documents to 10001), modes, times and links. A leftover
+   group where supported (the database files belong to 70, the documents to 10001), modes, times and links. A leftover
    `<data>/.move-data` of an earlier crashed run is the command's own unverified copy: it is removed first, and
-   the command says so in one line.
-5. Verification before the start: every entry of both volumes and of its copy agrees in path, type, size, owner,
-   group, mode, SHA-256 (files) and link target.
+   the command says so in one line. Before copying, the command tests whether the staging directory retains a change
+   to numeric owner and group.
+5. Verification before the start: every entry of both volumes and of its copy agrees in path, type, size,
+   mode, SHA-256 (files) and link target, plus owner and group where supported. When the filesystem drops ownership,
+   as can happen with Docker on macOS, the installer reports that it skips comparing owner and group.
 6. Placement, in a container as root (a host user cannot rename the directory of PostgreSQL, uid 70, mode 0700):
    both target directories are looked at once more and must still be empty, then `documents/` and last
    `postgres/` are each renamed onto the empty target directory, and the empty staging directory is removed.
