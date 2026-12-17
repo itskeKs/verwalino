@@ -841,12 +841,16 @@ During `start`, a successful database migration produces one line, „Datenbank
 wurde migriert.“ If the migration fails, `start` prints its full output to stderr
 and exits with the migration's status before preparing browser setup.
 The installer prints German errors and progress. The bootstrap help
-(`install.sh --help`) is in English. The portable helper prints German help
-and messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`,
-`stop` and `move-data`. The messages of `backup`, `restore` and `update` are
-still English, including the notes printed at exit when one of them or the
-release of the installation lock fails. Docker prints its own output. The
-token line keeps its label `Setup token: ` so the previous release's
+(`install.sh --help`) is in English. The portable helper's own help and
+messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`, `stop`
+and `move-data` are in German. The app container still uses English
+for `admin` results (organization created or user already exists), `admin`
+argument and password policy errors, and the `diagnose` failure message
+`Diagnostics collection failed; no bundle created.`
+The messages of `backup`, `restore` and `update` are still English,
+including the notes printed at exit when one of them or the release of the
+installation lock fails. Docker prints its own output. The token line keeps
+its label `Setup token: ` so the previous release's
 `scripts/deploy-server.sh` can still redact the token during deployment.
 
 On a database with no organization, `start` prints a `/setup` URL and a new

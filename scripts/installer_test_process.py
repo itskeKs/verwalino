@@ -23,28 +23,22 @@ RELEASE_ASSETS = {
 }
 
 
-def english_output_lines(script, *, excluded_functions, allowed_labels=None):
-    """Flag common English words in shell messages and help, with source locations.
+def output_guard_violations(script, approved_file, *, excluded_functions):
+    """Compare direct shell output and heredoc bodies with reviewed source lines.
 
-    A heuristic over direct output statements and heredoc bodies: a message stored in a variable and printed
-    later is not found. German words that look English (Option, Daemon) and the FILE of the help synopsis
-    stay out of the word list.
+    The scanner checks the source of each output statement, including continuations.
+    It does not resolve shell variables.
     """
-    english = re.compile(
-        r"\b(?:already|and|are|at|been|before|can|cannot|characters|checksums?|choose|command|configuration|could|"
-        r"created|device|did|directory|does|error|exists|expected|failed|first|for|found|from|german|has|have|"
-        r"invalid|is|keeps|left|missing|must|needs?|next|no|not|of|on|only|or|otherwise|password|permissions|please|"
-        r"refus(?:e|ed|es)|repeat|replace|requir(?:e|ed|es)|retry|run|setup token|should|space|the|this|to|together|"
-        r"unable|unknown|unreachable|usage|use|value|were|with|without|writable|you|your)\b",
-        re.IGNORECASE,
-    )
     output = re.compile(
         r"(?:^|[;|&{()]|\b(?:else|then)\s)\s*(?:\d*>>?&?\S*\s+)*"
         r"(?:fail|printf|echo|doctor_report|(?P<prompt>(?:IFS=\s+)?read\b[^'\";|&]*?\s-[a-zA-Z]*p))\s+"
     )
     # Here-strings (<<<) and arithmetic shifts (<< 8) are not heredocs.
     heredoc = re.compile(r"(?<!<)<<(?!<)-?\s*(?:(['\"])(\w+)\1|([A-Z_][A-Z0-9_]*))")
-    labels = allowed_labels or {}
+    approved_lines = approved_file.read_text().splitlines()
+    approved = set(approved_lines)
+    checked = set()
+    functions = set()
     function = ""
     terminator = ""
     continued = False
@@ -59,6 +53,7 @@ def english_output_lines(script, *, excluded_functions, allowed_labels=None):
         if not in_heredoc:
             if definition := re.match(r"^(\w+)\(\) [({]", line):
                 function = definition[1]
+                functions.add(function)
             if line in ("}", ")"):
                 function = ""
             if not comment and (opener := heredoc.search(line)):
@@ -67,23 +62,25 @@ def english_output_lines(script, *, excluded_functions, allowed_labels=None):
             continue
         message = None if in_heredoc else output.search(line)
         if in_heredoc or continued or open_quote or message:
-            copy = line[message.end():] if message else line
+            stripped = line.strip()
+            checked.add(stripped)
+            if stripped not in approved:
+                offenders.append(f"{script.name}:{number}: {stripped}")
+            quote_source = line[message.end():] if message else line
             if message and message["prompt"]:
                 # The read command's final argument is the variable receiving the input.
-                copy = copy.rsplit(maxsplit=1)[0]
+                quote_source = quote_source.rsplit(maxsplit=1)[0]
             # The right-hand side of a pipeline is a command, not copy.
-            copy = re.split(r" \| compose |(?<=['\"]) \| ", copy, maxsplit=1)[0]
-            if open_quote and open_quote in copy:
-                copy = copy.split(open_quote, 1)[0]
+            quote_source = re.split(r" \| compose |(?<=['\"]) \| ", quote_source, maxsplit=1)[0]
+            if open_quote and open_quote in quote_source:
                 open_quote = ""
-            elif message and copy.startswith(("'", '"')) and copy.count(copy[0]) == 1:
-                open_quote = copy[0]
-            copy = re.sub(r"\$\{?\w+|--[\w-]+", "", copy)
-            for label in labels.get(function, ()):
-                copy = copy.replace(label, "")
-            if english.search(copy.replace("\\n", " ")):
-                offenders.append(f"{script.name}:{number}: {line.strip()}")
+            elif message and quote_source.startswith(("'", '"')) and quote_source.count(quote_source[0]) == 1:
+                open_quote = quote_source[0]
             continued = line.endswith("\\")
+    offenders.extend(f"{approved_file.name}:{number}: Stale approval: {line}"
+                     for number, line in enumerate(approved_lines, 1) if line not in checked)
+    offenders.extend(f"{script.name}: Excluded function not found: {name}"
+                     for name in sorted(excluded_functions - functions))
     return offenders
 
 

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from installer_test_process import RELEASE_ASSETS, english_output_lines, install_interrupt_handlers, managed_process, run, unittest_main
+from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, output_guard_violations, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TARGET = runpy.run_path(str(ROOT / "backend/app/deployment.py"))["TARGET"]
@@ -123,16 +123,8 @@ class SelfHostTests(unittest.TestCase):
             "legacy_archive_pack", "move_cleanup", "move_data", "move_tool", "move_tool_source",
         }
         source = ROOT / "scripts/self-host.sh"
-        offenders = english_output_lines(
-            source, excluded_functions=excluded_functions,
-            allowed_labels={
-                # The command synopsis, log path and section references use these exact identifiers.
-                "usage": ("COMMAND", "<config-directory>"),
-                "refuse_legacy_volumes": ("Existing installations with named volumes",),
-                "doctor_proxy_subnet": ("Changing the proxy subnet",),
-                # The previous release's deploy-server.sh uses this label to redact the token.
-                "start_stack": ("Setup token: ",),
-            },
+        offenders = output_guard_violations(
+            source, ROOT / "scripts/self-host-output-approved.txt", excluded_functions=excluded_functions,
         )
         self.assertFalse(offenders, "\n".join(offenders))
 

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from installer_test_process import RELEASE_ASSETS as ASSETS, english_output_lines, install_interrupt_handlers, run, unittest_main
+from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, output_guard_violations, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
@@ -105,12 +105,30 @@ elif name == "self-host.sh":
 class InstallTests(unittest.TestCase):
     def test_installer_output_uses_german(self):
         # The bootstrap help is outside this translation pass.
-        offenders = english_output_lines(ROOT / "install.sh", excluded_functions={"usage"})
+        offenders = output_guard_violations(
+            SCRIPT, ROOT / "scripts/install-output-approved.txt", excluded_functions={"usage"},
+        )
         self.assertFalse(offenders, "\n".join(offenders))
 
+    def test_language_guard_reports_unapproved_output(self):
+        samples = (
+            r'''printf 'App ready: %s\n' "$url"''',
+            r'''printf 'Browser setup: %s/setup\n' "$url"''',
+            r"printf 'CLI alternative: bash scripts/self-host.sh admin\n'",
+            "fail 'Wrong image digest.'",
+            'fail "Port $X busy; pick another."',
+        )
+        script = self.base / "guard-samples.sh"
+        script.write_text("samples() {\n" + "".join(f"    {sample}\n" for sample in samples) + "}\n")
+        approved = self.base / "guard-approved.txt"
+        approved.write_text("")
+        offenders = output_guard_violations(script, approved, excluded_functions=set())
+        for number, sample in enumerate(samples, 2):
+            with self.subTest(sample=sample):
+                self.assertIn(f"{script.name}:{number}: {sample}", offenders)
+
     def test_language_guard_reports_every_output_shape(self):
-        # Each shape is a statement template with an English message the guard must report and a German one
-        # it must not. "Option" and "Daemon" are German words, so the lookalike sample must stay unreported.
+        # Each shape pairs unapproved English copy with approved German copy.
         shapes = (
             ("fail '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
             ("echo '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
@@ -126,25 +144,46 @@ class InstallTests(unittest.TestCase):
             ("cat >&2 <<'MSG'\n{}\nMSG", "The directory is missing.", "Das Verzeichnis fehlt."),
             ("cat <<EOF\n{}\nEOF", "The directory is missing.", "Das Verzeichnis fehlt."),
             ("cat <<'HELP'\n{}\nHELP", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf '%s\\n' \\\n    '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf 'Verwalino\n{}\\n'", "The directory is missing.", "Das Verzeichnis fehlt."),
         )
-        lines, expected = [], set()
+        lines, expected = [], []
+        approved_lines = ["printf '%s\\n' \\", "printf 'Verwalino"]
         for function, english in (("english_samples", True), ("german_samples", False), ("excluded_samples", True)):
             lines.append(f"{function}() {{")
             for template, english_message, german_message in shapes:
                 message = english_message if english else german_message
                 for line in template.format(message).splitlines():
                     lines.append(line)
-                    if function == "english_samples" and message in line:
-                        expected.add(len(lines))
+                    if message in line:
+                        if function == "english_samples":
+                            expected.append(f"guard-samples.sh:{len(lines)}: {line.strip()}")
+                        elif function == "german_samples":
+                            approved_lines.append(line.strip())
             lines.append("}")
         # Arithmetic shifts and here-strings are no heredocs: the English line after them is not output.
         lines += ["no_heredocs() {", "    number=$(( (number << 8) + 1 ))", '    IFS=. read -r -a parts <<< "$1"',
                   "    compose_call 'The directory is missing.'", "}"]
-        script = Path(self.temp.name) / "guard-samples.sh"
+        script = self.base / "guard-samples.sh"
         script.write_text("\n".join(lines) + "\n")
-        offenders = english_output_lines(script, excluded_functions={"excluded_samples"})
-        reported = {int(offender.split(":")[1]) for offender in offenders}
-        self.assertEqual(reported, expected, "\n".join(f"{n}: {lines[n - 1]}" for n in sorted(expected ^ reported)))
+        approved = self.base / "guard-approved.txt"
+        approved.write_text("\n".join(approved_lines) + "\n")
+        offenders = output_guard_violations(script, approved, excluded_functions={"excluded_samples"})
+        self.assertEqual(offenders, expected)
+
+    def test_language_guard_reports_stale_approvals_and_exclusions(self):
+        sample = "fail 'Das Verzeichnis fehlt.'"
+        script = self.base / "guard-samples.sh"
+        script.write_text(f"excluded_samples() {{\n    {sample}\n}}\n")
+        approved = self.base / "guard-approved.txt"
+        approved.write_text(f"{sample}\n")
+        offenders = output_guard_violations(
+            script, approved, excluded_functions={"excluded_samples", "missing_samples"},
+        )
+        self.assertEqual(offenders, [
+            f"{approved.name}:1: Stale approval: {sample}",
+            f"{script.name}: Excluded function not found: missing_samples",
+        ])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
