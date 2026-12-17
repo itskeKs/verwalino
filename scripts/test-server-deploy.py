@@ -1924,6 +1924,8 @@ class StagingLayoutTests(unittest.TestCase):
                 self.assertEqual(children.count(robots_header), 1)
                 children = [header for header in children if header != robots_header]
             if tokens == ("handle", "/robots.txt"):
+                # Only the response: its text is pinned by the robots test above, and nothing else may sit here.
+                self.assertEqual(children, [(("respond", "<<ROBOTS"), None)])
                 robots_handlers += 1
             elif (tokens, children) == (("handle",), [(("reverse_proxy", "staging-app:8000"), None)]):
                 without_staging_additions.append((("reverse_proxy", "app:8000"), None))
