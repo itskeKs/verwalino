@@ -114,7 +114,7 @@ def setup():
 def second():
     before = {path: (installation / path).read_bytes() for path in installed_files()}
     refused = install(installation, "--port", str(port))
-    require(refused.returncode != 0 and "Configuration exists; use --force" in refused.stderr,
+    require(refused.returncode != 0 and "Die Konfiguration ist bereits vorhanden. Verwenden Sie --force" in refused.stderr,
             "Repeat install must refuse existing configuration with a clear --force message.")
     retried = install(installation, "--force")
     require(retried.returncode == 0, "Retry with --force must succeed.")
@@ -150,7 +150,7 @@ def unlisten():
 
 def busy():
     rejected = install(work / "busy", "--port", str(port))
-    message = f"Port {port} is already in use"
+    message = f"Port {port} ist bereits belegt"
     require(rejected.returncode != 0 and message in rejected.stderr,
             "Init must refuse an occupied port with the documented message.")
     require(not (work / "busy/.env.selfhost").exists(), "Refused init must not create private configuration.")

@@ -1,0 +1,236 @@
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+Aufruf: bash scripts/self-host.sh COMMAND
+init [--https DOMAIN] [--port PORT] [--image REGISTRY/IMAGE@sha256:DIGEST]
+[--proxy-subnet PRIVATE_IPV4_CIDR]
+start                         Image bauen oder laden, Datenbank migrieren, Verwalino starten
+Bei leerer Installation den Einrichtungs-Token für den Browser anzeigen
+admin --org NAME --email EMAIL [--name NAME] [--password-stdin]
+diagnose [--out DIR]           Diagnosepaket ohne sensible Angaben in diagnostics/ neben der Konfiguration speichern
+status                        Container dieser Installation anzeigen
+doctor                        Installation prüfen und Hinweise ausgeben. Bei blockierenden Fehlern gilt Exit-Code 1.
+stop                          Container anhalten, ohne Daten zu löschen
+backup [--out DIR]            Datenbank und Dokumente im laufenden Betrieb sichern
+restore FILE [--yes]          Daten einer angehaltenen Installation ersetzen
+update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]
+Daten sichern, migrieren und prüfen. Bei einem Fehler Daten wiederherstellen.
+move-data                     Daten aus den benannten Volumes ins Datenverzeichnis verschieben
+Standardmäßig läuft Verwalino lokal per HTTP auf 127.0.0.1:18080. SMTP ist aus.
+KI bleibt aus, bis ein Administrator sie in den Einstellungen konfiguriert.
+Für den optionalen Mailversand tragen Sie HV_SMTP_HOST und HV_SMTP_FROM in die private Konfiguration ein.
+Weitere Einstellungen: HV_SMTP_PORT (Standard 587, Bereich 1–65535),
+HV_SMTP_SECURITY (starttls oder tls, Standard starttls),
+HV_SMTP_USERNAME und HV_SMTP_PASSWORD (nur gemeinsam), HV_SMTP_TIMEOUT_SECONDS (Standard 15, Bereich 1–60).
+Für Änderungen an den Mail-Einstellungen ist kein erneutes „init“ erforderlich. Siehe DEPLOY.md.
+SMTP-Werte dürfen wegen der Compose-Interpolation kein $ enthalten.
+Leerraum am Anfang und Ende von Host und Absender wird entfernt. Werte, die nur aus Leerraum bestehen, sind ungültig.
+Ungültige Mail-Einstellungen blockieren auch „stop“ und „status“, bis Sie die Werte korrigiert haben.
+Anfragen erhalten immer eine ID. Die optionale Fehlerverfolgung ist standardmäßig aus.
+HV_SUPPORT_URL legt den Link für manuelle Meldungen fest. Exportieren Sie die Variable außerhalb der privaten Konfiguration.
+HV_DIAGNOSTICS_DIR legt das Verzeichnis für den Fehlerpuffer pro Host fest. Setzen Sie die Variable im API-Prozess. Siehe DEPLOY.md.
+HV_SESSION_MAX_AGE_SECONDS legt fest, wie viele Sekunden ein Sitzungs-Cookie gültig bleibt (Standard 7200, höchstens 2592000 = 30 Tage). Setzen Sie die Variable im API-Prozess außerhalb der privaten Konfiguration. Compose reicht sie nicht weiter. Bei einem höheren Wert verweigert die Anwendung den Start.
+Abmeldungen werden unabhängig vom eingestellten Wert 30 Tage lang gespeichert. Ein höherer Wert macht daher kein Cookie einer abgemeldeten Sitzung wieder gültig. Erhöhen Sie den Wert frühestens 30 Tage nach einem Upgrade von v0.5.1 oder älter. Ein Wechsel von SESSION_SECRET ist kein Ersatz, da er auch zweite Faktoren und gespeicherte KI-Schlüssel ungültig macht. Siehe DEPLOY.md.
+HV_ERROR_TRACKING_DSN und HV_ERROR_TRACKING_ENVIRONMENT aktivieren die Fehlerverfolgung für die App und die Worker. Exportieren Sie beide Variablen außerhalb der privaten Konfiguration. Siehe DEPLOY.md.
+Exportieren Sie HV_RELEASE_ID, um die Version in der Fehlerverfolgung zu kennzeichnen. Standard ist die App-Version 0.1.0.
+Der declaration-worker verarbeitet auch Rechnungen, mit den eigenen Modellen der Organisation und erst nach deren Zustimmung.
+Exportieren Sie HV_INVOICE_EXTRACTION_ENABLED=false außerhalb der privaten Konfiguration, um dies für die App und den Worker auszuschalten. Siehe DEPLOY.md.
+Der optionale inbox-worker (Profil inbox, ClamAV-Signaturen) prüft Dateien. Er hat keine Passwörter oder Schlüssel und keinen Netzwerkzugang zu einem KI-Anbieter.
+Der declaration-worker liest unstrukturierte Dokumente im Posteingang mit den Modellen der Organisation und erst nach deren Zustimmung. Siehe DEPLOY.md.
+Die Befehle „start“, „stop“ und „update“ halten auch einen vorhandenen inbox-worker an. Starten Sie ihn erneut, sobald die App bereit ist.
+VERWALINO_CONFIG legt den Pfad zur privaten Konfigurationsdatei fest (Standard: .env.selfhost).
+VERWALINO_DATA_DIR in der privaten Konfiguration legt das Datenverzeichnis auf dem Host fest
+(Standard: infra/data neben docker-compose.yml). Verwenden Sie einen absoluten Pfad
+ohne Leerraum, : oder $. PostgreSQL und Dokumente liegen in den Unterverzeichnissen
+postgres/ und documents/. Führen Sie für bestehende Installationen mit benannten Volumes „move-data“ aus. Siehe DEPLOY.md.
+Bei einem Image mit Digest benötigt „update“ die Option --image. Ein lokales Image wird neu gebaut.
+Dieses Skript bietet keine unbeaufsichtigten Updates, keine Rückstufung von Migrationen und kein Löschen von Volumes an.
+„update“ bewahrt das Backup auf. Bei einer Wiederherstellung gehen Schreibzugriffe nach dem Backup verloren.
+Die Ausfallzeit beim Update umfasst auch das Backup. Schreibende App-Dienste werden zuerst angehalten. Pausieren Sie externe Schreibzugriffe.
+Nach erfolgreichen lokalen Updates werden temporäre Update-Tags und ältere Tags für die Wiederherstellung entfernt.
+„update“ protokolliert die Umstellung und die Wiederherstellung in <config-directory>/logs/update-*.log.
+tmux oder screen sind optional. Eine geschlossene Ausgabe-Pipe unterbricht die Wiederherstellung nicht.
+„init“ und „start“ lehnen einen belegten App-Port ab. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.
+Backups enthalten weder die private Konfiguration noch Passwörter, Schlüssel oder Zertifikate. Sichern Sie die Konfiguration separat.
+Backups landen standardmäßig im privaten Verzeichnis backups/ der Installation. Das Wurzelverzeichnis der Installation ist als Ziel unzulässig.
+„restore“ bereitet Datenbank und Dokumente in einem Zwischenbereich vor, bevor es die Daten der angehaltenen Installation ersetzt.
+Wenn .restore-*-Verzeichnisse übrig geblieben sind, prüfen Sie die aktiven Daten und entfernen Sie das Zwischenverzeichnis, bevor Sie „restore“ wiederholen.
+Öffnen Sie beim ersten Start die angezeigte /setup-Adresse und geben Sie den Einrichtungs-Token ein. Er gilt 24 Stunden.
+Ein weiterer Aufruf von „start“ ersetzt einen unbenutzten Token. Der Token wird nie in dieser Datei gespeichert.
+Der Befehl „admin“ ist die Alternative zur Einrichtung im Browser.
+Für die öffentliche Registrierung benötigen Sie eine separate gehostete Installation mit HV_PUBLIC_HOST und SMTP.
+Der portable Installer aktiviert die öffentliche Registrierung nicht.
+Sie können die App für den verwalteten Server über config/.env.hosted-app aktivieren (nur deploy-server.sh). Siehe DEPLOY.md.
+Tragen Sie HV_DEPLOYMENT_MODE, HV_PUBLIC_HOST und HV_ALLOWED_HOSTS niemals in die private Konfiguration des Installers ein.
+Für Anmeldesperren gelten beim Selbsthosting weniger strenge Regeln. Caddys privates Proxy-Subnetz liefert FORWARDED_ALLOW_IPS,
+damit Anmeldeversuche pro Client-IP begrenzt werden können. Den Befehl „admin_cli unlock“ finden Sie in DEPLOY.md.
+fail "Port $VERWALINO_PORT ist bereits belegt. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt."
+printf '%s\n' "$number"
+validate_port "$VERWALINO_PORT" || fail 'Der Port muss zwischen 1024 und 65535 liegen.'
+validate_image "$VERWALINO_IMAGE" || fail 'Verwenden Sie das lokal gebaute Image oder geben Sie ein Image mit SHA-256-Digest an.'
+validate_subnet "$VERWALINO_PROXY_SUBNET" || fail 'Geben Sie für das Proxy-Subnetz die Netzadresse eines privaten IPv4-Netzes mit einem Präfix von /24 bis /28 an.'
+fail 'VERWALINO_DATA_DIR muss ein absoluter Pfad ohne Leerraum, : oder $ sein.'
+local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Im lokalen Modus darf keine Domain angegeben sein.' ;;
+https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS benötigt einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
+*) fail 'Unbekannter Installationsmodus.' ;;
+[[ "${!key}" != *'$'* ]] || fail "$key darf kein \$ enthalten (Compose-Interpolation)."
+fail 'HV_SMTP_HOST und HV_SMTP_FROM müssen gemeinsam gesetzt oder beide leer sein.'
+*) fail 'HV_SMTP_SECURITY muss starttls oder tls sein; plain ist nicht erlaubt.' ;;
+fail 'HV_SMTP_USERNAME und HV_SMTP_PASSWORD müssen gemeinsam gesetzt oder beide leer sein.'
+fail 'HV_SMTP_PORT muss eine ganze Zahl zwischen 1 und 65535 sein.'
+fail 'HV_SMTP_TIMEOUT_SECONDS muss eine ganze Zahl zwischen 1 und 60 sein.'
+mkdir "$CONFIG.lock" 2>/dev/null || { printf 'Ein anderer Vorgang läuft bereits. Wenn kein Vorgang läuft, prüfen Sie, ob das .lock-Verzeichnis von einem früheren Vorgang übrig geblieben ist.\n' >&2; return 1; }
+[[ ! -L "$CONFIG" && -f "$CONFIG" ]] || fail 'Führen Sie zuerst „init“ aus. Die Konfigurationsdatei darf kein symbolischer Link sein.'
+private_config_mode || fail 'Die Konfigurationsdatei muss die Dateirechte 0600 oder 0400 haben.'
+[[ "$line" = *=* ]] || fail 'Ungültige Zeile in der Konfigurationsdatei.'
+*) fail 'Unbekannter Konfigurationsschlüssel.' ;;
+[[ "$seen" != *"|$key|"* ]] || fail 'Doppelter Konfigurationsschlüssel.'
+[[ "$seen" = *"|$key|"* ]] || fail 'Die Konfigurationsdatei ist unvollständig. Stellen Sie die ursprüngliche Datei wieder her, ohne neue Passwörter und Schlüssel zu erzeugen.'
+[[ "${!key}" =~ ^[a-f0-9]{64}$ ]] || fail 'Passwörter und Schlüssel müssen aus 64 Hexadezimalzeichen in Kleinbuchstaben bestehen.'
+printf 'https://%s\n' "$VERWALINO_DOMAIN"
+printf 'http://127.0.0.1:%s\n' "$VERWALINO_PORT"
+data_directory() { printf '%s\n' "${VERWALINO_DATA_DIR:-$ROOT/infra/data}"; }
+fail 'Docker-Volumes konnten nicht geprüft werden. Es wurde nichts geändert.'
+[[ -z "$legacy" ]] || fail "Abbruch: Die Docker-Volumes $legacy sind noch vorhanden, aber $directory/postgres fehlt oder ist leer.
+Es wurde nichts geändert. Ein Start würde mit einer leeren Datenbank beginnen. Die Daten verschiebt: bash scripts/self-host.sh move-data
+Siehe DEPLOY.md, Abschnitt Existing installations with named volumes."
+fail "Abbruch: Das Datenverzeichnis $VERWALINO_DATA_DIR existiert nicht oder ist kein Verzeichnis.
+Es wurde nichts geändert. Das Verzeichnis muss vor dem Befehl vorhanden sein (zum Beispiel muss die Festplatte eingebunden sein)."
+fail "Abbruch: Die Unterverzeichnisse postgres und documents in $directory konnten nicht angelegt werden. Es wurde kein Container gestartet."
+printf '%s=%s\n' "$key" "${!key}"
+doctor_report() {
+printf '%s %s: %s\n' "$1" "$2" "$3"
+doctor_report WARN "$label" 'Speicher nicht messbar; freien Platz am Docker-Host bzw. in Docker Desktop und im Checkout mit df -Pk prüfen.'
+doctor_report FEHLER "$label" 'Weniger als 2 GiB frei; Speicher freigeben oder Datenträger vergrößern, dann doctor erneut ausführen.'
+doctor_report WARN "$label" 'Weniger als 10 GiB frei; vor Backups und Updates Speicher freigeben oder Datenträger vergrößern.'
+doctor_report OK "$label" 'Mindestens 10 GiB frei; vor Backups zusätzlichen Platz für Datenkopien vorhalten.'
+printf -v "doctor_${service}_read" '%s' 1
+printf -v "doctor_${service}_state" '%s' "$state"
+printf -v "doctor_${service}_health" '%s' "$health"
+printf -v "doctor_${service}_id" '%s' "$id"
+doctor_report WARN "Container $service" "Status nicht prüfbar; Docker und Konfiguration prüfen. $hint"
+doctor_report OK "Container $service" "Läuft${health:+ und ist gesund}; bei Problemen Protokolle ansehen: $doctor_logs $service"
+doctor_report WARN "Container $service" "Healthcheck fehlt. $hint"
+restarting:*|*:unhealthy|dead:*|paused:*) doctor_report FEHLER "Container $service" "Zustand $state${health:+/$health}. $hint" ;;
+*) doctor_report WARN "Container $service" "Zustand ${state:-nicht angelegt}${health:+/$health}. $hint" ;;
+doctor_report WARN "Port $port" 'Belegung nicht prüfbar; ss (iproute2), lsof oder nc installieren und doctor erneut ausführen.'
+doctor_report OK "Port $port" "Vom eigenen Container $service veröffentlicht; bei Problemen $doctor_logs $service ausführen."
+doctor_report FEHLER "Port $port" "Durch einen fremden Dienst belegt; mit ss -ltnp oder lsof -iTCP:$port den Dienst ermitteln und dessen Portfreigabe korrigieren."
+doctor_report OK "Port $port" 'Frei; die Installation kann diesen Port beim nächsten start belegen.'
+doctor_report WARN Proxy-Subnetz 'Docker-Netzwerke oder Proxy-Subnetz nicht lesbar; Docker-Daemon und VERWALINO_PROXY_SUBNET prüfen, Überschneidungen mit docker network ls und docker network inspect vergleichen, dann doctor erneut ausführen.'
+doctor_report FEHLER Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit dem Docker-Netzwerk $name ($subnet); VERWALINO_PROXY_SUBNET in der privaten Konfiguration auf einen freien privaten Bereich (/24 bis /28) setzen. Vorgehen in DEPLOY.md, Abschnitt \"Changing the proxy subnet\", danach doctor erneut ausführen."
+doctor_report OK Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit keinem anderen Docker-Netzwerk; nach einer Änderung des Bereichs doctor vor start erneut ausführen."
+doctor_report WARN Migration 'Datenbank läuft nicht; bash scripts/self-host.sh start ausführen und doctor wiederholen.'
+doctor_report WARN Organisation 'Datenbank läuft nicht; nach start mit bash scripts/self-host.sh admin --org NAME --email EMAIL die erste Organisation anlegen.'
+doctor_report WARN Migration "Datenbankabfrage fehlgeschlagen; $doctor_logs db ausführen und ursprüngliche Konfiguration prüfen."
+doctor_report WARN Migration 'Noch nicht initialisiert; bash scripts/self-host.sh start initialisiert und migriert die Datenbank.'
+doctor_report WARN Migration "Schema nicht lesbar; $doctor_logs db ausführen und bash scripts/self-host.sh start prüfen."
+doctor_report WARN Migration 'Schema unbekannt oder mehrdeutig; alembic_version prüfen, vor manuellen Änderungen ein Backup erstellen.'
+doctor_report WARN Migration 'Konfiguriertes Image fehlt; nach Backup mit bash scripts/self-host.sh start bereitstellen und doctor wiederholen.'
+doctor_report WARN Migration 'Imageziel nicht lesbar; das konfigurierte Image bereitstellen und doctor wiederholen.'
+doctor_report FEHLER Migration "Datenbank $schema ist neuer als Imageziel $target; passendes neueres Image verwenden, kein Downgrade ausführen."
+doctor_report WARN Migration "Datenbank $schema liegt hinter Imageziel $target; nach Backup bash scripts/self-host.sh start ausführen, start migriert."
+doctor_report OK Migration "Datenbank und Image stehen auf $target; vor einem Versionswechsel ein Backup erstellen."
+doctor_report WARN Organisation "Organisationen nicht lesbar; $doctor_logs db prüfen, dann start und bei Bedarf bash scripts/self-host.sh admin --org NAME --email EMAIL ausführen."
+doctor_report WARN Organisation "Noch keine Organisation. Öffnen Sie $(application_url)/setup im Browser und geben Sie den von start ausgegebenen Einrichtungs-Token ein. Ein erneuter Aufruf von start gibt einen neuen Token aus. Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL"
+doctor_report OK Organisation "$count Organisation(en) vorhanden; Administratorzugang bei Bedarf mit bash scripts/self-host.sh admin --org NAME --email EMAIL anlegen."
+printf '%s\n' "$address"
+done < <(printf '%s\n' "$addresses" | awk '{for (i=1;i<NF;i++) if ($i=="inet" || $i=="inet6") print $(i+1)}')
+doctor_report WARN DNS 'Domain ungültig; VERWALINO_DOMAIN in der privaten Konfiguration korrigieren und DNS erneut prüfen.'
+doctor_report WARN DNS-Ziel 'Domain ungültig; zuerst Domain korrigieren, dann A/AAAA mit den öffentlichen Hostadressen vergleichen.'
+addresses=$(printf '%s\n' "$resolved" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$|^[0-9a-fA-F]*:[0-9a-fA-F:]+$/ {print}' | sort -u)
+doctor_report WARN DNS 'Kein DNS-Werkzeug vorhanden; getent, dig oder host installieren und doctor erneut ausführen.'
+doctor_report FEHLER DNS 'Keine A/AAAA-Adresse gefunden; DNS-Einträge der konfigurierten Domain anlegen bzw. korrigieren.'
+doctor_report OK DNS 'A/AAAA-Auflösung vorhanden; bei Änderungen DNS-Einträge erneut mit doctor prüfen.'
+doctor_report WARN DNS-Ziel 'Öffentliche Hostadresse oder DNS-Ziel nicht bestimmbar (z. B. NAT/Docker Desktop); A/AAAA im DNS manuell mit der öffentlichen Serveradresse vergleichen.'
+doctor_report WARN DNS-Ziel 'DNS zeigt auf keine öffentliche Schnittstellenadresse dieses Hosts; Proxy (z. B. Cloudflare), NAT/Elastic IP oder /etc/hosts können dies erklären. A/AAAA und öffentliches Ziel manuell prüfen.'
+doctor_report WARN DNS-Ziel 'Nicht alle DNS-Adressen passen zum Host; insbesondere veraltete AAAA-Einträge korrigieren oder entfernen.'
+doctor_report OK DNS-Ziel 'DNS-Adressen passen zu öffentlichen Hostadressen; externe Erreichbarkeit zusätzlich von außerhalb prüfen.'
+doctor_report OK Domain 'DNS-Hostname gültig; bei Domainwechsel Konfiguration und DNS gemeinsam prüfen.'
+doctor_report FEHLER Domain 'Ungültiger DNS-Hostname; VERWALINO_DOMAIN ohne Schema, Port oder Großbuchstaben eintragen.'
+doctor_report WARN "Erreichbarkeit $port" "Verbindung nicht prüfbar; nc installieren und nc -z -w 2 127.0.0.1 $port ausführen."
+doctor_report OK "Erreichbarkeit $port" 'Lokal erreichbar; Firewall und Weiterleitung zusätzlich von außerhalb prüfen.'
+doctor_report WARN "Erreichbarkeit $port" 'Lokal nicht erreichbar; bash scripts/self-host.sh start ausführen, danach Portfreigaben und Firewall prüfen.'
+doctor_report WARN Zertifikat 'Caddy läuft nicht; bash scripts/self-host.sh start ausführen und Zertifikatsausstellung abwarten.'
+doctor_report WARN Zertifikat "Kein Domainzertifikat lesbar; DNS und Portfreigaben prüfen, dann $doctor_logs caddy ausführen und Ausstellung abwarten."
+doctor_report OK Zertifikat "Domainzertifikat im Caddy-Datenvolume vorhanden; bei TLS-Problemen $doctor_logs caddy ausführen."
+! printf '%s\n' "$certificate" | openssl x509 -noout -enddate >/dev/null 2>&1; then
+doctor_report WARN Zertifikatslaufzeit 'TLS-Zertifikat nicht prüfbar; OpenSSL installieren, Caddy starten und Verbindung zu 127.0.0.1:443 mit der Domain als SNI prüfen.'
+elif ! printf '%s\n' "$certificate" | openssl x509 -checkend 1209600 -noout >/dev/null 2>&1; then
+doctor_report WARN Zertifikatslaufzeit "Zertifikat läuft innerhalb von 14 Tagen ab oder ist abgelaufen; DNS/Ports und Erneuerungsfehler mit $doctor_logs caddy prüfen."
+doctor_report OK Zertifikatslaufzeit 'Zertifikat noch mindestens 14 Tage gültig; automatische Erneuerung in den Caddy-Protokollen beobachten.'
+doctor_report OK Docker 'Docker vorhanden; bei Problemen Docker-Daemon und Kontext prüfen.'
+doctor_report FEHLER Docker 'Docker fehlt; Docker Engine ab Version 24 oder Docker Desktop installieren.'
+doctor_report OK Docker-Daemon 'Docker-Daemon erreichbar; diesen Docker-Kontext für start beibehalten.'
+doctor_report FEHLER Docker-Daemon 'Docker-Daemon nicht erreichbar; Docker starten und Zugriffsrechte sowie docker context prüfen.'
+doctor_report OK Docker-Version 'Docker mindestens Version 24; bei Aktualisierungen die Mindestversion beibehalten.'
+doctor_report FEHLER Docker-Version 'Docker-Version unbekannt oder älter als 24; Daemonzugriff herstellen bzw. Docker aktualisieren.'
+doctor_report OK Compose 'Compose mindestens 2.24; dieses Compose-Plugin für start verwenden.'
+doctor_report FEHLER Compose 'Compose ab 2.24 fehlt; Docker-Compose-Plugin installieren oder aktualisieren.'
+doctor_report OK Konfiguration 'Private Konfigurationsdatei vorhanden; Originaldatei separat sichern.'
+doctor_report FEHLER Konfiguration 'Konfiguration fehlt oder ist unsicher; bei neuer Installation init ausführen, sonst Originaldatei als reguläre .env.*-Datei wiederherstellen (kein Symlink).'
+doctor_report OK Dateirechte 'Modus 0600 oder 0400; private Zugriffsrechte beibehalten.'
+doctor_report FEHLER Dateirechte "Private reguläre Datei wiederherstellen und chmod 600 \"$CONFIG\" ausführen; kein Gruppen- oder Weltzugriff."
+doctor_report OK Einstellungen 'Konfiguration vollständig und gültig; Passwörter und Schlüssel beim Bearbeiten beibehalten.'
+printf 'Mail: konfiguriert (%s:%s, %s)\n' "$HV_SMTP_HOST" "${HV_SMTP_PORT:-587}" "${HV_SMTP_SECURITY:-starttls}"
+printf 'Mail: aus\n'
+doctor_report FEHLER Einstellungen 'Konfiguration unvollständig oder ungültig; Originaldatei wiederherstellen bzw. Werte gemäß DEPLOY.md korrigieren, bestehende Passwörter und Schlüssel nicht neu erzeugen.'
+doctor_report OK Installation 'Keine Container vorhanden (vor dem ersten Start oder nach dem Entfernen der Container); mit bash scripts/self-host.sh start starten, danach doctor erneut ausführen.'
+doctor_report WARN Port 'Installationsmodus oder Port nicht lesbar; private Konfiguration wiederherstellen und doctor erneut ausführen.'
+printf 'Zusammenfassung: %s OK, %s WARN, %s FEHLER.\n' "$doctor_ok" "$doctor_warn" "$doctor_errors"
+[[ "$#" -ge 2 ]] || fail 'Für eine Option von „init“ fehlt ein Wert.'
+*) fail 'Unbekannte Option für „init“.' ;;
+[[ ! -L "$CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
+[[ "$explicit" = 0 ]] || fail 'Die Konfiguration ist bereits vorhanden. „init“ ändert keine bestehende Installation.'
+printf 'Vorhandene Konfiguration bleibt unverändert: %s\n' "$CONFIG"
+command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um Passwörter und Schlüssel zu erzeugen.'
+[[ -d "$(dirname "$CONFIG")" ]] || fail 'Das Verzeichnis für die Konfigurationsdatei muss bereits vorhanden sein.'
+printf '# Private Verwalino-Konfiguration. Sichern Sie diese Datei zusammen mit Ihren Daten.\n'
+value=$(openssl rand -hex 32) || fail 'Ein Passwort oder Schlüssel konnte nicht erzeugt werden.'
+[[ "$value" =~ ^[a-f0-9]{64}$ ]] || fail 'Ein erzeugtes Passwort oder ein erzeugter Schlüssel hat ein ungültiges Format.'
+printf '%s=%s\n' "$key" "$value"
+ln "$TMP_DIR/config" "$CONFIG" || fail 'Die Konfigurationsdatei wurde zwischenzeitlich angelegt. Es wurde nichts überschrieben.'
+printf 'Konfiguration erstellt: %s\nNächster Schritt: bash scripts/self-host.sh start\n' "$CONFIG"
+[[ "$#" -ge 2 && -n "$2" ]] || fail 'Für eine Option von „admin“ fehlt ein Wert.'
+*) fail 'Unbekannte Option für „admin“. Geben Sie Passwörter nur im Terminal oder über die Standardeingabe ein.' ;;
+[[ -n "$org" && -n "$email" ]] || fail 'Geben Sie für „admin“ die Optionen --org und --email an.'
+IFS= read -r password || fail 'Geben Sie das Passwort über die Standardeingabe in einer Zeile mit abschließendem Zeilenumbruch ein.'
+[[ -t 0 ]] || fail 'Verwenden Sie für die Einrichtung ohne Terminal --password-stdin.'
+IFS= read -r -s -p 'Administratorpasswort (12–128 Zeichen): ' password
+printf '\n' >&2
+IFS= read -r -s -p 'Passwort wiederholen: ' confirmation
+[[ "$password" = "$confirmation" ]] || fail 'Die Passwörter stimmen nicht überein.'
+[[ ${#password} -ge 12 && ${#password} -le 512 ]] || fail 'Das Administratorpasswort muss 12 bis 128 Zeichen enthalten.'
+printf '%s\n' "$password" | compose run --rm --no-deps -T bootstrap \
+--org "$org" --email "$email" --name "$name" --password-stdin
+if [[ "$#" != 0 ]]; then [[ "$#" = 2 && "$1" = --out && -n "$2" ]] || fail 'Verwenden Sie: diagnose [--out DIR].'; out="$2"; fi
+[[ ! -L "$out" ]] || fail 'Das Ausgabeverzeichnis darf kein symbolischer Link sein.'
+[[ -d "$out" ]] || fail 'Der Ausgabepfad ist kein Verzeichnis.'
+[[ -w "$out" ]] || fail 'Das Ausgabeverzeichnis ist nicht beschreibbar.'
+printf '%s\n' "$destination"
+[[ "$count" =~ ^[0-9]+$ ]] || fail 'Es konnte nicht geprüft werden, ob die Einrichtung erforderlich ist.'
+command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um den Einrichtungs-Token zu erzeugen.'
+SETUP_TOKEN=$(openssl rand -hex 32) || fail 'Der Einrichtungs-Token konnte nicht erzeugt werden.'
+[[ "$SETUP_TOKEN" =~ ^[a-f0-9]{64}$ ]] || fail 'Der erzeugte Einrichtungs-Token hat ein ungültiges Format.'
+token_hash=$(printf '%s' "$SETUP_TOKEN" | openssl dgst -sha256)
+[[ "$token_hash" =~ ^[a-f0-9]{64}$ ]] || fail 'Der Hashwert des Einrichtungs-Tokens konnte nicht berechnet werden.'
+issued=$(printf '%s\n' "BEGIN;
+LOCK TABLE public.organization IN SHARE ROW EXCLUSIVE MODE;
+INSERT INTO public.setup_token(token_hash)
+SELECT decode('$token_hash','hex') WHERE NOT EXISTS(SELECT 1 FROM public.organization)
+ON CONFLICT (singleton) DO UPDATE
+SET token_hash=EXCLUDED.token_hash,created_at=clock_timestamp(),used_at=NULL
+RETURNING singleton;
+COMMIT;" | compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung \
+--set ON_ERROR_STOP=1 -qAt)
+[[ "$issued" = t ]] || fail 'Der Einrichtungs-Token wurde nicht ausgegeben. Führen Sie „start“ erneut aus, um die Installation noch einmal zu prüfen.'
+printf 'Datenbank wurde migriert.\n'
+printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$app_url"
+printf 'Verwalino ist bereit: %s\n' "$app_url"
+printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
+printf 'Einrichtung im Browser: %s/setup\nSetup token: %s\nDer Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt ihn.\n' "$app_url" "$SETUP_TOKEN"
+printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'
+config_filename_valid || fail 'Der Name der Konfigurationsdatei muss mit .env. beginnen, damit Git und Image-Builds die Datei auslassen.'
+doctor) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.'; doctor; exit $? ;;
+start|status|stop) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.' ;;
+move-data) [[ "$#" = 0 ]] || fail 'Dieser Befehl akzeptiert keine zusätzlichen Argumente.' ;;
+*) usage >&2; fail 'Unbekannter Befehl.' ;;
+command -v docker >/dev/null || fail 'Docker mit Compose v2 ist erforderlich.'
