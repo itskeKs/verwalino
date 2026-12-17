@@ -49,20 +49,20 @@ cleanup() {
     if [[ -n "$UPDATE_PHASE" ]]; then
         if [[ "$status" = 129 || "$status" = 130 || "$status" = 143 ]]; then
             if stop_writers; then
-                printf 'Update interrupted before the switch; config and data unchanged; app stopped — run start.\n' >&2
+                printf 'Update vor der Umstellung unterbrochen. Konfiguration und Daten sind unverändert. Die App ist angehalten. Führen Sie „start“ aus.\n' >&2
             else
-                printf 'Update interrupted before the switch; config and data unchanged; could not confirm app stopped — inspect status before running start.\n' >&2
+                printf 'Update vor der Umstellung unterbrochen. Konfiguration und Daten sind unverändert. Es ließ sich nicht bestätigen, dass die App angehalten ist. Prüfen Sie mit „status“ den Zustand, bevor Sie „start“ ausführen.\n' >&2
             fi
         elif [[ "$status" != 0 && "$UPDATE_PHASE" = stopped ]]; then
-            printf 'Update failed before the switch; config and data unchanged; app stopped — run start.\n' >&2
+            printf 'Update vor der Umstellung fehlgeschlagen. Konfiguration und Daten sind unverändert. Die App ist angehalten. Führen Sie „start“ aus.\n' >&2
         fi
     fi
     move_cleanup "$status"
     restore_cleanup "$status"
     [[ -z "$UPDATE_DIR" ]] || rm -rf "$UPDATE_DIR" || \
-        printf 'Could not remove private update directory %s; it contains a full config copy. Remove it after inspecting recovery.\n' "$UPDATE_DIR" >&2 || true
+        printf 'Das private Update-Verzeichnis %s konnte nicht entfernt werden. Es enthält eine vollständige Kopie der Konfiguration. Entfernen Sie es, nachdem Sie die Wiederherstellung geprüft haben.\n' "$UPDATE_DIR" >&2 || true
     if [[ "$LOCKED" = 1 ]]; then
-        rmdir "$CONFIG.lock" || printf 'Could not release installation lock %s; verify no installer is active before removing it.\n' "$CONFIG.lock" >&2 || true
+        rmdir "$CONFIG.lock" || printf 'Die Installationssperre %s konnte nicht aufgehoben werden. Stellen Sie vor dem Entfernen sicher, dass kein Installer läuft.\n' "$CONFIG.lock" >&2 || true
     fi
     if [[ -n "$UPDATE_LOG" ]]; then cat "$UPDATE_LOG" >&3 2>/dev/null || true; fi
     return "$status"
@@ -74,18 +74,18 @@ restore_cleanup() {
         if [[ "$RESTORE_WINDOW" = 0 ]]; then
             if [[ "$RESTORE_SCRATCH" = 1 ]]; then
                 compose exec -T db dropdb -U app_migrator --if-exists hausverwaltung_restore || \
-                    printf 'Could not remove scratch database hausverwaltung_restore; remove it before retrying restore.\n' >&2 || true
+                    printf 'Die temporäre Datenbank hausverwaltung_restore konnte nicht entfernt werden. Entfernen Sie sie, bevor Sie „restore“ erneut ausführen.\n' >&2 || true
             fi
-            printf 'Restore failed before cutover; old database and documents are untouched. Retry restore after fixing the reported error.\n' >&2 || true
-            archive_tool discard-documents || printf 'Could not remove staged documents; inspect .restore-* in the documents volume.\n' >&2 || true
+            printf 'Wiederherstellung vor der Umstellung fehlgeschlagen. Die bisherige Datenbank und die Dokumente sind unverändert. Beheben Sie den gemeldeten Fehler und führen Sie „restore“ erneut aus.\n' >&2 || true
+            archive_tool discard-documents || printf 'Die zwischengespeicherten Dokumente konnten nicht entfernt werden. Prüfen Sie die Verzeichnisse .restore-* im Dokumenten-Volume.\n' >&2 || true
         else
             recover_restore
         fi
     fi
     if [[ "$RESTORE_DB" = 1 ]]; then
-        compose stop db || printf 'Could not stop db; run: bash scripts/self-host.sh stop\n' >&2 || true
+        compose stop db || printf 'Der Dienst db konnte nicht angehalten werden. Führen Sie aus: bash scripts/self-host.sh stop\n' >&2 || true
     fi
-    [[ -z "$TMP_DIR" ]] || rm -rf "$TMP_DIR" || printf 'Could not remove private staging directory %s.\n' "$TMP_DIR" >&2 || true
+    [[ -z "$TMP_DIR" ]] || rm -rf "$TMP_DIR" || printf 'Das private Zwischenverzeichnis %s konnte nicht entfernt werden.\n' "$TMP_DIR" >&2 || true
     return "$status"
 }
 trap cleanup EXIT
@@ -421,7 +421,7 @@ archive_tool() {
         # Python exits 1 for a missing module, as the module does for its own
         # refusals, so ask the image instead of reading Python's message.
         image_archive_module || probe=$?
-        [[ "$probe" != 3 ]] || printf 'image predates backup support; update the image first\n' >&2
+        [[ "$probe" != 3 ]] || printf 'Dieses Image unterstützt noch keine Backups. Aktualisieren Sie zuerst das Image.\n' >&2
     fi
     return "$status"
 }
@@ -844,7 +844,7 @@ restore_database_ready() {
     local previous
     previous=$(database_sql "SELECT 1 FROM pg_database WHERE datname='hausverwaltung_previous'") || return $?
     [[ -z "$previous" ]] || {
-        printf 'hausverwaltung_previous already exists; keep the app stopped and inspect it alongside hausverwaltung and any .restore-* directory before recovery. Rename it back if the live database is absent, or remove it only after verifying which data to keep. Verify the live data, then remove any retained .restore-* directory, then retry restore or update.\n' >&2
+        printf 'hausverwaltung_previous ist bereits vorhanden. Starten Sie die App nicht. Prüfen Sie vor der Wiederherstellung hausverwaltung_previous, hausverwaltung und alle Verzeichnisse .restore-*. Falls die aktive Datenbank fehlt, benennen Sie hausverwaltung_previous wieder in hausverwaltung um. Entfernen Sie hausverwaltung_previous erst, wenn Sie geprüft haben, welche Daten Sie behalten möchten. Prüfen Sie die aktiven Daten, entfernen Sie danach alle verbliebenen Verzeichnisse .restore-* und führen Sie anschließend „restore“ oder „update“ erneut aus.\n' >&2
         return 1
     }
 }
@@ -885,46 +885,46 @@ recover_restore() {
     fi
     # Recovery must finish even if diagnostics cannot be written (closed stderr
     # or a disconnected pipeline). The EXIT trap ignores PIPE and disables -e.
-    printf 'Restore failed during cutover; keep the app stopped.\n' >&2 || true
-    state=$(database_state) || state=unknown
-    printf 'Installation state:\n%s\n' "$state" >&2 || true
-    documents_state=$(archive_tool document-state) || documents_state='unknown; inspect /data/documents/.restore-*/documents and /data/documents/.restore-*/previous'
+    printf 'Wiederherstellung bei der Umstellung fehlgeschlagen. Starten Sie die App nicht.\n' >&2 || true
+    state=$(database_state) || state=unbekannt
+    printf 'Zustand der Installation:\n%s\n' "$state" >&2 || true
+    documents_state=$(archive_tool document-state) || documents_state='unbekannt. Prüfen Sie /data/documents/.restore-*/documents und /data/documents/.restore-*/previous'
     printf 'documents=%s\n' "$documents_state" >&2 || true
     if [[ "$restored_live" = 1 ]]; then
         if [[ "$RESTORE_LIVE_EXISTED" = 1 ]]; then
-            printf 'The previous database was already dropped; restored data remains live.\n' >&2 || true
+            printf 'Die bisherige Datenbank wurde bereits gelöscht. Die wiederhergestellten Daten bleiben aktiv.\n' >&2 || true
         else
-            printf 'No previous database existed; restored data remains live.\n' >&2 || true
+            printf 'Es gab keine vorherige Datenbank. Die wiederhergestellten Daten bleiben aktiv.\n' >&2 || true
         fi
-        printf 'After verifying the live database and documents, remove the .restore-<id> directory shown above, then run: bash scripts/self-host.sh start\n' >&2 || true
+        printf 'Prüfen Sie die aktive Datenbank und die Dokumente. Entfernen Sie danach das oben angegebene Verzeichnis .restore-<id> und führen Sie anschließend aus: bash scripts/self-host.sh start\n' >&2 || true
         return
     fi
     if [[ "$RESTORE_LIVE_EXISTED" = 0 ]]; then
-        printf 'No previous database existed; the restored database is retained under the name shown above. Keep the app stopped until recovery is verified.\n' >&2 || true
+        printf 'Es gab keine vorherige Datenbank. Die wiederhergestellte Datenbank bleibt unter dem oben angegebenen Namen erhalten. Starten Sie die App erst wieder, wenn Sie die Wiederherstellung geprüft haben.\n' >&2 || true
     fi
     if [[ "$rollback_failed" = 1 ]]; then
-        printf 'Automatic rollback failed. Inspect the exact state above before running manual recovery.\n' >&2 || true
+        printf 'Automatisches Zurücksetzen fehlgeschlagen. Prüfen Sie vor der manuellen Wiederherstellung den oben angegebenen Zustand genau.\n' >&2 || true
     fi
     printf '%s\n' \
-        'Recovery SQL (psql -X --set ON_ERROR_STOP=1 -U app_migrator -d postgres in the db service):' \
-        'If hausverwaltung_previous and hausverwaltung exist, and hausverwaltung_restore is absent: ALTER DATABASE hausverwaltung RENAME TO hausverwaltung_restore;' \
-        'Then, if hausverwaltung_previous exists and hausverwaltung is absent: ALTER DATABASE hausverwaltung_previous RENAME TO hausverwaltung;' \
-        'For documents, move any installed restored entries back into the staged documents directory above, then move previous entries back to /data/documents. Keep every .restore-* directory until recovery is verified.' \
-        'After verifying the database and documents, remove the scratch database hausverwaltung_restore and retained .restore-* directory before retrying the archive.' >&2 || true
+        'SQL zur Wiederherstellung (psql -X --set ON_ERROR_STOP=1 -U app_migrator -d postgres im Dienst db):' \
+        'Wenn hausverwaltung_previous und hausverwaltung vorhanden sind und hausverwaltung_restore fehlt: ALTER DATABASE hausverwaltung RENAME TO hausverwaltung_restore;' \
+        'Danach, wenn hausverwaltung_previous vorhanden ist und hausverwaltung fehlt: ALTER DATABASE hausverwaltung_previous RENAME TO hausverwaltung;' \
+        'Verschieben Sie alle bereits eingespielten Dokumenteinträge zurück in das oben angegebene Zwischenverzeichnis für Dokumente und dann die bisherigen Einträge zurück nach /data/documents. Behalten Sie alle Verzeichnisse .restore-*, bis Sie die Wiederherstellung geprüft haben.' \
+        'Prüfen Sie die Datenbank und die Dokumente. Entfernen Sie danach die temporäre Datenbank hausverwaltung_restore und das verbliebene Verzeichnis .restore-*, bevor Sie das Archiv erneut einspielen.' >&2 || true
 }
 
 backup() {
     local out="$ROOT/backups" archive schema
     if [[ "$#" != 0 ]]; then
-        [[ "$#" = 2 && "$1" = --out && -n "$2" ]] || fail 'Usage: backup [--out DIR]'
+        [[ "$#" = 2 && "$1" = --out && -n "$2" ]] || fail 'Aufruf: backup [--out DIR]'
         out="$2"
     fi
-    command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
+    command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um den Fingerabdruck der Konfiguration zu berechnen.'
     umask 077
     [[ "$LOCKED" = 1 ]] || lock_config
     [[ -d "$out" ]] || mkdir -p -m 700 "$out"
     out=$(cd "$out" && pwd -P)
-    [[ "$out" != "$(cd "$ROOT" && pwd -P)" ]] || fail 'Backup output must not be the checkout root.'
+    [[ "$out" != "$(cd "$ROOT" && pwd -P)" ]] || fail 'Das Wurzelverzeichnis der Installation ist als Ziel für das Backup unzulässig.'
     [[ -n "$LEGACY_DOCUMENTS_VOLUME" ]] || refuse_legacy_volumes
     archive="$out/verwalino-backup-$(date -u +%Y%m%dT%H%M%SZ).tar"
     TMP_DIR=$(mktemp -d "$out/.verwalino-backup.XXXXXX")
@@ -932,7 +932,7 @@ backup() {
     # snapshot. Documents are copied afterwards and may include later uploads.
     schema=$(compose exec -T db psql -X --set ON_ERROR_STOP=1 -U app_migrator -d hausverwaltung \
         -Atc 'SELECT version_num FROM alembic_version')
-    [[ "$schema" =~ ^[0-9]{4}$ ]] || fail 'Missing or ambiguous database schema head.'
+    [[ "$schema" =~ ^[0-9]{4}$ ]] || fail 'Die aktuelle Version des Datenbankschemas fehlt oder ist nicht eindeutig.'
     compose exec -T db pg_dump -U app_migrator -d hausverwaltung -Fc > "$TMP_DIR/db.dump"
     if [[ -n "$LEGACY_DOCUMENTS_VOLUME" ]]; then
         legacy_archive_pack "$schema" "$VERWALINO_IMAGE" "$(config_fingerprint)"
@@ -941,13 +941,13 @@ backup() {
     fi
     # Same-filesystem publication never overwrites another backup in this second.
     if ! ln "$TMP_DIR/archive.tar" "$archive" 2>/dev/null; then
-        [[ ! -e "$archive" ]] || fail 'Backup destination exists; nothing overwritten.'
+        [[ ! -e "$archive" ]] || fail 'Das Backup-Ziel ist bereits vorhanden. Es wurde nichts überschrieben.'
         # Rootless/user-namespace ownership can forbid linking a readable file.
         # Copy privately, then publish the caller-owned copy without overwriting.
-        cp "$TMP_DIR/archive.tar" "$TMP_DIR/publication.tar" || fail 'Could not copy backup for publication.'
-        ln "$TMP_DIR/publication.tar" "$archive" || fail 'Backup destination exists; nothing overwritten.'
+        cp "$TMP_DIR/archive.tar" "$TMP_DIR/publication.tar" || fail 'Das Backup konnte nicht zur Bereitstellung kopiert werden.'
+        ln "$TMP_DIR/publication.tar" "$archive" || fail 'Das Backup-Ziel ist bereits vorhanden. Es wurde nichts überschrieben.'
     fi
-    printf 'Backup: %s (%s bytes)\n' "$archive" "$(wc -c < "$archive" | tr -d ' ')"
+    printf 'Backup: %s (%s Bytes)\n' "$archive" "$(wc -c < "$archive" | tr -d ' ')"
     BACKUP_ARCHIVE="$archive"
     BACKUP_SCHEMA="$schema"
 }
@@ -972,29 +972,29 @@ restore() {
 
 restore_data() {
     local file="${1:-}" yes=0 target confirmation schema restored_schema live
-    [[ -n "$file" && -f "$file" ]] || { printf 'Usage: restore FILE [--yes]\n' >&2; return 1; }
+    [[ -n "$file" && -f "$file" ]] || { printf 'Aufruf: restore FILE [--yes]\n' >&2; return 1; }
     shift
     if [[ "$#" != 0 ]]; then
-        [[ "$#" = 1 && "$1" = --yes ]] || { printf 'Usage: restore FILE [--yes]\n' >&2; return 1; }
+        [[ "$#" = 1 && "$1" = --yes ]] || { printf 'Aufruf: restore FILE [--yes]\n' >&2; return 1; }
         yes=1
     fi
-    command -v openssl >/dev/null || { printf 'OpenSSL is required for configuration fingerprints.\n' >&2; return 1; }
+    command -v openssl >/dev/null || { printf 'OpenSSL ist erforderlich, um den Fingerabdruck der Konfiguration zu berechnen.\n' >&2; return 1; }
     umask 077
     [[ "$LOCKED" = 1 ]] || lock_config || return $?
     refuse_legacy_volumes
     prepare_data_directory
-    writers_stopped || { printf 'Installation is running; first run: bash scripts/self-host.sh stop\n' >&2; return 1; }
+    writers_stopped || { printf 'Die Installation läuft. Führen Sie zuerst aus: bash scripts/self-host.sh stop\n' >&2; return 1; }
     TMP_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-restore.XXXXXX") || return $?
     # Work on a private copy so a changed input cannot bypass verification.
     cp "$file" "$TMP_DIR/archive.tar" || return $?
     target=$(archive_tool target) || return $?
-    [[ "$target" =~ ^[0-9]{4}$ ]] || { printf 'Cannot read the image release target.\n' >&2; return 1; }
+    [[ "$target" =~ ^[0-9]{4}$ ]] || { printf 'Die Zielversion des Datenbankschemas für das Image konnte nicht gelesen werden.\n' >&2; return 1; }
     schema=$(archive_tool verify "$target" "$(config_fingerprint)") || return $?
     archive_tool check-documents || return $?
     if [[ "$yes" = 0 ]]; then
-        printf 'This replaces the application database and all documents. Type restore to confirm: ' >&2
-        IFS= read -r confirmation || { printf 'Restore cancelled; use --yes for non-interactive restore.\n' >&2; return 1; }
-        [[ "$confirmation" = restore ]] || { printf 'Restore cancelled.\n' >&2; return 1; }
+        printf 'Die Datenbank der Anwendung und alle Dokumente werden ersetzt. Geben Sie zur Bestätigung „restore“ ein: ' >&2
+        IFS= read -r confirmation || { printf 'Wiederherstellung abgebrochen. Verwenden Sie für die Wiederherstellung ohne Rückfrage --yes.\n' >&2; return 1; }
+        [[ "$confirmation" = restore ]] || { printf 'Wiederherstellung abgebrochen.\n' >&2; return 1; }
     fi
     # Set before startup so cleanup stops db even after a readiness failure.
     RESTORE_DB=1
@@ -1008,7 +1008,7 @@ restore_data() {
         --exit-on-error --single-transaction < "$TMP_DIR/db.dump" || return $?
     restored_schema=$(compose exec -T db psql -X --set ON_ERROR_STOP=1 -U app_migrator -d hausverwaltung_restore \
         -Atc 'SELECT version_num FROM alembic_version') || return $?
-    [[ "$restored_schema" = "$schema" ]] || { printf 'Restored database schema head does not match the manifest.\n' >&2; return 1; }
+    [[ "$restored_schema" = "$schema" ]] || { printf 'Die Version des wiederhergestellten Datenbankschemas stimmt nicht mit dem Manifest überein.\n' >&2; return 1; }
     archive_tool stage-documents || return $?
     live=$(database_sql "SELECT 1 FROM pg_database WHERE datname='hausverwaltung'") || return $?
     if [[ -n "$live" ]]; then RESTORE_LIVE_EXISTED=1; fi
@@ -1027,7 +1027,7 @@ restore_data() {
     RESTORE_ACTIVE=0
     compose stop db || return $?
     RESTORE_DB=0
-    printf 'Restored database and documents. Next: bash scripts/self-host.sh start\n'
+    printf 'Datenbank und Dokumente wurden wiederhergestellt. Nächster Schritt: bash scripts/self-host.sh start\n'
 }
 
 update_doctor() (
@@ -1065,22 +1065,22 @@ for endpoint in ('http://127.0.0.1:8000/api/health/live', 'http://127.0.0.1:8000
 
 update_recovery() {
     local service state
-    printf 'Rollback failed at %s. Installation state:\n' "$1" >&2
-    printf 'Configured image: %s\n' "$(sed -n 's/^VERWALINO_IMAGE=//p' "$CONFIG")" >&2
+    printf 'Zurücksetzen fehlgeschlagen bei „%s“. Zustand der Installation:\n' "$1" >&2
+    printf 'Konfiguriertes Image: %s\n' "$(sed -n 's/^VERWALINO_IMAGE=//p' "$CONFIG")" >&2
     for service in app db; do
         if state=$(container_state "$service"); then
-            printf '%s container state: %s\n' "$service" "${state:-not created}" >&2
+            printf 'Containerstatus von %s: %s\n' "$service" "${state:-nicht erstellt}" >&2
         else
-            printf '%s container state: unknown\n' "$service" >&2
+            printf 'Containerstatus von %s: unbekannt\n' "$service" >&2
         fi
     done
-    printf 'Database/documents: %s. Backup kept at %s\n' "$2" "$BACKUP_ARCHIVE" >&2
-    printf 'Recovery: keep the app stopped. Resolve the error and inspect any restore state above (DEPLOY.md, Portable update and recovery). Set VERWALINO_IMAGE=%s in the private config using an atomic write preserving its mode (0600 or 0400).\n' "$UPDATE_PREVIOUS_IMAGE" >&2
+    printf 'Datenbank und Dokumente: %s. Backup aufbewahrt unter %s\n' "$2" "$BACKUP_ARCHIVE" >&2
+    printf 'Wiederherstellung: Starten Sie die App nicht. Beheben Sie den Fehler und prüfen Sie die oben angezeigten Angaben zum Stand der Wiederherstellung (DEPLOY.md, Abschnitt Portable update and recovery). Setzen Sie VERWALINO_IMAGE=%s in der privaten Konfiguration. Schreiben Sie die Datei atomar und behalten Sie die Dateirechte (0600 oder 0400) bei.\n' "$UPDATE_PREVIOUS_IMAGE" >&2
     if [[ -n "$UPDATE_LOCAL_ID" ]]; then
-        printf 'Restore the retained local image: docker image tag %q verwalino:local\n' "$UPDATE_LOCAL_ID" >&2
+        printf 'Stellen Sie das aufbewahrte lokale Image wieder her: docker image tag %q verwalino:local\n' "$UPDATE_LOCAL_ID" >&2
     fi
-    printf 'Then: VERWALINO_CONFIG=%q bash %q restore %q --yes\n' "$CONFIG" "$ROOT/scripts/self-host.sh" "$BACKUP_ARCHIVE" >&2
-    printf 'Only after restore succeeds, start the retained runtime without build or migration:\n' >&2
+    printf 'Danach: VERWALINO_CONFIG=%q bash %q restore %q --yes\n' "$CONFIG" "$ROOT/scripts/self-host.sh" "$BACKUP_ARCHIVE" >&2
+    printf 'Erst nach erfolgreicher Wiederherstellung: Starten Sie die bisherige Laufzeitumgebung ohne erneuten Build und ohne Migration:\n' >&2
     # Let Compose read private settings from the file, clearing caller overrides
     # as load_config/config_environment do. Print no secret values.
     printf '%q ' env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES \
@@ -1094,29 +1094,29 @@ update_recovery() {
     printf '%q ' up -d --no-build --pull never --wait --wait-timeout 120 db app >&2
     if [[ "$BACKUP_SCHEMA" > 0177 ]]; then printf '%q ' declaration-worker >&2; fi
     if [[ "$VERWALINO_MODE" = https ]]; then printf '%q ' caddy >&2; fi
-    printf '\nThen run doctor and both health probes before resuming writes.\n' >&2
+    printf '\nFühren Sie danach „doctor“ und beide Zustandsprüfungen aus, bevor Sie Schreibzugriffe wieder zulassen.\n' >&2
 }
 
 update_rollback() {
-    printf 'Update failed; restoring the previous image and backup.\n' >&2
-    stop_writers && writers_stopped || { update_recovery 'stopping writers' 'not restored; do not restore while writers run'; return 1; }
-    image_config "$UPDATE_PREVIOUS_IMAGE" "$CONFIG" || { update_recovery 'config restoration' 'not restored'; return 1; }
+    printf 'Update fehlgeschlagen. Das bisherige Image und das Backup werden wiederhergestellt.\n' >&2
+    stop_writers && writers_stopped || { update_recovery 'Anhalten der schreibenden Dienste' 'nicht wiederhergestellt. Stellen Sie die Daten nicht wieder her, solange schreibende Dienste laufen'; return 1; }
+    image_config "$UPDATE_PREVIOUS_IMAGE" "$CONFIG" || { update_recovery 'Wiederherstellung der Konfiguration' 'nicht wiederhergestellt'; return 1; }
     export VERWALINO_IMAGE="$UPDATE_PREVIOUS_IMAGE"
     if [[ -n "$UPDATE_LOCAL_ID" ]]; then
-        docker image tag "$UPDATE_LOCAL_ID" "$UPDATE_PREVIOUS_IMAGE" || { update_recovery 'local image restoration' 'not restored'; return 1; }
+        docker image tag "$UPDATE_LOCAL_ID" "$UPDATE_PREVIOUS_IMAGE" || { update_recovery 'Wiederherstellung des lokalen Images' 'nicht wiederhergestellt'; return 1; }
     fi
-    restore "$BACKUP_ARCHIVE" --yes || { update_recovery restore 'snapshot restore did not complete; half-migrated data may remain; see restore diagnostics above'; return 1; }
+    restore "$BACKUP_ARCHIVE" --yes || { update_recovery restore 'Wiederherstellung des Backup-Stands unvollständig. Möglicherweise sind noch teilweise migrierte Daten vorhanden. Beachten Sie die obigen Meldungen zur Wiederherstellung'; return 1; }
     if ! { compose up -d --wait --wait-timeout 120 db &&
         compose up -d --no-deps --wait --wait-timeout 120 app && app_health &&
         start_declaration_worker_for_schema "$BACKUP_SCHEMA"; }; then
-        compose stop app declaration-worker || printf 'Could not stop the previous app after failed readiness.\n' >&2
-        update_recovery 'previous app readiness' 'restored from the backup'
+        compose stop app declaration-worker || printf 'Die bisherige App konnte nach der fehlgeschlagenen Bereitschaftsprüfung nicht angehalten werden.\n' >&2
+        update_recovery 'Bereitschaftsprüfung der bisherigen App' 'aus dem Backup wiederhergestellt'
         return 1
     fi
     if [[ "$VERWALINO_MODE" = https ]]; then
-        compose up -d --no-deps caddy || { update_recovery 'previous proxy startup' 'restored from the backup'; return 1; }
+        compose up -d --no-deps caddy || { update_recovery 'Start des bisherigen Proxys' 'aus dem Backup wiederhergestellt'; return 1; }
     fi
-    printf 'rolled back to %s, data from %s\n' "$UPDATE_PREVIOUS_IMAGE" "$BACKUP_ARCHIVE" >&2
+    printf 'Zurückgesetzt auf %s, Daten aus %s\n' "$UPDATE_PREVIOUS_IMAGE" "$BACKUP_ARCHIVE" >&2
 }
 
 update_image_cleanup() {
@@ -1145,14 +1145,14 @@ update_apply() {
     app_health
     start_declaration_worker_for_schema "$target"
     schema=$(doctor_sql 'SELECT version_num FROM alembic_version')
-    [[ "$schema" = "$target" ]] || fail 'Migrated database does not match the new image release target.'
+    [[ "$schema" = "$target" ]] || fail 'Die migrierte Datenbank entspricht nicht der Zielversion des Datenbankschemas für das neue Image.'
     UPDATE_ACTIVE=0
     if [[ "$VERWALINO_MODE" = https ]]; then compose up -d --no-deps caddy; fi
-    printf 'updated %s → %s, migrations %s → %s, backup kept at %s\n' "$UPDATE_PREVIOUS_IMAGE" "$image" "$BACKUP_SCHEMA" "$schema" "$BACKUP_ARCHIVE"
+    printf 'Aktualisiert: %s → %s, Migrationen: %s → %s, Backup aufbewahrt unter %s\n' "$UPDATE_PREVIOUS_IMAGE" "$image" "$BACKUP_SCHEMA" "$schema" "$BACKUP_ARCHIVE"
     if [[ -n "$rollback_tag" || "$image" = verwalino:local ]]; then
-        update_image_cleanup "$rollback_tag" || printf 'WARN Update completed, but local image tag cleanup failed; inspect verwalino:update-* and rollback-* tags.\n' >&2
+        update_image_cleanup "$rollback_tag" || printf 'WARN Update abgeschlossen, aber die lokalen Image-Tags konnten nicht bereinigt werden. Prüfen Sie die Tags verwalino:update-* und rollback-*.\n' >&2
     fi
-    update_doctor || fail 'Update completed, but doctor reported blockers; inspect the findings before resuming use.'
+    update_doctor || fail 'Update abgeschlossen, aber „doctor“ hat Fehler gemeldet. Prüfen Sie die Befunde, bevor Sie die Installation wieder nutzen.'
 }
 
 update() {
@@ -1160,53 +1160,53 @@ update() {
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --image)
-                [[ "$#" -ge 2 && -n "$2" && -z "$image" ]] || fail 'Usage: update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]'
+                [[ "$#" -ge 2 && -n "$2" && -z "$image" ]] || fail 'Aufruf: update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]'
                 image="$2"; shift 2 ;;
             --yes) yes=1; shift ;;
-            *) fail 'Usage: update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]' ;;
+            *) fail 'Aufruf: update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]' ;;
         esac
     done
     if [[ -z "$image" ]]; then
-        [[ "$VERWALINO_IMAGE" = verwalino:local ]] || fail 'Update requires --image with an explicit SHA-256 digest.'
+        [[ "$VERWALINO_IMAGE" = verwalino:local ]] || fail '„update“ benötigt --image mit einem ausdrücklich angegebenen SHA-256-Digest.'
         image=verwalino:local
     fi
-    validate_image "$image" || fail 'Use the local build or an explicit image SHA-256 digest.'
-    command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
+    validate_image "$image" || fail 'Verwenden Sie das lokal gebaute Image oder geben Sie ein Image mit SHA-256-Digest an.'
+    command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um den Fingerabdruck der Konfiguration zu berechnen.'
     lock_config
     load_config
     refuse_legacy_volumes
     if ! update_doctor; then
         state=$(container_state app) || state=''
         if [[ "$state" = restarting\|* || "$state" = running\|unhealthy\|* ]]; then
-            fail 'Update refused: app is restarting or unhealthy. Run bash scripts/self-host.sh stop, then update.'
+            fail 'Update abgelehnt: Die App startet gerade neu oder ist nicht betriebsbereit. Führen Sie bash scripts/self-host.sh stop und danach „update“ aus.'
         fi
-        fail 'Update refused: doctor reported blockers.'
+        fail 'Update abgelehnt: „doctor“ hat Fehler gemeldet.'
     fi
     UPDATE_PREVIOUS_IMAGE="$VERWALINO_IMAGE"
     if [[ "$image" = "$VERWALINO_IMAGE" && "$image" != verwalino:local ]]; then
         state=$(container_state app)
         if [[ "$state" = running\|* ]]; then
-            app_health || fail 'Current image failed health checks; no update attempted.'
-            printf 'No update needed; already using %s and healthy.\n' "$image"
+            app_health || fail 'Die Zustandsprüfungen des aktuellen Images sind fehlgeschlagen. Es wurde kein Update versucht.'
+            printf 'Kein Update erforderlich. Die Installation verwendet bereits %s und ist betriebsbereit.\n' "$image"
         else
-            printf 'No update needed; already using %s; app stopped — run start.\n' "$image"
+            printf 'Kein Update erforderlich. Die Installation verwendet bereits %s. Die App ist angehalten. Führen Sie „start“ aus.\n' "$image"
         fi
         return
     fi
     if [[ "$yes" = 0 ]]; then
-        printf 'Update stops the app before backup; rollback replaces data with that snapshot. Pause external writers. Type update to confirm: ' >&2
-        IFS= read -r confirmation || fail 'Update cancelled; use --yes for non-interactive update.'
-        [[ "$confirmation" = update ]] || fail 'Update cancelled.'
+        printf 'Das Update hält die App vor dem Backup an. Beim Zurücksetzen werden die Daten durch den Stand dieses Backups ersetzt. Pausieren Sie externe Schreibzugriffe. Geben Sie zur Bestätigung „update“ ein: ' >&2
+        IFS= read -r confirmation || fail 'Update abgebrochen. Verwenden Sie für ein Update ohne Rückfrage --yes.'
+        [[ "$confirmation" = update ]] || fail 'Update abgebrochen.'
     fi
     umask 077
     UPDATE_DIR=$(mktemp -d "$(dirname "$CONFIG")/.env.verwalino-update.XXXXXX")
     candidate="$image"
     if [[ "$VERWALINO_IMAGE" = verwalino:local ]]; then
         UPDATE_LOCAL_ID=$(docker image inspect --format '{{.Id}}' "$VERWALINO_IMAGE")
-        [[ "$UPDATE_LOCAL_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'Cannot retain the previous local image.'
+        [[ "$UPDATE_LOCAL_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'Das bisherige lokale Image konnte nicht aufbewahrt werden.'
         rollback_tag="verwalino:rollback-${UPDATE_DIR##*.}"
         docker image tag "$UPDATE_LOCAL_ID" "$rollback_tag"
-        printf 'Previous local image retained: %s\n' "$UPDATE_LOCAL_ID"
+        printf 'Bisheriges lokales Image aufbewahrt: %s\n' "$UPDATE_LOCAL_ID"
     fi
     if [[ "$image" = verwalino:local ]]; then candidate="verwalino:update-${UPDATE_DIR##*.}"; fi
     image_config "$candidate" "$UPDATE_DIR/.env.candidate"
@@ -1215,15 +1215,15 @@ update() {
     else
         update_candidate "$candidate" compose pull app
     fi
-    target=$(update_candidate "$candidate" image_target) || fail 'Cannot read the new image release target.'
-    [[ "$target" =~ ^[0-9]{4}$ ]] || fail 'Cannot read the new image release target.'
+    target=$(update_candidate "$candidate" image_target) || fail 'Die Zielversion des Datenbankschemas für das neue Image konnte nicht gelesen werden.'
+    [[ "$target" =~ ^[0-9]{4}$ ]] || fail 'Die Zielversion des Datenbankschemas für das neue Image konnte nicht gelesen werden.'
     state=$(container_state db)
     if [[ "$state" != running\|* ]]; then
-        compose up -d --wait --wait-timeout 120 db || fail 'Database not running; run start/doctor before updating.'
+        compose up -d --wait --wait-timeout 120 db || fail 'Die Datenbank läuft nicht. Führen Sie vor dem Update „start“ oder „doctor“ aus.'
     fi
-    schema=$(doctor_sql 'SELECT version_num FROM alembic_version') || fail 'Database not running or query failed; run start/doctor before updating.'
-    [[ "$schema" =~ ^[0-9]{4}$ ]] || fail 'Missing or ambiguous database schema head.'
-    (( 10#$target >= 10#$schema )) || fail 'Update refused: migration downgrades are not supported.'
+    schema=$(doctor_sql 'SELECT version_num FROM alembic_version') || fail 'Die Datenbank läuft nicht oder die Abfrage ist fehlgeschlagen. Führen Sie vor dem Update „start“ oder „doctor“ aus.'
+    [[ "$schema" =~ ^[0-9]{4}$ ]] || fail 'Die aktuelle Version des Datenbankschemas fehlt oder ist nicht eindeutig.'
+    (( 10#$target >= 10#$schema )) || fail 'Update abgelehnt: Migrationen auf ältere Versionen werden nicht unterstützt.'
     state=$(database_state)
     for database in hausverwaltung_previous hausverwaltung_restore; do
         [[ "$state" != *"$database=present"* ]] || fail "$database ist noch vorhanden; Datenbestand und .restore-*-Verzeichnisse prüfen und die Datenbank nach Klärung manuell umbenennen oder entfernen; Update danach erneut starten."
@@ -1232,8 +1232,8 @@ update() {
     mkdir "$TMP_DIR"
     archive_tool check-documents
     UPDATE_PHASE=stopping
-    stop_writers || fail 'Could not stop writers; config and data unchanged. Inspect status before restarting.'
-    writers_stopped || fail 'Writers remain active; update refused before backup. Inspect status.'
+    stop_writers || fail 'Die schreibenden Dienste konnten nicht angehalten werden. Konfiguration und Daten sind unverändert. Prüfen Sie vor dem Neustart mit „status“ den Zustand.'
+    writers_stopped || fail 'Es sind noch schreibende Dienste aktiv. Das Update wurde vor dem Backup abgelehnt. Prüfen Sie mit „status“ den Zustand.'
     UPDATE_PHASE=stopped
     backup
     mkdir -p -m 700 "$(dirname "$CONFIG")/logs"
@@ -1243,7 +1243,7 @@ update() {
     mv "$log" "$log.log"
     UPDATE_LOG="$log.log"
     trap '' PIPE
-    printf 'Update log: %s\n' "$UPDATE_LOG" 2>/dev/null || true
+    printf 'Update-Protokoll: %s\n' "$UPDATE_LOG" 2>/dev/null || true
     exec 3>&2
     update_apply "$image" "$candidate" "$target" "$rollback_tag" >> "$UPDATE_LOG" 2>&1
     # A closed terminal must not replace the update/rollback status with EPIPE.
@@ -1608,7 +1608,7 @@ legacy_archive_pack() {
         < /dev/null || status=$?
     if [[ "$status" != 0 ]]; then
         image_archive_module || probe=$?
-        [[ "$probe" != 3 ]] || printf 'image predates backup support; update the image first\n' >&2
+        [[ "$probe" != 3 ]] || printf 'Dieses Image unterstützt noch keine Backups. Aktualisieren Sie zuerst das Image.\n' >&2
     fi
     return "$status"
 }
@@ -1644,7 +1644,7 @@ move_cleanup() {
     fi
     case "$MOVE_PHASE" in
         checked)
-            if [[ "$MOVE_DB_STARTED" = 1 ]]; then compose stop db || printf 'Could not stop db; run: bash scripts/self-host.sh stop\n' >&2 || true; fi
+            if [[ "$MOVE_DB_STARTED" = 1 ]]; then compose stop db || printf 'Der Dienst db konnte nicht angehalten werden. Führen Sie aus: bash scripts/self-host.sh stop\n' >&2 || true; fi
             printf 'Abgebrochen, bevor etwas angehalten wurde. Installation, Datenverzeichnis und Docker-Volumes sind unverändert.\n' >&2 || true ;;
         stopped)
             {
@@ -1670,7 +1670,7 @@ move_cleanup() {
 # Until the stop a failure leaves the installation running; from the stop on it stays stopped, and the message says so.
 move_data() {
     local directory kind names pgdata='' documents='' state running everyone volume schema counts entries bytes identifier after owner_option
-    command -v openssl >/dev/null || fail 'OpenSSL is required for configuration fingerprints.'
+    command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um den Fingerabdruck der Konfiguration zu berechnen.'
     umask 077
     lock_config
     require_data_directory
