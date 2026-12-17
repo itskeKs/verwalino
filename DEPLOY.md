@@ -1755,6 +1755,12 @@ in HTTPS mode. A GitHub workflow logs in over a second SSH key of the admin user
 the deploy script. Off-site encrypted backups and the restore drill belong to #42.
 Placeholders: `SERVER_IP`, `verwaltung.example.org`; the admin user is called `chris` below.
 
+Caddy is the one reverse proxy for the self-host install and the hosted server
+([ADR 0019](docs/adr/0019-caddy-is-the-one-reverse-proxy.md)). Hosted production mounts the installer's
+`infra/Caddyfile` itself, and the [staging site block](infra/Caddyfile.staging) keeps the installer's headers and body
+limit; `StagingLayoutTests` in `scripts/test-server-deploy.py` (run by `make test-installer`) fails when either differs.
+Traefik exists only in the owner's local `docker-compose.prod.yml` stack.
+
 ### Bootstrap
 
 From a checkout, as root once (safe to repeat; it resets the firewall to exactly the rules below):
