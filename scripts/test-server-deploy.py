@@ -1875,7 +1875,9 @@ class StagingLayoutTests(unittest.TestCase):
                 continue
             if not line or line.startswith("#"):
                 continue
-            tokens = shlex.split(line, comments=True)
+            # No comment stripping: shlex would also cut a `#` inside a word, which Caddy keeps. A trailing
+            # comment therefore counts as tokens and fails the comparison; comments get a line of their own.
+            tokens = shlex.split(line)
             if tokens == ["}"]:
                 stack.pop()
                 continue
@@ -1897,15 +1899,24 @@ class StagingLayoutTests(unittest.TestCase):
 
     def test_hosted_production_site_is_the_installers_caddyfile_itself(self):
         installer = yaml.safe_load((ROOT / "infra/docker-compose.yml").read_text())
-        overlay = yaml.safe_load((ROOT / "infra/docker-compose.hosted-proxy.yml").read_text())
 
         def mounts(compose):
-            return [volume.rsplit(":", 2) for volume in compose["services"]["caddy"]["volumes"]]
+            for service in (compose.get("services") or {}).values():
+                for volume in service.get("volumes") or []:
+                    if isinstance(volume, dict):
+                        yield [volume.get("source"), volume.get("target"), "ro" if volume.get("read_only") else "rw"]
+                    else:
+                        yield volume.rsplit(":", 2)
 
-        self.assertIn(["./Caddyfile", "/etc/caddy/Caddyfile", "ro"], mounts(installer))
-        # One production mount, the same file read-only: a copy or a second file would let the two drift.
-        self.assertEqual([m for m in mounts(overlay) if m[1] == "/etc/caddy/Caddyfile.production"],
-                         [["./Caddyfile", "/etc/caddy/Caddyfile.production", "ro"]])
+        self.assertIn(["./Caddyfile", "/etc/caddy/Caddyfile", "ro"], list(mounts(installer)))
+        # One production mount, the same file read-only: a copy or a second file would let the two drift. Later
+        # compose files override a mount by its target, so no other compose file may mount that target at all.
+        production = {
+            path.name: [m for m in mounts(yaml.safe_load(path.read_text())) if m[1] == "/etc/caddy/Caddyfile.production"]
+            for path in sorted((ROOT / "infra").glob("docker-compose*.yml"))
+        }
+        self.assertEqual({name: found for name, found in production.items() if found},
+                         {"docker-compose.hosted-proxy.yml": [["./Caddyfile", "/etc/caddy/Caddyfile.production", "ro"]]})
         imports = [tokens for tokens, _ in self.caddyfile("Caddyfile.hosted") if tokens[0] == "import"]
         self.assertIn(("import", "/etc/caddy/Caddyfile.production"), imports)
 
