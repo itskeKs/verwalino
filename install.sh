@@ -161,7 +161,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     fi
     [[ "${actual%% *}" = "$expected" ]] || fail "Die Prüfsumme stimmt nicht überein: $file."
 done < "$stage/SHA256SUMS"
-[[ "$count" = "${#payload[@]}" ]] || fail 'Die Prüfsummenliste enthält nicht alle Paketdateien.'
+[[ "$count" = "${#payload[@]}" ]] || fail 'Die Prüfsummenliste enthält nicht alle Release-Dateien.'
 printf 'Alle %s Prüfsummen der Release-Dateien wurden überprüft.\n' "$count"
 
 digest=$(cat "$stage/IMAGE_DIGEST")

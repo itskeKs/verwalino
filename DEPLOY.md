@@ -842,11 +842,12 @@ wurde migriert.“ If the migration fails, `start` prints its full output to std
 and exits with the migration's status before preparing browser setup.
 The installer prints German errors and progress. The bootstrap help
 (`install.sh --help`) is in English. The portable helper prints German help
-and messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor` and
-`stop`. The output of `backup`, `restore` and `update` still includes English
-messages, and Docker prints its own output. The token line keeps its label
-`Setup token: ` so the previous release's `scripts/deploy-server.sh` can still
-redact the token during deployment.
+and messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`,
+`stop` and `move-data`. The messages of `backup`, `restore` and `update` are
+still English, including the notes printed at exit when one of them or the
+release of the installation lock fails. Docker prints its own output. The
+token line keeps its label `Setup token: ` so the previous release's
+`scripts/deploy-server.sh` can still redact the token during deployment.
 
 On a database with no organization, `start` prints a `/setup` URL and a new
 256-bit **Setup token** exactly once after app readiness. Open that URL, enter

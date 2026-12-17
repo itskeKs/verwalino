@@ -131,7 +131,7 @@ HV_ERROR_TRACKING_DSN und HV_ERROR_TRACKING_ENVIRONMENT aktivieren die Fehlerver
 Exportieren Sie HV_RELEASE_ID, um die Version in der Fehlerverfolgung zu kennzeichnen. Standard ist die App-Version 0.1.0.
 Der declaration-worker verarbeitet auch Rechnungen, mit den eigenen Modellen der Organisation und erst nach deren Zustimmung.
 Exportieren Sie HV_INVOICE_EXTRACTION_ENABLED=false außerhalb der privaten Konfiguration, um dies für die App und den Worker auszuschalten. Siehe DEPLOY.md.
-Der optionale inbox-worker (Profil inbox, ClamAV-Signaturen) prüft Dateien. Er hat keine Geheimnisse und keinen Netzwerkzugang zu einem KI-Anbieter.
+Der optionale inbox-worker (Profil inbox, ClamAV-Signaturen) prüft Dateien. Er hat keine Passwörter oder Schlüssel und keinen Netzwerkzugang zu einem KI-Anbieter.
 Der declaration-worker liest unstrukturierte Dokumente im Posteingang mit den Modellen der Organisation und erst nach deren Zustimmung. Siehe DEPLOY.md.
 Die Befehle „start“, „stop“ und „update“ halten auch einen vorhandenen inbox-worker an. Starten Sie ihn erneut, sobald die App bereit ist.
 VERWALINO_CONFIG legt den Pfad zur privaten Konfigurationsdatei fest (Standard: .env.selfhost).
@@ -140,18 +140,18 @@ VERWALINO_DATA_DIR in der privaten Konfiguration legt das Datenverzeichnis auf d
 ohne Leerraum, : oder $. PostgreSQL und Dokumente liegen in den Unterverzeichnissen
 postgres/ und documents/. Führen Sie für bestehende Installationen mit benannten Volumes „move-data“ aus. Siehe DEPLOY.md.
 Bei einem Image mit Digest benötigt „update“ die Option --image. Ein lokales Image wird neu gebaut.
-Der Installer bietet keine unbeaufsichtigten Updates, keine Rückstufung von Migrationen und kein Löschen von Volumes an.
+Dieses Skript bietet keine unbeaufsichtigten Updates, keine Rückstufung von Migrationen und kein Löschen von Volumes an.
 „update“ bewahrt das Backup auf. Bei einer Wiederherstellung gehen Schreibzugriffe nach dem Backup verloren.
 Die Ausfallzeit beim Update umfasst auch das Backup. Schreibende App-Dienste werden zuerst angehalten. Pausieren Sie externe Schreibzugriffe.
 Nach erfolgreichen lokalen Updates werden temporäre Update-Tags und ältere Tags für die Wiederherstellung entfernt.
 „update“ protokolliert die Umstellung und die Wiederherstellung in <config-directory>/logs/update-*.log.
 tmux oder screen sind optional. Eine geschlossene Ausgabe-Pipe unterbricht die Wiederherstellung nicht.
 „init“ und „start“ lehnen einen belegten App-Port ab. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.
-Backups enthalten weder die private Konfiguration noch Geheimnisse oder Zertifikate. Sichern Sie die Konfiguration separat.
+Backups enthalten weder die private Konfiguration noch Passwörter, Schlüssel oder Zertifikate. Sichern Sie die Konfiguration separat.
 Backups landen standardmäßig im privaten Verzeichnis backups/ der Installation. Das Wurzelverzeichnis der Installation ist als Ziel unzulässig.
 „restore“ bereitet Datenbank und Dokumente in einem Zwischenbereich vor, bevor es die Daten der angehaltenen Installation ersetzt.
 Wenn .restore-*-Verzeichnisse übrig geblieben sind, prüfen Sie die aktiven Daten und entfernen Sie das Zwischenverzeichnis, bevor Sie „restore“ wiederholen.
-Öffnen Sie beim ersten Start die angezeigte /setup-Adresse und geben Sie den Einmal-Token ein. Er gilt 24 Stunden.
+Öffnen Sie beim ersten Start die angezeigte /setup-Adresse und geben Sie den Einrichtungs-Token ein. Er gilt 24 Stunden.
 Ein weiterer Aufruf von „start“ ersetzt einen unbenutzten Token. Der Token wird nie in dieser Datei gespeichert.
 Der Befehl „admin“ ist die Alternative zur Einrichtung im Browser.
 Für die öffentliche Registrierung benötigen Sie eine separate gehostete Installation mit HV_PUBLIC_HOST und SMTP.
@@ -285,7 +285,7 @@ read_config() {
         export "$key=$value"
     done < "$CONFIG"
     for key in VERWALINO_MODE VERWALINO_DOMAIN VERWALINO_PORT VERWALINO_IMAGE VERWALINO_PROXY_SUBNET MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
-        [[ "$seen" = *"|$key|"* ]] || fail 'Die Konfigurationsdatei ist unvollständig. Stellen Sie die ursprüngliche Datei wieder her, ohne neue Geheimnisse zu erzeugen.'
+        [[ "$seen" = *"|$key|"* ]] || fail 'Die Konfigurationsdatei ist unvollständig. Stellen Sie die ursprüngliche Datei wieder her, ohne neue Passwörter und Schlüssel zu erzeugen.'
     done
     for key in MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
         [[ "${!key}" =~ ^[a-f0-9]{64}$ ]] || fail 'Passwörter und Schlüssel müssen aus 64 Hexadezimalzeichen in Kleinbuchstaben bestehen.'
@@ -793,14 +793,14 @@ doctor() {
     if [[ "$config_parsed" = 1 ]] && (validate_settings) >/dev/null 2>&1; then
         config_valid=1
         config_environment
-        doctor_report OK Einstellungen 'Konfiguration vollständig und gültig; Geheimnisse beim Bearbeiten beibehalten.'
+        doctor_report OK Einstellungen 'Konfiguration vollständig und gültig; Passwörter und Schlüssel beim Bearbeiten beibehalten.'
         if [[ -n "$HV_SMTP_HOST" && -n "$HV_SMTP_FROM" ]]; then
             printf 'Mail: konfiguriert (%s:%s, %s)\n' "$HV_SMTP_HOST" "${HV_SMTP_PORT:-587}" "${HV_SMTP_SECURITY:-starttls}"
         else
             printf 'Mail: aus\n'
         fi
     else
-        doctor_report FEHLER Einstellungen 'Konfiguration unvollständig oder ungültig; Originaldatei wiederherstellen bzw. Werte gemäß DEPLOY.md korrigieren, bestehende Geheimnisse nicht neu erzeugen.'
+        doctor_report FEHLER Einstellungen 'Konfiguration unvollständig oder ungültig; Originaldatei wiederherstellen bzw. Werte gemäß DEPLOY.md korrigieren, bestehende Passwörter und Schlüssel nicht neu erzeugen.'
     fi
     if [[ "$daemon_ready" = 1 ]]; then docker_root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null) || docker_root=''; fi
     doctor_disk 'Speicher Docker' "$docker_root"
@@ -1288,8 +1288,8 @@ init_config() {
             printf '%s=%s\n' "$key" "${!key}"
         done
         for key in MIGRATOR_PASSWORD APP_RW_PASSWORD APP_WORKER_PASSWORD APP_REVIEW_PASSWORD SESSION_SECRET; do
-            value=$(openssl rand -hex 32) || fail 'Ein Geheimnis konnte nicht erzeugt werden.'
-            [[ "$value" =~ ^[a-f0-9]{64}$ ]] || fail 'Das erzeugte Geheimnis hat ein ungültiges Format.'
+            value=$(openssl rand -hex 32) || fail 'Ein Passwort oder Schlüssel konnte nicht erzeugt werden.'
+            [[ "$value" =~ ^[a-f0-9]{64}$ ]] || fail 'Ein erzeugtes Passwort oder ein erzeugter Schlüssel hat ein ungültiges Format.'
             printf '%s=%s\n' "$key" "$value"
         done
     } > "$TMP_DIR/config"

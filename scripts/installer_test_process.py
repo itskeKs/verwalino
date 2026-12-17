@@ -24,45 +24,55 @@ RELEASE_ASSETS = {
 
 
 def english_output_lines(script, *, excluded_functions, allowed_labels=None):
-    """Flag common English words in shell messages and help, with source locations."""
+    """Flag common English words in shell messages and help, with source locations.
+
+    A heuristic over direct output statements and heredoc bodies: a message stored in a variable and printed
+    later is not found. German words that look English (Option, Daemon) and the FILE of the help synopsis
+    stay out of the word list.
+    """
     english = re.compile(
-        r"\b(?:already|and|are|before|cannot|characters|checksums?|choose|command|configuration|could|"
-        r"directory|exists|failed|first|german|invalid|is|keeps|missing|must|needs?|not|only|or|otherwise|"
-        r"password|permissions|refus(?:e|ed|es)|repeat|replace|requir(?:e|ed|es)|retry|run|setup token|"
-        r"the|this|together|unknown|usage|use|with|without|writable|you|your)\b",
+        r"\b(?:already|and|are|at|been|before|can|cannot|characters|checksums?|choose|command|configuration|could|"
+        r"created|device|did|directory|does|error|exists|expected|failed|first|for|found|from|german|has|have|"
+        r"invalid|is|keeps|left|missing|must|needs?|next|no|not|of|on|only|or|otherwise|password|permissions|please|"
+        r"refus(?:e|ed|es)|repeat|replace|requir(?:e|ed|es)|retry|run|setup token|should|space|the|this|to|together|"
+        r"unable|unknown|unreachable|usage|use|value|were|with|without|writable|you|your)\b",
         re.IGNORECASE,
     )
     output = re.compile(
-        r"(?:^|[;|&{()]|\b(?:else|then)\s)\s*"
-        r"(?:fail|printf|echo|doctor_report|(?P<prompt>(?:IFS=\s+)?read\b[^'\";|&]*?\s-p))\s+"
+        r"(?:^|[;|&{()]|\b(?:else|then)\s)\s*(?:\d*>>?&?\S*\s+)*"
+        r"(?:fail|printf|echo|doctor_report|(?P<prompt>(?:IFS=\s+)?read\b[^'\";|&]*?\s-[a-zA-Z]*p))\s+"
     )
+    # Here-strings (<<<) and arithmetic shifts (<< 8) are not heredocs.
+    heredoc = re.compile(r"(?<!<)<<(?!<)-?\s*(?:(['\"])(\w+)\1|([A-Z_][A-Z0-9_]*))")
     labels = allowed_labels or {}
     function = ""
-    help_text = False
+    terminator = ""
     continued = False
     open_quote = ""
     offenders = []
     for number, line in enumerate(script.read_text().splitlines(), 1):
-        if definition := re.match(r"^(\w+)\(\) [({]", line):
-            function = definition[1]
-        if line in ("}", ")"):
-            function = ""
-        if "cat <<'HELP'" in line:
-            help_text = True
+        in_heredoc = bool(terminator)
+        if in_heredoc and line.lstrip("\t") == terminator:
+            terminator = ""
             continue
-        if line == "HELP":
-            help_text = False
+        comment = line.lstrip().startswith("#") and not in_heredoc
+        if not in_heredoc:
+            if definition := re.match(r"^(\w+)\(\) [({]", line):
+                function = definition[1]
+            if line in ("}", ")"):
+                function = ""
+            if not comment and (opener := heredoc.search(line)):
+                terminator = opener[2] or opener[3]
+        if function in excluded_functions or comment:
             continue
-        if function in excluded_functions or line.lstrip().startswith("#"):
-            continue
-        message = output.search(line)
-        if help_text or continued or open_quote or message:
+        message = None if in_heredoc else output.search(line)
+        if in_heredoc or continued or open_quote or message:
             copy = line[message.end():] if message else line
             if message and message["prompt"]:
                 # The read command's final argument is the variable receiving the input.
                 copy = copy.rsplit(maxsplit=1)[0]
             # The right-hand side of a pipeline is a command, not copy.
-            copy = copy.split(" | compose ", 1)[0]
+            copy = re.split(r" \| compose |(?<=['\"]) \| ", copy, maxsplit=1)[0]
             if open_quote and open_quote in copy:
                 copy = copy.split(open_quote, 1)[0]
                 open_quote = ""

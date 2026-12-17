@@ -108,6 +108,44 @@ class InstallTests(unittest.TestCase):
         offenders = english_output_lines(ROOT / "install.sh", excluded_functions={"usage"})
         self.assertFalse(offenders, "\n".join(offenders))
 
+    def test_language_guard_reports_every_output_shape(self):
+        # Each shape is a statement template with an English message the guard must report and a German one
+        # it must not. "Option" and "Daemon" are German words, so the lookalike sample must stay unreported.
+        shapes = (
+            ("fail '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("echo '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf '{}\\n' >&2", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("doctor_report WARN Proxy '{}'", "The proxy is missing.", "Der Proxy fehlt."),
+            ("read -r -p '{}' value", "Enter the password: ", "Passwort eingeben: "),
+            (">&2 printf '{}\\n'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("read -rsp '{}' secret", "Enter the password: ", "Passwort eingeben: "),
+            ("fail '{}'", "Docker daemon unreachable.", "Der Docker-Daemon ist nicht erreichbar."),
+            ("printf '{}\\n' >&2", "No space left on device.", "Kein Speicherplatz mehr auf dem Gerät."),
+            ("fail '{}'", "The file was not found.",
+             "Die Option fehlt, weil der Docker-Daemon in der Datei war und man es so will."),
+            ("cat >&2 <<'MSG'\n{}\nMSG", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("cat <<EOF\n{}\nEOF", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("cat <<'HELP'\n{}\nHELP", "The directory is missing.", "Das Verzeichnis fehlt."),
+        )
+        lines, expected = [], set()
+        for function, english in (("english_samples", True), ("german_samples", False), ("excluded_samples", True)):
+            lines.append(f"{function}() {{")
+            for template, english_message, german_message in shapes:
+                message = english_message if english else german_message
+                for line in template.format(message).splitlines():
+                    lines.append(line)
+                    if function == "english_samples" and message in line:
+                        expected.add(len(lines))
+            lines.append("}")
+        # Arithmetic shifts and here-strings are no heredocs: the English line after them is not output.
+        lines += ["no_heredocs() {", "    number=$(( (number << 8) + 1 ))", '    IFS=. read -r -a parts <<< "$1"',
+                  "    compose_call 'The directory is missing.'", "}"]
+        script = Path(self.temp.name) / "guard-samples.sh"
+        script.write_text("\n".join(lines) + "\n")
+        offenders = english_output_lines(script, excluded_functions={"excluded_samples"})
+        reported = {int(offender.split(":")[1]) for offender in offenders}
+        self.assertEqual(reported, expected, "\n".join(f"{n}: {lines[n - 1]}" for n in sorted(expected ^ reported)))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
