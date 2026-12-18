@@ -66,7 +66,10 @@ def verify(work: Path, target: str, fingerprint: str) -> dict:
         if not re.fullmatch(r'[0-9]{4}', target):
             raise ArchiveError('unknown image release target')
         if int(schema) > int(target):
-            raise ArchiveError('archive schema is newer than the selected image release target')
+            raise ArchiveError(
+                f'Das Backup hat den Datenbankstand {schema}, das gewählte Image reicht nur bis {target}. '
+                f'Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand {schema} hat.'
+            )
         if (not isinstance(manifest.get('app_image'), str) or not manifest['app_image']
             or not isinstance(manifest.get('created_at'), str)
             or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', manifest['created_at'])
