@@ -34,14 +34,28 @@ in the Traefik router rules. The API healthcheck requests
 
 ## Password recovery configuration
 
-Password recovery works in both deployment modes. Configure the existing SMTP
-settings and `HV_PUBLIC_HOST` as the trusted public routing hostname, using the
-same validation rules as hosted signup. Links always use HTTPS and never use
-the request Host.
-No new configuration key is required. The public `/api/meta` boolean
-`mail_available` reports only whether this configuration is usable, with no secrets
-or SMTP network probe. Login hides “Passwort vergessen?” when it is false or metadata
-is unavailable. Selfhost setup and login continue to work without mail.
+Password recovery and e-mail invitations work in both deployment modes. Configure the
+existing SMTP settings. The origin of the mailed links comes from the configuration and
+never from the request Host:
+
+- A custom deployment, and the managed server's app overlay, set `HV_PUBLIC_HOST` as the
+  trusted public routing hostname, using the same validation rules as hosted signup. Links
+  then always use HTTPS.
+- The portable installer (`scripts/self-host.sh`) needs no key: it derives the origin from
+  what `init` stored. In HTTPS mode the links are `https://<domain>`. In local mode they are
+  `http://127.0.0.1:<port>` with the port of `init --port`, the address the installation is
+  published on, so they open only on the machine that runs it, like the installation itself.
+  Use HTTPS mode when other people must open the links. Compose passes the derived values as
+  `HV_PUBLIC_HOST` and `HV_LOCAL_LINK_PORT`; `HV_PUBLIC_HOST` stays a refused key of
+  `.env.selfhost`, and so does `HV_LOCAL_LINK_PORT`.
+- `HV_LOCAL_LINK_PORT` is used only when `HV_PUBLIC_HOST` is empty or unset, and never in hosted mode,
+  which always needs `HV_PUBLIC_HOST` and refuses to start without it. An invalid
+  `HV_PUBLIC_HOST` is refused, not replaced by the port.
+
+The public `/api/meta` boolean `mail_available` reports only whether SMTP and a link origin are
+usable, with no secrets or SMTP network probe. Login hides “Passwort vergessen?” and the user
+page offers no e-mail invitation when it is false or metadata is unavailable. Selfhost setup and
+login continue to work without mail.
 
 `POST /api/auth/password-reset` accepts `{email, website}` and returns the same
 202 conditional receipt for known, unknown, throttled and mail-unavailable requests.
@@ -1077,6 +1091,13 @@ unquoted single-line text; the installer does not evaluate shell expressions.
 No `HV_SMTP_*` value may contain `$` because Compose interpolates the env file;
 the installer refuses such values without printing them.
 Caller-exported SMTP values are ignored; edit the private file instead.
+
+With SMTP configured, “Passwort vergessen?” and e-mail invitations are offered
+(`/api/meta` reports `mail_available: true`), and the mailed links open the right page
+of this installation: `https://<domain>` after `init --https DOMAIN`, otherwise
+`http://127.0.0.1:<port>`, reachable only on the machine that runs the installation (see
+[Password recovery configuration](#password-recovery-configuration)). No key is needed for
+this; `start` passes the origin to the app.
 
 Keep the file at mode 0600 or 0400 and retain the original generated secrets.
 Run `bash scripts/self-host.sh start` to apply changes; no re-init is needed.

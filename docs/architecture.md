@@ -1105,8 +1105,9 @@ to every organization's OWNER_ADMINs and writes one audit event per organization
 id sends nothing.
 
 Mail uses the shared SMTP transport after the HTTP response body. Hosted startup
-requires SMTP and a valid `HV_PUBLIC_HOST`; confirmation links always use HTTPS
-and never derive their origin from request headers. The public routing hostname
+requires SMTP and a valid `HV_PUBLIC_HOST`, also when `HV_LOCAL_LINK_PORT` is set;
+signup stays hosted and HTTPS only, and confirmation links never derive their origin
+from request headers. The public routing hostname
 also configures deployment routing; no second public URL setting is introduced.
 Failed mail submission retains pending state and the generic response. The
 `self_service_signup.feature` journey submits over real SMTP to the digest-pinned
@@ -1160,7 +1161,13 @@ GET requests never provision a tenant.
 A filled honeypot returns the same receipt before side effects. Other requests
 perform equivalent Argon2 dummy hashing and mail construction outside transactions;
 only active, unambiguous principals get mail, submitted after the response body.
-SMTP and a trusted `HV_PUBLIC_HOST` routing hostname are required; links use HTTPS. The public metadata boolean
+SMTP and a link origin from the configuration are required (`mail_service.public_origin`, never request
+headers): `https://<HV_PUBLIC_HOST>` for a valid routing hostname; with an empty or unset one, in selfhost mode only,
+`http://127.0.0.1:<HV_LOCAL_LINK_PORT>`. The portable installer sets both without an operator key: Compose passes
+`VERWALINO_PUBLIC_HOST` (the domain in HTTPS mode, empty in local mode, derived by `scripts/self-host.sh`) as
+`HV_PUBLIC_HOST` and the published loopback port as `HV_LOCAL_LINK_PORT`. An invalid `HV_PUBLIC_HOST` is refused, not
+replaced by the port, and hosted mode never uses the port. The same origin serves invitation links. The public
+metadata boolean
 `mail_available` exposes only configuration usability; login hides the recovery link
 without it. Missing configuration logs one WARNING per process, with no addresses.
 No SMTP probe or tenant data is exposed.

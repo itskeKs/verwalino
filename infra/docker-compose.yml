@@ -74,6 +74,10 @@ services:
       HV_SESSION_COOKIE_NAME: ${VERWALINO_COOKIE_NAME:?use self-host.sh}
       HV_SESSION_COOKIE_SECURE: ${VERWALINO_COOKIE_SECURE:?use self-host.sh}
       HV_ALLOWED_HOSTS: ${VERWALINO_ALLOWED_HOSTS:?use self-host.sh}
+      # Mailbox links (password reset, invitations): https://<domain> in https mode (derived by self-host.sh, empty in
+      # local mode), else http://127.0.0.1:<the published port below>.
+      HV_PUBLIC_HOST: ${VERWALINO_PUBLIC_HOST-}
+      HV_LOCAL_LINK_PORT: ${VERWALINO_PORT:?missing port}
       HV_ENABLE_API_DOCS: "false"
       HV_RELEASE_ID: ${HV_RELEASE_ID:-}
       HV_SUPPORT_URL: ${HV_SUPPORT_URL:-https://github.com/itskeKs/verwalino/issues}

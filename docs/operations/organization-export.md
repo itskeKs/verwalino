@@ -625,8 +625,8 @@ accepted and its password is the unusable `!`. The import reactivates nobody and
 password. An administrator can reactivate the account on the user page. That sets no
 password either, but the account is then reachable by whoever holds its sign-in address:
 the administrator's password reset gives it a password, and so does the self-service
-reset ("Passwort vergessen?") where the installation can send mail (SMTP and
-`HV_PUBLIC_HOST` configured, as on the hosted service, see
+reset ("Passwort vergessen?") where the installation can send mail (SMTP and a
+link origin configured, as on the hosted service or a portable installation with SMTP, see
 [Password recovery configuration](../../DEPLOY.md#password-recovery-configuration)). The
 self-service reset finds an active account by its address, mails the link to that address
 and lets the holder set a password without an administrator. While the account is
