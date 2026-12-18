@@ -772,8 +772,11 @@ bash scripts/self-host.sh start
 No host Python, Node, uv, API key, external proxy network or SMTP account is
 required. By default, `start` builds the checked-out Dockerfile (including its
 frontend checks). The release workflow publishes to `ghcr.io/itskeks/verwalino`
-for `linux/amd64` and `linux/arm64`; the native arm64 installation still needs
-maintainer acceptance. [Find and verify a release's digest](#published-image-verification)
+for `linux/amd64` and `linux/arm64`. A native arm64 installation from a published
+image of `main`, selected by digest, was accepted on a Raspberry Pi 4 (Debian 13,
+Docker 29, Compose 5): first start, browser setup, restart, backup and restore (#6);
+the same run with a release's digest and `cosign verify` is still open there.
+[Find and verify a release's digest](#published-image-verification)
 before selecting it on first init:
 
 ```bash
@@ -852,7 +855,8 @@ argument and password policy errors, and the `diagnose` failure message
 The image's archive module (`app.selfhost_backup`), which `backup`, `restore`
 and `update` run in the app container, also still prints English: its refusals
 of an archive or of a leftover `.restore-*` directory, its warnings and the
-document state lines inside the helper's German recovery output.
+document state lines inside the helper's German recovery output. One refusal is
+German: [the one of an archive whose schema is newer than the image](#portable-backup-and-restore).
 Docker prints its own output. The token line keeps
 its label `Setup token: ` so the previous release's
 `scripts/deploy-server.sh` can still redact the token during deployment.
@@ -1278,7 +1282,9 @@ then refuses running, restarting or paused app/migration/bootstrap containers
 with the `stop` command.
 It copies the input to private staging, requires all three regular archive members,
 checks the manifest marker and format version, and refuses a schema newer than
-the selected image's `app.deployment.TARGET`, read inside the helper container.
+the selected image's `app.deployment.TARGET`, read inside the helper container,
+naming both: „Das Backup hat den Datenbankstand 0250, das gewählte Image reicht nur bis 0243.
+Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0250 hat.“
 Unknown/ambiguous heads,
 unsafe document paths, links, special files and invalid document archives are
 refused before the database starts. An older numeric schema head is allowed;
@@ -1351,7 +1357,7 @@ The portable stack starts the declaration worker with no configured AI credentia
 ([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)), and runs the reading and extraction stage of
 the inbox. The optional [inbox worker](#inbox-worker) inspects
 intake documents locally and requires scanner signatures; it reaches no provider and reads no document with a model. The T10 worker is configured in the local production Compose file. The
-native arm64 image installation,
+native arm64 installation from a release's digest,
 complete clean-host setup/login/restart and real domain/TLS acceptance still
 need operator checks; do not treat the mock installer tests as
 proof of those behaviors. Run the portable tests without Docker using
@@ -1603,6 +1609,14 @@ create the admin, open the local URL and sign in. Check
 sign in again to confirm persistence. Record the host, release digest and result
 in the PR. A local cross-platform build alone does not prove installation.
 
+Raspberry Pi OS (Debian 13 on the accepted host) passes `cgroup_disable=memory` to
+its kernel. Docker then has no memory limits: `docker info` warns "No memory limit
+support", Compose prints "Your kernel does not support memory limit capabilities or
+the cgroup is not mounted. Limitation discarded." whenever it creates a container,
+and the containers' `mem_limit` values (768 MiB for the app) do not apply. The
+installation works. The limits apply only once the kernel runs with the memory
+cgroup enabled; that was not tried on the accepted host.
+
 ### Maintainer release checklist
 
 1. Choose `X.Y.Z`, bump the application versions in `backend/pyproject.toml`
@@ -1644,8 +1658,8 @@ in the PR. A local cross-platform build alone does not prove installation.
 7. Copy the successful release tag and index digest into the examples in this
    section.
 
-The **fresh-VM run from `install.sh` and the arm64 installation check remain
-acceptance steps for the maintainer** (#6). Full `make test`
+The **fresh-VM run from `install.sh` and the arm64 installation check with the
+release's digest remain acceptance steps for the maintainer** (#6). Full `make test`
 remains a pre-merge gate; the local workflow/installer checks need no database.
 
 ## Diagnostics and reporting a problem

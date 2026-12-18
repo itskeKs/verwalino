@@ -2334,7 +2334,11 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         archive, _ = self.archive(config, schema_head="9999")
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("archive schema is newer than the selected image release target", result.stderr)
+        self.assertRegex(
+            result.stderr,
+            r"Das Backup hat den Datenbankstand 9999, das gewählte Image reicht nur bis \d{4}\. "
+            r"Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 9999 hat\.",
+        )
         self.assertNotIn("predates backup support", result.stderr)
         self.assertNotIn("unterstützt noch keine Backups", result.stderr)
 
@@ -2379,7 +2383,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env["FAKE_IMAGE_TARGET"] = "0122"
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("newer", result.stderr)
+        self.assertIn("das gewählte Image reicht nur bis 0122", result.stderr)
         self.assertFalse(any("up" in c["args"] for c in self.calls()))
         self.env["FAKE_IMAGE_TARGET"] = "0140"
         archive, _ = self.archive(config, schema_head="0140")
@@ -2389,7 +2393,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
     def test_restore_refuses_newer_unknown_or_foreign_archives_before_starting_db(self):
         config = self.init()
         newer_head = f"{int(RELEASE_TARGET) + 1:04d}"
-        for changes, message in [({"schema_head": newer_head}, "newer"),
+        for changes, message in [({"schema_head": newer_head}, f"datenbankstand {newer_head}"),
                                  ({"schema_head": "unknown"}, "schema"),
                                  ({"format": "foreign"}, "manifest"),
                                  ({"format_version": 2}, "format")]:
