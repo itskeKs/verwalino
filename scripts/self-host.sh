@@ -124,6 +124,7 @@ Für Änderungen an den Mail-Einstellungen ist kein erneutes „init“ erforder
 SMTP-Werte dürfen wegen der Compose-Interpolation kein $ enthalten.
 Leerraum am Anfang und Ende von Host und Absender wird entfernt. Werte, die nur aus Leerraum bestehen, sind ungültig.
 Ungültige Mail-Einstellungen blockieren auch „stop“ und „status“, bis Sie die Werte korrigiert haben.
+Ist SMTP konfiguriert, bietet Verwalino „Passwort vergessen“ und Einladungen per E-Mail an. Die Links in den Mails zeigen auf die Adresse dieser Installation (HTTPS-Domain oder http://127.0.0.1:PORT).
 Anfragen erhalten immer eine ID. Die optionale Fehlerverfolgung ist standardmäßig aus.
 HV_SUPPORT_URL legt den Link für manuelle Meldungen fest. Exportieren Sie die Variable außerhalb der privaten Konfiguration.
 HV_DIAGNOSTICS_DIR legt das Verzeichnis für den Fehlerpuffer pro Host fest. Setzen Sie die Variable im API-Prozess. Siehe DEPLOY.md.
@@ -301,10 +302,12 @@ config_environment() {
         value="${value%"${value##*[![:space:]]}"}"
         export "$key=$value"
     done
-    CONFIG_ENVIRONMENT=(VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1
+    # Derive VERWALINO_PUBLIC_HOST for mail links from the domain in https and proxy modes.
+    # Leave it empty in local mode so the app links to its loopback port. Like allowed hosts, it is never an operator key.
+    CONFIG_ENVIRONMENT=(VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1 VERWALINO_PUBLIC_HOST=
         VERWALINO_COOKIE_SECURE=false VERWALINO_COOKIE_NAME=hv_session)
     if [[ "$VERWALINO_MODE" = https || "$VERWALINO_MODE" = proxy ]]; then
-        CONFIG_ENVIRONMENT=("VERWALINO_ALLOWED_HOSTS=$VERWALINO_DOMAIN,localhost,127.0.0.1"
+        CONFIG_ENVIRONMENT=("VERWALINO_ALLOWED_HOSTS=$VERWALINO_DOMAIN,localhost,127.0.0.1" "VERWALINO_PUBLIC_HOST=$VERWALINO_DOMAIN"
             VERWALINO_COOKIE_SECURE=true VERWALINO_COOKIE_NAME=__Host-hv_session)
     fi
     export "${CONFIG_ENVIRONMENT[@]}"

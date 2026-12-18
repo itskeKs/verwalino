@@ -335,14 +335,11 @@ run skips them too. The same applies to `organization_deletion.feature` (direct
 database fixtures and the in-process deletion CLI), `organization_export_import.feature`
 (direct database fixtures and in-process archive storage), `password_reset.feature`
 (the Mailpit test mailbox) and `payment_reversal_retention.feature` (the in-process clock of the booking service).
-`user_invitation.feature` is in the same class: its emailed link
-needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
-and its mail needs the test mailbox; the hosted leg and PR CI run it.
+`user_invitation.feature` also needs the Mailpit test mailbox. The hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a
 second organization, and the wait it provokes would keep the external administrator
-from creating or inviting users for ten minutes; its invitation scenario also needs the
-Mailpit test mailbox and the local app's public host like `user_invitation.feature`;
-the hosted leg and PR CI run it.
+from creating or inviting users for ten minutes. Its invitation scenario also needs the
+Mailpit test mailbox. The hosted leg and PR CI run it.
 The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
 seed a fresh organization through the local database fixture and are skipped on external targets; they run
 against the local browser stack and in PR CI's browser job. The second one walks from a person marked as

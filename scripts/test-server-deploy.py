@@ -1646,8 +1646,9 @@ class HostedAppLayoutTests(unittest.TestCase):
             "inbox-worker": {"volumes": ["documents:/data/documents:ro"]},
         }})
         base = yaml.safe_load((ROOT / "infra/docker-compose.yml").read_text())
-        for key in ("HV_DEPLOYMENT_MODE", "HV_PUBLIC_HOST"):
-            self.assertNotIn(key, base["services"]["app"]["environment"])
+        self.assertNotIn("HV_DEPLOYMENT_MODE", base["services"]["app"]["environment"])
+        # The base file forwards only the installer-derived host, never the operator's HV_PUBLIC_HOST.
+        self.assertEqual(base["services"]["app"]["environment"]["HV_PUBLIC_HOST"], "${VERWALINO_PUBLIC_HOST-}")
         self.assertNotIn("HV_DEPLOYMENT_MODE", base["services"]["declaration-worker"]["environment"])
 
 

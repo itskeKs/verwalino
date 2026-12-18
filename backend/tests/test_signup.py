@@ -684,6 +684,19 @@ async def test_hosted_startup_requires_a_public_origin_and_smtp(monkeypatch):
     await start()
 
 
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_hosted_startup_ignores_the_installers_link_port_and_still_requires_a_public_host(monkeypatch):
+    # Issue #580: the portable installer's loopback port must never give hosted signup an HTTP origin.
+    from app.main import app
+    monkeypatch.setattr(settings, 'deployment_mode', 'hosted')
+    monkeypatch.setattr(settings, 'public_host', None)
+    monkeypatch.setattr(settings, 'local_link_port', 18080)
+    with pytest.raises(ValueError, match='HV_PUBLIC_HOST'):
+        async with app.router.lifespan_context(app):
+            pass
+
+
 @pytest.mark.asyncio
 async def test_owner_can_replace_a_strangers_request_after_the_original_day_despite_resend(signup):
     client, connection, mail = signup

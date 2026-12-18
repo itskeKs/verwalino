@@ -271,7 +271,7 @@ def host_path(table, value):
             return table[target] + value[len(target):]
     return value
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
-    log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
+    log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "public_host": os.environ.get("VERWALINO_PUBLIC_HOST"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
                          "cookie_name": os.environ.get("VERWALINO_COOKIE_NAME"),
                          "smtp": {key: value for key, value in os.environ.items() if key.startswith("HV_SMTP_") and key != "HV_SMTP_PASSWORD"},
                          "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", ""),
@@ -1877,6 +1877,26 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual(args[-3:], ["db", "app", "caddy"])
         self.assertEqual(args[args.index("up"):],
                          ["up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120", "db", "app", "caddy"])
+
+    def assert_recovery_command_carries_the_mail_link_host(self, expected, **setup):
+        self.update_setup(**setup)
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139")
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        command = next(line for line in result.stderr.splitlines() if line.startswith("env -u "))
+        self.assertIn(f"VERWALINO_PUBLIC_HOST={expected}", shlex.split(command))
+        del self.env["FAKE_DOCKER_FAIL"], self.env["FAKE_ROLLBACK_FAIL"]
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        self.log.unlink(missing_ok=True)
+        launched = run(shlex.split(command), env=self.env, text=True, capture_output=True, check=False, timeout=15)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        self.assertEqual({call["public_host"] for call in self.calls()}, {expected})
+
+    def test_update_local_manual_recovery_command_carries_the_empty_mail_link_host(self):
+        self.assert_recovery_command_carries_the_mail_link_host("")
+
+    def test_update_https_manual_recovery_command_carries_the_domain_as_mail_link_host(self):
+        self.assert_recovery_command_carries_the_mail_link_host("verwaltung.example.org", https=True)
 
     def test_update_final_doctor_blocker_reports_without_discarding_updated_data(self):
         self.update_setup()
@@ -4400,6 +4420,69 @@ os.lstat = lstat
         self.assertIn("https://verwaltung.example.org", result.stdout)
         self.assert_isolated([call["args"] for call in calls])
 
+    def test_local_mode_derives_an_empty_mail_link_host_and_ignores_the_callers(self):
+        # Issue #580: the app builds mail links from this derived value; the operator has no key for it.
+        self.init()
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {""})
+
+    def test_https_mode_derives_the_mail_link_host_from_the_domain_and_ignores_the_callers(self):
+        self.init("--https", "verwaltung.example.org")
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
+
+    def test_proxy_mode_derives_the_mail_link_host_from_the_domain_and_ignores_the_callers(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
+
+    def test_every_command_that_calls_compose_derives_the_mail_link_host(self):
+        self.init()
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        for command in ("start", "status", "stop"):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                compose_calls = [call for call in self.calls() if "--project-name" in call["args"]]
+                self.assertTrue(compose_calls)
+                self.assertEqual({call["public_host"] for call in compose_calls}, {""})
+
+    def test_mail_links_need_no_operator_key_and_the_private_config_still_refuses_the_public_host(self):
+        self.init()
+        before = self.config.read_text()
+        self.smtp_config(SMTP)
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({call["public_host"] for call in self.calls()}, {""})
+        for setting in ("VERWALINO_PUBLIC_HOST=app.example.org", "HV_PUBLIC_HOST=app.example.org",
+                        "HV_LOCAL_LINK_PORT=18080"):
+            with self.subTest(setting=setting):
+                self.config.write_text(before + setting + "\n")
+                self.log.unlink(missing_ok=True)
+                refused = self.run_script("start")
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("Unbekannter Konfigurationsschlüssel", refused.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_help_says_that_mail_links_point_to_this_installation(self):
+        result = self.run_script("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Passwort vergessen“ und Einladungen", result.stdout)
+        self.assertIn("Adresse dieser Installation", result.stdout)
+
     def switch_to_proxy(self):
         self.config.write_text(self.config.read_text()
                                .replace("VERWALINO_MODE=local\n", "VERWALINO_MODE=proxy\n")
@@ -4844,6 +4927,31 @@ class StackContractTests(unittest.TestCase):
         self.assertEqual(app["cap_drop"], ["ALL"])
         self.assertIn("health/ready", " ".join(app["healthcheck"]["test"]))
         self.assertEqual(app["volumes"], [self.data_bind("documents", "/data/documents")])
+
+    def test_app_builds_mail_links_from_the_installers_derived_host_and_the_published_port(self):
+        # Issue #580: no operator key; self-host.sh derives VERWALINO_PUBLIC_HOST and the port is the published one.
+        services = self.stack["services"]
+        env = services["app"]["environment"]
+        self.assertEqual(env["HV_PUBLIC_HOST"], "${VERWALINO_PUBLIC_HOST-}")
+        self.assertEqual(env["HV_LOCAL_LINK_PORT"], "${VERWALINO_PORT:?missing port}")
+        self.assertEqual(services["app"]["ports"], ["127.0.0.1:${VERWALINO_PORT:?missing port}:8000"])
+        # Only the API sends mail links; no other service reads these keys.
+        for name, service in services.items():
+            if name != "app":
+                self.assertEqual([key for key in service.get("environment", {})
+                                  if key in ("HV_PUBLIC_HOST", "HV_LOCAL_LINK_PORT")], [], name)
+
+    def test_the_installers_mail_link_values_give_the_app_a_usable_origin(self):
+        from app.core.config import Settings
+        from app.services.mail_service import password_reset_available, public_origin
+
+        mail = dict(smtp_host="smtp.example.invalid", smtp_from="verwaltung@example.invalid", smtp_security="starttls")
+        for host, origin in (("", f"http://127.0.0.1:{TEST_PORT}"),
+                             ("verwaltung.example.org", "https://verwaltung.example.org")):
+            with self.subTest(host=host):
+                config = Settings(_env_file=None, public_host=host, local_link_port=str(TEST_PORT), **mail)
+                self.assertEqual(public_origin(config), origin)
+                self.assertTrue(password_reset_available(config))
 
     def test_app_defaults_parse_as_selfhost_with_mail_disabled(self):
         from app.core.config import Settings

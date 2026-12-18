@@ -76,6 +76,9 @@ class Settings(BaseSettings):
 
     # Public hostname shared with deployment routing; signup always links via HTTPS.
     public_host: str | None = None
+    # Set by the portable installer only: the loopback port the installation is published on. Without a public host,
+    # a self-hosted installation links its mail to http://127.0.0.1:<port>; hosted mode never does.
+    local_link_port: int | None = None
 
     # --- Outbound SMTP (disabled until explicitly configured) ---
     smtp_host: str | None = None
