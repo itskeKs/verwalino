@@ -1,12 +1,13 @@
 fail() { printf 'Installation fehlgeschlagen: %s\n' "$1" >&2; exit 1; }
 [[ "$#" -ge 2 && -n "$2" && "$2" != --* ]] || fail "Für $1 fehlt ein Wert."
 *) fail "Unbekannte Option: $1. Siehe --help." ;;
+[[ -z "$https" || -z "$proxy" ]] || fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
 [[ -z "$offline" || -n "$version" ]] || fail 'Geben Sie für --offline-bundle auch --version vX.Y.Z an.'
 [[ -z "$version" ]] || stable_version "$version" || fail 'Geben Sie eine stabile Version im Format vX.Y.Z an. Vorabversionen und führende Nullen sind nicht erlaubt.'
 [[ ! -L "$directory" ]] || fail 'Das Installationsverzeichnis darf kein symbolischer Link sein.'
 [[ ! -L "$VERWALINO_CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
 [[ "$force" = 1 ]] || fail 'Die Konfiguration ist bereits vorhanden. Verwenden Sie --force, um die Installation derselben Version zu wiederholen, ohne die Konfiguration zu ändern.'
-[[ -z "$https" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
+[[ -z "$https" && -z "$proxy" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
 [[ ! -L "$directory/$path" ]] || fail "Das Ziel $path ist ein symbolischer Link. Die Installation wurde abgebrochen."
 || fail 'Das Installationsverzeichnis ist nicht leer. Verwenden Sie --force, um die Installationsdateien zu ersetzen.'
 command -v docker >/dev/null || fail 'Docker mit Compose ab Version 2.24 ist erforderlich.'

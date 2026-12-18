@@ -99,7 +99,7 @@ usage() {
     cat <<'HELP'
 Aufruf: bash scripts/self-host.sh COMMAND
   init [--https DOMAIN] [--port PORT] [--image REGISTRY/IMAGE@sha256:DIGEST]
-       [--proxy-subnet PRIVATE_IPV4_CIDR]
+       [--proxy DOMAIN] [--proxy-subnet PRIVATE_IPV4_CIDR]
   start                         Image bauen oder laden, Datenbank migrieren, Verwalino starten
                                 Bei leerer Installation den Einrichtungs-Token für den Browser anzeigen
   admin --org NAME --email EMAIL [--name NAME] [--password-stdin]
@@ -113,6 +113,8 @@ Aufruf: bash scripts/self-host.sh COMMAND
                                 Daten sichern, migrieren und prüfen. Bei einem Fehler Daten wiederherstellen.
   move-data                     Daten aus den benannten Volumes ins Datenverzeichnis verschieben
 Standardmäßig läuft Verwalino lokal per HTTP auf 127.0.0.1:18080. SMTP ist aus.
+„init --https DOMAIN“ verwendet den mitgelieferten Caddy für TLS.
+„init --proxy DOMAIN“ erwartet einen eigenen Reverse-Proxy, der TLS übernimmt. Wählen Sie eine der beiden Optionen.
 KI bleibt aus, bis ein Administrator sie in den Einstellungen konfiguriert.
 Für den optionalen Mailversand tragen Sie HV_SMTP_HOST und HV_SMTP_FROM in die private Konfiguration ein.
 Weitere Einstellungen: HV_SMTP_PORT (Standard 587, Bereich 1–65535),
@@ -232,7 +234,7 @@ validate_settings() {
         fail 'VERWALINO_DATA_DIR muss ein absoluter Pfad ohne Leerraum, : oder $ sein.'
     case "$VERWALINO_MODE" in
         local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Im lokalen Modus darf keine Domain angegeben sein.' ;;
-        https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS benötigt einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
+        https|proxy) validate_domain "$VERWALINO_DOMAIN" || fail 'Die Modi https und proxy benötigen einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
         *) fail 'Unbekannter Installationsmodus.' ;;
     esac
     for key in HV_SMTP_HOST HV_SMTP_PORT HV_SMTP_FROM HV_SMTP_SECURITY HV_SMTP_USERNAME HV_SMTP_PASSWORD HV_SMTP_TIMEOUT_SECONDS; do
@@ -304,7 +306,7 @@ config_environment() {
     # local mode, where the app links to its own loopback port. Derived like the allowed hosts, never an operator key.
     CONFIG_ENVIRONMENT=(VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1 VERWALINO_PUBLIC_HOST=
         VERWALINO_COOKIE_SECURE=false VERWALINO_COOKIE_NAME=hv_session)
-    if [[ "$VERWALINO_MODE" = https ]]; then
+    if [[ "$VERWALINO_MODE" = https || "$VERWALINO_MODE" = proxy ]]; then
         CONFIG_ENVIRONMENT=("VERWALINO_ALLOWED_HOSTS=$VERWALINO_DOMAIN,localhost,127.0.0.1" "VERWALINO_PUBLIC_HOST=$VERWALINO_DOMAIN"
             VERWALINO_COOKIE_SECURE=true VERWALINO_COOKIE_NAME=__Host-hv_session)
     fi
@@ -320,7 +322,7 @@ compose() {
 }
 
 application_url() {
-    if [[ "$VERWALINO_MODE" = https ]]; then
+    if [[ "$VERWALINO_MODE" = https || "$VERWALINO_MODE" = proxy ]]; then
         printf 'https://%s\n' "$VERWALINO_DOMAIN"
     else
         printf 'http://127.0.0.1:%s\n' "$VERWALINO_PORT"
@@ -746,6 +748,46 @@ doctor_https() {
     fi
 }
 
+doctor_proxy() {
+    local url response missing
+    url="$(application_url)/api/health/live"
+    if ! command -v curl >/dev/null; then
+        doctor_report WARN Reverse-Proxy "Installieren Sie curl, um die öffentliche Adresse $url und ihre Sicherheitsheader zu prüfen."
+        return
+    fi
+    # Keep only headers from the final response, even if curl includes an HTTP CONNECT response.
+    if ! response=$(curl --disable --silent --max-time 8 --proto '=https' --output /dev/null --dump-header - "$url") ||
+        ! missing=$(awk -F: '
+            { sub(/\r$/, "") }
+            /^HTTP\// {
+                split($0, status_line, " ")
+                status = status_line[2]
+                split("", present)
+                in_headers = 1
+                next
+            }
+            /^$/ { in_headers = 0 }
+            in_headers && /:[ \t]*[^ \t]/ { present[tolower($1)] = 1 }
+            END {
+                if (status != 200) exit 1
+                count = split("Strict-Transport-Security Content-Security-Policy X-Content-Type-Options", required, " ")
+                for (i = 1; i <= count; i++) {
+                    if (!(tolower(required[i]) in present)) {
+                        missing = missing separator required[i]
+                        separator = ", "
+                    }
+                }
+                print missing
+            }
+        ' <<< "$response"); then
+        doctor_report WARN Reverse-Proxy "Die öffentliche Adresse $url antwortet nicht mit HTTP 200. Prüfen Sie Ihren Reverse-Proxy."
+    elif [[ -n "$missing" ]]; then
+        doctor_report WARN Reverse-Proxy "Bei $url fehlen Sicherheitsheader ($missing). Ergänzen Sie diese in Ihrem Reverse-Proxy."
+    else
+        doctor_report OK Reverse-Proxy "Die öffentliche Adresse $url ist erreichbar und liefert die geprüften Sicherheitsheader."
+    fi
+}
+
 doctor() {
     local doctor_ok=0 doctor_warn=0 doctor_errors=0 docker_present=0 daemon_ready=0 compose_ready=0
     local config_present=0 config_private=0 config_parsed=0 config_valid=0 doctor_compose_ready=0 doctor_domain_valid=0
@@ -824,13 +866,17 @@ doctor() {
         for service in "${services[@]}"; do doctor_container "$service"; done
     fi
     doctor_proxy_subnet
-    if [[ "$config_valid" = 1 && "$VERWALINO_MODE" = local ]]; then
+    if [[ "$config_valid" = 1 && ("$VERWALINO_MODE" = local || "$VERWALINO_MODE" = proxy) ]]; then
         doctor_port "$VERWALINO_PORT" app 8000
     elif [[ "$config_parsed" != 1 ]]; then
         doctor_report WARN Port 'Installationsmodus oder Port nicht lesbar; private Konfiguration wiederherstellen und doctor erneut ausführen.'
     fi
     if [[ "$doctor_not_started" != 1 ]]; then doctor_database; fi
-    if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then doctor_https; fi
+    if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then
+        doctor_https
+    elif [[ "$config_valid" = 1 && "$config_private" = 1 && "$VERWALINO_MODE" = proxy && "$doctor_not_started" != 1 ]]; then
+        doctor_proxy
+    fi
     printf 'Zusammenfassung: %s OK, %s WARN, %s FEHLER.\n' "$doctor_ok" "$doctor_warn" "$doctor_errors"
     [[ "$doctor_errors" = 0 ]]
 }
@@ -1263,7 +1309,11 @@ init_config() {
         option="$1"
         [[ "$#" -ge 2 ]] || fail 'Für eine Option von „init“ fehlt ein Wert.'
         case "$option" in
-            --https) VERWALINO_MODE=https; VERWALINO_DOMAIN="$2" ;;
+            --https|--proxy)
+                [[ "$VERWALINO_MODE" = local || "$VERWALINO_MODE" = "${option#--}" ]] ||
+                    fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
+                VERWALINO_MODE="${option#--}"
+                VERWALINO_DOMAIN="$2" ;;
             --port) VERWALINO_PORT="$2" ;;
             --image) VERWALINO_IMAGE="$2" ;;
             --proxy-subnet) VERWALINO_PROXY_SUBNET="$2" ;;
@@ -1413,6 +1463,9 @@ start_stack() {
         printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$app_url"
     else
         printf 'Verwalino ist bereit: %s\n' "$app_url"
+    fi
+    if [[ "$VERWALINO_MODE" = proxy ]]; then
+        printf 'Ziel für Ihren Reverse-Proxy: http://127.0.0.1:%s\n' "$VERWALINO_PORT"
     fi
     data_dir=$(data_directory)
     printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"

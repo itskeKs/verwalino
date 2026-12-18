@@ -1,7 +1,7 @@
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 Aufruf: bash scripts/self-host.sh COMMAND
 init [--https DOMAIN] [--port PORT] [--image REGISTRY/IMAGE@sha256:DIGEST]
-[--proxy-subnet PRIVATE_IPV4_CIDR]
+[--proxy DOMAIN] [--proxy-subnet PRIVATE_IPV4_CIDR]
 start                         Image bauen oder laden, Datenbank migrieren, Verwalino starten
 Bei leerer Installation den Einrichtungs-Token für den Browser anzeigen
 admin --org NAME --email EMAIL [--name NAME] [--password-stdin]
@@ -15,6 +15,8 @@ update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]
 Daten sichern, migrieren und prüfen. Bei einem Fehler Daten wiederherstellen.
 move-data                     Daten aus den benannten Volumes ins Datenverzeichnis verschieben
 Standardmäßig läuft Verwalino lokal per HTTP auf 127.0.0.1:18080. SMTP ist aus.
+„init --https DOMAIN“ verwendet den mitgelieferten Caddy für TLS.
+„init --proxy DOMAIN“ erwartet einen eigenen Reverse-Proxy, der TLS übernimmt. Wählen Sie eine der beiden Optionen.
 KI bleibt aus, bis ein Administrator sie in den Einstellungen konfiguriert.
 Für den optionalen Mailversand tragen Sie HV_SMTP_HOST und HV_SMTP_FROM in die private Konfiguration ein.
 Weitere Einstellungen: HV_SMTP_PORT (Standard 587, Bereich 1–65535),
@@ -70,7 +72,7 @@ validate_image "$VERWALINO_IMAGE" || fail 'Verwenden Sie das lokal gebaute Image
 validate_subnet "$VERWALINO_PROXY_SUBNET" || fail 'Geben Sie für das Proxy-Subnetz die Netzadresse eines privaten IPv4-Netzes mit einem Präfix von /24 bis /28 an.'
 fail 'VERWALINO_DATA_DIR muss ein absoluter Pfad ohne Leerraum, : oder $ sein.'
 local) [[ -z "$VERWALINO_DOMAIN" ]] || fail 'Im lokalen Modus darf keine Domain angegeben sein.' ;;
-https) validate_domain "$VERWALINO_DOMAIN" || fail 'HTTPS benötigt einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
+https|proxy) validate_domain "$VERWALINO_DOMAIN" || fail 'Die Modi https und proxy benötigen einen DNS-Hostnamen in Kleinbuchstaben, ohne Schema oder Port.' ;;
 *) fail 'Unbekannter Installationsmodus.' ;;
 [[ "${!key}" != *'$'* ]] || fail "$key darf kein \$ enthalten (Compose-Interpolation)."
 fail 'HV_SMTP_HOST und HV_SMTP_FROM müssen gemeinsam gesetzt oder beide leer sein.'
@@ -158,6 +160,10 @@ doctor_report WARN Zertifikatslaufzeit 'TLS-Zertifikat nicht prüfbar; OpenSSL i
 elif ! printf '%s\n' "$certificate" | openssl x509 -checkend 1209600 -noout >/dev/null 2>&1; then
 doctor_report WARN Zertifikatslaufzeit "Zertifikat läuft innerhalb von 14 Tagen ab oder ist abgelaufen; DNS/Ports und Erneuerungsfehler mit $doctor_logs caddy prüfen."
 doctor_report OK Zertifikatslaufzeit 'Zertifikat noch mindestens 14 Tage gültig; automatische Erneuerung in den Caddy-Protokollen beobachten.'
+doctor_report WARN Reverse-Proxy "Installieren Sie curl, um die öffentliche Adresse $url und ihre Sicherheitsheader zu prüfen."
+doctor_report WARN Reverse-Proxy "Die öffentliche Adresse $url antwortet nicht mit HTTP 200. Prüfen Sie Ihren Reverse-Proxy."
+doctor_report WARN Reverse-Proxy "Bei $url fehlen Sicherheitsheader ($missing). Ergänzen Sie diese in Ihrem Reverse-Proxy."
+doctor_report OK Reverse-Proxy "Die öffentliche Adresse $url ist erreichbar und liefert die geprüften Sicherheitsheader."
 doctor_report OK Docker 'Docker vorhanden; bei Problemen Docker-Daemon und Kontext prüfen.'
 doctor_report FEHLER Docker 'Docker fehlt; Docker Engine ab Version 24 oder Docker Desktop installieren.'
 doctor_report OK Docker-Daemon 'Docker-Daemon erreichbar; diesen Docker-Kontext für start beibehalten.'
@@ -178,6 +184,7 @@ doctor_report OK Installation 'Keine Container vorhanden (vor dem ersten Start o
 doctor_report WARN Port 'Installationsmodus oder Port nicht lesbar; private Konfiguration wiederherstellen und doctor erneut ausführen.'
 printf 'Zusammenfassung: %s OK, %s WARN, %s FEHLER.\n' "$doctor_ok" "$doctor_warn" "$doctor_errors"
 [[ "$#" -ge 2 ]] || fail 'Für eine Option von „init“ fehlt ein Wert.'
+fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
 *) fail 'Unbekannte Option für „init“.' ;;
 [[ ! -L "$CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
 [[ "$explicit" = 0 ]] || fail 'Die Konfiguration ist bereits vorhanden. „init“ ändert keine bestehende Installation.'
@@ -226,6 +233,7 @@ COMMIT;" | compose exec -T db psql --no-psqlrc -U app_migrator -d hausverwaltung
 printf 'Datenbank wurde migriert.\n'
 printf 'Verwalino ist bereit: %s (Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n' "$app_url"
 printf 'Verwalino ist bereit: %s\n' "$app_url"
+printf 'Ziel für Ihren Reverse-Proxy: http://127.0.0.1:%s\n' "$VERWALINO_PORT"
 printf 'Datenverzeichnis: %s\nPostgreSQL: %s/postgres\nDokumente: %s/documents\n' "$data_dir" "$data_dir" "$data_dir"
 printf 'Einrichtung im Browser: %s/setup\nSetup token: %s\nDer Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. Ein erneuter Aufruf von start ersetzt ihn.\n' "$app_url" "$SETUP_TOKEN"
 printf 'Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n'

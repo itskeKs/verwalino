@@ -373,9 +373,11 @@ key is the direct peer. Set `FORWARDED_ALLOW_IPS` to only the addresses/subnets
 of proxies that actually front the app, never `*` on a publicly reachable app.
 Uvicorn walks the forwarding chain from the trusted end and supplies the resolved
 client once; the limiter must not parse it again. The portable stack already
-passes `VERWALINO_PROXY_SUBNET` for its dedicated Caddy network, including local
-HTTP mode. The stock Caddy proxy replaces incoming forwarding headers. The
-loopback diagnostic listener remains untrusted. For direct uvicorn development,
+passes `VERWALINO_PROXY_SUBNET` for its dedicated proxy network. The stock Caddy
+proxy replaces incoming forwarding headers. Requests to the published loopback
+port reach the app through that network's gateway. **In every mode, anyone who
+can reach `127.0.0.1:<port>` on the host is trusted for forwarded headers.**
+Keep access to that listener restricted. For direct uvicorn development,
 use `--no-proxy-headers` when there is no trusted proxy. No additional
 `HV_TRUSTED_PROXY_COUNT` is introduced alongside the existing address allowlist.
 
@@ -476,7 +478,7 @@ docker compose --project-name verwalino --env-file .env.selfhost \
   --email admin@example.org --reason "<date, channel, ticket>"
 ```
 
-With HTTPS mode use `VERWALINO_ALLOWED_HOSTS=<domain>,localhost,127.0.0.1`,
+In HTTPS and proxy modes use `VERWALINO_ALLOWED_HOSTS=<domain>,localhost,127.0.0.1`,
 `VERWALINO_COOKIE_SECURE=true` and `VERWALINO_COOKIE_NAME=__Host-hv_session`.
 On the hosted server (production project `verwalino`, checkout
 `/srv/verwalino/app`):
@@ -576,7 +578,8 @@ the script before executing it.
 
 The verified `IMAGE_DIGEST` pins the multi-platform GHCR image without a
 registry lookup. The script runs `scripts/self-host.sh init --image
-ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `start`.
+ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--port` and either `--https` or
+[`--proxy`](#behind-your-own-reverse-proxy) when supplied, then `start`.
 If that release's helper advertises `doctor` in its help, the installer runs it
 after `init` creates the config and before `start`, stopping if it fails. Before
 `init`, the installer explains that it configures, checks and starts Verwalino
@@ -594,7 +597,7 @@ A non-empty `--dir` (default `./verwalino`) without `.env.selfhost` is refused
 unless `--force` is given. An existing config blocks the installer before
 downloading anything. To retry a failed start, rerun with **the same `--version`
 and `--dir`**, plus `--force`; omit
-`--https` and `--port`. The existing config is kept byte for byte, and a
+`--https`, `--proxy` and `--port`. The existing config is kept byte for byte, and a
 different image digest is refused. This is a retry, not an upgrade mechanism.
 Use the installed helper for normal operations:
 
@@ -833,7 +836,8 @@ Init and start refuse an occupied app port with `Port … ist bereits belegt.
 Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.` before creating configuration or
 starting services. Start permits the app's own listener on a running instance.
 Do not expose this HTTP listener publicly or tunnel it as a production endpoint.
-For a new Internet-facing installation choose HTTPS at init instead:
+For public access, use [your own reverse proxy](#behind-your-own-reverse-proxy)
+or choose HTTPS with the bundled Caddy at init.
 
 ```bash
 bash scripts/self-host.sh init --https verwaltung.example.org
@@ -844,8 +848,9 @@ Configure A/AAAA records correctly (remove an unusable AAAA record); open TCP
 and persists certificates. The app uses secure `__Host-` session cookies,
 explicit allowed hosts, security headers and a 30 MB proxy upload limit. The
 loopback diagnostic listener remains published, but use the HTTPS URL to log
-in. Uvicorn trusts forwarded headers only from the dedicated private proxy
-subnet (default `172.30.97.0/28`). If it conflicts with a host/VPN/Docker route,
+in. Uvicorn trusts the dedicated private proxy subnet (default `172.30.97.0/28`),
+including its gateway for [requests to the loopback port](#login-lockout-and-proxy-trust)
+in every mode. If the subnet conflicts with a host/VPN/Docker route,
 choose an unused aligned private /24 through /28 at init with
 `--proxy-subnet 192.168.240.0/28`; `doctor` reports an overlap with an existing
 Docker network before `start`, and an installation that exists already follows
@@ -891,7 +896,7 @@ receive 422. Leading/trailing spaces in the token and organization/admin names
 are trimmed; control characters in these fields and the admin email are rejected. If the initial
 setup-status request fails, login and signed-in pages remain available; reload
 after connectivity recovers to open setup on a fresh installation.
-Signup remains deferred to #19; application login lockout is enabled in both modes.
+Signup remains deferred to #19. Application login lockout is enabled in every mode.
 
 CLI bootstrap remains the alternative:
 
@@ -919,6 +924,105 @@ recovery; see [portable update and recovery](#portable-update-and-recovery).
 There is deliberately no destroy command or unattended update scheduler. An older image
 is not a schema rollback. Version upgrades require a reviewed migration and
 recovery plan.
+
+### Behind your own reverse proxy
+
+Use proxy mode when an existing reverse proxy terminates TLS on the Docker host.
+For a new installation, run `bash install.sh --proxy verwaltung.example.org`
+with a release that supports this mode, or run these commands from a checkout.
+
+```bash
+bash scripts/self-host.sh init --proxy verwaltung.example.org
+bash scripts/self-host.sh start
+```
+
+Choose either `--proxy` or `--https`. Both require a lowercase DNS hostname
+without a scheme or port. In proxy mode, `start` prints the public address
+(`https://verwaltung.example.org`) and the HTTP upstream
+(`http://127.0.0.1:18080` by default). Use the public address for setup and
+sign-in. The app allows the domain, `localhost` and `127.0.0.1` and sets the
+`Secure` cookie `__Host-hv_session`. The stack leaves ports 80 and 443 to your
+proxy. Startup, update and rollback leave the bundled Caddy disabled.
+
+**Switching from local HTTP.** Keep the existing private configuration
+(`.env.selfhost` by default) and change only these two entries in place.
+
+```dotenv
+VERWALINO_MODE=proxy
+VERWALINO_DOMAIN=verwaltung.example.org
+```
+
+Run `bash scripts/self-host.sh start`. `init` never reconfigures an installation.
+Everyone signs in again once because the cookie name changes from `hv_session`
+to `__Host-hv_session`. An installation in HTTPS mode runs
+`bash scripts/self-host.sh stop` before the change; otherwise the bundled Caddy
+keeps running on ports 80 and 443.
+
+**Proxy settings.** Point DNS at the proxy and serve the domain over HTTPS.
+Forward all paths to the printed upstream, preserving `Host`. Replace incoming
+`X-Forwarded-For` with the client address and set `X-Forwarded-Proto` to `https`.
+Anyone who can reach the host's loopback port is trusted for these headers
+in every mode. Limit request bodies to 30 MB and set all five response headers
+shown below to match [the bundled Caddyfile](infra/Caddyfile). Substitute your
+domain, certificate paths and configured loopback port in the examples.
+
+#### nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name verwaltung.example.org;
+    ssl_certificate /etc/letsencrypt/live/verwaltung.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/verwaltung.example.org/privkey.pem;
+    client_max_body_size 30000000;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://127.0.0.1:18080;
+    }
+}
+```
+
+Keep all `add_header` directives at the same level. By default,
+[nginx inherits them](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+only if the current level defines none of its own. A single `add_header` inside
+`location` would drop HSTS and the other headers set on `server` for that location.
+
+#### Caddy
+
+For this HTTP upstream, [Caddy's default forwarding rules](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)
+preserve `Host` and set both forwarded headers.
+
+```caddyfile
+verwaltung.example.org {
+    request_body {
+        max_size 30MB
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        -Server
+    }
+    reverse_proxy 127.0.0.1:18080
+}
+```
+
+After startup, run `bash scripts/self-host.sh doctor`. It checks the loopback
+port and uses curl with an eight-second timeout to check the public health
+endpoint. Missing curl, a failed request, a response other than HTTP 200 or
+a missing [security header](#portable-troubleshooting-start-with-doctor) yields
+a warning. It skips the Caddy, DNS, port 80/443 and certificate checks.
 
 ### Portable data directory
 
@@ -1119,8 +1223,9 @@ for the application's mail behavior and local synthetic testing limits.
 ### Changing the proxy subnet
 
 The proxy subnet (`VERWALINO_PROXY_SUBNET`, default `172.30.97.0/28`) is the range of
-the dedicated Docker network `verwalino_proxy`, the only range from which the app trusts
-forwarded headers. Docker refuses to create that network when another network already
+the dedicated Docker network `verwalino_proxy`. The app trusts forwarded headers
+from this subnet, including [traffic through the published loopback port](#login-lockout-and-proxy-trust)
+in every mode. Docker refuses to create that network when another network already
 holds an overlapping range, and `start` finds out only after the migration, with
 `Pool overlaps with other one on this address space`. `doctor` compares the range with
 every other Docker network first and reports `FEHLER Proxy-Subnetz` with the name and
@@ -1194,6 +1299,7 @@ reported explicitly; a warning is not proof that the installation works.
 | First organization | — | Count zero: open `/setup` in a browser with the setup token printed by `start`. Run `start` again for a new token. The CLI alternative is `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
 | HTTPS local reachability | — | Cannot connect to 127.0.0.1:80/443 or `nc` unavailable: start Caddy, check port publishing and firewall |
+| Proxy mode public address | — | If `https://DOMAIN/api/health/live` does not answer or lacks `Strict-Transport-Security`, `Content-Security-Policy` or `X-Content-Type-Options`, check the [reverse proxy settings](#behind-your-own-reverse-proxy) |
 | HTTPS certificate | — | Caddy stopped, domain certificate absent/unreadable in `/data/caddy/certificates`, OpenSSL unavailable, TLS probe fails, invalid certificate or expiry within **14 days**: inspect Caddy logs, DNS and renewal access |
 
 Before the first `start`, and after the containers were removed (`docker compose down`), no
@@ -1201,7 +1307,8 @@ container exists. When Compose answers and none of the checked
 containers exists, doctor prints the single line `OK Installation: Keine Container vorhanden …`
 instead of a warning per container and the `Migration` and `Organisation` lines, and in HTTPS
 mode it leaves out `Erreichbarkeit`, `Zertifikat` and `Zertifikatslaufzeit`, which need a running
-Caddy. Disk, ports, proxy subnet and, in HTTPS mode, domain and DNS are still checked. A container
+Caddy. In proxy mode it skips the public health request. Disk, ports, proxy subnet
+and, in HTTPS mode, domain and DNS are still checked. A container
 that exists, even a stopped one, or a status that cannot be read keeps every finding above.
 
 Disk is measured with `df -Pk` at both the checkout and Docker's reported data
@@ -1210,8 +1317,8 @@ root (`docker info -f '{{.DockerRootDir}}'`). An inaccessible Docker data root
 or VM disk separately. Allow additional room for complete backup/restore copies.
 Port checks try `ss`, `lsof`, then `nc`. An existing listener is accepted as owned
 only when the running service belongs to this checkout's Compose file and
-publishes the expected port. HTTPS checks inspect ports 80/443; HTTP checks
-inspect the configured `VERWALINO_PORT`.
+publishes the expected port. HTTPS mode checks ports 80/443. Local and proxy
+modes check the configured `VERWALINO_PORT`.
 
 The proxy subnet check reads Docker's networks with one `docker network ls -q` and one
 `docker network inspect` and compares IPv4 ranges. It identifies the installation's own
