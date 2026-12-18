@@ -1164,7 +1164,7 @@ only active, unambiguous principals get mail, submitted after the response body.
 SMTP and a link origin from the configuration are required (`mail_service.public_origin`, never request
 headers): `https://<HV_PUBLIC_HOST>` for a valid routing hostname; with an empty or unset one, in selfhost mode only,
 `http://127.0.0.1:<HV_LOCAL_LINK_PORT>`. The portable installer sets both without an operator key: Compose passes
-`VERWALINO_PUBLIC_HOST` (the domain in HTTPS mode, empty in local mode, derived by `scripts/self-host.sh`) as
+`VERWALINO_PUBLIC_HOST` (the domain in HTTPS and proxy modes, empty in local mode, derived by `scripts/self-host.sh`) as
 `HV_PUBLIC_HOST` and the published loopback port as `HV_LOCAL_LINK_PORT`. An invalid `HV_PUBLIC_HOST` is refused, not
 replaced by the port, and hosted mode never uses the port. The same origin serves invitation links. The public
 metadata boolean

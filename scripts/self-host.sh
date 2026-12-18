@@ -302,8 +302,8 @@ config_environment() {
         value="${value%"${value##*[![:space:]]}"}"
         export "$key=$value"
     done
-    # VERWALINO_PUBLIC_HOST is the host of mailbox links (HV_PUBLIC_HOST of the app): the domain in https mode, empty in
-    # local mode, where the app links to its own loopback port. Derived like the allowed hosts, never an operator key.
+    # Derive VERWALINO_PUBLIC_HOST for mail links from the domain in https and proxy modes.
+    # Leave it empty in local mode so the app links to its loopback port. Like allowed hosts, it is never an operator key.
     CONFIG_ENVIRONMENT=(VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1 VERWALINO_PUBLIC_HOST=
         VERWALINO_COOKIE_SECURE=false VERWALINO_COOKIE_NAME=hv_session)
     if [[ "$VERWALINO_MODE" = https || "$VERWALINO_MODE" = proxy ]]; then

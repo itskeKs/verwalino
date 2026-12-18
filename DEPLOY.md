@@ -42,10 +42,10 @@ never from the request Host:
   trusted public routing hostname, using the same validation rules as hosted signup. Links
   then always use HTTPS.
 - The portable installer (`scripts/self-host.sh`) needs no key: it derives the origin from
-  what `init` stored. In HTTPS mode the links are `https://<domain>`. In local mode they are
+  what `init` stored. In HTTPS and proxy modes the links are `https://<domain>`. In local mode they are
   `http://127.0.0.1:<port>` with the port of `init --port`, the address the installation is
   published on, so they open only on the machine that runs it, like the installation itself.
-  Use HTTPS mode when other people must open the links. Compose passes the derived values as
+  Use HTTPS or proxy mode when other people must open the links. Compose passes the derived values as
   `HV_PUBLIC_HOST` and `HV_LOCAL_LINK_PORT`; `HV_PUBLIC_HOST` stays a refused key of
   `.env.selfhost`, and so does `HV_LOCAL_LINK_PORT`.
 - `HV_LOCAL_LINK_PORT` is used only when `HV_PUBLIC_HOST` is empty or unset, and never in hosted mode,
@@ -1198,8 +1198,9 @@ Caller-exported SMTP values are ignored; edit the private file instead.
 
 With SMTP configured, “Passwort vergessen?” and e-mail invitations are offered
 (`/api/meta` reports `mail_available: true`), and the mailed links open the right page
-of this installation: `https://<domain>` after `init --https DOMAIN`, otherwise
-`http://127.0.0.1:<port>`, reachable only on the machine that runs the installation (see
+of this installation. Links use `https://<domain>` after `init --https DOMAIN` or
+`init --proxy DOMAIN`. In local mode they use `http://127.0.0.1:<port>`, reachable only
+on the machine that runs the installation (see
 [Password recovery configuration](#password-recovery-configuration)). No key is needed for
 this; `start` passes the origin to the app.
 

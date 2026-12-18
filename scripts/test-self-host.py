@@ -4439,6 +4439,15 @@ os.lstat = lstat
         self.assertTrue(calls)
         self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
 
+    def test_proxy_mode_derives_the_mail_link_host_from_the_domain_and_ignores_the_callers(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
+
     def test_every_command_that_calls_compose_derives_the_mail_link_host(self):
         self.init()
         self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
