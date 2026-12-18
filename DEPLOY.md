@@ -855,7 +855,8 @@ argument and password policy errors, and the `diagnose` failure message
 The image's archive module (`app.selfhost_backup`), which `backup`, `restore`
 and `update` run in the app container, also still prints English: its refusals
 of an archive or of a leftover `.restore-*` directory, its warnings and the
-document state lines inside the helper's German recovery output.
+document state lines inside the helper's German recovery output. One refusal is
+German: [the one of an archive whose schema is newer than the image](#portable-backup-and-restore).
 Docker prints its own output. The token line keeps
 its label `Setup token: ` so the previous release's
 `scripts/deploy-server.sh` can still redact the token during deployment.
@@ -1613,8 +1614,8 @@ its kernel. Docker then has no memory limits: `docker info` warns "No memory lim
 support", Compose prints "Your kernel does not support memory limit capabilities or
 the cgroup is not mounted. Limitation discarded." whenever it creates a container,
 and the containers' `mem_limit` values (768 MiB for the app) do not apply. The
-installation works; to get the limits, add `cgroup_enable=memory` to
-`/boot/firmware/cmdline.txt`, which overrides the default, and reboot.
+installation works. The limits apply only once the kernel runs with the memory
+cgroup enabled; that was not tried on the accepted host.
 
 ### Maintainer release checklist
 
