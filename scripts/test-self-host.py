@@ -272,6 +272,7 @@ def host_path(table, value):
     return value
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
     log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
+                         "cookie_name": os.environ.get("VERWALINO_COOKIE_NAME"),
                          "smtp": {key: value for key, value in os.environ.items() if key.startswith("HV_SMTP_") and key != "HV_SMTP_PASSWORD"},
                          "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", ""),
                          "data_dir": os.environ.get("VERWALINO_DATA_DIR"),
@@ -708,6 +709,7 @@ if "run" in sys.argv and "bootstrap" in sys.argv:
         self.image_tags = self.base / "tags.json"
         self.image_tags.write_text("[]")
         self.env = dict(os.environ, PYTHONPATH=str(ROOT / "backend"), FAKE_DOCUMENTS=str(self.documents), PATH=f"{binary}:{os.environ['PATH']}",
+                        FAKE_CURL_LOG=str(self.base / "curl.json"),
                         FAKE_CONTAINERS=str(self.containers), FAKE_IMAGE_TAGS=str(self.image_tags),
                         FAKE_INTERRUPT_SENT=str(self.base / "interrupt-sent"),
                         FAKE_DB_STATE=str(self.db_state),
@@ -751,7 +753,7 @@ if "run" in sys.argv and "bootstrap" in sys.argv:
         python = binary / "python3"
         python.write_text('#!/bin/bash\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
         python.chmod(0o755)
-        tools = '''import os, sys
+        tools = '''import json, os, sys
 name = os.path.basename(sys.argv[0])
 port = sys.argv[-1].split(":")[-1]
 if name == "lsof": port = next(arg.split(":", 1)[1] for arg in sys.argv if arg.startswith("-iTCP:"))
@@ -782,6 +784,23 @@ elif name in ("getent", "dig", "host"):
 elif name in ("ip", "ifconfig"):
     for address in os.environ.get("FAKE_PUBLIC_IP", "93.184.216.34").split():
         print(("2: eth0 " if name == "ip" else "") + ("inet6 " if ":" in address else "inet ") + address + "/24 scope global")
+elif name == "curl":
+    with open(os.environ["FAKE_CURL_LOG"], "w") as log:
+        json.dump(sys.argv[1:], log)
+    if os.environ.get("FAKE_PUBLIC_UNREACHABLE"): sys.exit(7)
+    headers = {
+        "strict-transport-security": "max-age=31536000",
+        "Content-Security-Policy": "default-src 'self'",
+        "X-CONTENT-TYPE-OPTIONS": "nosniff",
+    }
+    if os.environ.get("FAKE_PUBLIC_INTERIM"):
+        print("HTTP/1.1 200 Connection established", *(f"{key}: {value}" for key, value in headers.items()),
+              "", sep="\\r\\n", end="\\r\\n")
+    if "FAKE_PUBLIC_MISSING_HEADER" in os.environ:
+        missing = os.environ["FAKE_PUBLIC_MISSING_HEADER"].lower()
+        headers = {key: value for key, value in headers.items() if key.lower() != missing}
+    print(os.environ.get("FAKE_PUBLIC_STATUS", "HTTP/2 200"), *(f"{key}: {value}" for key, value in headers.items()),
+          "", sep="\\r\\n", end="\\r\\n")
 elif name == "openssl":
     if "dgst" in sys.argv:
         import hashlib
@@ -794,7 +813,7 @@ elif name == "openssl":
         if os.environ.get("FAKE_CERT_INVALID"): sys.exit(1)
         if "-checkend" in sys.argv and os.environ.get("FAKE_CERT_EXPIRING"): sys.exit(1)
 '''
-        for name in ("ss", "lsof", "nc", "getent", "dig", "host", "df", "ip", "ifconfig", "openssl"):
+        for name in ("ss", "lsof", "nc", "getent", "dig", "host", "df", "ip", "ifconfig", "curl", "openssl"):
             path = binary / name
             if name in omit:
                 path.unlink(missing_ok=True)
@@ -842,6 +861,44 @@ elif name == "openssl":
         result = self.assert_doctor("OK", "Port 19080")
         self.assertNotIn("DNS", result.stdout)
         self.assertNotIn("Zertifikat", result.stdout)
+
+    def test_doctor_proxy_checks_app_port_and_public_headers_without_bundled_proxy(self):
+        self.init("--proxy", "verwaltung.example.org", "--port", "19080")
+        self.doctor_tools()
+        result = self.assert_doctor("OK", "Reverse-Proxy")
+        self.assertIn("OK Port 19080:", result.stdout)
+        for skipped in ("DNS", "Caddy", "Zertifikat", "Port 80:", "Port 443:"):
+            self.assertNotIn(skipped, result.stdout)
+        self.assert_no_bundled_proxy()
+        args = json.loads((self.base / "curl.json").read_text())
+        self.assertIn(args[0], ("--disable", "-q"))
+        self.assertEqual(args[args.index("--max-time") + 1], "8")
+        self.assertEqual(args[-1], "https://verwaltung.example.org/api/health/live")
+
+    def test_doctor_proxy_warns_when_public_health_is_unreachable_or_unsuccessful(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        for settings in (
+            {"FAKE_PUBLIC_UNREACHABLE": "1"},
+            {"FAKE_PUBLIC_STATUS": "HTTP/2 302", "FAKE_PUBLIC_INTERIM": "1"},
+            {"FAKE_PUBLIC_STATUS": "HTTP/2 500"},
+        ):
+            with self.subTest(settings=settings):
+                self.env.update(settings)
+                result = self.assert_doctor("WARN", "Reverse-Proxy")
+                self.assertIn("https://verwaltung.example.org/api/health/live", result.stdout)
+                for key in settings:
+                    del self.env[key]
+
+    def test_doctor_proxy_warns_when_a_required_header_is_missing_from_final_response(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        self.env["FAKE_PUBLIC_INTERIM"] = "1"
+        for header in ("Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options"):
+            with self.subTest(header=header):
+                self.env["FAKE_PUBLIC_MISSING_HEADER"] = header
+                result = self.assert_doctor("WARN", "Reverse-Proxy")
+                self.assertIn(header, result.stdout)
 
     def test_doctor_rejects_arguments_in_german(self):
         result = self.run_script("doctor", "unexpected")
@@ -981,6 +1038,15 @@ elif name == "openssl":
         # Nothing runs, so there is nothing to query: no database statement, no image probe.
         args = [call["args"] for call in self.calls()]
         self.assertFalse(any(word in a for a in args for word in ("exec", "run", "psql")), args)
+
+    def test_doctor_never_started_proxy_checks_the_app_port_without_public_probe(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        self.no_containers()
+        result = self.assert_doctor("OK", "Installation")
+        self.assertRegex(result.stdout, rf"(?m)^OK Port {TEST_PORT}: Frei")
+        self.assert_no_findings(result, "Reverse-Proxy")
+        self.assertFalse((self.base / "curl.json").exists())
 
     def test_doctor_never_started_is_not_claimed_when_any_container_exists(self):
         self.init()
@@ -1783,6 +1849,22 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertLess(app, caddy)
         self.assertIn("https", args[caddy])
         self.assertEqual(json.loads(self.containers.read_text())["caddy"], "running|healthy|caddy-id")
+
+    def test_update_proxy_restarts_app_without_caddy(self):
+        self.update_setup()
+        self.switch_to_proxy()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VERWALINO_IMAGE=" + self.new_image + "\n", self.config.read_text())
+        self.assertTrue(any("up" in c["args"] and c["args"][-1] == "app" for c in self.calls()))
+        self.assert_no_bundled_proxy()
+
+    def test_update_proxy_rolls_back_without_caddy(self):
+        self.update_setup()
+        self.switch_to_proxy()
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_DIRTY_SCHEMA="0139")
+        self.assert_update_rollback(self.run_script("update", "--image", self.new_image, "--yes"))
+        self.assert_no_bundled_proxy()
 
     def test_update_https_manual_recovery_command_restarts_caddy(self):
         self.update_setup(https=True)
@@ -4317,6 +4399,71 @@ os.lstat = lstat
             self.assertEqual(call["hosts"], "verwaltung.example.org,localhost,127.0.0.1")
         self.assertIn("https://verwaltung.example.org", result.stdout)
         self.assert_isolated([call["args"] for call in calls])
+
+    def switch_to_proxy(self):
+        self.config.write_text(self.config.read_text()
+                               .replace("VERWALINO_MODE=local\n", "VERWALINO_MODE=proxy\n")
+                               .replace("VERWALINO_DOMAIN=\n", "VERWALINO_DOMAIN=verwaltung.example.org\n"))
+
+    def assert_no_bundled_proxy(self):
+        args = [call["args"] for call in self.calls()]
+        for call in args:
+            self.assertNotIn("https", call)
+            self.assertNotIn("caddy", call)
+        self.assertNotIn("caddy", json.loads(self.containers.read_text()))
+
+    def assert_proxy_start(self):
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("https://verwaltung.example.org", result.stdout)
+        self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
+        app, = [c for c in self.calls() if "up" in c["args"] and c["args"][-1] == "app"]
+        self.assertEqual(app["secure"], "true")
+        self.assertEqual(app["cookie_name"], "__Host-hv_session")
+        self.assertEqual(app["hosts"], "verwaltung.example.org,localhost,127.0.0.1")
+        self.assert_no_bundled_proxy()
+        return result
+
+    def test_proxy_init_and_start_use_secure_cookies_and_the_public_domain(self):
+        config = self.init("--proxy", "verwaltung.example.org")
+        self.assertEqual(config["VERWALINO_MODE"], "proxy")
+        self.assertEqual(config["VERWALINO_DOMAIN"], "verwaltung.example.org")
+        self.env["FAKE_ORGANIZATION_COUNT"] = "0"
+        result = self.assert_proxy_start()
+        self.assertIn("Einrichtung im Browser: https://verwaltung.example.org/setup", result.stdout)
+
+    def test_start_applies_proxy_settings_after_editing_the_local_configuration(self):
+        self.init()
+        self.assertEqual(self.run_script("start").returncode, 0)
+        self.log.unlink()
+        self.switch_to_proxy()
+        config = self.config.read_bytes()
+        self.assert_proxy_start()
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_proxy_and_https_options_are_mutually_exclusive(self):
+        for first, second in (("--https", "--proxy"), ("--proxy", "--https")):
+            with self.subTest(first=first):
+                result = self.run_script("init", first, "verwaltung.example.org", second, "verwaltung.example.org")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--https und --proxy", result.stderr)
+                self.assertFalse(self.config.exists())
+                self.assertFalse(self.calls())
+
+    def test_proxy_requires_a_valid_domain_in_init_and_existing_configuration(self):
+        for domain in ("", "verwaltung", "https://verwaltung.example.org", "Verwaltung.example.org", "verwaltung.example.org:443"):
+            with self.subTest(domain=domain):
+                result = self.run_script("init", "--proxy", domain)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("DNS-Hostnamen", result.stderr)
+                self.assertFalse(self.config.exists())
+        self.init()
+        self.switch_to_proxy()
+        self.config.write_text(self.config.read_text().replace("VERWALINO_DOMAIN=verwaltung.example.org", "VERWALINO_DOMAIN="))
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DNS-Hostnamen", result.stderr)
+        self.assertFalse(self.calls())
 
     def test_digest_image_is_pulled_not_built(self):
         image = "ghcr.io/example/verwalino@sha256:" + "a" * 64

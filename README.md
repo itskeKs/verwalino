@@ -183,9 +183,11 @@ signed in. There is no default password; the token expires after 24 hours, and
 
 - **Domain and HTTPS:** for a new server with a domain, use
   `bash scripts/self-host.sh init --https <domain>` before the first start; DNS and
-  public TCP ports 80/443 must be ready for Caddy. These are the two modes today: local
-  HTTP and HTTPS with the bundled Caddy. A mode for an installation behind a reverse
-  proxy you already run is planned ([#882](https://github.com/itskeKs/verwalino/issues/882)).
+  public TCP ports 80/443 must be ready for Caddy.
+- **Existing reverse proxy:** use `bash scripts/self-host.sh init --proxy <domain>`
+  to serve HTTPS through your own proxy. The installer leaves ports 80/443 free.
+  See [Behind your own reverse proxy](DEPLOY.md#behind-your-own-reverse-proxy)
+  for nginx and Caddy examples and how to switch from local HTTP.
 - **Older installations:** an installation made by `install.sh` of a release up to
   v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
   `restore` and `update` work; read
