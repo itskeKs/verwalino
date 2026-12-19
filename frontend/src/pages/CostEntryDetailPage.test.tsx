@@ -32,7 +32,7 @@ function show() {
   </Routes></MemoryRouter>);
 }
 const expectedBody = {
-  gross_amount: "100.00", vat_amount: "0.00", vat_rate: "0", invoice_date: "2026-12-15",
+  gross_amount: "100.00", vat_amount: "0.00", vat_rate: "0.00", invoice_date: "2026-12-15",
   service_period_from: "2026-01-01", service_period_to: "2026-12-31", cost_category_id: "water",
   vendor_id: null, document_number: "Synthetic water", owner_distribution_key: "WOHNFLAECHE",
   tenant_distribution_key: "VERBRAUCH", tenant_apportionable: "UMLAGEFAEHIG", apportionable_tenant_amount: null,
@@ -55,6 +55,58 @@ it.each(["edit", "correction"])("sends only canonical database vocabulary throug
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
   await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expectedBody));
   if (mode === "correction") expect(api.updateCostEntry).not.toHaveBeenCalled();
+});
+const FORMS = [["edit", "needs_review", "Bearbeiten", /^Speichern$/], ["correction", "confirmed", "Korrektur erstellen", /^Korrektur erstellen$/]] as const;
+it.each(FORMS)("opens the stored amounts of the %s form in German notation", async (_mode, status, open) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status, gross_amount: "1250.50", vat_amount: "199.67", vat_rate: "19.00", apportionable_tenant_amount: "1000.00" });
+  show(); fireEvent.click(await screen.findByRole("button", { name: open }));
+  expect(screen.getByLabelText("Bruttobetrag")).toHaveValue("1.250,50");
+  expect(screen.getByLabelText("USt-Betrag")).toHaveValue("199,67");
+  expect(screen.getByLabelText("USt-Satz (%)")).toHaveValue("19,00");
+  expect(screen.getByLabelText("Umlagef. Betrag (Mieter)")).toHaveValue("1.000,00");
+});
+it.each(FORMS)("opens an item without optional amounts with empty fields in the %s form and sends them as null", async (mode, status, open, submit) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status, vat_amount: null, vat_rate: null });
+  show(); fireEvent.click(await screen.findByRole("button", { name: open }));
+  expect(screen.getByLabelText("USt-Betrag")).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: submit }));
+  const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
+  await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expect.objectContaining({ gross_amount: "100.00", vat_amount: null, vat_rate: null })));
+});
+it.each(FORMS)("sends the typed German amounts of the %s form as decimals", async (mode, status, open, submit) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status });
+  show(); fireEvent.click(await screen.findByRole("button", { name: open }));
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "1.250,50" } });
+  fireEvent.change(screen.getByLabelText("USt-Betrag"), { target: { value: "199,67" } });
+  fireEvent.change(screen.getByLabelText("USt-Satz (%)"), { target: { value: "19" } });
+  fireEvent.change(screen.getByLabelText("Umlagef. Betrag (Mieter)"), { target: { value: "250,00" } });
+  fireEvent.click(screen.getByRole("button", { name: submit }));
+  const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
+  await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expect.objectContaining({
+    gross_amount: "1250.50", vat_amount: "199.67", vat_rate: "19.00", apportionable_tenant_amount: "250.00",
+  })));
+});
+it.each(FORMS)("refuses an amount of the %s form that is no amount, names its field, keeps the text and sends nothing", async (_mode, status, open, submit) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status });
+  show(); fireEvent.click(await screen.findByRole("button", { name: open }));
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "238" } });
+  fireEvent.change(screen.getByLabelText("USt-Betrag"), { target: { value: "23x" } });
+  fireEvent.click(screen.getByRole("button", { name: submit }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("USt-Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("USt-Betrag")).toHaveValue("23x");
+  expect(screen.getByLabelText("USt-Betrag")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByLabelText("Bruttobetrag")).not.toHaveAttribute("aria-invalid", "true");
+  expect(api.updateCostEntry).not.toHaveBeenCalled();
+  expect(api.createCostEntryCorrection).not.toHaveBeenCalled();
+});
+it.each(FORMS)("refuses a thousands dot without the decimal comma in the %s form", async (_mode, status, open, submit) => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status });
+  show(); fireEvent.click(await screen.findByRole("button", { name: open }));
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "1.250" } });
+  fireEvent.click(screen.getByRole("button", { name: submit }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Bruttobetrag: Bitte eine Zahl wie 1\.234,56/);
+  expect(api.updateCostEntry).not.toHaveBeenCalled();
+  expect(api.createCostEntryCorrection).not.toHaveBeenCalled();
 });
 it("shows the details of the new version and closes the form after a correction", async () => {
   const original: CostEntry = { ...entry, status: "confirmed", gross_amount: "238.00" };
@@ -103,7 +155,7 @@ it("tells a rejected correction that the confirmed version counts and corrects f
   fireEvent.click(await screen.findByRole("button", { name: "Neue Korrektur erstellen" }));
   expect(screen.getByText(/geht von der bestätigten Version über 100,00 € aus/)).toBeInTheDocument();
   // The form holds the confirmed content (100,00, R-100), not what was rejected (80,00, R-80).
-  expect(screen.getByLabelText("Bruttobetrag")).toHaveValue("100.00");
+  expect(screen.getByLabelText("Bruttobetrag")).toHaveValue("100,00");
   expect(screen.getByLabelText("Belegnummer")).toHaveValue("R-100");
   fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "90.00" } });
   fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));

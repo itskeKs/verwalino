@@ -2,8 +2,14 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getDunningSettings, saveDunningSettings } from "../api/endpoints";
 import type { DunningSettings } from "../api/types";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 const FEES = ["fee_level_1", "fee_level_2", "fee_level_3"] as const;
+type Fees = Record<(typeof FEES)[number], string>;
+// The fees as the inputs show them: what is stored, in German notation (`2,50`).
+const feeTexts = (settings: Pick<DunningSettings, (typeof FEES)[number]>): Fees => ({
+  fee_level_1: amountInputValue(settings.fee_level_1), fee_level_2: amountInputValue(settings.fee_level_2), fee_level_3: amountInputValue(settings.fee_level_3),
+});
 
 // Documented constant (DESIGN.md): show the notice from this many days before
 // the stored statutory base-rate table ends until a release extends it.
@@ -24,6 +30,7 @@ function formatGermanDate(date: string): string {
 
 export function DunningSettingsForm({ editable }: { editable: boolean }) {
   const [settings, setSettings] = useState<DunningSettings | null>(null);
+  const [fees, setFees] = useState<Fees | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
@@ -32,7 +39,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
   useEffect(() => {
     let active = true;
     getDunningSettings().then(value => {
-      if (active) setSettings(value);
+      if (active) { setSettings(value); setFees(feeTexts(value)); }
     }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : String(reason));
     });
@@ -41,27 +48,24 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!editable || !settings || saving) return;
+    if (!editable || !settings || !fees || saving) return;
 
     setError("");
     setMessage("");
     const body = { default_interest_enabled: settings.default_interest_enabled } as
       Pick<DunningSettings, "fee_level_1" | "fee_level_2" | "fee_level_3" | "default_interest_enabled">;
-    for (const fee of FEES) {
-      const value = settings[fee].trim().replace(",", ".");
-      if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(value)) {
-        setError("Bitte für jede Mahnstufe einen Betrag ab 0,00 € mit höchstens zwei Nachkommastellen eingeben.");
-        return;
-      }
-      body[fee] = value;
+    const amounts = amountReader();
+    FEES.forEach((fee, index) => { body[fee] = amounts.required(`Mahngebühr Stufe ${index + 1} (EUR)`, fees[fee], { nonNegative: true }); });
+    if (amounts.refusal) {
+      setError(amounts.refusal.message);
+      return;
     }
 
     setSaving(true);
     try {
-      setSettings({
-        ...(await saveDunningSettings(body)),
-        base_rate_covered_until: settings.base_rate_covered_until,
-      });
+      const saved = await saveDunningSettings(body);
+      setSettings({ ...saved, base_rate_covered_until: settings.base_rate_covered_until });
+      setFees(feeTexts(saved));
       setMessage("Mahneinstellungen gespeichert.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -74,7 +78,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
     <details className="card mb-4">
       <summary className="cursor-pointer font-semibold">Mahneinstellungen</summary>
       {!settings && !error && <p role="status">Mahneinstellungen werden geladen…</p>}
-      {settings && (
+      {settings && fees && (
         <form onSubmit={save} className="mt-4">
           {settings.base_rate_covered_until !== null
             && daysUntil(settings.base_rate_covered_until) <= BASE_RATE_NOTICE_DAYS && (
@@ -88,10 +92,10 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
               <label key={fee}>
                 Mahngebühr Stufe {index + 1} (EUR)
                 <input inputMode="decimal" required readOnly={!editable}
-                  value={settings[fee].replace(".", ",")}
+                  value={fees[fee]}
                   onChange={event => {
                     setMessage("");
-                    setSettings({ ...settings, [fee]: event.target.value });
+                    setFees({ ...fees, [fee]: event.target.value });
                   }} />
               </label>
             ))}

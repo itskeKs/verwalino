@@ -27,7 +27,7 @@ async function select() {
   fireEvent.change(screen.getByLabelText("Objekt für Vorjahresplan"), { target: { value: "p" } });
   fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2027" } });
 }
-async function preview() { await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7000.00"); }
+async function preview() { await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7.000,00"); }
 function create() { fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })); const dialog = screen.getByRole("dialog"); fireEvent.click(within(dialog).getByRole("button", { name: "Plan aus Vorjahr anlegen" })); }
 it("starts closed without requests and hides the flow for readers", () => {
   const view = render(app()); expect(get).not.toHaveBeenCalled(); expect(post).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ it("uses separate read/prepare WEG scope groups and explicit preview", async () 
   expect(read).toHaveAttribute("data-property", "p"); expect(prepare).toHaveAttribute("data-kind", "WEG");
   fireEvent.change(read, { target: { value: "prior" } }); fireEvent.change(prepare, { target: { value: "future" } });
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
-  await screen.findByDisplayValue("7000.00");
+  await screen.findByDisplayValue("7.000,00");
   expect(post.mock.calls[0][1]).toEqual({ property_id: "p", plan_year: 2027, source_accounting_scope_id: "prior", accounting_scope_id: "future" });
   expect(screen.getByText(/01\.01\.2026/)).toBeInTheDocument(); expect(screen.getByText("MEA")).toBeInTheDocument();
   expect(screen.getByText(/Kosten und Rücklage: 13\.000,00 €/)).toBeInTheDocument();
@@ -57,9 +57,23 @@ it("edits only amounts and reserve, confirms once and navigates to the returned 
   expect(post.mock.calls[1][1]).toEqual({ property_id: "p", plan_year: 2027, expected_source_digest: "digest", planned_costs: [{ ...proposal.planned_costs[0], planned_amount: "7100.10" }], reserve_contribution_total: "6200.20" });
   expect(post).toHaveBeenCalledTimes(2);
 });
-it.each(["", "-1", "0.001", "Infinity", "NaN"])("blocks invalid edited amounts %s", async value => {
+it.each([["7.100,10", "7100.10"], ["7100,1", "7100.10"], ["7100.10", "7100.10"], ["1.234.567,89", "1234567.89"]])("sends the typed amount %s as %s", async (typed, sent) => {
+  render(app()); await preview();
+  fireEvent.change(screen.getByLabelText("Heizung – Jahresbetrag"), { target: { value: typed } });
+  fireEvent.change(screen.getByLabelText("Rücklagenzuführung – Vorschlag"), { target: { value: "6.200,20" } });
+  create(); await screen.findByText("Neuer Detailplan");
+  expect(post.mock.calls[1][1]).toEqual(expect.objectContaining({ planned_costs: [{ ...proposal.planned_costs[0], planned_amount: sent }], reserve_contribution_total: "6200.20" }));
+});
+it("opens the proposed amounts in German notation", async () => {
+  render(app()); await preview();
+  expect(screen.getByLabelText("Heizung – Jahresbetrag")).toHaveValue("7.000,00");
+  expect(screen.getByLabelText("Rücklagenzuführung – Vorschlag")).toHaveValue("6.000,00");
+});
+it.each(["", "-1", "0.001", "Infinity", "NaN", "7.000", "7,000.00"])("blocks invalid edited amounts %s and names the field", async value => {
   render(app()); await preview(); fireEvent.change(screen.getByLabelText("Heizung – Jahresbetrag"), { target: { value } });
-  expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeDisabled(); expect(screen.getByRole("alert")).toHaveTextContent(/Beträge/);
+  expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Heizung – Jahresbetrag: Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("Heizung – Jahresbetrag")).toHaveValue(value);
 });
 it.each(["2027.5", "1", "9999", ""])("blocks noninteger/out of range year %s", async value => {
   render(app()); await select(); fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value } });
@@ -72,12 +86,12 @@ it.each(["year", "property", "read", "prepare", "validity", "props"])("invalidat
   if (change === "read" || change === "prepare") fireEvent.change(screen.getByLabelText(`scope-${change}`), { target: { value: "future" } });
   if (change === "validity") fireEvent.click(screen.getByText("invalidate-read"));
   if (change === "props") view.rerender(app(properties.filter(p => p.id !== "p")));
-  expect(screen.queryByDisplayValue("7000.00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
+  expect(screen.queryByDisplayValue("7.000,00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
 });
 it.each([403, 422, 409])("clears proposal after definitive create error %s", async status => {
   render(app()); await preview(); post.mockRejectedValueOnce(new ApiError(status, "Serverfehler")); create();
   expect(await screen.findByRole("alert")).toHaveTextContent(status === 409 ? /erneut prüfen/ : /Serverfehler/);
-  expect(screen.queryByDisplayValue("7000.00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(2);
+  expect(screen.queryByDisplayValue("7.000,00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(2);
 });
 it.each([new ApiError(500, "Serverfehler"), new TypeError("Failed to fetch")])("locks uncertain creation without retries", async error => {
   render(app()); await preview(); post.mockRejectedValueOnce(error); create();
@@ -103,7 +117,7 @@ it.each(["year", "unmount", "session"])("ignores late preview after %s", async c
   if (change === "year") fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2028" } });
   if (change === "unmount") view.unmount();
   if (change === "session") { auth = { ...auth, session: { ...auth.session!, user_id: "other" } }; view.rerender(app()); }
-  await act(async () => resolve(proposal)); expect(screen.queryByDisplayValue("7000.00")).not.toBeInTheDocument();
+  await act(async () => resolve(proposal)); expect(screen.queryByDisplayValue("7.000,00")).not.toBeInTheDocument();
 });
 it.each([403, 422])("shows preview rejection %s without creating anything", async status => {
   render(app()); await select(); post.mockRejectedValueOnce(new ApiError(status, "Kein Zugriff oder ungültige Quelle"));
@@ -111,9 +125,10 @@ it.each([403, 422])("shows preview rejection %s without creating anything", asyn
   expect(await screen.findByRole("alert")).toHaveTextContent(`HTTP ${status}`);
   expect(screen.queryByRole("button", { name: "Plan aus Vorjahr anlegen" })).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
 });
-it.each(["", "-0.01", "6000.001", "Infinity"])("blocks invalid reserve %s", async value => {
+it.each(["", "-0.01", "6000.001", "Infinity", "6.000"])("blocks invalid reserve %s", async value => {
   render(app()); await preview(); fireEvent.change(screen.getByLabelText("Rücklagenzuführung – Vorschlag"), { target: { value } });
   expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeDisabled(); expect(post).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(/^Rücklagenzuführung – Vorschlag: Bitte eine nichtnegative Zahl wie 1\.234,56/);
 });
 it.each([
   { ...proposal, reserve_contribution_total: "NaN" },
@@ -148,6 +163,6 @@ it("guards duplicate create clicks while the response is pending", async () => {
 it("accepts prior actuals for an April property period", async () => {
   post.mockResolvedValueOnce({ ...proposal, period_start: "2026-04-01", period_end: "2027-03-31" });
   render(app()); await preview();
-  expect(screen.getByDisplayValue("7000.00")).toBeVisible();
+  expect(screen.getByDisplayValue("7.000,00")).toBeVisible();
   expect(screen.getByRole("button", { name: "Plan aus Vorjahr anlegen" })).toBeEnabled();
 });
