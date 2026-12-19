@@ -274,6 +274,7 @@ async def test_a_notice_handed_over_across_midnight_is_not_recorded_and_a_rerun_
     first = await operator_notice.run(**args, effective_date=date(2026, 7, 1))
     assert (first.sent, first.failed) == (0, [(org_id, email)])
     assert len(FakeSMTP.messages) == 1 and audit_rows(org_id) == []
+    assert "22.06.2026" in delivered()[email] and "01.07.2026" in delivered()[email]
     again = await operator_notice.run(**args, effective_date=date(2026, 7, 2))
     assert (again.sent, again.skipped, again.failed) == (1, 0, [])
     assert len(FakeSMTP.messages) == 2

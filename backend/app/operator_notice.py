@@ -8,7 +8,7 @@ to the mail transport. A hand-over that ends on a later Berlin day is not
 recorded and the recipient is reported as not delivered: that mail may have
 arrived with dates one day short, and the re-run sends one dated from its own
 send day. One audit event per notified recipient records the notice; a
-re-run sends only what is missing.
+re-run sends to every recipient without one.
 """
 import argparse
 import asyncio
@@ -189,8 +189,9 @@ def main():
     else:
         print(f'Notices sent: {result.sent}; already notified (nothing sent): {result.skipped}')
     for _, email in result.failed:
-        print(f'Not delivered (no notice recorded; a re-run sends it, with a later --effective-date when it is '
-              f'now less than {NOTICE_ADVANCE_DAYS} days away): {email}', file=sys.stderr)
+        print(f'No notice recorded (not sent, or handed over across midnight and possibly received with dates one '
+              f'day short; a re-run sends it, with a later --effective-date when it is now less than '
+              f'{NOTICE_ADVANCE_DAYS} days away): {email}', file=sys.stderr)
     if result.failed:
         raise SystemExit(1)
 
