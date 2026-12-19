@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseGermanAmount } from "../lib/germanAmount";
+import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
 import { centsFromDecimal, formatDate, formatIban, formatMoney } from "../lib/format";
 import { ApiError } from "../api/client";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -459,7 +459,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
     const [year, month] = transaction.value_date.split("-");
     const payment_type = line?.payment_type ?? "KALTMIETE";
     const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : line?.owner_profile_id ? "owner" : "lease";
-    return { key, payment_type, amount: line?.amount ?? "",
+    return { key, payment_type, amount: amountInputValue(line?.amount),
       period_year: String(line?.period_year ?? year), period_month: String(line?.period_month ?? Number(month)),
       targetKind, target: (targetKind === "owner" ? line?.owner_profile_id : line?.lease_agreement_id) ?? "", note: "",
       ...(targetKind === "owner" && line?.unit_id ? { unit: line.unit_id } : {}) };
