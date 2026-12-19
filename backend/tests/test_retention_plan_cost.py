@@ -15,7 +15,8 @@ and the years 2021 to 2024: 1020 WEG lines plus 4 Betriebskosten lines, 840 book
 Hand figures: a record is kept to the end of the eighth year after the year of its relevant date (period end, value date,
 invoice date or, without one, the day it was made; ADR-0012). A Jahresabrechnung line of 2024 was made on 15.03.2025 and is kept
 to 31.12.2033; a Hausgeld payment of 2024, a cost of 2024 and the Wirtschaftsplan of 2024 to 31.12.2032; a statement is kept as
-long as its latest line (31.12.2033), and so is the owner its lines are addressed to.
+long as its latest line (31.12.2033), and so are the owner its lines are addressed to and the ownership rows its legacy rendering
+reads (31.12.2032 up to revision 0245, #1293).
 """
 from __future__ import annotations
 
@@ -251,7 +252,7 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
         "cost_entry": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "bank_transaction": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "owner_profile": (17, 2, date(2033, 12, 31)),
-        "ownership_history": (17, 2, date(2032, 12, 31)),
+        "ownership_history": (17, 2, date(2033, 12, 31)),
     }
     assert {entity: large[entity] for entity in expected} == {
         entity: (rows, until) for entity, (rows, _, until) in expected.items()}
@@ -301,9 +302,10 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
 # Equivalence: the equality join plans exactly what the containment join planned
 # ---------------------------------------------------------------------------
 def test_the_equality_join_plans_exactly_what_the_containment_join_planned():
-    """The text of 0232 is made again from the function of the head by the revision's own reverse patch and created under a
-    temporary name in a transaction that is rolled back; both plan the same organizations, and every row (entity, identity,
-    end, legal basis) is the same. Two shapes: two owners over two years, and three owners and one tenant over one year."""
+    """The head's function with the containment join of 0232 put back by the revision's own reverse patch (the edges of 0246 stay in
+    it, so both plan the same rows) is created under a temporary name in a transaction that is rolled back; both plan the same
+    organizations, and every row (entity, identity, end, legal basis) is the same. Two shapes: two owners over two years, and
+    three owners and one tenant over one year."""
     migration = importlib.import_module(MODULE)
     with migrator() as connection:
         connection.execute(text(renamed(migration.patched(definition(connection), reverse=True), PARENT)))

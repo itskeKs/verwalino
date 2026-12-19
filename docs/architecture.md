@@ -2071,6 +2071,18 @@ least as long. The ends of the link, its owners and the receipt do not depend
 on the day the plan is read; a statement, resolution or meeting still does when
 an undated retained row (an allocation correction, a scope payment
 reconciliation, a special levy allocation) depends on it.
+Since revision 0246 (#1293) the plan reads the four edges that no foreign key carries in every pass of its dependency loop, not once
+before it, so the rows a record reads are kept as long as the record as the loop raised it: the `ownership_history` rows of a
+property as long as its latest finalized WEG annual statement or economic plan (a Jahresabrechnung 2024 made on 15.03.2025 and its
+ownership rows to 31.12.2033, where up to revision 0245 the rows ended 31.12.2032), the bank lines paid for a confirmed cost as long
+as the cost (raised by the receipt of its entry), the owner profiles named by a finalized asset report as long as the report
+(raised by the receipt of its computation) and the owners frozen into an issued unit notice as long as the notice (raised by its
+quarantine disposition); the units and profiles the rows require follow by the dependency rule. A row that no kept record reads is
+not planned by these edges, and a person is bound exactly as long as the person catalog binds it. The edge of the frozen recipients
+of an Abrechnungsspitze stays before the loop: the ownership rows carry the statement's end to the recipient's profile. The loop is
+the one of revision 0147 and still ends with the first pass that changes no row: every change inserts a row once or raises a stored
+end to an end the plan already holds. `backend/tests/test_retention_edges_follow_reader.py` fails when a new edge is planned outside
+the loop without a reviewed reason, or an edge has no case that raises its reader after the edge was planned.
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.
