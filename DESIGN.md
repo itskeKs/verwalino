@@ -1894,7 +1894,7 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
   `replace(",", ".")` of the application: converted (`parsed`) or no amount (`other`, with its reason). A new one fails the
-  test until it is listed, and there is no place for a money input that bypasses the parser. The amount fields of the
+  test until it is listed; a text input without `inputMode` that sends its raw text is not seen by it. The amount fields of the
   intake panels carry no `inputMode`; the test lists their four files (`api/allocationProposals.ts`, `AllocationProposalPanel`,
   `AllocationTreatmentPanel`, `InvoiceReviewPanel`) and fails when one drops the parser import, calls `Number(` or `parseFloat(`,
   or no longer opens a stored amount with `amountInputValue`. `lib/germanAmount.test.ts` holds the accepted and refused formats.
