@@ -64,7 +64,10 @@ class DsgvoService:
         from sqlalchemy import text
         person = await self._require_person(person_id)
         bindings = await self._gather_bindings(person_id)
-        decision = decide_deletion(bindings, booking_date(datetime.now(timezone.utc)))
+        # The command decides on the German day its transaction began (`apply_person_privacy`, revision 0232). The answer
+        # reads that same day from the database, never a later wall clock, so across German midnight it names the state
+        # that was applied (#1363).
+        decision = decide_deletion(bindings, await self._repo.transaction_day())
         outcome = await self._session.scalar(text('SELECT apply_person_privacy(:org,:person,:command)'),
             {'org': self._org_id, 'person': person_id, 'command': command})
         errors = {
