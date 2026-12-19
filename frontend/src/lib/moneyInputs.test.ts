@@ -1,14 +1,13 @@
 import { expect, it } from "vitest";
 
 // Issue #635, DESIGN.md "Money input": every money input reads what the user typed with the one parser
-// (`parseGermanAmount`, reached through `amountReader`, `rentAmount` or `commercialPreallocation`), so a typed
-// `6.000,00` is sent as `6000.00` and never as text the API refuses. This source test lists every decimal input
-// and every hand-written comma replacement of the application. A new one fails here until it is entered below:
+// (`parseGermanAmount`, reached through `amountReader`, `rentAmount`, `commercialPreallocation` or `exactCents`), so a
+// typed `6.000,00` is sent as `6000.00` and never as text the API refuses. This source test lists every decimal input,
+// every hand-written comma replacement and every money field without `inputMode` of the application. A new one fails
+// here until it is entered below, and only a money input that goes through the parser has a place:
 //   parsed: a money input that goes through the parser;
-//   other:  a decimal input that is no amount (the reason is in `why`);
-//   open:   a money input that still sends text the parser never saw. It is an open place of #635: convert it
-//           and move its count to `parsed`. Nothing may be added to `open`.
-type Inputs = { parsed?: number; other?: number; open?: number; why?: string };
+//   other:  a decimal input or comma replacement that is no amount (the reason is in `why`).
+type Inputs = { parsed?: number; other?: number; why?: string };
 
 const decimalInputs: Record<string, Inputs> = {
   "components/CommercialPreallocationInputs.tsx": { parsed: 1, why: "checked and read by lib/commercialPreallocation.ts" },
@@ -41,13 +40,9 @@ const decimalInputs: Record<string, Inputs> = {
   "pages/WegSettlementDetailPage.tsx": { parsed: 2 },
 };
 
-// Hand-written `replace(",", ".")` outside the parser: the only other way a typed amount can be read. Each one is
-// either no amount (`other`) or an open place of #635 (`open`); the intake panels have no `inputMode` to count.
+// Hand-written `replace(",", ".")` outside the parser: the other way a typed amount can be read. Each one is no amount.
 const commaReplacements: Record<string, Inputs & { count: number }> = {
-  "api/allocationProposals.ts": { count: 1, open: 1 },
-  "components/intake/AllocationProposalPanel.tsx": { count: 2, open: 2 },
-  "components/intake/AllocationTreatmentPanel.tsx": { count: 1, open: 1 },
-  "components/intake/InvoiceReviewPanel.tsx": { count: 3, open: 3 },
+  "components/intake/InvoiceReviewPanel.tsx": { count: 1, other: 1, why: "the VAT rate in percent" },
   "lib/heatingInputs.ts": { count: 1, other: 1, why: "consumption fractions and quantities" },
   "lib/utils.ts": { count: 1, other: 1, why: "canonicalValue: quantities with four decimals" },
   "pages/SettlementDetailPage.tsx": { count: 1, other: 1, why: "a consumption" },
@@ -67,7 +62,7 @@ it("scans the application sources", () => {
 
 it("lists every decimal input of the application with the way it reads its text", () => {
   const found = Object.fromEntries(Object.entries(files).map(([path, text]) => [path, count(text, decimalInput)]).filter(([, n]) => n));
-  const listed = Object.fromEntries(Object.entries(decimalInputs).map(([path, row]) => [path, (row.parsed ?? 0) + (row.other ?? 0) + (row.open ?? 0)]));
+  const listed = Object.fromEntries(Object.entries(decimalInputs).map(([path, row]) => [path, (row.parsed ?? 0) + (row.other ?? 0)]));
   expect(listed).toEqual(found);
 });
 
@@ -81,11 +76,20 @@ it("lists every hand-written comma replacement outside the parser", () => {
   expect(Object.fromEntries(Object.entries(commaReplacements).map(([path, row]) => [path, row.count]))).toEqual(found);
 });
 
-// The places of #635 that are still open: the amount fields of the intake panels. Nothing is added to this list.
-const stillOpen = ["api/allocationProposals.ts", "components/intake/AllocationProposalPanel.tsx", "components/intake/AllocationTreatmentPanel.tsx", "components/intake/InvoiceReviewPanel.tsx"];
-it("leaves open only the intake panels and adds no place to them", () => {
-  const open = [...Object.entries(decimalInputs), ...Object.entries(commaReplacements)].filter(([, row]) => row.open).map(([path]) => path);
-  expect([...new Set(open)].sort()).toEqual(stillOpen);
+// Money fields without `inputMode="decimal"`: a credit note's minus sign is not on the decimal keypad, so the amount fields of the
+// intake panels stay plain text inputs and are listed by file. Each file reads typed amounts through the parser only (the cents of
+// `exactCents` are `parseGermanAmount`'s), opens a stored amount with `amountInputValue` where it fills a field from one, and
+// calls neither `Number(` nor `parseFloat(`.
+const textAmountFiles: Record<string, { why: string; prefill?: true }> = {
+  "api/allocationProposals.ts": { why: "exactCents, the cents of every typed and stored amount of the intake panels" },
+  "components/intake/AllocationProposalPanel.tsx": { why: "„Brutto · Zeile n“ and „Umsatzsteuer · Zeile n“", prefill: true },
+  "components/intake/AllocationTreatmentPanel.tsx": { why: "„Exakter Mieterbetrag · Zeile n“, which starts empty" },
+  "components/intake/InvoiceReviewPanel.tsx": { why: "„Bruttobetrag geprüft“ and „Umsatzsteuerbetrag (optional)“", prefill: true },
+};
+it.each(Object.entries(textAmountFiles))("reads the amounts of %s with the parser only", (path, row) => {
+  expect(files[path]).toMatch(parserImport);
+  expect(files[path]).not.toMatch(/parseFloat\(|[^\w.]Number\(/);
+  if (row.prefill) expect(files[path]).toMatch(/amountInputValue\(/);
 });
 
 it("keeps no money placeholder in the notation the German user does not type", () => {
