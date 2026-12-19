@@ -1101,18 +1101,20 @@ notice (30 days ahead, 21-day objection from receipt, Q14) is the operator comma
 `python -m app.operator_notice subprocessor-notice --notice-id … --subprocessor …
 --effective-date … [--dry-run]`: it sends the existing `operator_notice` template
 to every organization's OWNER_ADMINs and writes one audit event per notified recipient
-(notice id, recipient, effective date, objection deadline); a second run for the same
-notice id sends nothing to a recipient that has an event. The periods count from the
-Berlin day (`booking_date`, #749) on which that recipient's notice is handed to the
-mail transport, read per recipient: the objection deadline in the mail and in the event
-is that day plus 21 days, and the effective date must be at least 30 days after that day.
-The command refuses an effective date that is already too close when it starts. When
-midnight passes during a run and the effective date is then too close for the recipients
-still unsent, none of them is sent a shortened notice: each is listed as not delivered
-(exit code 1, no event). The operator reruns the same notice id with a later
-`--effective-date` at least 30 days after the new day; the rerun skips everyone already
-notified, who keep the effective date and deadline of their own notice, and sends the
-rest.
+(notice id, sub-processor, recipient, effective date, objection deadline); a second run
+for the same notice id sends nothing to a recipient that has an event. The periods count
+from the Berlin day (`booking_date`, #749) read per recipient right before the notice is
+handed to the mail transport: the objection deadline in the mail and in the event is that
+day plus 21 days, and the effective date must be at least 30 days after that day. The
+command refuses an effective date that is already too close when it starts. When midnight
+passes during a run and the effective date is then too close for the recipients still
+unsent, none of them is sent a shortened notice; each is listed as not delivered (exit
+code 1, no event). When the Berlin day has changed once the transport has returned, that
+notice is not recorded either and the recipient is listed the same way; the mail may have
+arrived with dates one day short, and the rerun's notice replaces it. The operator reruns
+the same notice id, with a later `--effective-date` when the old one is now less than 30
+days away; the rerun skips everyone already notified, who keep the effective date and
+deadline of their own notice, and sends the rest with the dates of its own send day.
 
 Mail uses the shared SMTP transport after the HTTP response body. Hosted startup
 requires SMTP and a valid `HV_PUBLIC_HOST`, also when `HV_LOCAL_LINK_PORT` is set;

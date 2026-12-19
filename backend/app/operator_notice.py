@@ -3,10 +3,12 @@
 Announces a new sub-processor (Art. 28 GDPR) to every organization's
 administrators: at least 30 days before it becomes effective, with a
 21-day objection period from receipt. Both periods count from the Berlin
-day (#749) on which that recipient's notice is handed to the mail
-transport, read per recipient, so a run that crosses midnight never sends a
-shortened period. One audit event per notified recipient records the
-notice; a re-run sends only what is missing.
+day (#749) read per recipient right before that recipient's notice is handed
+to the mail transport. A hand-over that ends on a later Berlin day is not
+recorded and the recipient is reported as not delivered: that mail may have
+arrived with dates one day short, and the re-run sends one dated from its own
+send day. One audit event per notified recipient records the notice; a
+re-run sends only what is missing.
 """
 import argparse
 import asyncio
@@ -142,6 +144,15 @@ async def run(*, notice_id: str, subprocessor: str, effective_date: date,
                         # re-run sends exactly what is still missing.
                         result.failed.append((org, email))
                         logger.warning('Sub-processor notice %s to %s (%s) failed: %s', notice_id, email, org, type(error).__name__)
+                        continue
+                    handed_over_on = booking_date(datetime.now(timezone.utc))
+                    if handed_over_on != sent_on:
+                        # Midnight passed during the hand-over: the dates in the mail are one day short of the
+                        # periods counted from the day it was handed over. Record nothing; a re-run sends a notice
+                        # with the dates of its own send day.
+                        result.failed.append((org, email))
+                        logger.warning('Sub-processor notice %s to %s (%s) not recorded: dated for %s, handed over on %s',
+                                       notice_id, email, org, sent_on.isoformat(), handed_over_on.isoformat())
                         continue
                     await db.execute(text('''INSERT INTO audit_event(id,organization_id,actor_user_id,
                         entity_type,entity_id,action,payload_diff) VALUES (:id,:org,NULL,

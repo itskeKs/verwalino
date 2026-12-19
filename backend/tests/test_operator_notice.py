@@ -153,21 +153,38 @@ EVENING = datetime.fromisoformat("2026-06-01T21:30:00+00:00")  # 23:30 on 1 June
 AFTER_MIDNIGHT = datetime.fromisoformat("2026-06-01T22:30:00+00:00")  # 00:30 on 2 June in Berlin, still 1 June in UTC
 
 
-@pytest.fixture
-def midnight_clock(monkeypatch):
-    """The instant the command reads as now: EVENING until the first notice is handed to the mail transport, then
-    AFTER_MIDNIGHT. Returns the dict of the two instants so a test can pin both to one."""
+def patch_clock(monkeypatch, now_of):
+    """Make the command read now_of() as the current instant."""
     from app import operator_notice
-
-    instants = {"first": EVENING, "later": AFTER_MIDNIGHT}
 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
-            return instants["later" if FakeSMTP.messages else "first"]
+            return now_of()
 
     monkeypatch.setattr(operator_notice, "datetime", Clock)
-    return instants
+
+
+@pytest.fixture
+def midnight_clock(monkeypatch):
+    """Midnight passes between two notices: EVENING until the first notice has been handed to the mail transport and
+    its day read again, AFTER_MIDNIGHT from the next read on."""
+    reads_after_handover = []
+
+    def now():
+        if not FakeSMTP.messages:
+            return EVENING
+        reads_after_handover.append(None)
+        return EVENING if len(reads_after_handover) == 1 else AFTER_MIDNIGHT
+
+    patch_clock(monkeypatch, now)
+
+
+@pytest.fixture
+def midnight_in_handover(monkeypatch):
+    """Midnight passes while a notice is handed over: EVENING until the mail transport has accepted the first notice,
+    AFTER_MIDNIGHT from then on."""
+    patch_clock(monkeypatch, lambda: AFTER_MIDNIGHT if FakeSMTP.messages else EVENING)
 
 
 def delivered():
@@ -244,3 +261,21 @@ async def test_a_transport_failure_records_nothing_and_a_rerun_sends_the_notice(
     again = await operator_notice.run(**args)
     assert (again.sent, again.skipped, again.failed) == (1, 0, [])
     assert recorded(org_id) == {email: ("2026-07-01", "2026-06-22")}
+
+
+@pytest.mark.asyncio
+async def test_a_notice_handed_over_across_midnight_is_not_recorded_and_a_rerun_dates_it_from_its_own_day(
+        notice_org, midnight_in_handover):
+    """The transport accepts the notice at 23:30 on 1 June, but the day is 2 June when it returns: the mail's dates
+    (22 June, 1 July) are one day short of 21 and 30 days from 2 June, so nothing is recorded and the run reports it."""
+    from app import operator_notice
+    org_id, email = notice_org
+    args = {"notice_id": NOTICE, "subprocessor": SUBPROCESSOR, "organization_ids": [org_id]}
+    first = await operator_notice.run(**args, effective_date=date(2026, 7, 1))
+    assert (first.sent, first.failed) == (0, [(org_id, email)])
+    assert len(FakeSMTP.messages) == 1 and audit_rows(org_id) == []
+    again = await operator_notice.run(**args, effective_date=date(2026, 7, 2))
+    assert (again.sent, again.skipped, again.failed) == (1, 0, [])
+    assert len(FakeSMTP.messages) == 2
+    assert "23.06.2026" in delivered()[email] and "02.07.2026" in delivered()[email]
+    assert recorded(org_id) == {email: ("2026-07-02", "2026-06-23")}
