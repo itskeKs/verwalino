@@ -50,7 +50,7 @@ def test_find_overdue_items_reads_the_same_rule_for_the_amount_and_for_the_filte
         # Less than half a cent owed is no claim: the same rule that rounds the amount decides it is not overdue.
         OpenItem(2025, 4, "KALTMIETE", soll=D("0.004"), ist=D("0.00"), open_amount=D("0.004")),
     ]
-    overdue = dunning.find_overdue_items(items, date(2025, 7, 1), current_year=2026)
+    overdue = dunning.find_overdue_items(items, date(2025, 7, 1))
     assert [(item.period_month, item.open_amount) for item in overdue] == [(3, D("10.01"))]
 
 
@@ -72,14 +72,14 @@ def ledger(payments, charges=None):
 def frozen(payments, month=2):
     """The overdue item of a month as a draft froze it."""
     (item,) = [item for item in dunning.find_overdue_items(
-        list(ledger(payments).open_items), date(2025, 12, 1), current_year=2026) if item.period_month == month]
+        list(ledger(payments).open_items), date(2025, 12, 1)) if item.period_month == month]
     return item
 
 
 def test_every_overdue_item_finds_its_own_position_with_the_open_principal_it_froze():
     statement = ledger([payment("200.00", 2)])
     owed = dunning.open_principal_by_item(statement.open_items)
-    for item in dunning.find_overdue_items(list(statement.open_items), date(2025, 12, 1), current_year=2026):
+    for item in dunning.find_overdue_items(list(statement.open_items), date(2025, 12, 1)):
         assert owed[dunning.item_identity(item)] == item.open_amount
 
 
@@ -94,7 +94,7 @@ def test_two_levies_of_one_month_are_two_positions_and_two_identities():
     statement = ledger([payment("40.00", 6, payment_type="SONDERZAHLUNG")], charges=[
         charge(6, "100.00", "SONDERZAHLUNG", first), charge(6, "50.00", "SONDERZAHLUNG", second)])
     owed = dunning.open_principal_by_item(statement.open_items)
-    items = dunning.find_overdue_items(list(statement.open_items), date(2025, 12, 1), current_year=2026)
+    items = dunning.find_overdue_items(list(statement.open_items), date(2025, 12, 1))
     assert len({dunning.item_identity(item) for item in items}) == 2
     # The 40.00 paid for the month go to the levy due first: 60.00 of it and all 50.00 of the second stay open.
     assert [owed[dunning.item_identity(item)] for item in items] == [D("60.00"), D("50.00")]

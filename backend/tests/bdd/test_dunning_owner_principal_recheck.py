@@ -1,11 +1,9 @@
 """Bind features/dunning_owner_principal_recheck.feature: the paid amounts of an owner draft are read again when it is issued (#1065)."""
-from datetime import date
 from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from app.services import dunning_service
 from tests.bdd.steps.browser_setup import bank_account, create
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create as create_as_actor
@@ -23,17 +21,6 @@ def euros(amount):
     """1234.5 as the German sentences write it: 1.234,50 (the amounts of these scenarios have two decimals)."""
     whole, cents = amount.split(".")
     return f"{int(whole):,}".replace(",", ".") + "," + cents
-
-
-@given(parsers.parse("today is {day:d} March 2026"))
-def today_is(monkeypatch, day):
-    # A booking without a year is due on 1 January of the year the draft is made in: the scenario needs that year to be 2026.
-    class Today(date):
-        @classmethod
-        def today(cls):
-            return date(2026, 3, day)
-
-    monkeypatch.setattr(dunning_service, "date", Today)
 
 
 @given("Anna owns a unit in Gartenstraße 5 with a Hausgeld of 400 euros a month and no accounting scope")

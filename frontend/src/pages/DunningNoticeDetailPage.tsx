@@ -525,7 +525,7 @@ export function DunningNoticeDetailPage() {
                       <td>
                         {item.period_year
                           ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "—"}
+                          : item.due_date ? `Fällig am ${formatDate(item.due_date)}` : "—"}
                       </td>
                       <td>
                         {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}

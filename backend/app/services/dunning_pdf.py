@@ -152,8 +152,11 @@ def build_dunning_html(
         year, month = it.get("period_year"), it.get("period_month")
         period = _period_label(year, month)
         monthly_due = ''
-        # Yearless payment rows can carry a dunning fallback date in the snapshot.
-        if (it.get('payment_type') == 'HAUSGELD_VORSCHUSS'
+        if not int(year or 0) and it.get('due_date'):
+            # A booking without a year (a refund or payout) has no period: it is due on its value date, which is what tells
+            # two of them apart (#1187).
+            period = f"Fällig am {date.fromisoformat(it['due_date']).strftime('%d.%m.%Y')}"
+        elif (it.get('payment_type') == 'HAUSGELD_VORSCHUSS'
                 and int(year or 0) > 0 and month is not None and it.get('due_date')):
             due = date.fromisoformat(it['due_date']).strftime('%d.%m.%Y')
             monthly_due = f'<br/><span class="note">Fällig am {due}</span>'

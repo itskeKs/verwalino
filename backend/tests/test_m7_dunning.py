@@ -652,7 +652,7 @@ class TestDunningEngine:
         ]
 
         ref_date = date(2025, 7, 1)
-        overdue = find_overdue_items(items, ref_date, grace_days=0, current_year=2026)
+        overdue = find_overdue_items(items, ref_date, grace_days=0)
         assert len(overdue) == 2
         assert all(it.open_amount > 0 for it in overdue)
         assert overdue[0].payment_type == "KALTMIETE"
@@ -668,11 +668,11 @@ class TestDunningEngine:
         ]
         # June 2025 due date is June 1; ref_date June 2 with 5 days grace
         # -> deadline June 6, ref June 2 is NOT past deadline.
-        overdue = find_overdue_items(items, date(2025, 6, 2), grace_days=5, current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 6, 2), grace_days=5)
         assert len(overdue) == 0
 
         # But with ref_date July 1 (past June 6) it IS overdue.
-        overdue = find_overdue_items(items, date(2025, 7, 1), grace_days=5, current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 7, 1), grace_days=5)
         assert len(overdue) == 1
 
     def test_escalation_levels(self):
@@ -1011,7 +1011,7 @@ class TestDunningAPI:
             # Fingerprint of the pre-date-rendering template, including an old dated levy; spelled with umlauts since #637.
             assert sha256(html.encode()).hexdigest() == '4522f79c7af80f12fb4a4d4a5ea9e92e5f8484ca4236a0483586584bd325d7ab'
 
-    def test_owner_notice_omits_the_fallback_date_for_a_payment_without_a_period(self):
+    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_names_it_in_the_letter(self):
         from types import SimpleNamespace
         from app.engine.dunning import assemble_dunning, find_overdue_items
         from app.engine.mietkonto import PaymentInput, account_statement
@@ -1019,17 +1019,18 @@ class TestDunningAPI:
 
         issue_date = date(2026, 7, 4)
         payment = PaymentInput(uuid.uuid4(), 'HAUSGELD_VORSCHUSS', 'OUT', Decimal('600.00'),
-            period_year=None, period_month=None)
+            period_year=None, period_month=None, value_date=date(2026, 6, 15))
         statement = account_statement([], [payment])
-        overdue = find_overdue_items(list(statement.open_items), issue_date, current_year=2026)
+        overdue = find_overdue_items(list(statement.open_items), issue_date)
         draft = assemble_dunning(overdue, 0, issue_date)
         items = draft.items_snapshot()
+        # Due on its value date (#1187), the day nobody can read from the clock; the letter names it in the period cell of the row.
         assert items == [{'period_year': 0, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
-            'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-01-01',
+            'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-06-15',
             '_dunning_format': 2}]
 
         issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
-        assert 'Fällig am 01.01.2026' not in build_dunning_html(issued)
+        assert '<td>Fällig am 15.06.2026</td>' in build_dunning_html(issued)
 
     @pytest.mark.parametrize("issued_at", [None, datetime(2026, 11, 1, 12, 26, 4, 611054, tzinfo=_tz.utc)])
     def test_issue_time_serializes_as_iso_with_timezone(self, issued_at):
@@ -1890,18 +1891,15 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
 
 
 @pytest.mark.asyncio
-async def test_yearless_owner_payout_does_not_create_historical_arrears(
-    isolated_batch_seed, rent_db, monkeypatch,
-):
-    from app.services import dunning_service
-
-    class CurrentDate(date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 11, 5)
-
-    monkeypatch.setattr(dunning_service, "date", CurrentDate)
+async def test_yearless_owner_payout_is_due_on_its_value_date_and_not_before(isolated_batch_seed, rent_db):
+    """A payout of 100.00 without a year, valued 15.05.2025, is a claim due on its value date (#1187): not overdue on 15.05., the
+    day after it is. No clock gives it a due date, so the answer depends on the reference date alone."""
     client, seed = isolated_batch_seed
+    # A payer who never held a unit gets no credit, so the owner holds the unit from 2020.
+    await rent_db.execute(text("""
+        INSERT INTO ownership_history (organization_id, unit_id, owner_profile_id, valid_from, mea_share)
+        VALUES (:org, :unit, :owner, '2020-01-01', 1)
+    """), {"org": seed["org_a_id"], "unit": seed["unit_m7"], "owner": seed["owner_m7"]})
     await rent_db.execute(text("""
         INSERT INTO payment (organization_id, bank_account_id, property_id,
             direction, amount, value_date, payment_type, owner_profile_id,
@@ -1912,12 +1910,18 @@ async def test_yearless_owner_payout_does_not_create_historical_arrears(
            "property": seed["prop_m7"], "owner": seed["owner_m7"], "actor": seed["user_a_admin_id"]})
     await rent_db.commit()
 
-    response = await client.post("/api/dunning/owner", json={
-        "unit_id": str(seed["unit_m7"]), "period_start": "2025-05-01",
-        "period_end": "2025-05-31", "reference_date": "2025-05-31",
-    })
-    assert response.status_code == 422, response.text
+    def body(reference_date):
+        return {"unit_id": str(seed["unit_m7"]), "period_start": "2025-05-01", "period_end": "2025-05-31",
+                "reference_date": reference_date}
+
+    on_its_day = await client.post("/api/dunning/owner", json=body("2025-05-15"))
+    assert on_its_day.status_code == 422, on_its_day.text
     assert (await client.get("/api/dunning")).json() == []
+    next_day = await client.post("/api/dunning/owner", json=body("2025-05-16"))
+    assert next_day.status_code == 201, next_day.text
+    assert next_day.json()["principal_amount"] == "100.00"
+    assert [(row["period_year"], row["due_date"], row["open_amount"]) for row in next_day.json()["included_items"]] == [
+        (0, "2025-05-15", "100.00")]
 
 
 @pytest.mark.asyncio
@@ -2747,9 +2751,14 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         # An old item without a due date counts for each due date of its month.
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
         assert await count(_key("SONDERZAHLUNG", 7, "2026-07-20")) == 1
-        # An item without a year or month is matched on its null month, whatever fallback date it stored.
+        # An item without a year or month and without a due date is matched on its null month, whatever date it stored.
         assert await count(_key("SONDERZAHLUNG", None, year=0)) == 1
         assert await count(_key("SONDERZAHLUNG", None, year=0), _key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
+        # An item without a year is due on its value date (#1187): a notice that demands it for that day counts what was demanded
+        # for that day, never the refund of another day. A row stored under the old rule carries the first of the year of the
+        # day it was made as its date and matches only itself, so a refund demanded then starts again at the first level.
+        assert await count(_key("SONDERZAHLUNG", None, "2026-01-01", year=0)) == 1
+        assert await count(_key("SONDERZAHLUNG", None, "2026-03-10", year=0)) == 0
         # Another payment type of the same month is another item. A monthly obligation has one item per
         # month and type: it counts whatever due date it was stored with, and a moved due date changes nothing.
         assert await count(_key("HAUSGELD_VORSCHUSS", 6, "2026-06-03")) == 1
