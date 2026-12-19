@@ -159,6 +159,84 @@ async def test_retention_expires_with_the_berlin_day_not_the_utc_date(
         assert (state.json()['decision'], state.json()['purgeable_now']) == (decision, purgeable)
 
 
+async def person_retained_to(api, rent_db, w, bank, name, ends):
+    """A person whose only retention evidence is a booked payment with the stored retention end `ends`."""
+    person = await api.post('/api/persons', json={'last_name': name})
+    assert person.status_code == 201, person.text
+    tenant = await api.post('/api/tenant-profiles', json={'person_id': person.json()['id']})
+    assert tenant.status_code == 201, tenant.text
+    await rent_db.execute(text("""INSERT INTO payment(id,organization_id,property_id,bank_account_id,tenant_profile_id,
+        direction,amount,value_date,payment_type,status,retention_until) VALUES (gen_random_uuid(),:org,:property,
+        CAST(:bank AS uuid),CAST(:tenant AS uuid),'IN',10,'2026-02-01','KALTMIETE','booked',:ends)"""),
+        {'org': w['org'], 'property': w['property'], 'bank': bank, 'tenant': tenant.json()['id'], 'ends': ends})
+    await rent_db.commit()  # the next request waits for the locks of an open insert
+    return person.json()['id']
+
+
+async def stored_person(rent_db, person):
+    await rent_db.rollback()
+    return (await rent_db.execute(text(
+        'SELECT last_name,anonymized_at,processing_restricted,deletion_requested_at FROM person WHERE id=CAST(:id AS uuid)'),
+        {'id': person})).one()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('command', ['request-deletion', 'anonymize'])
+async def test_a_privacy_command_answers_with_the_day_the_database_decided_on(
+        rent_world, rent_db, export_store, dsgvo_clock, command):
+    """#1363: the database decides a privacy command on the German day its transaction began, and the answer names that day,
+    whatever the wall clock reads when the answer is put together. The retention end is the last retained day, so a person
+    retained to today is released tomorrow.
+
+    * A command begun before German midnight and answered half an hour after it: the person retained to today is still
+      retained. The deletion request restricts and says so; the explicit anonymization is refused naming the end. The record
+      is kept either way. The read-only preview of half past midnight is of the new day and names the release.
+    * A command begun on the day after the end, answered by a wall clock that still reads the day before: the person is
+      anonymized, and the answer says so."""
+    from datetime import datetime, time, timedelta
+    from app.engine.booking_day import BERLIN
+    w = rent_world
+    today = await rent_db.scalar(text("SELECT (now() AT TIME ZONE 'Europe/Berlin')::date"))
+    await rent_db.rollback()
+    async with api_client(w) as api:
+        bank = await api.post('/api/bank-accounts', json={'property_id': str(w['property']), 'account_type': 'LAUFEND',
+                                                         'label': 'Reference day', 'iban': 'DE89370400440532013000'})
+        assert bank.status_code == 201, bank.text
+        kept = await person_retained_to(api, rent_db, w, bank.json()['id'], 'Noch gebunden', today)
+        expired = await person_retained_to(api, rent_db, w, bank.json()['id'], 'Frist abgelaufen', today - timedelta(days=1))
+
+        dsgvo_clock(datetime.combine(today + timedelta(days=1), time(0, 30), BERLIN).isoformat())
+        preview = await api.get(f'/api/dsgvo/persons/{kept}/status')
+        assert preview.status_code == 200, preview.text
+        assert (preview.json()['decision'], preview.json()['purgeable_now']) == ('ANONYMIZE_NOW', True)
+        answer = await api.post(f'/api/dsgvo/persons/{kept}/{command}')
+        if command == 'request-deletion':
+            assert answer.status_code == 200, answer.text
+            state = answer.json()
+            assert (state['applied'], state['decision'], state['is_bound'], state['purgeable_now']) == (
+                'RESTRICTED', 'RESTRICT', True, False)
+            assert state['governing_retention_until'] == today.isoformat()
+            assert (state['processing_restricted'], state['already_anonymized'], state['anonymized_at']) == (True, False, None)
+        else:
+            assert answer.status_code == 409, answer.text
+            assert answer.json()['detail'] == f'Person ist aufbewahrungspflichtig gebunden bis {today.isoformat()}'
+        row = await stored_person(rent_db, kept)
+        assert (row.last_name, row.anonymized_at) == ('Noch gebunden', None)
+        assert (row.processing_restricted, row.deletion_requested_at is not None) == (
+            (True, True) if command == 'request-deletion' else (False, False))
+
+        dsgvo_clock(datetime.combine(today - timedelta(days=1), time(12), BERLIN).isoformat())
+        answer = await api.post(f'/api/dsgvo/persons/{expired}/{command}')
+        assert answer.status_code == 200, answer.text
+        state = answer.json()
+        assert (state['applied'], state['decision'], state['is_bound'], state['purgeable_now']) == (
+            'ANONYMIZED', 'ANONYMIZE_NOW', True, True)
+        assert state['governing_retention_until'] == (today - timedelta(days=1)).isoformat()
+        assert state['already_anonymized'] is True and state['anonymized_at'] is not None
+        row = await stored_person(rent_db, expired)
+        assert row.last_name == 'Anonymisiert' and row.anonymized_at is not None
+
+
 @pytest.mark.asyncio
 async def test_draft_payment_and_unbound_person_are_erasable(rent_world, export_store):
     async with api_client(rent_world) as api:

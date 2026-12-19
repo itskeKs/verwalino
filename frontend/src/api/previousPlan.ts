@@ -1,5 +1,7 @@
 import { api } from "./client";
 import type { EconomicPlan } from "./types";
+import { centsFromDecimal } from "../lib/format";
+import { parseGermanAmount } from "../lib/germanAmount";
 
 export interface PreviousPlanInput {
   property_id: string;
@@ -37,19 +39,16 @@ export function createPreviousPlan(input: PreviousPlanCreate): Promise<EconomicP
   return api.post("/api/economic-plans/previous", input);
 }
 
-/** Decimal strings only: never round sub-cent inputs or use binary money arithmetic. */
+/** A typed non-negative plan amount as the API decimal, read by the one German parser; null when it is no such amount. */
 export function normalizePlanAmount(value: string): string | null {
-  const text = value.trim().replace(",", ".");
-  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
-  const [whole, fraction = ""] = text.split(".");
-  return `${BigInt(whole)}.${fraction.padEnd(2, "0")}`;
+  const amount = parseGermanAmount(value);
+  return amount === null || amount.startsWith("-") ? null : amount;
 }
+/** Adds API decimals exactly: decimal strings only, never rounding sub-cent inputs and never binary money arithmetic. */
 export function sumPlanAmounts(values: string[]): string {
   const cents = values.reduce((total, value) => {
-    const normalized = normalizePlanAmount(value);
-    if (normalized === null) throw new Error("Beträge müssen nichtnegative Dezimalbeträge mit höchstens zwei Nachkommastellen sein.");
-    const [whole, fraction] = normalized.split(".");
-    return total + BigInt(whole) * 100n + BigInt(fraction);
+    if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("Beträge müssen nichtnegative Dezimalbeträge mit höchstens zwei Nachkommastellen sein.");
+    return total + centsFromDecimal(value);
   }, 0n);
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
 }

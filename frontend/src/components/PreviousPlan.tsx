@@ -5,6 +5,7 @@ import { createPreviousPlan, normalizePlanAmount, previewPreviousPlan, sumPlanAm
 import type { PreviousPlanInput, PreviousPlanPreview } from "../api/previousPlan";
 import { AuthCtx } from "../auth/useAuth";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 
 interface PropertyChoice { id: string; name: string; management_type: string }
@@ -90,11 +91,12 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
   const inputValid = canWrite && validYear && choices.some(p => p.id === propertyId)
     && policy?.key === sessionKey && (!policy.required || (!!sourceScope && !!targetScope)) && sourceValid && targetValid;
   const current = proposal?.key === contextKey ? proposal : null;
-  const normalized = amounts.map(normalizePlanAmount);
-  const normalizedReserve = normalizePlanAmount(reserve);
-  const moneyValid = normalized.every(value => value !== null) && normalizedReserve !== null;
-  const costTotal = current && moneyValid ? sumPlanAmounts(normalized as string[]) : null;
-  const total = costTotal !== null ? sumPlanAmounts([costTotal, normalizedReserve!]) : null;
+  const read = amountReader();
+  const normalized = amounts.map((text, i) => read.required(`${current?.data.planned_costs[i]?.label ?? "Kostenposition"} – Jahresbetrag`, text, { nonNegative: true }));
+  const normalizedReserve = read.required("Rücklagenzuführung – Vorschlag", reserve, { nonNegative: true });
+  const moneyValid = read.refusal === null;
+  const costTotal = current && moneyValid ? sumPlanAmounts(normalized) : null;
+  const total = costTotal !== null ? sumPlanAmounts([costTotal, normalizedReserve]) : null;
 
   async function preview() {
     if (!inputValid || busyRef.current || uncertain) return;
@@ -107,7 +109,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       const data = await previewPreviousPlan(input, controller.signal);
       if (!live.current || controller.signal.aborted || revision !== generation.current || key !== activeContext.current) return;
       checkProposal(data, planYear);
-      setProposal({ key, input, data }); setAmounts(data.planned_costs.map(row => row.planned_amount)); setReserve(data.reserve_contribution_total);
+      setProposal({ key, input, data }); setAmounts(data.planned_costs.map(row => amountInputValue(row.planned_amount))); setReserve(amountInputValue(data.reserve_contribution_total));
     } catch (failure) {
       if (live.current && !controller.signal.aborted && revision === generation.current) setError(failure instanceof ApiError ? `HTTP ${failure.status}: ${failure.message}` : String(failure));
     } finally { busyRef.current = false; if (live.current) setBusy(false); }
@@ -122,7 +124,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
     setUncertain(true);
     try {
       const created = await createPreviousPlan({ ...current.input, expected_source_digest: current.data.source_digest,
-        planned_costs: current.data.planned_costs.map((row, i) => ({ ...row, planned_amount: normalized[i]! })), reserve_contribution_total: normalizedReserve! });
+        planned_costs: current.data.planned_costs.map((row, i) => ({ ...row, planned_amount: normalized[i] })), reserve_contribution_total: normalizedReserve });
       if (!live.current || activeSession.current !== submittedSession || activeContext.current !== submittedContext || generation.current !== revision) return;
       if (!created.id) throw new Error("Unerwartete Anlageantwort.");
       navigate(`/wirtschaftsplaene/${encodeURIComponent(created.id)}`);
@@ -165,7 +167,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
             <td><input aria-label={`${row.label} – Jahresbetrag`} inputMode="decimal" value={amounts[i] ?? ""} onChange={e => { setConfirming(false); setAmounts(previous => previous.map((value, index) => index === i ? e.target.value : value)); }} /></td>
           </tr>)}</tbody></table>
           <label>Rücklagenzuführung – Vorschlag<input inputMode="decimal" value={reserve} onChange={e => { setConfirming(false); setReserve(e.target.value); }} /></label>
-          {!moneyValid && <p role="alert">Beträge vollständig als nichtnegative Dezimalbeträge mit höchstens zwei Nachkommastellen angeben.</p>}
+          {read.refusal && <p role="alert">{read.refusal.message}</p>}
           {moneyValid && costTotal !== null && total !== null && <><p>Kosten ohne Rücklage: {formatMoney(centsFromDecimal(costTotal))}</p><p>Kosten und Rücklage: {formatMoney(centsFromDecimal(total))}</p></>}
           <button type="button" className="btn btn--primary" disabled={!inputValid || !moneyValid || busy || uncertain} onClick={() => setConfirming(true)}>Plan aus Vorjahr anlegen</button>
         </fieldset>

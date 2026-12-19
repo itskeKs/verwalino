@@ -810,6 +810,23 @@ describe("T31 meter consumption prefill", () => {
     }));
   });
 
+  it('opens the stored advance totals in German notation and sends only the total the user changed', async () => {
+    const save = vi.spyOn(api, 'setAdvancePayments').mockResolvedValue({ ...consumptionDraft,
+      advance_payments_total: '1250.50', heating_advance_payments_total: '1080.00' });
+    vi.mocked(api.getSettlement).mockResolvedValueOnce({ ...consumptionDraft, advance_payments_total: '1250.50', heating_advance_payments_total: '80.00' });
+    showProposal();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }));
+    expect(screen.getByLabelText('Betriebskosten-Vorauszahlung (EUR)')).toHaveValue('1.250,50');
+    expect(screen.getByLabelText('Heizkosten-Vorauszahlung (EUR)')).toHaveValue('80,00');
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Betriebskosten-Vorauszahlung (EUR)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ändern' }));
+    fireEvent.change(screen.getByLabelText('Heizkosten-Vorauszahlung (EUR)'), { target: { value: '1.080,00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('run-1', { heating_advance_payments_total: '1080.00' }));
+  });
+
   it.each([
     ['Betriebskosten', '1,080.00'], ['Betriebskosten', 'abc'],
     ['Heizkosten', '1,080.00'], ['Heizkosten', 'abc'],

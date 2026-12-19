@@ -5,6 +5,7 @@ import { addReserveOverride, deleteReserveContribution, reduceReserveContributio
 import type { CostEntry, Payment, RegisterEntry, ReserveComponent, ReserveLedger, ReserveOverride } from '../api/types';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { centsFromDecimal, formatDate, formatMoney } from '../lib/format';
+import { amountInputValue, amountReader, parseGermanAmount } from '../lib/germanAmount';
 
 const reasonPrivacyHint = 'Bitte keine personenbezogenen Daten eintragen.';
 const labels: Record<string, string> = { PLANNED: 'Geplant (Soll)', CONTRIBUTION: 'Gebuchte Zuführung', WITHDRAWAL: 'Finanzierte Entnahme',
@@ -14,8 +15,6 @@ const componentLabels: Record<string, string> = { ...labels, CONTRIBUTION: 'Zuf�
 // Rows of the payment record that carry their own sentence as the label (a pinned entry, a counter-entry, a kept late row).
 const recordRowCorrections = new Set(['PINNED', 'COUNTER', 'KEPT']);
 const reversalLabels: Record<string, string> = { WITHDRAWAL: 'Rücknahme einer Entnahmekorrektur', ADJUSTMENT: 'Rücknahme einer sonstigen Korrektur' };
-const normalizeAmount = (raw: string) => (/^-?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(raw.trim()) ? raw.trim().replaceAll('.', '') : raw.trim()).replace(',', '.');
-const validAmount = (amount: string) => /^-?\d+(\.\d{1,2})?$/.test(amount);
 const cents = (amount: string) => {
   const [whole, fraction = ''] = amount.replace('-', '').split('.');
   return (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))) * (amount.startsWith('-') ? -1n : 1n);
@@ -54,8 +53,8 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   const reasonHintId = useId();
   const reductionReasonHintId = useId();
   const takeBackReasonHintId = useId();
-  const normalized = normalizeAmount(amount);
-  const openingDifference = ledger && validAmount(normalized) ? decimalAmount(cents(normalized) - cents(ledger.opening_balance)) : null;
+  const typedAmount = parseGermanAmount(amount);
+  const openingDifference = ledger && typedAmount !== null ? decimalAmount(cents(typedAmount) - cents(ledger.opening_balance)) : null;
   const locked = status !== 'draft' || ledger?.frozen;
 
   useEffect(() => {
@@ -78,9 +77,10 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
 
   async function save(event: React.FormEvent) {
     event.preventDefault(); setFormError('');
-    if (!reason.trim() || (component !== 'FUNDING' && !validAmount(normalized))) {
-      setFormError('Bitte geben Sie einen Betrag mit höchstens zwei Nachkommastellen und eine Begründung ein.'); return;
-    }
+    const amounts = amountReader();
+    const normalized = component === 'FUNDING' ? '0.00' : amounts.required(component === 'OPENING' ? 'Korrigierter Anfangsbestand (gesamt)' : 'Betrag', amount);
+    if (amounts.refusal) { setFormError(amounts.refusal.message); return; }
+    if (!reason.trim()) { setFormError('Bitte begründen Sie die Rücklagenkorrektur.'); return; }
     if (component === 'CONTRIBUTION' && !unit) {
       setFormError('Bitte wählen Sie für die Zuführungskorrektur eine Einheit.'); return;
     }
@@ -92,7 +92,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     }
     const body: ReserveOverride = component === 'OPENING'
       ? { component, corrected_opening_balance: normalized, reason: reason.trim(), expected_opening_balance: ledger!.opening_balance }
-      : { component: component === 'PAYMENT_ASSIGNMENT' ? 'CONTRIBUTION' : component, amount: component === 'FUNDING' ? '0.00' : normalized, reason: reason.trim() };
+      : { component: component === 'PAYMENT_ASSIGNMENT' ? 'CONTRIBUTION' : component, amount: normalized, reason: reason.trim() };
     if (component === 'WITHDRAWAL' || component === 'ADJUSTMENT') Object.assign(body, { cost_entry_id: cost, register_entry_id: register });
     if (component === 'FUNDING') Object.assign(body, { payment_id: payment, cost_entry_id: cost, register_entry_id: register });
     else if (component === 'PAYMENT_ASSIGNMENT') body.payment_id = payment;
@@ -111,10 +111,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     if (!reductionReason.trim()) {
       setReductionError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
     }
-    const target = normalizeAmount(reducedTo);
-    if (!remove && !validAmount(target)) {
-      setReductionError('Bitte geben Sie einen Betrag mit höchstens zwei Nachkommastellen ein.'); return;
-    }
+    const amounts = amountReader();
+    const target = amounts.required('Verbleibender Korrekturbetrag', reducedTo);
+    if (!remove && amounts.refusal) { setReductionError(amounts.refusal.message); return; }
     if (!reduction?.id || locked) return;
     setSaving(true);
     try {
@@ -178,7 +177,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
               {!locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
-                  setReduction(entry); setReducedTo(entry.current_amount!.replace('.', ',')); setReductionReason(''); setReductionError('');
+                  setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
                 }}>Korrektur ändern / löschen</button>
                 : <button className="btn" disabled={disabled} onClick={() => {
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
@@ -189,7 +188,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       </div>
       {ledger.entries.length === 0 && <p>Keine Einzelbewegungen in diesem Rücklagenstand.</p>}
       <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
-        if (component === 'OPENING') setAmount(ledger.opening_balance.replace('.', ','));
+        if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
       }}>Korrektur erfassen</button>
       {locked && <p id={lockReasonId}>Die Rücklage dieses Zeitraums ist finalisiert.</p>}
@@ -241,7 +240,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       <DialogTitle>{component === 'OPENING' ? 'Anfangsbestand korrigieren' : 'Rücklagenkorrektur'}</DialogTitle>
       <DialogDescription>{component === 'OPENING' ? 'Geben Sie den korrigierten Gesamtbestand ein. Die Differenz wird mit Ihrer Begründung im Rücklagenbuch festgehalten.' : 'Erfassen Sie eine begründete Differenz. Positive sonstige Korrekturen vermindern belegte Entnahmen; negative erhöhen sie.'}</DialogDescription>
       <form noValidate onSubmit={save}><fieldset disabled={saving || disabled} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
-        <label>Art<select aria-label="Art" value={component} onChange={e => { setComponent(e.target.value as typeof component); setAmount(e.target.value === 'OPENING' ? ledger?.opening_balance.replace('.', ',') ?? '' : ''); setPayment(''); setUnit(''); setFormError(''); setCost(''); setRegister(''); }}>
+        <label>Art<select aria-label="Art" value={component} onChange={e => { setComponent(e.target.value as typeof component); setAmount(e.target.value === 'OPENING' ? amountInputValue(ledger?.opening_balance) : ''); setPayment(''); setUnit(''); setFormError(''); setCost(''); setRegister(''); }}>
           {(['ADJUSTMENT', 'OPENING', 'CONTRIBUTION', 'WITHDRAWAL', 'FUNDING'] as const).map(kind => <option key={kind} value={kind}>{kind === 'OPENING' ? 'Anfangsbestand korrigieren' : componentLabels[kind]}</option>)}
           {ledger?.entries.some(entry => entry.kind === 'UNASSIGNED') && <option value="PAYMENT_ASSIGNMENT">Gebuchte Zuführung</option>}
         </select></label>
