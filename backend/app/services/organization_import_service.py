@@ -491,6 +491,20 @@ def remap(value, identities):
     return identities.get(value, value) if isinstance(value, str) else value
 
 
+def remap_row(name, row, identities):
+    """`remap` for one archived row: a reference follows its record, a literal that merely spells an identifier does not.
+
+    The `key` of each row of a CSV import batch is the clerk's own CSV text, evidence of what was imported (#1366); only
+    the `id` beside it names a record. A key that happens to spell an identifier the import renews, the id of a record or
+    a request key, stays as archived, so a restored batch shows exactly what the clerk typed."""
+    mapped = remap(row, identities)
+    if name == 'master_import_batch':
+        for item, archived in zip(mapped['result']['rows'], row['result']['rows']):
+            if 'key' in archived:
+                item['key'] = archived['key']
+    return mapped
+
+
 async def admission(db, org, identities=None):
     return await db.scalar(text('SELECT organization_import_admission(:org,CAST(:ids AS jsonb))'),
                            {'org': org, 'ids': json.dumps(identities or {})})
@@ -936,8 +950,8 @@ async def import_organization(db, auth, source):
                         refuse('Die Originalreferenz konnte nicht wiederhergestellt werden.', entity=name)
                     counts[name] += 1
                     continue
-                row = remap(without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
-                            identities)
+                row = remap_row(name, without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
+                                identities)
                 if row.get('snapshot_payload') is not None and row.get('snapshot_sha256'):
                     from app.engine.canonical import canonical_sha256
                     if canonical_sha256(original['snapshot_payload']) != original['snapshot_sha256']:

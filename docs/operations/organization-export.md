@@ -280,7 +280,16 @@ its property are still required, and both tables stay immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 The property of a restored receipt and the identifiers in a restored batch's result
 are the restored records; request digest and creation time are the archived ones.
-The request key is renewed, as every request identifier of an import, so a request
+A batch row carries a reference and a record key, and the restore treats them
+differently. `id` is the reference: it follows its record to the restored record.
+`key` is the CSV text the clerk typed, evidence of what was imported, and is
+restored exactly as archived, even when it happens to spell an identifier the
+import renews (the id of a record, a request key). The archive format is
+unchanged and an archive written by an earlier version holds the keys as its
+organization stored them, so it restores the same way; only a key that spells a
+renewed identifier was rewritten by earlier versions of the import, and an
+organization restored by such a version keeps, and exports, the rewritten key. The request key is renewed, as every
+request identifier of an import, so a request
 repeated with the old key in the restored organization is a new request; in a
 source organization that still exists the same key answers as before (the same
 property, or 409 for a changed request).
