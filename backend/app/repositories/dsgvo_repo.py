@@ -90,6 +90,10 @@ class DsgvoRepository:
         return [RetentionBinding(kind=row['kind'], entity_type=row['entity_type'],
             entity_id=row['entity'], retention_until=row['until_date']) for row in rows]
 
+    async def transaction_day(self) -> date:
+        """The German calendar day on which this transaction began: the day `apply_person_privacy` compares with."""
+        return await self._session.scalar(text("SELECT (now() AT TIME ZONE 'Europe/Berlin')::date"))
+
     # ------------------------------------------------------------------
     # Live contractual relationship (blocks erasure)
     # ------------------------------------------------------------------
