@@ -59,7 +59,7 @@ def read(contract, period, payments, reference=REFERENCE, **kwargs):
 
 
 def overdue(result, reference=REFERENCE):
-    return find_overdue_items(list(result.open_items), reference, current_year=reference.year)
+    return find_overdue_items(list(result.open_items), reference)
 
 
 def demanded(result, reference=REFERENCE):

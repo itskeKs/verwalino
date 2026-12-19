@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.booking_day import booking_date, booking_year
+from app.engine.booking_day import booking_date
 from app.engine.dunning import (
     COMMERCIAL_PREMIUM,
     DUE_DATE_KEYED_TYPES,
@@ -32,7 +32,10 @@ from app.engine.dunning import (
     STANDARD_PREMIUM,
     MissingBaseInterestRate,
     OverdueItem,
+    UnknownDueDate,
     assemble_dunning,
+    dated_positions,
+    due_day,
     find_overdue_items,
     frozen_soll_charges,
     item_identity,
@@ -239,8 +242,7 @@ class DunningService:
             lease.id, period_start, period_end, accounting_scope_id,
             as_of=reference_date, include_payment_dates=rates is not None,
         )
-        overdue = self._engine_result(find_overdue_items, list(result.open_items),
-            reference_date, grace_days=grace_days, current_year=booking_year(datetime.now(timezone.utc)))
+        overdue = self._engine_result(find_overdue_items, list(result.open_items), reference_date, grace_days=grace_days)
         if not overdue:
             return lease, tenant, result, None
         await context.history(tenant_id=tenant.id)
@@ -309,7 +311,7 @@ class DunningService:
         overdue_entries = []
         for entry in account.items:
             overdue_entries += [(item, entry.debtors) for item in self._engine_result(
-                find_overdue_items, [entry.item], ref_date, grace_days=grace_days, current_year=booking_year(datetime.now(timezone.utc)))]
+                find_overdue_items, [entry.item], ref_date, grace_days=grace_days)]
         overdue_entries.sort(key=lambda found: (found[0].period_year, found[0].period_month or 0, found[0].payment_type))
         if not overdue_entries:
             raise HTTPException(
@@ -399,8 +401,15 @@ class DunningService:
     # ------------------------------------------------------------------
     @staticmethod
     def _due_day(item: OverdueItem) -> date:
-        """The day the owners of a claim are read on: its due date, else the first of its month (as `unit_account` does)."""
-        return item.due_date or date(item.period_year or booking_year(datetime.now(timezone.utc)), item.period_month or 1, 1)
+        """The day the owners of a claim are read on: its due day (`due_day`, the engine's one rule, as `unit_account` reads it).
+
+        A booking without a year is due on its value date, which the item carries as its due date; an item that nothing dates
+        is refused with the code of `UnknownDueDate`, never dated by the clock.
+        """
+        day = due_day(item)
+        if day is None:
+            raise DunningService._engine_refusal(UnknownDueDate([item]))
+        return day
 
     @staticmethod
     def _month_of(item: OverdueItem) -> str:
@@ -775,7 +784,8 @@ class DunningService:
         409 with the codes and sentences of the creation. The owners' postal addresses never refuse: the issue freezes one copy
         of the letter per address (#1134).
         """
-        debtors_of = {open_item_identity(entry.item): entry.debtors for entry in account.items}
+        debtors_of = {open_item_identity(position): entry.debtors for entry in account.items
+                      for position in dated_positions(entry.item)}
         entries = []
         for row in self._item_rows(notice):
             item = self._frozen_item(row)
@@ -1204,5 +1214,21 @@ class DunningService:
                 "code": "base_interest_rate_missing",
                 "message": f"Für das Halbjahr ab {start} ist kein amtlicher Basiszinssatz hinterlegt.",
             }) from exc
+        except UnknownDueDate as exc:
+            raise DunningService._engine_refusal(exc) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @staticmethod
+    def _engine_refusal(error: UnknownDueDate) -> HTTPException:
+        """The refusal of a claim that nothing dates (#1187): money booked without a year and without a value date.
+
+        Its due date is not guessed, and the clock does not give it: the notice is not made, and the sentence names the claims.
+        """
+        from app.services.dunning_pdf import _payment_label
+
+        names = "; ".join(f"{_payment_label({'payment_type': item.payment_type})} {_euro(item.open_amount)} €"
+                          for item in error.undated)
+        return HTTPException(422, {"code": error.code, "message":
+            f"Die Fälligkeit ist nicht bekannt für: {names}. Die Buchung hat weder einen Zeitraum noch ein Wertstellungsdatum. "
+            "Bitte korrigieren Sie die Buchung."})

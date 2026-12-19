@@ -17,6 +17,9 @@ Responsibilities:
   5. The open principal of an item (`open_principal`), read when a draft is made and
      again, from the ledger as it is then, when it is issued, so that a draft whose item
      owes another amount by now can be told (#973; an owner draft keeps its frozen Soll, #1065).
+  6. The due date of an item: its own due date, else the first of its month. A booking without a year (a refund
+     or payout) is due on its value date, one item per value date (`dated_positions`); where even that is unknown
+     the item is refused (`UnknownDueDate`). No clock decides a due date (#1187).
 
 Money is ALWAYS Decimal, never float.
 
@@ -31,7 +34,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
 
@@ -82,6 +85,22 @@ class MissingBaseInterestRate(ValueError):
     def __init__(self, valid_from: date):
         self.valid_from = valid_from
         super().__init__(f"No published base rate from {valid_from}")
+
+
+class UnknownDueDate(ValueError):
+    """A claim has no due date: a booking without a year whose value date is unknown (#1187).
+
+    A booking without a year (a refund or payout) is due on its value date; with no value date either, nothing dates it and
+    the clock never does, so the claim is refused instead of guessed. `undated` are the positions without a due date,
+    `overdue` the items that could be dated, so that a caller that only counts (the deadline monitor) can count both.
+    """
+
+    code = "dunning_value_date_missing"
+
+    def __init__(self, undated: Iterable[OpenItem | OverdueItem], overdue: Iterable[OverdueItem] = ()):
+        self.undated = tuple(undated)
+        self.overdue = tuple(overdue)
+        super().__init__("A booking without a period and without a value date has no due date")
 
 
 def _money(value: Decimal) -> Decimal:
@@ -170,8 +189,9 @@ def item_key(item: OverdueItem) -> dict:
     month and type, and their due date moves with the property's federal state or a holiday
     rule, so it is not part of their key. One month can hold several special levies, which
     only their due dates tell apart: for DUE_DATE_KEYED_TYPES a dated item's key adds the due
-    date (a yearless item's fallback date moves with the calendar year and stays out). Part
-    payments and corrected or reversed postings leave the key as it is. The notice stores
+    date. An item without a year is a booking without a period (a refund or payout) and has one item per
+    value date (`dated_positions`): its key adds the due date, the value date, which tells two refunds apart
+    (#1187). Part payments and corrected or reversed postings leave the key as it is. The notice stores
     these fields in every item row and the next notice counts earlier demands with the key.
     """
     key = {
@@ -179,7 +199,7 @@ def item_key(item: OverdueItem) -> dict:
         "period_year": item.period_year,
         "period_month": item.period_month,
     }
-    if item.payment_type in DUE_DATE_KEYED_TYPES and item.period_year and item.due_date is not None:
+    if item.due_date is not None and (not item.period_year or item.payment_type in DUE_DATE_KEYED_TYPES):
         key["due_date"] = item.due_date.isoformat()
     return key
 
@@ -202,14 +222,15 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
 
     Every position is listed, overdue or not, settled or in credit: the item of a draft may have left the overdue
     list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
-    moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A key that two positions
-    share (two bookings without a year of one type) does not tell which one an item is, so it holds None: no single
-    position, never one of them and never their sum. A key that is not listed is no position of the ledger.
+    moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A booking without a year is
+    listed as the positions `dated_positions` makes of it, one per value date, as the draft was made. A key that two
+    positions share (two bookings without a year of one type and day) does not tell which one an item is, so it holds
+    None: no single position, never one of them and never their sum. A key that is not listed is no position of the ledger.
     """
     owed: dict[tuple, Decimal | None] = {}
-    for item in open_items:
-        key = open_item_identity(item)
-        owed[key] = None if key in owed else open_principal(item.soll, item.ist)
+    for position in (position for item in open_items for position in dated_positions(item)):
+        key = open_item_identity(position)
+        owed[key] = None if key in owed else open_principal(position.soll, position.ist)
     return owed
 
 
@@ -235,41 +256,88 @@ def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUI
 # Overdue detection
 # ---------------------------------------------------------------------------
 
-def _item_due_date(item: OpenItem, current_year: int) -> date:
-    """Compute the due date for an open item.
+def due_day(item: OpenItem | OverdueItem) -> date | None:
+    """The day an item falls due: its due date, else the first of its month (January without a month) of its year.
 
-    Tenant rent/operating advances and frozen one-off charges carry an explicit
-    due date. Other recurring items retain the provisional first-of-month
-    fallback (Jan 1 if period_month is None); this is not the tenant rent rule.
+    Tenant rent/operating advances and frozen one-off charges carry an explicit due date. Other recurring items
+    retain the provisional first-of-month rule; this is not the tenant rent rule. An item without a year has no day of
+    its own: a booking without a year is dated by its value date and carries it as its due date (`dated_positions`),
+    None where nothing dates it. The one reader of an item's due day; no clock and no reference date is read (#1187).
     """
     if item.due_date is not None:
         return item.due_date
-    year = item.period_year if item.period_year else current_year
-    month = item.period_month if item.period_month else 1
-    return date(year, month, 1)
+    if item.period_year:
+        return date(item.period_year, item.period_month or 1, 1)
+    return None
+
+
+def dated_positions(item: OpenItem) -> list[OpenItem]:
+    """The positions an open item stands for in a dunning: itself, or for a refund without a year one per value date (#1187).
+
+    A booking without a year (an OUT payment of a type that has no claim: a refund or payout) is due on its value date, and
+    the position of the ledger merges the bookings of several days. Each day's net refund is a claim of its own with that
+    day as its due date and Soll 0,00 (its Ist the refund, negative); an incoming booking without a year is no claim and
+    pays the oldest claims first, whatever its day (the rule of the allocation of a month's money, oldest due first), so
+    the claims add up to the open amount of the position. Money booked without a value date comes first: as a claim it
+    is a position without a due date (`find_overdue_items` refuses it), as a credit it pays first. The days are the
+    position's `payment_changes`, which the caller reads with the payment dates (`include_payment_dates`). A position with
+    a year, one that is dated already and one that holds no claim are returned as they are.
+    """
+    if item.period_year or item.due_date is not None or item.open_amount <= 0:
+        return [item]
+    by_day: dict[date, Decimal] = {}
+    for day, change in item.payment_changes:
+        by_day[day] = by_day.get(day, Decimal("0.00")) + change
+    refunds = [[day, -net] for day, net in sorted(by_day.items()) if net < 0]
+    receipts = [[day, net] for day, net in sorted(by_day.items()) if net > 0]
+    undated = item.open_amount - sum((amount for _, amount in refunds), Decimal("0.00")) + sum(
+        (amount for _, amount in receipts), Decimal("0.00"))
+    claims = ([[None, undated]] if undated > 0 else []) + refunds
+    money = ([[None, -undated]] if undated < 0 else []) + receipts
+    paid_with: list[list[tuple[date, Decimal]]] = [[] for _ in claims]
+    claim = 0
+    for day, amount in money:
+        while amount > 0 and claim < len(claims):
+            take = min(amount, claims[claim][1])
+            claims[claim][1] -= take
+            amount -= take
+            if day is not None:
+                paid_with[claim].append((day, take))
+            if not claims[claim][1]:
+                claim += 1
+    return [
+        replace(item, soll=Decimal("0.00"), ist=-left, open_amount=left, due_date=day,
+                payment_changes=tuple(paid_with[index]))
+        for index, (day, left) in enumerate(claims) if left > 0
+    ]
 
 
 def find_overdue_items(
     open_items: list[OpenItem],
     reference_date: date,
     grace_days: int = DEFAULT_GRACE_DAYS,
-    *,
-    current_year: int,
 ) -> list[OverdueItem]:
     """Filter open items to those that are overdue as of reference_date.
 
     An item is overdue if:
       - open_amount > 0 (arrears, not credit/balanced)
-      - its due date + grace_days < reference_date
+      - its due date (`due_day`) + grace_days < reference_date
+
+    A booking without a year is one item per value date (`dated_positions`), due on that day. A claim whose due
+    date is unknown (money booked without a year and without a value date) raises `UnknownDueDate`.
 
     Returns items sorted by (period_year, period_month, payment_type).
     """
     overdue: list[OverdueItem] = []
-    for item in open_items:
+    undated: list[OpenItem] = []
+    for item in (position for open_item in open_items for position in dated_positions(open_item)):
         open_amount = open_principal(item.soll, item.ist)
         if open_amount <= Decimal("0"):
             continue
-        item_due = _item_due_date(item, current_year)
+        item_due = due_day(item)
+        if item_due is None:
+            undated.append(item)
+            continue
         deadline = item_due + timedelta(days=grace_days)
         if reference_date > deadline:
             overdue.append(OverdueItem(
@@ -279,11 +347,13 @@ def find_overdue_items(
                 soll=_money(item.soll),
                 ist=_money(item.ist),
                 open_amount=open_amount,
-                due_date=item.due_date if item.period_year else item_due,
+                due_date=item.due_date,
                 payment_changes=item.payment_changes,
                 combined_advance=item.combined_advance,
             ))
     overdue.sort(key=lambda x: (x.period_year, x.period_month or 0, x.payment_type))
+    if undated:
+        raise UnknownDueDate(undated, overdue)
     return overdue
 
 
@@ -381,7 +451,9 @@ def _half_year(day: date) -> date:
 def _interest_item(
     item: OverdueItem, issue_date: date, rates: dict[date, Decimal], premium: int,
 ) -> dict:
-    due = item.due_date or date(item.period_year or issue_date.year, item.period_month or 1, 1)
+    due = due_day(item)
+    if due is None:
+        raise UnknownDueDate([item])
     first_day = due.toordinal() + 1
     through = issue_date.toordinal() + 1
     after_due = [(day, amount) for day, amount in item.payment_changes if day > due]

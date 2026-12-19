@@ -387,6 +387,34 @@ reminders with interest are refused with 409 for the uncovered half-year, and th
 **Mahneinstellungen** card shows administrators a notice from 60 days before the stored
 table ends.
 
+## Due date of money booked without a year (#1187)
+
+A refund or payout that is booked without a period (an outgoing payment with no year) is a claim of the account: the money
+left and nothing assigns it to a month. Owner decision of 2026-12-19: such an item is due on its **value date**, and no day
+of the year the notice is made in decides it, so the same account with the same reference date demands the same amount (and
+the same interest) on every day of the year, also across New Year.
+
+- **Overdue.** The item is overdue the day after its value date plus the grace days, like a dated obligation. A refund valued
+  after the reference date is not demanded; a notice with an earlier reference date, made later, judges it on that date.
+- **One item per value date.** A position of an owner or unit account that merges refunds of several days is split: each day
+  is an item with its own due date (`due_date` in the frozen item, the value date) and its own interest from the day after
+  it. The debtors of such a claim are the owners of the unit on its value date, so a refund valued on a day on which the unit
+  had no owner is refused like any item of a period whose owners are unknown or changed (422 when the notice is made, 409 at
+  issue). Receipts without a year (a refund the other way) settle the oldest of these claims first; the sum of the items is
+  what the merged position was. The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
+  per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
+  already lists such bookings by their value date.
+- **No value date, no due date.** A booking that has neither a year nor a value date cannot be dated, and nothing guesses
+  it: the notice is refused for it with 422 `dunning_value_date_missing` and the sentence „Die Fälligkeit ist nicht bekannt
+  für: Hausgeldvorschuss 50,00 €. Die Buchung hat weder einen Zeitraum noch ein Wertstellungsdatum. Bitte korrigieren Sie
+  die Buchung.“ (every such claim named). The deadline monitor (Fristenmonitor) counts that claim as overdue instead of
+  refusing: it is a reminder that misses nothing, and one booking never answers 409 for the whole organization. A payment
+  always has a value date in the database, so the case arises only for a position read without its dates.
+- **Notices already made.** An issued notice is frozen: its items and due dates stay as issued and are never read again. A
+  draft made before this rule holds the first of a year as the due date of such an item; issuing it is refused with 409
+  `dunning_item_missing` (below) and the draft is made again, never issued with a day nobody booked. A refund that an issued
+  notice demanded under the old rule is counted again from level 1 in a new notice (its old stored date is another date).
+
 ## Issuing a dunning draft
 
 A draft is the notice the manager saw, so issuing checks it against what happened since and refuses a draft that
@@ -433,7 +461,7 @@ notice is frozen):
 
    | Code | When | The sentence asks |
    |---|---|---|
-   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month) | for a new draft, over whole months only when the draft was made before its period was stored |
+   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month, a refund without a year of a draft made before #1187 that stored the first of a year as its due date) | for a new draft, over whole months only when the draft was made before its period was stored |
    | `dunning_scope_required` | an unscoped draft whose read is refused: no assignment gives it a scope | for a new draft |
    | `SCOPE_ACCOUNT_UNCLASSIFIED`, `SCOPE_INPUTS_UNCLASSIFIED` | a scoped draft while an input of the property has no accounting scope | to assign what is named: the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“; after that the same draft is issued or refused for its amounts |
    | `dunning_payments_unknown` | any other refusal of the read of a scoped draft (an issuer without the read right) | for the open assignments first („Berechtigungen“ → „Bestand prüfen“) |
