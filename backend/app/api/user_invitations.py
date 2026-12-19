@@ -331,7 +331,8 @@ async def create_invitation(
     if wait is not None:
         return wait
     taken = await db.scalar(
-        text("SELECT public.signup_email_registered(:email)"), {"email": body.email}
+        text("SELECT public.signin_address_taken(:org, :email)"),
+        {"org": str(auth.organization_id), "email": body.email},
     )
     if taken:
         await attempt.record_failure()
