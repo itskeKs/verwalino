@@ -21,7 +21,7 @@ let browser;
   page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/rent-changes/staffel')) staffelRequests.push(r); });
   await page.goto(base); await field(page, 'E-Mail').fill('test@example.de');
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword'); await button(page, 'Anmelden').click();
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte'); await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(property); await page.getByLabel('Verwaltungsart').selectOption('MIET');
   await field(page, 'Straße').fill('Synthetischer Staffelweg 43'); await field(page, 'PLZ').fill('12345'); await field(page, 'Stadt').fill('Teststadt');

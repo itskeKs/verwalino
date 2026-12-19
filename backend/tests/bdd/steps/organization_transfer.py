@@ -973,7 +973,7 @@ def browser_import_refusal(world, browser_world, empty_import_organization, tmp_
         await page.get_by_label('Passwort', exact=True).fill(password)
         await page.get_by_role('button', name='Anmelden', exact=True).click()
         await answer_second_factor(page)
-        await expect(page.get_by_role('link', name='Objekte', exact=True)).to_be_visible()
+        await expect(page.get_by_role('link', name='Bestand', exact=True)).to_be_visible()
         await browser_world.visit('/users')
         await page.get_by_label('Exportarchiv', exact=True).set_input_files({
             'name': 'synthetic-organization.tar.gz', 'mimeType': 'application/gzip', 'buffer': archive})

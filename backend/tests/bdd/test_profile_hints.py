@@ -100,7 +100,7 @@ async def return_to_unit(browser_world, kind):
     page = browser_world.page
     if await button(page, 'Navigation umschalten').is_visible():
         await button(page, 'Navigation umschalten').click()
-    await page.get_by_role('link', name='Objekte', exact=True).click()
+    await page.get_by_role('link', name='Bestand', exact=True).click()
     await page.get_by_role('link', name='Sonnenhof', exact=True).click()
     await page.get_by_role('link', name='Wohnung 1', exact=True).click()
     action, select, _ = labels(kind)

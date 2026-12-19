@@ -40,7 +40,7 @@ async def warm_persists(browser_world):
     page = browser_world.page
     await expect(page.get_by_role('radio', name='Warm', exact=False)).to_be_checked()
     await expect(page.locator('.app-layout')).to_have_attribute('data-design-theme', 'warm')
-    await page.get_by_role('link', name='Objekte', exact=True).click()
+    await page.get_by_role('link', name='Bestand', exact=True).click()
     await expect(page.get_by_role('heading', name='Objekte', exact=True)).to_be_visible()
 
     nav = page.get_by_role('navigation', name='Hauptnavigation')

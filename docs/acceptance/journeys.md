@@ -78,7 +78,7 @@ shows a German field problem and keeps her input. A separate heating advance may
 - Sabine finds every step without having to guess. Where she hesitates, that is a finding.
 - With Anna and Bernd both unmarked, the empty new-tenancy selection explains the
   route through “Personen” and “Rollen / Profile”. Sabine follows it, marks only
-  Anna as a tenant and returns through “Objekte” to the unit: Anna is selectable,
+  Anna as a tenant and returns through “Bestand” to the unit: Anna is selectable,
   Bernd is absent and the hint is gone. The empty ownership form gives the
   analogous route for the owner profile.
 

@@ -124,7 +124,7 @@ async def sign_in_context(browser_world, email, password):
         await page.get_by_label("E-Mail", exact=True).fill(email)
         await page.get_by_label("Passwort", exact=True).fill(password)
         await page.get_by_role("button", name="Anmelden", exact=True).click()
-    await expect(page.get_by_role("link", name="Objekte", exact=True)).to_be_visible()
+    await expect(page.get_by_role("link", name="Bestand", exact=True)).to_be_visible()
     return context, page
 
 

@@ -170,7 +170,7 @@ let browser;
   assert.ok(principal.user_id);
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   for (const [name, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Aufgabenweg 42'], ['PLZ', '12345'], ['Stadt', 'Teststadt']])

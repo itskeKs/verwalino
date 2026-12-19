@@ -40,7 +40,7 @@ Mobile controls have at least 44 px targets and editable fields use 16 px text.
 The mobile minimum applies to portalled dialogs too, including password
 save/cancel and the close control; it is not scoped only to the app shell.
 Navigation is at the top, with a three-route shortcut row and a menu for every
-other role-appropriate route. Property lists become labelled cards at 360 px.
+other role-appropriate route; seven primary links lead it on every page ([App shell](#app-shell)). Property lists become labelled cards at 360 px.
 Klar uses a desktop table and Warm uses labelled cards. [Heute](#work-overview)
 uses the same forest-green work surface in both designs.
 
@@ -328,7 +328,7 @@ horizontal desktop navigation with the same grouped links in dropdowns. Topbar r
 its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
 (opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
 
-Below 768 px, the standard shell has shortcuts for Heute, Objekte and Posteingang.
+Below 768 px, the standard shell has shortcuts for Heute, Bestand and Posteingang.
 Below 768 px in Klar and 1024 px in Warm, the hamburger opens a modal navigation drawer over a `bg-black/40`
 overlay. Closed navigation is unmounted. The existing Radix Dialog primitive moves focus to
 “Navigation schließen”, contains Tab and Shift+Tab, and hides the obscured page from assistive
@@ -557,9 +557,9 @@ from every page at every width without opening a drawer.
 | Group | Entries | Visible to |
 |---|---|---|
 | Übersicht | Heute, Aufgaben, Briefe, Fristenmonitor, Berichte, Mandate | all |
-| Stammdaten | Objekte, Personen | all |
+| Stammdaten | Bestand (opens `/objekte`), Personen | all |
 | Kosten & Belege | Kostenpositionen, Belege, Posteingang, Klärungsfälle | all |
-| Abrechnungen | Betriebskosten | all |
+| Abrechnungen | Abrechnungen (opens `/abrechnungen`) | all |
 | WEG | Sonderumlagen, Wirtschaftspläne, WEG-Abrechnungen, Vermögensberichte | all |
 | Versammlungen | Versammlungen, Beschluss-Sammlung | all |
 | Zahlungen | Bankkonten, Zahlungen, Mietkonto, Kautionen, Offene Posten, Mahnungen | all |
@@ -567,9 +567,19 @@ from every page at every width without opening a drawer.
 | Erweitert | Altquellen, Berechtigungen, Seitenauszüge | `OWNER_ADMIN` |
 | Persönlich | Einstellungen | all |
 
-Navigation entries are `NavItem`s in `GROUPS` (label = German noun, one lucide icon); their routes are in
-`App.tsx`. Add a new top-level screen's nav entry to `GROUPS`; detail pages keep their parent's entry.
+Navigation entries are `NavItem`s in `GROUPS` in `components/navigation.ts` (label = German noun, one lucide icon);
+their routes are in `App.tsx`. Add a new top-level screen's nav entry to `GROUPS`; detail pages keep their parent's entry.
 `FileText` is reused for document entries; the permissions area uses `KeyRound`.
+
+That one table is the only source of navigation labels. On every page, at every width, in Klar and Warm, the desktop
+bar, the drawer and the phone shortcut row read it, so a label reads the same everywhere: “Bestand” is the entry for
+`/objekte` and “Abrechnungen” the entry for `/abrechnungen` (they were “Objekte” and “Betriebskosten”). Only the
+navigation label changes: the pages keep their own titles (the page at `/objekte` is headed “Objekte”) and their
+routes. `PRIMARY_PATHS` is the one list of the seven primary links, shown outside “Weitere Bereiche” in this order:
+Heute, Posteingang, Bestand, Zahlungen, Abrechnungen, Versammlungen, Briefe. The groups below “Weitere Bereiche” hold
+the other entries; a group whose entries are all primary (“Abrechnungen”) does not appear there. Permissions do not
+change: the seven sit in groups that every role sees, and the admin-only groups stay hidden below `OWNER_ADMIN`.
+The phone shortcut row is the entries with a `shortcutIcon` (Heute, Bestand, Posteingang), three of the seven.
 
 ### Work overview
 
@@ -581,14 +591,13 @@ a row opens the file in place of the list. “Zurück zur Arbeitsübersicht” r
 list, active filters, search text and row focus. Long labels can wrap. The Hausgeld
 table scrolls within the file if its formatted amounts need extra room.
 
-Navigation: the first entry of `GROUPS` is now “Heute” (it was “Übersicht”), on every
-page, in the drawer and in the phone shortcut row. Only on Heute at 900 px and wider
-(`todayDesktop` in `Sidebar.tsx`) does the horizontal bar show seven primary links:
-Heute, Posteingang, Bestand, Zahlungen, Abrechnungen, Versammlungen and Briefe. There
-“Bestand” is the entry “Objekte” and “Abrechnungen” the entry “Betriebskosten”; every
-other page and the drawer keep the labels of the table above. All other entries sit
-under “Weitere Bereiche”. Below 900 px Heute hides the shell’s shortcut row and the
-menu button opens the same drawer as elsewhere. The brand is smaller, the organization
+Navigation: the first entry of `GROUPS` is now “Heute” (it was “Übersicht”), and the
+navigation of the design holds on every page ([App shell](#app-shell)): the same seven
+primary links, “Bestand” for the former “Objekte” and “Abrechnungen” for the former
+“Betriebskosten”, in the drawer, the phone shortcut row and the desktop bar of every
+page. Only the layout is particular to Heute: at 900 px and wider its bar is horizontal
+in the Heute style, the other entries sit under “Weitere Bereiche”, and below 900 px
+Heute hides the shell’s shortcut row while the menu button opens the same drawer as elsewhere. The brand is smaller, the organization
 line wraps above the property filter, the four metrics form two columns, and the action
 bar stays at the bottom with a full-width button.
 

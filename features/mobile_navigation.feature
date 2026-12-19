@@ -28,5 +28,5 @@ Feature: Mobile navigation
       | method  | width |
       | Escape  | 900   |
       | Escape  | 1280  |
-      | Objekte | 768   |
-      | Objekte | 1280  |
+      | Bestand | 768   |
+      | Bestand | 1280  |

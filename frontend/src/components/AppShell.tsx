@@ -4,12 +4,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Building2, Inbox, LayoutDashboard, X } from "lucide-react";
+import { X } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useDesignTheme } from "../design/useDesignTheme";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 import { Topbar } from "./Topbar";
+import { SHORTCUTS } from "./navigation";
 import { Sidebar } from "./Sidebar";
 
 interface Props {
@@ -81,7 +82,7 @@ function AppFrame({ children }: Props) {
       >
         {desktop ? (
           <div ref={desktopNavRef} className="app-desktop-nav flex min-h-0 shrink-0">
-            <Sidebar todayDesktop={today} onClose={() => setSidebarOpen(false)} />
+            <Sidebar onClose={() => setSidebarOpen(false)} />
           </div>
         ) : (
           <Dialog.Portal>
@@ -130,9 +131,9 @@ function AppFrame({ children }: Props) {
             navigationButtonRef={toggleRef}
           />
           <nav className="mobile-shortcuts" aria-label="Schnellnavigation">
-            <NavLink to="/" end><LayoutDashboard aria-hidden="true" />Heute</NavLink>
-            <NavLink to="/objekte"><Building2 aria-hidden="true" />Objekte</NavLink>
-            <NavLink to="/posteingang"><Inbox aria-hidden="true" />Posteingang</NavLink>
+            {SHORTCUTS.map(({ to, end, label, shortcutIcon: Icon }) => (
+              <NavLink key={to} to={to} end={end}><Icon aria-hidden="true" />{label}</NavLink>
+            ))}
           </nav>
           <main className="app-main">
             <div className="app-page"><OrganizationDeletionBanner />{children}</div>

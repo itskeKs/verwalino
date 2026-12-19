@@ -18,7 +18,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-function shell(desktop = false) {
+function shell(desktop = false, path = "/") {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
   const media = {
     matches: desktop,
@@ -27,7 +27,7 @@ function shell(desktop = false) {
   };
   vi.stubGlobal("matchMedia", vi.fn(() => media));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
-    <MemoryRouter><AppShell><button>Page action</button></AppShell></MemoryRouter>
+    <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
   </AuthCtx.Provider>);
   return (desktop: boolean) => act(() => {
     media.matches = desktop;
@@ -55,7 +55,7 @@ it("opens a named mobile dialog and restores toggle focus after Escape and route
   expect(toggle).toHaveFocus();
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   await user.keyboard("{Enter}");
-  await user.click(within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("link", { name: "Objekte" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("link", { name: "Bestand" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(toggle).toHaveFocus();
 });
@@ -116,4 +116,25 @@ it.each([true, false])("offers the Meldungen with their count in the top bar of 
   const entry = await screen.findByRole("link", { name: "Meldungen, 1 offen" });
   expect(entry).toHaveAttribute("href", "/meldungen");
   expect(within(screen.getByRole("banner")).getByRole("link", { name: "Meldungen, 1 offen" })).toBe(entry);
+});
+
+const PRIMARY_LABELS = ["Heute", "Posteingang", "Bestand", "Zahlungen", "Abrechnungen", "Versammlungen", "Briefe"];
+const labels = (container: HTMLElement) => Array.from(container.querySelectorAll("a")).map(link => link.textContent);
+
+it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and the shortcut row from one table on %s", async path => {
+  shell(true, path);
+  const bar = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  expect(labels(bar.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
+  expect(within(bar).queryByRole("link", { name: "Objekte" })).not.toBeInTheDocument();
+  expect(within(bar).queryByRole("link", { name: "Betriebskosten" })).not.toBeInTheDocument();
+  cleanup();
+
+  shell(false, path);
+  expect(labels(screen.getByRole("navigation", { name: "Schnellnavigation" }))).toEqual(["Heute", "Bestand", "Posteingang"]);
+  await userEvent.click(screen.getByRole("button", { name: "Navigation umschalten" }));
+  const drawer = screen.getByRole("dialog", { name: "Navigation" });
+  expect(labels(drawer.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
+  expect(within(drawer).queryByRole("link", { name: "Objekte" })).not.toBeInTheDocument();
+  expect(within(drawer).queryByRole("link", { name: "Betriebskosten" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
 });

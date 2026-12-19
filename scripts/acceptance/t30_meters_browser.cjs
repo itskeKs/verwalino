@@ -70,7 +70,7 @@ async function uiResponse(page, method, pathname, action) {
   await field(page, 'E-Mail').fill('test@example.de');
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword');
   await button(page, 'Anmelden').click();
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   phase = 'authenticated';
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
