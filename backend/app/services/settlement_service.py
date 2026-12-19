@@ -101,7 +101,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-ENGINE_VERSION = "m3.9.0"
+ENGINE_VERSION = "m3.10.0"
 
 
 def _cost_position(entry: CostEntry, category: CostCategory | None, **distribution) -> CostPositionInput:

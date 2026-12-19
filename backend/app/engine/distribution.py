@@ -113,21 +113,18 @@ def effective_total(position: CostPositionInput) -> Decimal:
     - GEMISCHT_PRUEFEN / TEILWEISE_PRUEFEN (CO2): apportionable_tenant_amount
       (the explicitly herausgerechnete Mieteranteil) -- REQUIRED, else escalate;
       and it is part of the cost, so it lies between zero and gross_amount (#1344).
+    - UMLAGEFAEHIG_EXTERN_PRUEFEN: the apportionable_tenant_amount where one was determined, else gross_amount (#1367).
     - EXTERNE_ABRECHNUNG: sum of the per-unit external tenant amounts.
     - MANUELLER_BETRAG: sum of the per-unit manual amounts.
     """
     key = position.tenant_distribution_key
-    appo = position.tenant_apportionable
 
     if key == "EXTERNE_ABRECHNUNG":
         return sum((e.tenant_amount for e in position.external_amounts), Decimal(0))
     if key == "MANUELLER_BETRAG":
         return sum((m.amount for m in position.manual_amounts), Decimal(0))
 
-    if appo in APPORTIONABLE_AMOUNT_REQUIRED:
-        return required_tenant_share(position)
-
-    return position.gross_amount
+    return tenant_pool(position)
 
 
 def _german_amount(amount: Decimal) -> str:
@@ -516,15 +513,15 @@ def required_tenant_share(position: CostPositionInput) -> Decimal:
     return share
 
 
-def direct_amounts_cap(position: CostPositionInput) -> Decimal:
-    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
+def tenant_pool(position: CostPositionInput) -> Decimal:
+    """The part of a cost that may be passed on to tenants: the one decision of every reader (#1367).
 
-    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version.
-    A recoverable version uses its explicit tenant share when required or when one was entered for external review.
-    Otherwise its gross amount limits the charge.
+    A recoverable position uses its explicit tenant share when the class requires one or when one was determined for
+    an external review (UMLAGEFAEHIG_EXTERN_PRUEFEN, whose per-unit external amounts are the share, so it need not be
+    entered). The share is a part of the cost (require_share_within_cost). Otherwise the gross amount is the pool: an
+    unknown share is not zero, and a stale share on any other class does not limit. Read by the weighted keys
+    (effective_total), the internal heating pool and the limit of the direct keys (direct_amounts_cap).
     """
-    if not is_billable_to_tenant(position):
-        return Decimal("0.00")
     if position.tenant_apportionable in APPORTIONABLE_AMOUNT_REQUIRED:
         return required_tenant_share(position)
     share = position.apportionable_tenant_amount
@@ -532,6 +529,17 @@ def direct_amounts_cap(position: CostPositionInput) -> Decimal:
         require_share_within_cost(position, share)
         return share
     return position.gross_amount
+
+
+def direct_amounts_cap(position: CostPositionInput) -> Decimal:
+    """The tenant limit for direct inputs and charges across a cost chain with a direct version.
+
+    A non-recoverable version has a zero tenant limit, including when it replaces a chargeable version. A recoverable
+    version is limited by the pool every key shares (tenant_pool).
+    """
+    if not is_billable_to_tenant(position):
+        return Decimal("0.00")
+    return tenant_pool(position)
 
 
 def is_billable_to_tenant(position: CostPositionInput) -> bool:
