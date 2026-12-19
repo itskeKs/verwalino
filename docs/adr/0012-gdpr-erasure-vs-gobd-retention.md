@@ -131,7 +131,7 @@ immutability exception.
 
 ### 5. Purge after retention expiry
 
-A person with `deletion_requested_at` and a binding becomes **purgeable** as soon as `retention_until < today` holds for **all** bindings (today is the German calendar day, `Europe/Berlin`, owner decision of 2026-12-01 on #749): then §4 (anonymization) applies subsequently. The purge is a separate, deliberate operation (no automatism in the MVP).
+A person with `deletion_requested_at` and a binding becomes **purgeable** as soon as `retention_until < today` holds for **all** bindings (today is the German calendar day, `Europe/Berlin`, owner decision of 2026-12-01 on #749): then §4 (anonymization) applies subsequently. A privacy command (deletion request or explicit anonymization) is decided by `apply_person_privacy` on the German day on which its transaction began, and its answer, including the refusal that names the retention end, is built on that same day read from the database, not on a later wall clock: a command begun before German midnight and answered after it reports the restriction that was applied, and a command begun on the day after the end reports the anonymization (#1363). The read-only status preview keeps the German day of the moment it is read. The purge is a separate, deliberate operation (no automatism in the MVP).
 
 The purge is realized via the **guarded `anonymize` operation**: the pure function `decide_deletion` returns `purgeable_now=True` (→ `ANONYMIZE_NOW`) when the binding has expired; the service then anonymizes, but otherwise (binding not yet expired) rejects with **409**. Thus the retention period is the hard gate before anonymization — the same code path for "unbound" and "purged after expiry".
 
