@@ -320,6 +320,9 @@ amounts inside the database. A possible but unresolved change produces the
 incomplete-booking-history explanation. The replay uses the reversal and omitted
 bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
 precede lease-dependent advance proration, which shipped with the bucket arrays.
+Revision 0245 (#1367) reads the minor of the engine version with any number of digits, so `m3.10.0` and
+later are read like `m3.6.0` to `m3.9.0`: only the all-scope basis. Revision 0242 matched one digit, and a statement of
+`m3.10.0` had no known minor.
 
 A recorded zero is replayed since a shorter occupied month can move a rounded
 share from zero to one cent. A later reversal leaves the original booking
@@ -1018,7 +1021,9 @@ Vorwegabzug Gewerbe (§6.3) takes its percentage or fixed amount from the same p
 other class that does not pass on a share still does not limit the cost. The internal heating pool takes no negative total, with a credit
 share as with a credit gross amount. The calculation of a statement changes with engine `m3.10.0`; a finalized statement keeps its frozen
 figures, its snapshot and its engine version and is not recomputed, and a correction or a draft computed again is computed under `m3.10.0`.
-No migration is needed: no stored value changes.
+Revision 0245 belongs to this change and stores nothing: the lease-end credit reader of revision 0242 read the minor of an engine
+version as one digit, so a lease end edit after a statement finalized under `m3.10.0` was refused as incomplete booking history. The
+revision reads a minor of any number of digits; a statement finalized under `m3.9.0` or earlier is classified exactly as before.
 
 **Caretaker share (`GEMISCHT_PRUEFEN`):** The administration/repair/maintenance share is extracted **up front** (in the cost item); M3 apportions the remaining apportionable part stored in `apportionable_tenant_amount` according to the selected key. The engine checks that an `apportionable_tenant_amount` is set for `GEMISCHT_PRUEFEN` (otherwise escalation).
 
