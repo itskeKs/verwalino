@@ -12,19 +12,19 @@ type Inputs = { parsed?: number; other?: number; open?: number; why?: string };
 
 const decimalInputs: Record<string, Inputs> = {
   "components/CommercialPreallocationInputs.tsx": { parsed: 1, why: "checked and read by lib/commercialPreallocation.ts" },
-  "components/DunningBatch.tsx": { open: 1 },
-  "components/DunningSettingsForm.tsx": { open: 1 },
-  "components/HausgeldBooking.tsx": { open: 1 },
+  "components/DunningBatch.tsx": { parsed: 1 },
+  "components/DunningSettingsForm.tsx": { parsed: 1 },
+  "components/HausgeldBooking.tsx": { parsed: 1, why: "typed amounts are read by normalizePlanAmount, which delegates to parseGermanAmount" },
   "components/HeatingInputs.tsx": { other: 3, why: "consumption fraction, base quantity and consumption" },
   "components/LeaseDocuments.tsx": { other: 1, why: "meter reading" },
   "components/MeterPanel.tsx": { other: 1, why: "meter reading" },
-  "components/PreviousPlan.tsx": { open: 2 },
-  "components/ReserveLedgerPanel.tsx": { open: 2 },
+  "components/PreviousPlan.tsx": { parsed: 2 },
+  "components/ReserveLedgerPanel.tsx": { parsed: 2 },
   "components/WegDunningFees.tsx": { parsed: 1 },
   "pages/AssetReportDetailPage.tsx": { parsed: 3 },
-  "pages/BankTransactionsPage.tsx": { open: 1, why: "reads a German amount only when it holds a comma" },
+  "pages/BankTransactionsPage.tsx": { parsed: 1 },
   "pages/CostEntriesPage.tsx": { parsed: 4 },
-  "pages/CostEntryDetailPage.tsx": { open: 8 },
+  "pages/CostEntryDetailPage.tsx": { parsed: 8 },
   "pages/DunningNoticesPage.tsx": { parsed: 2 },
   "pages/EconomicPlanDetailPage.tsx": { parsed: 2 },
   "pages/EconomicPlansPage.tsx": { parsed: 1 },
@@ -36,7 +36,7 @@ const decimalInputs: Record<string, Inputs> = {
   "pages/PropertyDetailPage.tsx": { other: 2, why: "areas and Miteigentumsanteil of a unit" },
   "pages/SettlementDetailPage.tsx": { parsed: 4, other: 1, why: "the other one is a consumption" },
   "pages/SettlementsPage.tsx": { parsed: 2 },
-  "pages/SpecialLeviesPage.tsx": { open: 1 },
+  "pages/SpecialLeviesPage.tsx": { parsed: 1 },
   "pages/UnitDetailPage.tsx": { parsed: 8, other: 5, why: "Miteigentumsanteil of an owner (2), index values (2) and a percentage" },
   "pages/WegSettlementDetailPage.tsx": { parsed: 2 },
 };
@@ -45,17 +45,12 @@ const decimalInputs: Record<string, Inputs> = {
 // either no amount (`other`) or an open place of #635 (`open`); the intake panels have no `inputMode` to count.
 const commaReplacements: Record<string, Inputs & { count: number }> = {
   "api/allocationProposals.ts": { count: 1, open: 1 },
-  "api/previousPlan.ts": { count: 1, open: 1, why: "normalizePlanAmount, which refuses the thousands dot" },
-  "components/DunningBatch.tsx": { count: 1, open: 1 },
-  "components/DunningSettingsForm.tsx": { count: 1, open: 1 },
-  "components/ReserveLedgerPanel.tsx": { count: 1, open: 1 },
   "components/intake/AllocationProposalPanel.tsx": { count: 2, open: 2 },
   "components/intake/AllocationTreatmentPanel.tsx": { count: 1, open: 1 },
   "components/intake/InvoiceReviewPanel.tsx": { count: 3, open: 3 },
   "lib/heatingInputs.ts": { count: 1, other: 1, why: "consumption fractions and quantities" },
   "lib/utils.ts": { count: 1, other: 1, why: "canonicalValue: quantities with four decimals" },
   "pages/SettlementDetailPage.tsx": { count: 1, other: 1, why: "a consumption" },
-  "pages/SpecialLeviesPage.tsx": { count: 1, open: 1 },
 };
 
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"], { query: "?raw", import: "default", eager: true });
@@ -84,6 +79,13 @@ it("lists every hand-written comma replacement outside the parser", () => {
   const found = Object.fromEntries(Object.entries(files).filter(([path]) => path !== "lib/germanAmount.ts")
     .map(([path, text]) => [path, count(text, commaReplacement)]).filter(([, n]) => n));
   expect(Object.fromEntries(Object.entries(commaReplacements).map(([path, row]) => [path, row.count]))).toEqual(found);
+});
+
+// The places of #635 that are still open: the amount fields of the intake panels. Nothing is added to this list.
+const stillOpen = ["api/allocationProposals.ts", "components/intake/AllocationProposalPanel.tsx", "components/intake/AllocationTreatmentPanel.tsx", "components/intake/InvoiceReviewPanel.tsx"];
+it("leaves open only the intake panels and adds no place to them", () => {
+  const open = [...Object.entries(decimalInputs), ...Object.entries(commaReplacements)].filter(([, row]) => row.open).map(([path]) => path);
+  expect([...new Set(open)].sort()).toEqual(stillOpen);
 });
 
 it("keeps no money placeholder in the notation the German user does not type", () => {

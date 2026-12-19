@@ -961,7 +961,8 @@ async def import_organization(db, auth, source):
                     row['reversed_by_id'] = None
                 if name == 'user':
                     row.update(password_hash='!', is_active=False)
-                    if await db.scalar(text('SELECT public.signup_email_registered(:email)'), {'email': row['email']}):
+                    if await db.scalar(text('SELECT public.signin_address_taken(:org,:email)'),
+                                       {'org': auth.organization_id, 'email': row['email']}):
                         row['email'] = f"{row['id']}-{auth.organization_id}@imported.archive.invalid"
                 if name == 'person':
                     row['created_by'] = str(auth.user_id)

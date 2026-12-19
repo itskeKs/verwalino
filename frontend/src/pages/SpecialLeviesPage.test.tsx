@@ -64,9 +64,18 @@ it.each(["READ_ONLY", "UNKNOWN"])("%s cannot save but can list in READ scope", a
   expect(screen.queryByLabelText("Betrag (EUR) *")).toBeNull();
   expect(screen.queryByRole("button", { name: "Sonderumlage anlegen" })).toBeNull();
 });
-it.each(["0", "-1", "1e4", "1.001", "1000000000000", "1.000,00", "NaN"])("rejects invalid amount %s", async amount => {
+it.each(["0", "0,00", "-1", "1e4", "1.001", "1000000000000", "NaN", "6.000,0x"])("rejects invalid amount %s", async amount => {
   show(); await choose(); fill(amount); fireEvent.submit(screen.getByRole("button", { name: "Sonderumlage anlegen" }).closest("form")!);
-  expect(await screen.findByRole("alert")).toHaveTextContent(/Betrag/); expect(api.post).not.toHaveBeenCalled();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Betrag \(EUR\): /); expect(api.post).not.toHaveBeenCalled();
+});
+it("names the accepted notation when a typed amount is refused", async () => {
+  show(); await choose(); fill("abc"); fireEvent.submit(screen.getByRole("button", { name: "Sonderumlage anlegen" }).closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Betrag (EUR): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("abc");
+});
+it.each([["6.000,00", "6000.00"], ["1.200,00", "1200.00"], ["6000,00", "6000.00"], ["1234,5", "1234.50"], ["6000.00", "6000.00"]])("sends the typed amount %s as %s", async (typed, sent) => {
+  show(); await choose(); fill(typed); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/special-levies", expect.objectContaining({ amount: sent })));
 });
 it("accepts the Numeric(14,2) maximum without float conversion", async () => {
   show(); await choose(); fill("999999999999,99"); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));

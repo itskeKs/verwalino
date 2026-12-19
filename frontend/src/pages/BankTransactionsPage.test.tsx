@@ -296,7 +296,7 @@ it("shows a structured rent counterparty refusal in the split form and allows re
   const submit = within(dialog).getByRole("button", { name: "Zuordnung buchen" });
   fireEvent.click(submit);
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
-  expect(within(dialog).getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700.00");
+  expect(within(dialog).getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700,00");
   expect(within(dialog).getAllByLabelText("Betrag (EUR)")[0]).toHaveAttribute("placeholder", "700,00");
   expect(within(dialog).getAllByLabelText("Mietvertrag")[0]).toHaveValue("lease");
   expect(submit).toBeEnabled();
@@ -324,7 +324,7 @@ it("locks split fields and actions during a double submission and retains inputs
   expect(await screen.findByRole("alert")).toHaveTextContent("Buchung derzeit nicht möglich");
   expect(note).toHaveValue("April geprüft");
   expect(note).toBeEnabled();
-  expect(screen.getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700.00");
+  expect(screen.getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700,00");
   expect(submit).toBeEnabled();
 });
 
@@ -469,7 +469,7 @@ it.each([409, 422])("zeigt Buchungsfehler %s im Dialog ohne Eingabeverlust oder 
   await screen.findAllByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(status === 409 ? "Bereits verarbeitet" : "Ungültige Zuordnung");
-  expect(screen.getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700.00");
+  expect(screen.getAllByLabelText("Betrag (EUR)")[0]).toHaveValue("700,00");
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(screen.queryByText("Umsatz zugeordnet.")).not.toBeInTheDocument();
 });
