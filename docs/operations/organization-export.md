@@ -73,7 +73,7 @@ downloadable. The 24-hour sweep removes it like an expired artifact, once its la
 write is more than 24 hours old: when any export starts (creation sweeps the
 directories of all organizations) or when the operator runs
 `python -m app.organization_export cleanup`; the erasure of its organization
-removes it as well. Until one of these runs it stays on the document volume. To
+removes it as well. Until one of these runs it stays in the document store. To
 remove it at once, in the app container and while no export is running (an
 export in progress keeps writing its `.pending`):
 `find "$HV_DOCUMENT_STORAGE_ROOT/.organization-exports" -name '*.pending' -mmin +15 -delete`.
@@ -91,8 +91,8 @@ and import remnants it removed together. The erasure of an organization removes
 its run directories at once, whatever their age; a link in the import storage
 (the root, the organization's directory or a member) makes the erasure refuse
 instead of following it, as for the export artifacts. Each running import needs up
-to `expanded_bytes` of free space on the documents volume (see the capacity table
-below) until it ends. Both backups archive the whole documents volume without an
+to `expanded_bytes` of free space in the document store (see the capacity table
+below) until it ends. Both backups archive the whole document store without an
 exclusion, so a remnant present at backup time is in the backup.
 
 ## Version-two format (version one remains importable)
@@ -179,7 +179,7 @@ export there (#1107). Each original is checked against its checksum through a
 copy that stays in memory up to 8 MiB and spills beyond that into an unnamed
 file in the same export directory. An export therefore holds at most one 8 MiB
 copy in memory besides the metadata rows, writes nothing to `/tmp`, and needs
-room on the document volume for two archives plus its largest original at the
+room in the document store for two archives plus its largest original at the
 peak: the previous export, if one from the last 24 hours exists, is removed only
 after the new one is committed.
 Downloads stream in 64 KiB chunks. A creation that fails anyway answers 500 with
@@ -280,7 +280,16 @@ its property are still required, and both tables stay immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 The property of a restored receipt and the identifiers in a restored batch's result
 are the restored records; request digest and creation time are the archived ones.
-The request key is renewed, as every request identifier of an import, so a request
+A batch row carries a reference and a record key, and the restore treats them
+differently. `id` is the reference: it follows its record to the restored record.
+`key` is the CSV text the clerk typed, evidence of what was imported, and is
+restored exactly as archived, even when it happens to spell an identifier the
+import renews (the id of a record, a request key). The archive format is
+unchanged and an archive written by an earlier version holds the keys as its
+organization stored them, so it restores the same way; only a key that spells a
+renewed identifier was rewritten by earlier versions of the import, and an
+organization restored by such a version keeps, and exports, the rewritten key. The request key is renewed, as every
+request identifier of an import, so a request
 repeated with the old key in the restored organization is a new request; in a
 source organization that still exists the same key answers as before (the same
 property, or 409 for a changed request).
@@ -625,8 +634,8 @@ accepted and its password is the unusable `!`. The import reactivates nobody and
 password. An administrator can reactivate the account on the user page. That sets no
 password either, but the account is then reachable by whoever holds its sign-in address:
 the administrator's password reset gives it a password, and so does the self-service
-reset ("Passwort vergessen?") where the installation can send mail (SMTP and
-`HV_PUBLIC_HOST` configured, as on the hosted service, see
+reset ("Passwort vergessen?") where the installation can send mail (SMTP and a
+link origin configured, as on the hosted service or a portable installation with SMTP, see
 [Password recovery configuration](../../DEPLOY.md#password-recovery-configuration)). The
 self-service reset finds an active account by its address, mails the link to that address
 and lets the holder set a password without an administrator. While the account is

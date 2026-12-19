@@ -8,7 +8,7 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formatdate
 
-from app.core.config import Settings
+from app.core.config import DeploymentMode, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -118,11 +118,22 @@ def _submit(config: Settings, message: EmailMessage, sender: str, recipient: str
 
 
 def public_origin(config: Settings) -> str:
-    """Use the routing hostname for mailbox links, never request headers."""
+    """The origin of mailbox links, from the configuration and never from request headers.
+
+    A valid routing hostname gives ``https://<host>``. Without one, a self-hosted installation published on a loopback
+    port by the portable installer (``HV_LOCAL_LINK_PORT``) gives ``http://127.0.0.1:<port>``, the address the
+    installation is reachable at. A non-empty invalid hostname is refused, never replaced, and hosted mode never gets
+    the HTTP origin.
+    """
     host = config.public_host or ""
+    port = config.local_link_port
+    if not host and config.deployment_mode != DeploymentMode.HOSTED and port is not None and 1 <= port <= 65535:
+        return f"http://127.0.0.1:{port}"
     label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
     if len(host) > 253 or not re.fullmatch(rf"{label}(?:\.{label})*", host):
-        raise MailConfigurationError("Mailbox links require HV_PUBLIC_HOST (hostname only; links use HTTPS)")
+        raise MailConfigurationError(
+            "Mailbox links require HV_PUBLIC_HOST (hostname only; links use HTTPS) "
+            "or, on a portable self-hosted installation, HV_LOCAL_LINK_PORT")
     return f"https://{host}"
 
 

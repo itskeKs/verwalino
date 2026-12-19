@@ -20,6 +20,7 @@ htmlcov/
 backups/
 verwalino-backup-*.tar
 .verwalino-backup.*
+/infra/data/
 
 # Node / Frontend (kommt in M0-Schritt 2)
 node_modules/

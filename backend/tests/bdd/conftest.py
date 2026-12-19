@@ -223,7 +223,7 @@ def pytest_collection_modifyitems(config, items):
                     "payment_reversal_retention.feature": "sets the in-process clock of the booking service",
                     "bank_cost_correction.feature": "needs local reviewed intake and its document store",
                     "password_reset.feature": "needs the Mailpit test mailbox",
-                    "user_invitation.feature": "needs the Mailpit test mailbox and the local app's public host",
+                    "user_invitation.feature": "needs the Mailpit test mailbox",
                     "sign_in_address_probing.feature": "External probing requires two organizations and would lock the external administrator out of user creation and invitations",
                     "profile_hints.feature": "needs a fresh organization seeded through the local database fixture",
                     "second_factor.feature": "the audit-log assertion reads the database directly",

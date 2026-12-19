@@ -175,7 +175,7 @@ def test_the_process_that_runs_the_inbox_model_stage_has_what_the_stage_needs(st
         assert "HV_SESSION_SECRET" in environment, name
         assert "app_worker" in environment["HV_DATABASE_URL_WORKER"], name
         assert environment["HV_DOCUMENT_STORAGE_ROOT"] == "/data/documents", name
-        assert any(str(volume).split(":")[1:2] == ["/data/documents"] for volume in service["volumes"]), name
+        assert any((volume.get("target") if isinstance(volume, dict) else ":".join(str(volume).split(":")[1:2])) == "/data/documents" for volume in service["volumes"]), name
         assert "egress" in networks_of(service) and "backend" in networks_of(service), name
         assert {"app.workers.declaration_import", "--healthcheck"} <= set(service["healthcheck"]["test"]), "its health check probes the renderer and the storage"
 

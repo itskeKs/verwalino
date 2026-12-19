@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -197,8 +198,11 @@ if args[0] == "ps":
     elif "label=com.docker.compose.service=app" in args:
         out("appcontainer\n")
     sys.exit(0)
-if args[0] == "volume":
-    out("verwalino_documents\n" + ("other_documents\n" if env.get("FAKE_TWO_VOLUMES") else ""))
+if args[:2] == ["volume", "ls"]:
+    if "label=com.docker.compose.volume=pgdata" in args:
+        out("verwalino_pgdata\n")
+    elif "label=com.docker.compose.volume=documents" in args:
+        out("verwalino_documents\n" + ("other_documents\n" if env.get("FAKE_TWO_VOLUMES") else ""))
     sys.exit(0)
 if args[0] == "inspect":
     if args[-1] == "caddycontainer":
@@ -527,8 +531,14 @@ class DeployTests(ServerCase):
     def setUp(self):
         super().setUp()
         self.install_config()
+        # Portable fallback tests model an already populated bind destination.
+        # The server backup shim independently models the hosted named volumes.
+        self.portable_data = self.base / "bound-data"
+        (self.portable_data / "postgres").mkdir(parents=True)
+        (self.portable_data / "postgres/PG_VERSION").write_text("16\n")
         with self.config.open("a") as config:
             config.write("HV_SMTP_HOST=smtp.example.org\nHV_SMTP_FROM=mail@example.org\n")
+            config.write(f"VERWALINO_DATA_DIR={self.portable_data}\n")
         self.before = self.config.read_bytes()
 
     def deploy(self, *args, **env):
@@ -563,6 +573,8 @@ class DeployTests(ServerCase):
         vectors = [c["args"] for c in self.calls("docker") if c["args"][0] == "compose"]
         self.assertEqual(vectors, [prefix + tail for tail in [
             ["ps", "--status", "running", "--quiet", "app"], ["pull", "app"],
+            ["run", "--rm", "--no-deps", "-T", "--user", "0:0", "--cap-add", "CHOWN",
+             "--entrypoint", "chown", "app", "10001:10001", "/data/documents"],
             ["up", "-d", "--wait", "--wait-timeout", "120", "db"],
             ["ps", "--all", "--quiet", "inbox-worker"], ["stop", "app", "declaration-worker"],
             ["run", "--rm", "--no-deps", "-T", "migrate"],
@@ -572,6 +584,13 @@ class DeployTests(ServerCase):
             ["up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "declaration-worker"],
             ["up", "-d", "--no-deps", "caddy"],
         ]])
+
+    def test_release_without_app_opt_in_refuses_to_start_legacy_volumes_on_empty_postgres(self):
+        (self.portable_data / "postgres/PG_VERSION").unlink()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ein Start würde mit einer leeren Datenbank beginnen.", result.stdout)
+        self.assertFalse(any(call["args"][0] == "compose" for call in self.calls("docker")))
 
     def test_app_opt_in_applies_private_settings_to_every_app_start(self):
         for mode in ("selfhost", "hosted", None):
@@ -1613,19 +1632,23 @@ class SiteDeployTests(ServerCase):
 
 @unittest.skipIf(yaml is None, "PyYAML is not installed")
 class HostedAppLayoutTests(unittest.TestCase):
-    def test_overlay_forwards_the_private_app_settings_and_only_the_mode_to_the_worker(self):
+    def test_overlay_keeps_named_data_volumes_and_forwards_private_app_settings(self):
         overlay = yaml.safe_load((ROOT / "infra/docker-compose.hosted-app.yml").read_text())
-        self.assertEqual(overlay, {"services": {
+        self.assertEqual(overlay, {"volumes": {"pgdata": None, "documents": None}, "services": {
+            "db": {"volumes": ["pgdata:/var/lib/postgresql/data"]},
             "app": {"environment": {
                 "HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}",
                 "HV_PUBLIC_HOST": "${HV_PUBLIC_HOST:?set the public hostname in the private hosted app config}",
                 "HV_ALLOWED_HOSTS": "${HV_ALLOWED_HOSTS:?include the public hostname in the private hosted app config}",
-            }},
-            "declaration-worker": {"environment": {"HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}"}},
+            }, "volumes": ["documents:/data/documents"]},
+            "declaration-worker": {"environment": {"HV_DEPLOYMENT_MODE": "${HV_DEPLOYMENT_MODE:-selfhost}"},
+                                   "volumes": ["documents:/data/documents"]},
+            "inbox-worker": {"volumes": ["documents:/data/documents:ro"]},
         }})
         base = yaml.safe_load((ROOT / "infra/docker-compose.yml").read_text())
-        for key in ("HV_DEPLOYMENT_MODE", "HV_PUBLIC_HOST"):
-            self.assertNotIn(key, base["services"]["app"]["environment"])
+        self.assertNotIn("HV_DEPLOYMENT_MODE", base["services"]["app"]["environment"])
+        # The base file forwards only the installer-derived host, never the operator's HV_PUBLIC_HOST.
+        self.assertEqual(base["services"]["app"]["environment"]["HV_PUBLIC_HOST"], "${VERWALINO_PUBLIC_HOST-}")
         self.assertNotIn("HV_DEPLOYMENT_MODE", base["services"]["declaration-worker"]["environment"])
 
 
@@ -1839,6 +1862,107 @@ class StagingLayoutTests(unittest.TestCase):
         caddy = (ROOT / "infra/Caddyfile.staging").read_text()
         # Caddy takes arguments after the closing marker, never after the opener.
         self.assertRegex(caddy, r"respond <<ROBOTS\n[ \t]*User-agent: \*\n[ \t]*Disallow: /\n[ \t]*ROBOTS 200\n")
+
+    @staticmethod
+    def caddyfile(name):
+        """Parse infra/<name> into [(tokens, children)]: children is a nested list for a block, else None."""
+        root = []
+        stack = [root]
+        heredoc = None
+        for raw in (ROOT / "infra" / name).read_text().splitlines():
+            line = raw.strip()
+            if heredoc:
+                heredoc = None if line.startswith(heredoc) else heredoc
+                continue
+            if not line or line.startswith("#"):
+                continue
+            # No comment stripping: shlex would also cut a `#` inside a word, which Caddy keeps. A trailing
+            # comment therefore counts as tokens and fails the comparison; comments get a line of their own.
+            tokens = shlex.split(line)
+            if tokens == ["}"]:
+                stack.pop()
+                continue
+            opens = tokens[-1] == "{"
+            entry = (tuple(tokens[:-1] if opens else tokens), [] if opens else None)
+            stack[-1].append(entry)
+            if opens:
+                stack.append(entry[1])
+            if re.search(r"<<(\w+)$", line):
+                heredoc = re.search(r"<<(\w+)$", line).group(1)
+        assert len(stack) == 1, f"unbalanced braces in infra/{name}"
+        return root
+
+    @classmethod
+    def caddy_walk(cls, entries):
+        for tokens, children in entries:
+            yield tokens, children
+            yield from cls.caddy_walk(children or [])
+
+    def test_hosted_production_site_is_the_installers_caddyfile_itself(self):
+        installer = yaml.safe_load((ROOT / "infra/docker-compose.yml").read_text())
+
+        def mounts(compose):
+            for service in (compose.get("services") or {}).values():
+                for volume in service.get("volumes") or []:
+                    if isinstance(volume, dict):
+                        yield [volume.get("source"), volume.get("target"), "ro" if volume.get("read_only") else "rw"]
+                    else:
+                        yield volume.rsplit(":", 2)
+
+        self.assertIn(["./Caddyfile", "/etc/caddy/Caddyfile", "ro"], list(mounts(installer)))
+        # One production mount, the same file read-only: a copy or a second file would let the two drift. Later
+        # compose files override a mount by its target, so no other compose file may mount that target at all.
+        production = {
+            path.name: [m for m in mounts(yaml.safe_load(path.read_text())) if m[1] == "/etc/caddy/Caddyfile.production"]
+            for path in sorted((ROOT / "infra").glob("docker-compose*.yml"))
+        }
+        self.assertEqual({name: found for name, found in production.items() if found},
+                         {"docker-compose.hosted-proxy.yml": [["./Caddyfile", "/etc/caddy/Caddyfile.production", "ro"]]})
+        imports = [tokens for tokens, _ in self.caddyfile("Caddyfile.hosted") if tokens[0] == "import"]
+        self.assertIn(("import", "/etc/caddy/Caddyfile.production"), imports)
+
+    def test_staging_site_is_the_installers_site_block_plus_its_robots_rules(self):
+        def site(name):
+            entries = self.caddyfile(name)
+            self.assertEqual(len(entries), 1, f"infra/{name} must hold exactly one site block")
+            return entries[0][1]
+
+        # The whole tree is compared, matchers and nested blocks included: what staging may add is listed here,
+        # and anything else on either side (a header in a handle, a matcher on the body limit, a proxy option) fails.
+        robots_header = (("X-Robots-Tag", "noindex, nofollow"), None)
+        robots_handlers, without_staging_additions = 0, []
+        for tokens, children in site("Caddyfile.staging"):
+            if tokens == ("header",):
+                self.assertEqual(children.count(robots_header), 1)
+                children = [header for header in children if header != robots_header]
+            if tokens == ("handle", "/robots.txt"):
+                # Only the response: its text is pinned by the robots test above, and nothing else may sit here.
+                self.assertEqual(children, [(("respond", "<<ROBOTS"), None)])
+                robots_handlers += 1
+            elif (tokens, children) == (("handle",), [(("reverse_proxy", "staging-app:8000"), None)]):
+                without_staging_additions.append((("reverse_proxy", "app:8000"), None))
+            else:
+                without_staging_additions.append((tokens, children))
+        self.assertEqual(robots_handlers, 1)
+        installer = site("Caddyfile")
+        self.assertEqual(without_staging_additions, installer)
+        self.assertIn((("request_body",), [(("max_size", "30MB"), None)]), installer)
+        self.assertIn((("reverse_proxy", "app:8000"), None), installer)
+
+    def test_no_hosted_caddyfile_changes_the_proxy_timeouts(self):
+        # Both app sites proxy with Caddy's default timeouts; the wrapper only imports, so nothing overrides them.
+        self.assertEqual(self.caddyfile("Caddyfile.hosted"),
+                         [(("import", f"/etc/caddy/Caddyfile.{name}"), None) for name in ("production", "staging", "site")])
+        names = sorted(path.name for path in (ROOT / "infra").glob("Caddyfile*"))
+        self.assertGreaterEqual(set(names), {"Caddyfile", "Caddyfile.staging", "Caddyfile.hosted", "Caddyfile.site"})
+        for name in names:
+            entries = self.caddyfile(name)
+            self.assertNotIn((), [tokens for tokens, _ in entries], f"infra/{name} has a global options block")
+            for tokens, _ in self.caddy_walk(entries):
+                with self.subTest(file=name, directive=tokens):
+                    directive = tokens[0].lower()
+                    self.assertNotIn(directive, {"transport", "servers", "lb_try_duration", "lb_try_interval"})
+                    self.assertNotIn("timeout", directive)
 
     def test_compose_network_declarations_keep_staging_off_productions_trusted_proxy(self):
         def config(file):

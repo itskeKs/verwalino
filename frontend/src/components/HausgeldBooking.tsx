@@ -12,6 +12,7 @@ import type { BankAccount, EconomicPlan, HausgeldBookingRow, Payment } from "../
 import { normalizePlanAmount } from "../api/previousPlan";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatIban, formatMoney } from "../lib/format";
+import { amountInputValue } from "../lib/germanAmount";
 
 const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
@@ -121,7 +122,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
   // Every month starts unticked, with the open amount of the unit and the plan's due day: the user ticks what was paid.
   useEffect(() => {
     setEntries(Object.fromEntries(payerRows.map(row => [monthKey(row), {
-      amount: row.amount.replace(".", ","), value_date: row.value_date, selected: false,
+      amount: amountInputValue(row.amount), value_date: row.value_date, selected: false,
     }])));
   }, [payerRows]);
 

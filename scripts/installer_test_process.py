@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -20,6 +21,72 @@ RELEASE_ASSETS = {
     "env.example": "env.example",
     "IMAGE_DIGEST": "IMAGE_DIGEST",
 }
+
+
+def output_guard_violations(script, approved_file, *, excluded_functions):
+    """Compare shell source with reviewed output lines outside excluded functions.
+
+    Check non-comment lines containing an output command word anywhere, including
+    prompted reads, plus their quoted or backslash continuations and heredoc bodies.
+    This deliberately includes some lines that do not produce user-facing output.
+    """
+    output = re.compile(
+        r"\b(?:fail|printf|echo|doctor_report)\b|\bread\b.*?\s-[a-zA-Z]*p"
+    )
+    # Here-strings (<<<) and arithmetic shifts (<< 8) are not heredocs.
+    heredoc = re.compile(r"(?<!<)<<(?!<)-?\s*(?:(['\"])(\w+)\1|([A-Z_][A-Z0-9_]*))")
+    approved_lines = approved_file.read_text().splitlines()
+    approved = set(approved_lines)
+    checked = set()
+    functions = set()
+    function = ""
+    terminator = ""
+    continued = False
+    open_quote = ""
+    offenders = []
+    for number, line in enumerate(script.read_text().splitlines(), 1):
+        in_heredoc = bool(terminator)
+        if in_heredoc and line.lstrip("\t") == terminator:
+            terminator = ""
+            continue
+        comment = line.lstrip().startswith("#") and not (in_heredoc or open_quote)
+        if not (in_heredoc or open_quote):
+            if definition := re.match(r"^(\w+)\(\) [({]", line):
+                function = definition[1]
+                functions.add(function)
+            if line in ("}", ")"):
+                function = ""
+            if not comment and (opener := heredoc.search(line)):
+                terminator = opener[2] or opener[3]
+        if function in excluded_functions or comment:
+            continue
+        if in_heredoc or continued or open_quote or output.search(line):
+            stripped = line.strip()
+            checked.add(stripped)
+            if stripped not in approved:
+                offenders.append(f"{script.name}:{number}: {stripped}")
+            if in_heredoc:
+                continue
+            escaped = False
+            for index, character in enumerate(line):
+                if escaped:
+                    escaped = False
+                elif character == "\\" and open_quote != "'":
+                    escaped = True
+                elif character == open_quote:
+                    open_quote = ""
+                elif not open_quote and character in ("'", '"'):
+                    open_quote = character
+                elif not open_quote and character == "#" and (index == 0 or line[index - 1].isspace()):
+                    break
+            continued = escaped
+    offenders.extend(f"{approved_file.name}:{number}: Stale approval: {line}"
+                     for number, line in enumerate(approved_lines, 1) if line not in checked)
+    offenders.extend(f"{script.name}: Excluded function not found: {name}"
+                     for name in sorted(excluded_functions - functions))
+    return offenders
+
+
 TERM_GRACE_SECONDS = 1
 KILL_WAIT_SECONDS = 5
 _signal_received = None

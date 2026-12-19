@@ -47,9 +47,11 @@ async function renderRoutes(path: string, role?: string, setupStatus: { required
     return Promise.resolve({ items: [], next_cursor: null });
   });
   vi.spyOn(endpoints, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });
-  // Every mock above resolves on its own, so the bootstrap (session, organization, setup status,
-  // redirect, page load) is finished when React has no work left. Waiting for that instead of
-  // racing the findBy default of one second keeps a slow or shared CPU from failing the test.
+  // Every mock above resolves in a microtask, so the awaited act runs the bootstrap (session, organization,
+  // setup status, redirect, page load) for as long as React work and microtasks follow each other; waiting for
+  // that instead of racing the findBy default of one second keeps a slow or shared CPU from failing the test.
+  // A later macrotask (a timer, or a scheduler task such as the effects of a render outside act) is not
+  // awaited here: the findBy of each case covers that remainder.
   let view!: ReturnType<typeof render>;
   await act(async () => {
     view = render(<MemoryRouter initialEntries={[path]}><AuthProvider><AppRoutes /><CurrentPath /></AuthProvider></MemoryRouter>);

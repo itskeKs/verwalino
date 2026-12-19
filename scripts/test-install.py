@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, run, unittest_main
+from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, output_guard_violations, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
@@ -23,6 +23,13 @@ RELEASE_TARGET = next(ast.literal_eval(node.value) for node in ast.parse(
 TAG = "v1.2.3"
 DIGEST = "sha256:" + "a" * 64
 IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
+ANNOUNCEMENT = (
+    "Der Installer richtet Verwalino ein, prüft die Installation und startet Verwalino.\n"
+    "Wenn die Ausgabe unten „bash scripts/self-host.sh start“ empfiehlt, führt der Installer diesen Befehl "
+    "nach erfolgreichen Prüfungen für Sie aus. Schlägt eine Prüfung fehl, bricht der Installer mit einer Fehlermeldung ab."
+)
+START_NOTICE = "Verwalino wird jetzt gestartet. Das kann einige Minuten dauern."
+DOCTOR_SUMMARY = "Zusammenfassung: 1 OK, 0 WARN, 0 FEHLER."
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -76,15 +83,19 @@ elif name == "self-host.sh":
     elif args == ["doctor"]:
         if os.environ.get("DOCTOR_REQUIRES_CONFIG") and not pathlib.Path(os.environ["VERWALINO_CONFIG"]).exists():
             sys.exit(1)
-        sys.exit(int(os.environ.get("DOCTOR_FAIL", "0")))
+        status = int(os.environ.get("DOCTOR_FAIL", "0"))
+        if status == 0:
+            print("Zusammenfassung: 1 OK, 0 WARN, 0 FEHLER.")
+        sys.exit(status)
     elif args and args[0] == "init":
         config = pathlib.Path(os.environ["VERWALINO_CONFIG"])
         if not config.exists():
             config.write_text("VERWALINO_IMAGE=" + args[args.index("--image") + 1] + "\n")
             config.chmod(0o600)
+        print("Nächster Schritt: bash scripts/self-host.sh start")
         sys.exit(int(os.environ.get("INIT_FAIL", "0")))
     elif args == ["start"]:
-        print(f"Browser setup: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
+        print(f"Einrichtung im Browser: http://127.0.0.1:{os.environ['INSTALL_TEST_PORT']}/setup\nSetup token: test-terminal-token")
         sys.exit(int(os.environ.get("START_FAIL", "0")))
     else:
         sys.exit("Unexpected self-host arguments")
@@ -92,6 +103,94 @@ elif name == "self-host.sh":
 
 
 class InstallTests(unittest.TestCase):
+    def test_installer_output_uses_german(self):
+        # The bootstrap help is outside this translation pass.
+        offenders = output_guard_violations(
+            SCRIPT, ROOT / "scripts/install-output-approved.txt", excluded_functions={"usage"},
+        )
+        self.assertFalse(offenders, "\n".join(offenders))
+
+    def test_language_guard_reports_unapproved_output(self):
+        samples = (
+            r'''printf 'App ready: %s\n' "$url"''',
+            r'''printf 'Browser setup: %s/setup\n' "$url"''',
+            r"printf 'CLI alternative: bash scripts/self-host.sh admin\n'",
+            "fail 'Wrong image digest.'",
+            'fail "Port $X busy; pick another."',
+            "for f in a b; do echo 'The file is missing.'; done",
+            "while true; do fail 'The file is missing.'; done",
+            r"if printf 'The file is missing.\n'; then :; fi",
+            r"command printf 'The file is missing.\n'",
+            r'''printf '%s\n' "Das Verzeichnis''',
+            'The file is missing."',
+        )
+        script = self.base / "guard-samples.sh"
+        script.write_text("samples() {\n" + "".join(f"    {sample}\n" for sample in samples) + "}\n")
+        approved = self.base / "guard-approved.txt"
+        approved.write_text("")
+        offenders = output_guard_violations(script, approved, excluded_functions=set())
+        for number, sample in enumerate(samples, 2):
+            with self.subTest(sample=sample):
+                self.assertIn(f"{script.name}:{number}: {sample}", offenders)
+
+    def test_language_guard_reports_every_output_shape(self):
+        # Each shape pairs unapproved English copy with approved German copy.
+        shapes = (
+            ("fail '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("echo '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf '{}\\n' >&2", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("doctor_report WARN Proxy '{}'", "The proxy is missing.", "Der Proxy fehlt."),
+            ("read -r -p '{}' value", "Enter the password: ", "Passwort eingeben: "),
+            (">&2 printf '{}\\n'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("read -rsp '{}' secret", "Enter the password: ", "Passwort eingeben: "),
+            ("fail '{}'", "Docker daemon unreachable.", "Der Docker-Daemon ist nicht erreichbar."),
+            ("printf '{}\\n' >&2", "No space left on device.", "Kein Speicherplatz mehr auf dem Gerät."),
+            ("fail '{}'", "The file was not found.",
+             "Die Option fehlt, weil der Docker-Daemon in der Datei war und man es so will."),
+            ("cat >&2 <<'MSG'\n{}\nMSG", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("cat <<EOF\n{}\nEOF", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("cat <<'HELP'\n{}\nHELP", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf '%s\\n' \\\n    '{}'", "The directory is missing.", "Das Verzeichnis fehlt."),
+            ("printf 'Verwalino\n{}\\n'", "The directory is missing.", "Das Verzeichnis fehlt."),
+        )
+        lines, expected = [], []
+        approved_lines = ["printf '%s\\n' \\", "printf 'Verwalino"]
+        for function, english in (("english_samples", True), ("german_samples", False), ("excluded_samples", True)):
+            lines.append(f"{function}() {{")
+            for template, english_message, german_message in shapes:
+                message = english_message if english else german_message
+                for line in template.format(message).splitlines():
+                    lines.append(line)
+                    if message in line:
+                        if function == "english_samples":
+                            expected.append(f"guard-samples.sh:{len(lines)}: {line.strip()}")
+                        elif function == "german_samples":
+                            approved_lines.append(line.strip())
+            lines.append("}")
+        # Arithmetic shifts and here-strings are no heredocs: the English line after them is not output.
+        lines += ["no_heredocs() {", "    number=$(( (number << 8) + 1 ))", '    IFS=. read -r -a parts <<< "$1"',
+                  "    compose_call 'The directory is missing.'", "}"]
+        script = self.base / "guard-samples.sh"
+        script.write_text("\n".join(lines) + "\n")
+        approved = self.base / "guard-approved.txt"
+        approved.write_text("\n".join(approved_lines) + "\n")
+        offenders = output_guard_violations(script, approved, excluded_functions={"excluded_samples"})
+        self.assertEqual(offenders, expected)
+
+    def test_language_guard_reports_stale_approvals_and_exclusions(self):
+        sample = "fail 'Das Verzeichnis fehlt.'"
+        script = self.base / "guard-samples.sh"
+        script.write_text(f"excluded_samples() {{\n    {sample}\n}}\n")
+        approved = self.base / "guard-approved.txt"
+        approved.write_text(f"{sample}\n")
+        offenders = output_guard_violations(
+            script, approved, excluded_functions={"excluded_samples", "missing_samples"},
+        )
+        self.assertEqual(offenders, [
+            f"{approved.name}:1: Stale approval: {sample}",
+            f"{script.name}: Excluded function not found: missing_samples",
+        ])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -154,6 +253,7 @@ class InstallTests(unittest.TestCase):
 
     def assert_aborted(self, result, message):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stderr.startswith("Installation fehlgeschlagen: "), result.stderr)
         self.assertIn(message.lower(), result.stderr.lower())
         self.assertEqual(self.calls("self-host.sh"), [])
 
@@ -178,7 +278,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(asset=asset):
                 original = (self.bundle / asset).read_bytes()
                 (self.bundle / asset).write_bytes(original + b"tampered")
-                self.assert_aborted(self.run_install(), "checksum")
+                self.assert_aborted(self.run_install(), "Prüfsumme")
                 (self.bundle / asset).write_bytes(original)
 
     def test_missing_or_duplicate_checksum_entries_and_paths_fail_closed(self):
@@ -188,11 +288,11 @@ class InstallTests(unittest.TestCase):
                         original.replace("  install.sh", "  ../install.sh")):
             with self.subTest(content=content[:80]):
                 (self.bundle / "SHA256SUMS").write_text(content)
-                self.assert_aborted(self.run_install(), "checksum")
+                self.assert_aborted(self.run_install(), "Prüfsummen")
 
     def test_missing_prerequisites_have_clear_messages(self):
         for names, message in ((("docker",), "docker"), (("openssl",), "openssl"),
-                               (("curl", "wget"), "curl or wget"), (("shasum",), "sha256sum or shasum")):
+                               (("curl", "wget"), "curl oder wget"), (("shasum",), "sha256sum oder shasum")):
             with self.subTest(names=names):
                 for name in names:
                     (self.binary / name).rename(self.base / name)
@@ -238,10 +338,10 @@ class InstallTests(unittest.TestCase):
     def test_prerelease_and_invalid_tags_are_refused(self):
         for tag in ("v1.2.3-rc1", "1.2.3", "v01.2.3", "v1.2", "v1.2.3/evil"):
             with self.subTest(tag=tag):
-                self.assert_aborted(self.run_install(version=tag), "stable")
+                self.assert_aborted(self.run_install(version=tag), "stabile Version")
         for payload in ('{"tag_name":"v1.2.3-rc1"}', '{"tag_name":"v1.2.3","prerelease":true}', '{}'):
             self.env["LATEST_JSON"] = payload
-            self.assert_aborted(self.run_install(offline=False, version=None), "stable")
+            self.assert_aborted(self.run_install(offline=False, version=None), "stabile")
 
     def test_signature_identity_and_issuer_are_pinned_to_selected_release(self):
         result = self.run_install()
@@ -256,19 +356,29 @@ class InstallTests(unittest.TestCase):
 
     def test_signature_failure_aborts_and_absent_cosign_prints_manual_command(self):
         self.env["COSIGN_FAIL"] = "1"
-        self.assert_aborted(self.run_install(), "signature")
+        self.assert_aborted(self.run_install(), "Signatur")
         (self.binary / "cosign").unlink()
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         for text in ("cosign verify-blob", "--bundle", "--certificate-identity", TAG,
                      "https://token.actions.githubusercontent.com"):
             self.assertIn(text, result.stdout)
+        for notice in ("Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft.",
+                       "Die Signaturprüfung ist optional. Die Installation wird fortgesetzt.",
+                       "Wenn Sie die Signatur prüfen möchten, installieren Sie Cosign und führen Sie den folgenden Befehl aus.",
+                       "Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun."):
+            with self.subTest(notice=notice):
+                self.assertIn(notice, result.stdout)
+        for old in ("Cosign is not installed; checksum signature has NOT been verified.",
+                    "Install cosign, then verify (or verify a downloaded bundle before running it):"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, result.stdout + result.stderr)
 
     def test_existing_configuration_is_refused_before_any_download(self):
         self.dest.mkdir()
         config = self.dest / ".env.selfhost"
         config.write_text("preserve these bytes\n")
-        self.assert_aborted(self.run_install(offline=False), "--force")
+        self.assert_aborted(self.run_install(offline=False), "Die Konfiguration ist bereits vorhanden. Verwenden Sie --force")
         self.assertEqual(config.read_text(), "preserve these bytes\n")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
 
@@ -276,7 +386,7 @@ class InstallTests(unittest.TestCase):
         helper = self.dest / "scripts/self-host.sh"
         helper.parent.mkdir(parents=True)
         helper.write_text("preserve this helper\n")
-        self.assert_aborted(self.run_install(offline=False), "not empty")
+        self.assert_aborted(self.run_install(offline=False), "nicht leer")
         self.assertEqual(helper.read_text(), "preserve this helper\n")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
         result = self.run_install("--force")
@@ -301,13 +411,35 @@ class InstallTests(unittest.TestCase):
         config.write_text("VERWALINO_IMAGE=ghcr.io/itskeks/verwalino@sha256:" + "b" * 64 + "\n")
         self.assert_aborted(self.run_install("--force"), "image")
         config.write_text("VERWALINO_IMAGE=" + IMAGE + "\n")
-        self.assert_aborted(self.run_install("--force", "--https", "example.org"), "reconfigur")
+        self.assert_aborted(self.run_install("--force", "--https", "example.org"), "Konfiguration einer vorhandenen Installation nicht ändern")
 
     def test_https_and_port_are_passed_as_separate_arguments(self):
         result = self.run_install("--https", "verwaltung.example.org", "--port", TEST_PORT)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(["init", "--image", IMAGE, "--https", "verwaltung.example.org", "--port", TEST_PORT],
                       self.calls("self-host.sh"))
+
+    def test_proxy_and_port_are_passed_as_separate_arguments(self):
+        result = self.run_install("--proxy", "verwaltung.example.org", "--port", TEST_PORT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("self-host.sh"), [
+            ["init", "--image", IMAGE, "--proxy", "verwaltung.example.org", "--port", TEST_PORT], ["help"], ["start"],
+        ])
+
+    def test_proxy_and_https_conflict_before_download_or_configuration(self):
+        result = self.run_install("--proxy", "verwaltung.example.org", "--https", "verwaltung.example.org", offline=False)
+        self.assert_aborted(result, "--https und --proxy")
+        self.assertFalse(self.calls("curl") + self.calls("wget") + self.calls("docker"))
+        self.assertFalse(self.dest.exists())
+
+    def test_force_refuses_changing_existing_configuration_to_proxy(self):
+        self.dest.mkdir()
+        config = self.dest / ".env.selfhost"
+        original = f"VERWALINO_MODE=local\nVERWALINO_IMAGE={IMAGE}\n"
+        config.write_text(original)
+        self.assert_aborted(self.run_install("--force", "--proxy", "verwaltung.example.org"),
+                            "Konfiguration einer vorhandenen Installation nicht ändern")
+        self.assertEqual(config.read_text(), original)
 
     def test_doctor_runs_after_init_creates_configuration_and_before_start(self):
         self.env.update(HAS_DOCTOR="1", DOCTOR_REQUIRES_CONFIG="1")
@@ -320,7 +452,7 @@ class InstallTests(unittest.TestCase):
         self.env.update(HAS_DOCTOR="1", DOCTOR_FAIL="1")
         result = self.run_install()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("doctor check failed", result.stderr)
+        self.assertIn("Die Prüfung mit „doctor“ ist fehlgeschlagen.", result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"]])
 
@@ -328,7 +460,7 @@ class InstallTests(unittest.TestCase):
         self.env.update(HAS_DOCTOR="1", HELP_FAIL="1", DOCTOR_FAIL="1")
         result = self.run_install()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("doctor check failed", result.stderr)
+        self.assertIn("Die Prüfung mit „doctor“ ist fehlgeschlagen.", result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"]])
 
@@ -342,6 +474,83 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls("self-host.sh"), [
             ["init", "--image", IMAGE, "--port", TEST_PORT], ["help"], ["doctor"], ["start"]])
+
+    def quoted(self, path):
+        """The path as Bash's printf %q renders it: what the installer prints for a command to paste."""
+        return run(["/bin/bash", "-c", 'printf %q "$1"', "quote", str(path)],
+                   text=True, capture_output=True, check=True).stdout
+
+    def test_installer_announces_automatic_start_once_before_init_and_start(self):
+        for args in ((), ("--force",)):
+            with self.subTest(args=args):
+                result = self.run_install(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+                position = result.stdout.index(ANNOUNCEMENT)
+                self.assertLess(position, result.stdout.index("Nächster Schritt: bash scripts/self-host.sh start"))
+                self.assertLess(position, result.stdout.index("Einrichtung im Browser:"))
+                self.assertNotIn("starts Verwalino itself now", result.stdout)
+
+    def test_announcement_precedes_init_even_when_doctor_stops_the_installation_before_start(self):
+        self.env.update(HAS_DOCTOR="1", DOCTOR_FAIL="1")
+        result = self.run_install()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count(ANNOUNCEMENT), 1, result.stdout)
+        self.assertLess(result.stdout.index(ANNOUNCEMENT), result.stdout.index("Nächster Schritt: bash scripts/self-host.sh start"))
+        self.assertNotIn("starts Verwalino itself", result.stdout + result.stderr)
+        self.assertNotIn("You have nothing to run", result.stdout)
+        self.assertNotIn("Installation abgeschlossen", result.stdout)
+        self.assertNotIn(START_NOTICE, result.stdout)
+
+    def test_installer_prints_start_notice_after_checks_and_before_start_with_or_without_doctor(self):
+        for has_doctor in (True, False):
+            with self.subTest(has_doctor=has_doctor):
+                self.dest = self.base / f"installation-{has_doctor}"
+                if has_doctor:
+                    self.env["HAS_DOCTOR"] = "1"
+                else:
+                    self.env.pop("HAS_DOCTOR")
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines.count(START_NOTICE), 1)
+                start = next(index for index, line in enumerate(lines) if line.startswith("Einrichtung im Browser:"))
+                self.assertEqual(lines[start - 1], START_NOTICE)
+                if has_doctor:
+                    self.assertEqual(lines[start - 2], DOCTOR_SUMMARY)
+
+    def test_closing_lines_name_the_directory_and_the_commands_to_check_the_installation(self):
+        for number, has_doctor in enumerate((True, False)):
+            with self.subTest(has_doctor=has_doctor):
+                self.dest = self.base / f"installation {number} with 'quotes' and spaces"
+                self.env.pop("HAS_DOCTOR", None)
+                if has_doctor:
+                    self.env["HAS_DOCTOR"] = "1"
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                closing = result.stdout.split("Setup token: test-terminal-token", 1)[1]
+                self.assertIn(f"\n  cd {self.quoted(self.dest)}\n", closing)
+                self.assertIn("\n  bash scripts/self-host.sh status\n", closing)
+                self.assertEqual("bash scripts/self-host.sh doctor" in closing, has_doctor, closing)
+                # The setup token goes to the terminal only; the closing lines add nothing to it.
+                self.assertNotIn("test-terminal-token", closing)
+
+    def test_closing_lines_show_the_clean_absolute_directory_for_a_relative_dir_option(self):
+        result = run(["/bin/bash", str(SCRIPT), "--dir", "./relative-install", "--version", TAG,
+                      "--offline-bundle", str(self.bundle), "--port", TEST_PORT],
+                     env=self.env, cwd=self.base, text=True, capture_output=True, timeout=15, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(line for line in result.stdout.splitlines() if line.startswith("  cd "))
+        self.assertTrue(line.startswith("  cd /") and line.endswith("/relative-install"), line)
+        self.assertNotIn("/./", line)
+
+    def test_no_closing_lines_when_start_fails(self):
+        self.env["START_FAIL"] = "1"
+        result = self.run_install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Verwalino konnte nicht gestartet werden.", result.stderr)
+        self.assertNotIn("self-host.sh status", result.stdout + result.stderr)
+        self.assertNotIn("\n  cd ", result.stdout)
 
     def test_truncated_piped_script_does_not_create_installation_files(self):
         script = SCRIPT.read_text().split('stage=$(mktemp', 1)[0]
@@ -378,7 +587,7 @@ class InstallTests(unittest.TestCase):
         outside = self.base / "outside"
         outside.mkdir()
         (self.dest / "infra").symlink_to(outside, target_is_directory=True)
-        self.assert_aborted(self.run_install(), "symlink")
+        self.assert_aborted(self.run_install(), "symbolischer Link")
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_caller_config_override_cannot_write_outside_install_directory(self):
@@ -414,7 +623,25 @@ class InstallTests(unittest.TestCase):
         self.checksums()
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"Browser setup: http://127.0.0.1:{TEST_PORT}/setup", result.stdout)
+        for text in (
+            f"Verwalino {TAG} wird in {self.dest} installiert.",
+            f"Alle {len(ASSETS)} Prüfsummen der Release-Dateien wurden überprüft.",
+            ANNOUNCEMENT,
+            f"Einrichtung im Browser: http://127.0.0.1:{TEST_PORT}/setup",
+            "Installation abgeschlossen. Mit diesen Befehlen können Sie die Installation später prüfen.",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, result.stdout)
+        for old in (
+            "Installing Verwalino", "release payload checksums verified.",
+            "The installer will configure, check and start Verwalino.",
+            'If the output below tells you to run "bash scripts/self-host.sh start"',
+            "you do not need to: the installer runs it itself once its checks pass.",
+            "If a check fails, it stops and says so.", "Installation complete.", "To check it later, run:",
+        ):
+            with self.subTest(old=old):
+                self.assertNotIn(old, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
         token = result.stdout.split("Setup token: ")[1].splitlines()[0]
         self.assertEqual(len(token), 64)
         for path in self.dest.rglob("*"):
@@ -433,9 +660,16 @@ class InstallTests(unittest.TestCase):
         networks = [args for args in self.calls("docker") if args[0] == "network"]
         self.assertTrue(networks)
         self.assertTrue(all(args[:3] in (["network", "ls", "-q"], ["network", "inspect", "--format"]) for args in networks))
+        volumes = [args for args in self.calls("docker") if args[0] == "volume"]
+        self.assertEqual(volumes, [
+            ["volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=verwalino",
+             "--filter", f"label=com.docker.compose.volume={kind}"]
+            for kind in ("pgdata", "documents")
+        ])
         # Remaining operations use only the installer project and shipped manifest.
         calls = [args for args in self.calls("docker")[2:]
-                 if args[0] not in ("info", "run", "network") and args != ["compose", "version", "--short"]]
+                 if args[0] not in ("info", "run", "network", "volume")
+                 and args != ["compose", "version", "--short"]]
         self.assertTrue(calls)
         for args in calls:
             self.assertEqual(args[args.index("--project-name") + 1], "verwalino")
@@ -459,7 +693,21 @@ class InstallTests(unittest.TestCase):
                 listener.listen()
             result = self.run_install()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Browser setup:", result.stdout)
+            self.assertIn("Einrichtung im Browser:", result.stdout)
+
+    def test_real_helper_creates_and_starts_a_proxy_installation(self):
+        (self.bundle / "self-host.sh").write_bytes((ROOT / "scripts/self-host.sh").read_bytes())
+        self.checksums()
+        result = self.run_install("--proxy", "verwaltung.example.org")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        config = (self.dest / ".env.selfhost").read_text()
+        self.assertIn("VERWALINO_MODE=proxy\n", config)
+        self.assertIn("VERWALINO_DOMAIN=verwaltung.example.org\n", config)
+        self.assertIn("Einrichtung im Browser: https://verwaltung.example.org/setup", result.stdout)
+        self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
+        calls = self.calls("docker")
+        self.assertTrue(any("up" in args and args[-1] == "app" for args in calls))
+        self.assertFalse(any("https" in args or "caddy" in args for args in calls))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Run in backend/ with uv run python ../scripts/test-self-host.py.
 """
 import ast
+import contextlib
 import hashlib
 import errno
 import io
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import yaml
 
-from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, run, unittest_main
+from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, output_guard_violations, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TARGET = runpy.run_path(str(ROOT / "backend/app/deployment.py"))["TARGET"]
@@ -45,6 +46,11 @@ SMTP = {
 SMTP_DEFAULTS = {key: "" for key in SMTP} | {
     "HV_SMTP_PORT": "587", "HV_SMTP_SECURITY": "starttls", "HV_SMTP_TIMEOUT_SECONDS": "15",
 }
+LEGACY_VOLUME_LOOKUPS = [
+    ["volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project=verwalino",
+     "--filter", f"label=com.docker.compose.volume={kind}"]
+    for kind in ("pgdata", "documents")
+]
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
@@ -106,6 +112,34 @@ class FormatIsolationTests(unittest.TestCase):
 class SelfHostTests(unittest.TestCase):
     bash = PATH_BASH
 
+    def test_self_host_output_uses_german(self):
+        # move_tool_source holds the embedded Python source of the copy tool, not printed text.
+        excluded_functions = {"move_tool_source"}
+        source = ROOT / "scripts/self-host.sh"
+        offenders = output_guard_violations(
+            source, ROOT / "scripts/self-host-output-approved.txt", excluded_functions=excluded_functions,
+        )
+        self.assertFalse(offenders, "\n".join(offenders))
+
+    def test_first_time_help_and_refusals_use_german(self):
+        help_result = self.run_script("help")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("Aufruf: bash scripts/self-host.sh COMMAND", help_result.stdout)
+        self.assertIn("[--https DOMAIN] [--port PORT]", help_result.stdout)
+        for args, message in (
+            (("init", "--port", "80"), "Der Port muss zwischen 1024 und 65535 liegen."),
+            (("status",), "Führen Sie zuerst „init“ aus."),
+        ):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+        self.init()
+        result = self.run_script("admin")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Geben Sie für „admin“ die Optionen --org und --email an.", result.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_help_points_to_the_documented_unlock_command(self):
         result = self.run_script("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -140,7 +174,7 @@ class SelfHostTests(unittest.TestCase):
         for where, text in (("help", help_lines[0]), ("guide", guide_rows[0]), ("example", "\n".join(comment))):
             with self.subTest(where=where):
                 self.assertIn(str(ceiling), text)
-                self.assertIn("30 days", text)
+                self.assertIn("30 Tage" if where == "help" else "30 days", text)
         for where, text in (("help", help_lines[0]), ("guide", guide_rows[0])):
             with self.subTest(where=where):
                 self.assertIn(str(default), text)
@@ -203,12 +237,47 @@ if os.path.isfile(env_file):
     with open(env_file) as config:
         for line in config:
             key, _, value = line.rstrip("\\n").partition("=")
-            if key.startswith("HV_SMTP_"): os.environ.setdefault(key, value)
+            if key.startswith("HV_SMTP_") or key == "VERWALINO_DATA_DIR": os.environ.setdefault(key, value)
 smtp_password = os.environ.get("HV_SMTP_PASSWORD", "")
+data_root = os.environ.get("VERWALINO_DATA_DIR") or os.environ["FAKE_CHECKOUT"] + "/infra/data"
+def data_entries():
+    # How many entries each bound data directory holds at the moment of the call (None: missing or unreadable).
+    counts = {}
+    for name in ("postgres", "documents"):
+        path = data_root + "/" + name
+        counts[name] = len(os.listdir(path)) if os.path.isdir(path) and os.access(path, os.R_OK) else None
+    return counts
+def mount_table(argv):
+    # Container path -> host path of every --volume SRC:DST[:MODE] and --mount type=...,src=...,dst=... option.
+    volume_dirs = json.loads(os.environ.get("FAKE_VOLUME_DIRS", "{}"))
+    table = {}
+    for index, option in enumerate(argv[:-1]):
+        if option == "--volume":
+            source, target = argv[index + 1].split(":")[:2]
+            table[target] = volume_dirs.get(source, source)
+        elif option == "--mount":
+            fields = dict(item.split("=", 1) for item in argv[index + 1].split(",") if "=" in item)
+            if fields["type"] == "bind":
+                if not os.path.isdir(fields["src"]): sys.exit("docker: bind source path does not exist: " + fields["src"])
+                table[fields["dst"]] = fields["src"]
+            else:
+                # Docker creates a missing named volume on the first mount; the installer must never cause that.
+                if fields["src"] not in volume_dirs: sys.exit("docker: this would create the volume " + fields["src"])
+                table[fields["dst"]] = volume_dirs[fields["src"]]
+    return table
+def host_path(table, value):
+    for target in sorted(table, key=len, reverse=True):
+        if value == target or value.startswith(target + "/"):
+            return table[target] + value[len(target):]
+    return value
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
-    log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
+    log.write(json.dumps({"args": sys.argv[1:], "image": os.environ.get("VERWALINO_IMAGE"), "secure": os.environ.get("VERWALINO_COOKIE_SECURE"), "hosts": os.environ.get("VERWALINO_ALLOWED_HOSTS"), "public_host": os.environ.get("VERWALINO_PUBLIC_HOST"), "profiles": os.environ.get("COMPOSE_PROFILES"), "caller_secret_used": os.environ.get("MIGRATOR_PASSWORD") == "attacker", "config_image": config_image(os.environ["VERWALINO_CONFIG"]), "env_image": config_image(env_file), "env_mode": stat.S_IMODE(os.stat(env_file).st_mode) if os.path.exists(env_file) else None, "locked": os.path.isdir(os.environ["VERWALINO_CONFIG"] + ".lock"), "archive_digest": archive_digest,
+                         "cookie_name": os.environ.get("VERWALINO_COOKIE_NAME"),
                          "smtp": {key: value for key, value in os.environ.items() if key.startswith("HV_SMTP_") and key != "HV_SMTP_PASSWORD"},
-                         "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", "")}) + "\\n")
+                         "smtp_password_matches": smtp_password == os.environ.get("FAKE_SMTP_PASSWORD", ""),
+                         "data_dir": os.environ.get("VERWALINO_DATA_DIR"),
+                         "bound": {name: os.path.isdir(data_root + "/" + name) for name in ("postgres", "documents")},
+                         "data_entries": data_entries()}) + "\\n")
 signal_stage = os.environ.get("FAKE_INTERRUPT_STAGE")
 signal_matches = (signal_stage == "stop" and "stop" in sys.argv) or (signal_stage == "writers" and "ps" in sys.argv and "--quiet" in sys.argv)
 if signal_matches and not os.path.exists(os.environ["FAKE_INTERRUPT_SENT"]):
@@ -223,13 +292,28 @@ with open(os.environ["FAKE_CONTAINERS"]) as state:
 if "stop" in sys.argv:
     for service in sys.argv[sys.argv.index("stop") + 1:] or ("app", "db", "caddy", "migrate", "bootstrap"):
         containers[service] = "exited||" + service + "-id"
+if "start" in sys.argv:
+    for service in sys.argv[sys.argv.index("start") + 1:]:
+        containers[service] = "running|healthy|" + service + "-id"
 if "up" in sys.argv:
     for service in ("app", "db", "caddy", "declaration-worker"):
         if service in sys.argv: containers[service] = "running|healthy|" + service + "-id"
+    if "db" in sys.argv and os.environ.get("FAKE_DB_UP_MARKER"):
+        # The database container of the start: from here on FAKE_SYSTEM_IDENTIFIER_AFTER_START is the cluster that answers.
+        open(os.environ["FAKE_DB_UP_MARKER"], "w").close()
+    if os.environ.get("FAKE_CREATE_BOUND_DATA"):
+        from pathlib import Path
+        data_dir = Path(os.environ.get("VERWALINO_DATA_DIR") or Path(os.environ["FAKE_CHECKOUT"]) / "infra/data")
+        for service, path, contents in [("db", "postgres/PG_VERSION", b"16"),
+                                        ("app", "documents/original.pdf", b"synthetic original")]:
+            if service in sys.argv:
+                target = data_dir / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(contents)
 if "run" in sys.argv and sys.argv[-1] == "migrate":
     for service in os.environ.get("FAKE_LINGERING_WRITERS", "").split():
         containers[service] = "running||" + service + "-id"
-if "stop" in sys.argv or "up" in sys.argv or ("run" in sys.argv and sys.argv[-1] == "migrate"):
+if "stop" in sys.argv or "start" in sys.argv or "up" in sys.argv or ("run" in sys.argv and sys.argv[-1] == "migrate"):
     with open(os.environ["FAKE_CONTAINERS"], "w") as state:
         json.dump(containers, state)
 if "psql" in sys.argv and containers.get("db", "running").split("|", 1)[0] != "running":
@@ -248,6 +332,10 @@ if sys.argv[1:3] in (["image", "tag"], ["image", "rm"]) or "build" in sys.argv:
 if sys.argv[1:3] == ["image", "ls"]:
     print("\\n".join(tags))
     sys.exit(0)
+if "run" in sys.argv and sys.argv[-1] == "migrate":
+    print("Preparing migration on stdout", flush=True)
+    print("INFO [alembic.runtime.migration] Running upgrade 0138 -> 0139", file=sys.stderr, flush=True)
+    print("Final migration detail\\x00\\n", flush=True)
 failure = os.environ.get("FAKE_DOCKER_FAIL")
 image_matches = os.environ.get("FAKE_FAIL_IMAGE", os.environ.get("VERWALINO_IMAGE")) == os.environ.get("VERWALINO_IMAGE")
 if (failure and image_matches and ((failure in sys.argv and (failure != "migrate" or "run" in sys.argv)) or (failure == "app-ready" and "up" in sys.argv and sys.argv[-1] == "app") or (failure == "health" and "exec" in sys.argv and "app" in sys.argv))) or os.environ.get("FAKE_ROLLBACK_FAIL") in sys.argv:
@@ -258,6 +346,135 @@ if (failure and image_matches and ((failure in sys.argv and (failure != "migrate
 if sys.argv[1:3] == ["image", "inspect"] and "--format" in sys.argv:
     print("sha256:" + "c" * 64)
     sys.exit(0)
+if sys.argv[1:3] == ["volume", "ls"]:
+    labels = [arg.removeprefix("label=") for arg in sys.argv[3:] if arg.startswith("label=")]
+    for volume in json.loads(os.environ.get("FAKE_VOLUMES", "[]")):
+        if all(label in volume["labels"] for label in labels):
+            print(volume["name"])
+    sys.exit(0)
+if sys.argv[1] == "ps":
+    # docker ps --filter volume=NAME [--filter label=com.docker.compose.service=SERVICE] [--all] --quiet. FAKE_VOLUME_USERS
+    # names, per volume, the services of the project that mount it ("other:NAME" is a container of someone else).
+    users = json.loads(os.environ.get("FAKE_VOLUME_USERS", "{}"))
+    filters = [sys.argv[i + 1] for i, option in enumerate(sys.argv) if option == "--filter"]
+    volume = next((item.split("=", 1)[1] for item in filters if item.startswith("volume=")), None)
+    service_filter = next((item.split("=", 2)[2] for item in filters if item.startswith("label=com.docker.compose.service=")), None)
+    project_only = "label=com.docker.compose.project=verwalino" in filters
+    for user in users.get(volume, []):
+        service = None if user.startswith("other:") else user
+        if project_only and service is None:
+            continue
+        state = containers.get(service, "running||").split("|", 1)[0] if service else "running"
+        if service_filter is not None and service != service_filter:
+            continue
+        if state == "running" or "--all" in sys.argv:
+            print(user + "-id")
+    sys.exit(0)
+if sys.argv[1] == "run" and "--mount" in sys.argv and "-c" in sys.argv:
+    # The move tool: the program of -c runs on the host with the container paths mapped to the mounted directories.
+    table = mount_table(sys.argv)
+    position = sys.argv.index("-c")
+    if os.environ.get("FAKE_COPY_SIGNAL"):
+        signal.signal(getattr(signal, os.environ["FAKE_COPY_SIGNAL"]), signal.SIG_IGN)
+    wrapper = """import atexit, json, os, shutil, signal, stat, sys
+owners_path = os.environ['FAKE_OWNERS']
+def owners():
+    if os.path.exists(owners_path):
+        with open(owners_path) as stream:
+            return json.load(stream)
+    return {}
+def key(path):
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+real_lstat = os.lstat
+def lstat(path, *args, **kwargs):
+    # A root-owned file system for the program: the ownership it sets is kept in a file and shown by lstat.
+    info = real_lstat(path, *args, **kwargs)
+    owner = owners().get(key(path))
+    if owner is None:
+        return info
+    values = list(tuple(info))
+    values[4], values[5] = owner
+    extra = {name: getattr(info, name) for name in dir(info) if name.startswith('st_') and not isinstance(getattr(info, name), type(None))}
+    return os.stat_result(tuple(values), extra)
+def lchown(path, uid, gid):
+    behavior = os.environ.get('FAKE_COPY_SKIP_CHOWN')
+    if sys.argv[1] == 'probe':
+        info = os.lstat(path)
+        assert uid != info.st_uid and gid != info.st_gid, 'the probe must change both IDs'
+        if behavior == 'probe-error':
+            raise PermissionError(1, 'Operation not permitted')
+    if behavior == 'all' or (behavior == '1' and sys.argv[1] == 'copy'):
+        return
+    table = owners()
+    table[key(path)] = [uid, gid]
+    with open(owners_path, 'w') as stream:
+        json.dump(table, stream)
+os.lstat, os.lchown = lstat, lchown
+copied = []
+real_copyfile = shutil.copyfile
+def copyfile(source, destination, **kwargs):
+    limit = os.environ.get('FAKE_COPY_FAIL_AFTER')
+    if limit is not None and len(copied) >= int(limit) and sys.argv[1] == 'copy':
+        if os.environ.get('FAKE_COPY_KILL_SCRIPT'):
+            # The installer dies at once, like a power loss: no trap, no cleanup. The copy tool dies with it.
+            os.kill(int(os.environ['FAKE_SCRIPT_PID']), signal.SIGKILL)
+            os._exit(137)
+        name = os.environ.get('FAKE_COPY_SIGNAL')
+        if name and not os.path.exists(os.environ['FAKE_INTERRUPT_SENT']):
+            open(os.environ['FAKE_INTERRUPT_SENT'], 'w').close()
+            os.killpg(os.getpgrp(), getattr(signal, name))
+            sys.exit(128 + getattr(signal, name))
+        raise OSError(28, 'No space left on device')
+    copied.append(destination)
+    return real_copyfile(source, destination, **kwargs)
+shutil.copyfile = copyfile
+real_rename = os.rename
+renamed = []
+def rename(source, destination, **kwargs):
+    # The ownership table follows the entry: it is keyed by path, a rename moves the directory and what is below it.
+    old, new = key(source), key(destination)
+    real_rename(source, destination, **kwargs)
+    table, moved = owners(), {}
+    for name, owner in table.items():
+        if name == old or name.startswith(old + os.sep):
+            moved[new + name[len(old):]] = owner
+        elif name != new and not name.startswith(new + os.sep):
+            moved[name] = owner
+    with open(owners_path, 'w') as stream:
+        json.dump(moved, stream)
+    renamed.append(destination)
+    if os.environ.get('FAKE_PLACE_KILL_AFTER_FIRST') and sys.argv[1] == 'place' and len(renamed) == 1:
+        os.kill(int(os.environ['FAKE_SCRIPT_PID']), signal.SIGKILL)
+        os._exit(137)
+os.rename = rename
+if sys.argv[2] == 'place' and os.environ.get('FAKE_FILL_TARGET'):
+    # Something appears in a target directory between the verification and the placement (argv still holds the program).
+    with open(os.path.join(sys.argv[4], os.environ['FAKE_FILL_TARGET'], 'appeared-later'), 'w') as stream:
+        stream.write('x')
+def corrupt():
+    # A property of one file differs after the copy.
+    part, _, difference = os.environ.get('FAKE_COPY_CORRUPT', '').partition('-')
+    if part and sys.argv[1] == 'copy':
+        root = sys.argv[3 if part == 'postgres' else 5]
+        for directory, names, files in os.walk(root):
+            for name in sorted(files):
+                path = os.path.join(directory, name)
+                if not os.path.islink(path) and os.path.getsize(path):
+                    if difference == 'mode':
+                        os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) ^ 0o100)
+                    elif difference == 'size':
+                        with open(path, 'ab') as stream:
+                            stream.write(b'x')
+                    else:
+                        with open(path, 'r+b') as stream:
+                            first = stream.read(1)
+                            stream.seek(0)
+                            stream.write(bytes([first[0] ^ 1]))
+                    return
+atexit.register(corrupt)
+exec(compile(sys.argv.pop(1), '<move-tool>', 'exec'))"""
+    sys.exit(subprocess.call([sys.executable, "-c", wrapper, sys.argv[position + 1], *[host_path(table, arg) for arg in sys.argv[position + 2:]]],
+                             env=dict(os.environ, FAKE_SCRIPT_PID=str(os.getppid()))))
 if sys.argv[1] == "info":
     if "-f" in sys.argv:
         print(os.environ.get("FAKE_DOCKER_ROOT", "/docker-data") if "DockerRootDir" in sys.argv[-1]
@@ -396,6 +613,12 @@ if "psql" in sys.argv:
             print(os.environ.get("FAKE_RESTORED_SCHEMA" if "hausverwaltung_restore" in sys.argv else "FAKE_SCHEMA", schema.read()))
     elif statement == "SELECT count(*) FROM public.organization":
         print(os.environ.get("FAKE_ORGANIZATION_COUNT", "1"))
+    elif statement == "SELECT system_identifier FROM pg_control_system()":
+        started = os.path.exists(os.environ.get("FAKE_DB_UP_MARKER", ""))
+        if os.environ.get("FAKE_SYSTEM_IDENTIFIER_UNREADABLE") or (started and os.environ.get("FAKE_SYSTEM_IDENTIFIER_UNREADABLE_AFTER_START")):
+            sys.exit(17)
+        print(os.environ.get("FAKE_SYSTEM_IDENTIFIER_AFTER_START") if started and "FAKE_SYSTEM_IDENTIFIER_AFTER_START" in os.environ
+              else os.environ.get("FAKE_SYSTEM_IDENTIFIER", "7449381206655031741"))
     elif "-qAt" in sys.argv and "INSERT INTO public.setup_token(token_hash)" in statement:
         with open(os.environ["FAKE_TOKEN_SQL"], "w") as capture:
             capture.write(statement)
@@ -423,6 +646,7 @@ if "-c" in sys.argv or module_run:
     if "--volume" in sys.argv:
         mount = sys.argv[sys.argv.index("--volume") + 1].rsplit(":", 1)[0]
         args = [arg.replace("/backup", mount).replace("/data/documents", os.environ["FAKE_DOCUMENTS"]) for arg in args]
+        args = [host_path(mount_table(sys.argv), arg) if arg == "/legacy/documents" else arg for arg in args]
     # Emulate root's container-only ownership operations without chown on the host.
     wrapper = """import os, sys
 if os.environ.get("FAKE_NO_ARCHIVE_MODULE"):
@@ -485,6 +709,7 @@ if "run" in sys.argv and "bootstrap" in sys.argv:
         self.image_tags = self.base / "tags.json"
         self.image_tags.write_text("[]")
         self.env = dict(os.environ, PYTHONPATH=str(ROOT / "backend"), FAKE_DOCUMENTS=str(self.documents), PATH=f"{binary}:{os.environ['PATH']}",
+                        FAKE_CURL_LOG=str(self.base / "curl.json"),
                         FAKE_CONTAINERS=str(self.containers), FAKE_IMAGE_TAGS=str(self.image_tags),
                         FAKE_INTERRUPT_SENT=str(self.base / "interrupt-sent"),
                         FAKE_DB_STATE=str(self.db_state),
@@ -494,6 +719,7 @@ if "run" in sys.argv and "bootstrap" in sys.argv:
                         FAKE_DROP_DOCUMENTS=str(self.base / "drop-documents.json"),
                         VERWALINO_CONFIG=str(self.config), FAKE_DOCKER_LOG=str(self.log),
                         FAKE_DOCKER_STDIN=str(self.base / "stdin"),
+                        FAKE_DB_UP_MARKER=str(self.base / "db-up"),
                         FAKE_TOKEN_SQL=str(self.base / "token.sql"))
 
     def run_script(self, *args, input=None, stderr_closed=False, stderr=subprocess.PIPE):
@@ -527,7 +753,7 @@ if "run" in sys.argv and "bootstrap" in sys.argv:
         python = binary / "python3"
         python.write_text('#!/bin/bash\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
         python.chmod(0o755)
-        tools = '''import os, sys
+        tools = '''import json, os, sys
 name = os.path.basename(sys.argv[0])
 port = sys.argv[-1].split(":")[-1]
 if name == "lsof": port = next(arg.split(":", 1)[1] for arg in sys.argv if arg.startswith("-iTCP:"))
@@ -558,6 +784,23 @@ elif name in ("getent", "dig", "host"):
 elif name in ("ip", "ifconfig"):
     for address in os.environ.get("FAKE_PUBLIC_IP", "93.184.216.34").split():
         print(("2: eth0 " if name == "ip" else "") + ("inet6 " if ":" in address else "inet ") + address + "/24 scope global")
+elif name == "curl":
+    with open(os.environ["FAKE_CURL_LOG"], "w") as log:
+        json.dump(sys.argv[1:], log)
+    if os.environ.get("FAKE_PUBLIC_UNREACHABLE"): sys.exit(7)
+    headers = {
+        "strict-transport-security": "max-age=31536000",
+        "Content-Security-Policy": "default-src 'self'",
+        "X-CONTENT-TYPE-OPTIONS": "nosniff",
+    }
+    if os.environ.get("FAKE_PUBLIC_INTERIM"):
+        print("HTTP/1.1 200 Connection established", *(f"{key}: {value}" for key, value in headers.items()),
+              "", sep="\\r\\n", end="\\r\\n")
+    if "FAKE_PUBLIC_MISSING_HEADER" in os.environ:
+        missing = os.environ["FAKE_PUBLIC_MISSING_HEADER"].lower()
+        headers = {key: value for key, value in headers.items() if key.lower() != missing}
+    print(os.environ.get("FAKE_PUBLIC_STATUS", "HTTP/2 200"), *(f"{key}: {value}" for key, value in headers.items()),
+          "", sep="\\r\\n", end="\\r\\n")
 elif name == "openssl":
     if "dgst" in sys.argv:
         import hashlib
@@ -570,7 +813,7 @@ elif name == "openssl":
         if os.environ.get("FAKE_CERT_INVALID"): sys.exit(1)
         if "-checkend" in sys.argv and os.environ.get("FAKE_CERT_EXPIRING"): sys.exit(1)
 '''
-        for name in ("ss", "lsof", "nc", "getent", "dig", "host", "df", "ip", "ifconfig", "openssl"):
+        for name in ("ss", "lsof", "nc", "getent", "dig", "host", "df", "ip", "ifconfig", "curl", "openssl"):
             path = binary / name
             if name in omit:
                 path.unlink(missing_ok=True)
@@ -618,6 +861,44 @@ elif name == "openssl":
         result = self.assert_doctor("OK", "Port 19080")
         self.assertNotIn("DNS", result.stdout)
         self.assertNotIn("Zertifikat", result.stdout)
+
+    def test_doctor_proxy_checks_app_port_and_public_headers_without_bundled_proxy(self):
+        self.init("--proxy", "verwaltung.example.org", "--port", "19080")
+        self.doctor_tools()
+        result = self.assert_doctor("OK", "Reverse-Proxy")
+        self.assertIn("OK Port 19080:", result.stdout)
+        for skipped in ("DNS", "Caddy", "Zertifikat", "Port 80:", "Port 443:"):
+            self.assertNotIn(skipped, result.stdout)
+        self.assert_no_bundled_proxy()
+        args = json.loads((self.base / "curl.json").read_text())
+        self.assertIn(args[0], ("--disable", "-q"))
+        self.assertEqual(args[args.index("--max-time") + 1], "8")
+        self.assertEqual(args[-1], "https://verwaltung.example.org/api/health/live")
+
+    def test_doctor_proxy_warns_when_public_health_is_unreachable_or_unsuccessful(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        for settings in (
+            {"FAKE_PUBLIC_UNREACHABLE": "1"},
+            {"FAKE_PUBLIC_STATUS": "HTTP/2 302", "FAKE_PUBLIC_INTERIM": "1"},
+            {"FAKE_PUBLIC_STATUS": "HTTP/2 500"},
+        ):
+            with self.subTest(settings=settings):
+                self.env.update(settings)
+                result = self.assert_doctor("WARN", "Reverse-Proxy")
+                self.assertIn("https://verwaltung.example.org/api/health/live", result.stdout)
+                for key in settings:
+                    del self.env[key]
+
+    def test_doctor_proxy_warns_when_a_required_header_is_missing_from_final_response(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        self.env["FAKE_PUBLIC_INTERIM"] = "1"
+        for header in ("Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options"):
+            with self.subTest(header=header):
+                self.env["FAKE_PUBLIC_MISSING_HEADER"] = header
+                result = self.assert_doctor("WARN", "Reverse-Proxy")
+                self.assertIn(header, result.stdout)
 
     def test_doctor_rejects_arguments_in_german(self):
         result = self.run_script("doctor", "unexpected")
@@ -731,6 +1012,93 @@ elif name == "openssl":
         self.doctor_tools()
         self.env["FAKE_DOCKER_FAIL"] = "ps"
         self.assert_doctor("WARN", "Container db")
+
+    NOT_STARTED = ("OK Installation: Keine Container vorhanden (vor dem ersten Start oder nach dem Entfernen der "
+                   "Container); mit bash scripts/self-host.sh start starten, danach doctor erneut ausführen.\n")
+
+    def no_containers(self):
+        """The state before the first start: Compose knows no container of any service."""
+        for service in ("DB", "APP", "CADDY"):
+            self.env["FAKE_CONTAINER_" + service] = ""
+
+    def assert_no_findings(self, result, *checks):
+        for check in checks:
+            self.assertNotRegex(result.stdout, rf"(?m)^(OK|WARN|FEHLER) {check}\b", check)
+
+    def test_doctor_never_started_local_installation_is_one_line(self):
+        self.init()
+        self.doctor_tools()
+        self.no_containers()
+        result = self.assert_doctor("OK", "Installation")
+        self.assertIn(self.NOT_STARTED, result.stdout)
+        self.assert_no_findings(result, "Container", "Migration", "Organisation")
+        self.assertNotIn("WARN ", result.stdout)
+        self.assertRegex(result.stdout, rf"(?m)^OK Port {TEST_PORT}: Frei")
+        self.assertRegex(result.stdout, r"(?m)^OK Proxy-Subnetz: ")
+        # Nothing runs, so there is nothing to query: no database statement, no image probe.
+        args = [call["args"] for call in self.calls()]
+        self.assertFalse(any(word in a for a in args for word in ("exec", "run", "psql")), args)
+
+    def test_doctor_never_started_proxy_checks_the_app_port_without_public_probe(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.doctor_tools()
+        self.no_containers()
+        result = self.assert_doctor("OK", "Installation")
+        self.assertRegex(result.stdout, rf"(?m)^OK Port {TEST_PORT}: Frei")
+        self.assert_no_findings(result, "Reverse-Proxy")
+        self.assertFalse((self.base / "curl.json").exists())
+
+    def test_doctor_never_started_is_not_claimed_when_any_container_exists(self):
+        self.init()
+        self.doctor_tools()
+        for db, app in (("", "exited||id"), ("exited||id", ""), ("exited||id", "exited||id")):
+            with self.subTest(db=db, app=app):
+                self.env.update(FAKE_CONTAINER_DB=db, FAKE_CONTAINER_APP=app)
+                result = self.assert_doctor("WARN", "Container db")
+                self.assertNotIn("Installation:", result.stdout)
+                for service, row in (("db", db), ("app", app)):
+                    self.assertIn(f"WARN Container {service}: Zustand {row.split('|')[0] or 'nicht angelegt'}", result.stdout)
+                self.assertIn("WARN Migration: Datenbank läuft nicht", result.stdout)
+                self.assertIn("WARN Organisation: Datenbank läuft nicht", result.stdout)
+
+    def test_doctor_never_started_is_not_claimed_for_an_unreadable_status(self):
+        self.init()
+        self.doctor_tools()
+        self.no_containers()
+        for value, severity, check, code in (("ps", "WARN", "Container db", 0), ("info", "FEHLER", "Docker-Daemon", 1)):
+            with self.subTest(failing_call=value):
+                self.env["FAKE_DOCKER_FAIL"] = value
+                result = self.assert_doctor(severity, check, code)
+                self.assertNotIn("Installation:", result.stdout)
+                del self.env["FAKE_DOCKER_FAIL"]
+
+    def test_doctor_never_started_https_skips_the_checks_of_a_running_caddy(self):
+        self.init("--https", "verwaltung.example.org")
+        self.doctor_tools()
+        self.no_containers()
+        # Nothing answers on the ports and no handshake succeeds before the first start.
+        self.env["FAKE_TLS_FAIL"] = "1"
+        for closed in ("80", "443"):
+            with self.subTest(closed=closed):
+                self.env["FAKE_LOCAL_CLOSED"] = closed
+                result = self.assert_doctor("OK", "Installation")
+                self.assertIn(self.NOT_STARTED, result.stdout)
+                self.assert_no_findings(result, "Container", "Migration", "Organisation", "Zertifikat", "Zertifikatslaufzeit",
+                                        "Erreichbarkeit")
+                self.assertNotIn("WARN ", result.stdout)
+                # What does not need a running stack stays: domain, DNS, DNS target, the two ports, the proxy subnet.
+                for check in ("Domain", "DNS", "DNS-Ziel", "Port 80", "Port 443", "Proxy-Subnetz"):
+                    self.assertRegex(result.stdout, rf"(?m)^OK {check}: ")
+        del self.env["FAKE_TLS_FAIL"], self.env["FAKE_LOCAL_CLOSED"]
+        # The ports are still checked before the first start: a foreign listener is a blocker.
+        self.env["FAKE_PORT_BUSY"] = "443"
+        self.assert_doctor("FEHLER", "Port 443", 1)
+        # A Caddy that exists, however stopped, brings the findings back.
+        self.env.pop("FAKE_PORT_BUSY")
+        self.env["FAKE_CONTAINER_CADDY"] = "exited||id"
+        result = self.assert_doctor("WARN", "Container caddy")
+        self.assertNotIn("Installation:", result.stdout)
+        self.assertIn("WARN Zertifikat: Caddy läuft nicht", result.stdout)
 
     def proxy_findings(self, result):
         return [line for line in result.stdout.splitlines() if re.match(r"(OK|WARN|FEHLER) Proxy-Subnetz: ", line)]
@@ -913,6 +1281,24 @@ elif name == "openssl":
             result = self.assert_doctor("WARN", "Organisation")
             self.assertIn("admin --org NAME --email EMAIL", result.stdout)
 
+    def test_doctor_guides_an_empty_installation_to_browser_setup_first(self):
+        path = self.env["PATH"]
+        for options, address in [((), f"http://127.0.0.1:{TEST_PORT}/setup"),
+                                 (("--https", "verwaltung.example.org"), "https://verwaltung.example.org/setup")]:
+            with self.subTest(address=address):
+                self.env["PATH"] = path
+                self.init(*options)
+                self.doctor_tools()
+                self.env["FAKE_ORGANIZATIONS"] = "0"
+                result = self.assert_doctor("WARN", "Organisation")
+                self.config.unlink()
+                line = next(line for line in result.stdout.splitlines() if line.startswith("WARN Organisation:"))
+                self.assertIn(f"{address} im Browser", line)
+                self.assertIn("den von start ausgegebenen Einrichtungs-Token", line)
+                self.assertIn("Ein erneuter Aufruf von start gibt einen neuen Token aus.", line)
+                self.assertIn("Alternativ: bash scripts/self-host.sh admin --org NAME --email EMAIL", line)
+                self.assertLess(line.index(address), line.index("scripts/self-host.sh admin"))
+
     def test_doctor_image_target_probe_is_unprivileged_and_has_no_volumes(self):
         self.init()
         self.doctor_tools()
@@ -1012,7 +1398,7 @@ elif name == "openssl":
     def assert_update_rollback(self, result, config_mode=0o600):
         self.assertNotEqual(result.returncode, 0)
         archive, = self.update_archives()
-        self.assertIn(f"rolled back to {self.old_image}, data from {archive}", result.stdout + result.stderr)
+        self.assertIn(f"Zurückgesetzt auf {self.old_image}, Daten aus {archive}", result.stdout + result.stderr)
         self.assertIn("VERWALINO_IMAGE=" + self.old_image + "\n", self.config.read_text())
         self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), config_mode)
         calls = self.calls()
@@ -1034,7 +1420,7 @@ elif name == "openssl":
         self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
         self.assertFalse((self.documents / "later.pdf").exists())
         self.assertNotIn("fingerprint differs", result.stderr)
-        self.assertNotIn("Type restore", result.stderr)
+        self.assertNotIn("Geben Sie zur Bestätigung „restore“ ein", result.stderr)
         self.assertFalse(Path(str(self.config) + ".lock").exists())
         self.assert_restore_cleaned()
         self.assertEqual(list(self.documents.glob(".restore-*")), [])
@@ -1080,7 +1466,7 @@ elif name == "openssl":
             manifest = json.loads(tar.extractfile("manifest.json").read())
             self.assertEqual(manifest["app_image"], self.old_image)
             self.assertEqual(manifest["schema_head"], "0138")
-        self.assertIn(f"updated {self.old_image} → {self.new_image}, migrations 0138 → 0139, backup kept at {archive}", result.stdout)
+        self.assertIn(f"Aktualisiert: {self.old_image} → {self.new_image}, Migrationen: 0138 → 0139, Backup aufbewahrt unter {archive}", result.stdout)
         self.assertEqual(result.stdout.count("Zusammenfassung:"), 2)
         self.assertIn("health/live", " ".join(args[health]))
         self.assertIn("health/ready", " ".join(args[health]))
@@ -1123,7 +1509,7 @@ elif name == "openssl":
                         FAKE_RESTORED_SCHEMA='0178', FAKE_DOCKER_FAIL='migrate', FAKE_DIRTY_SCHEMA='0179')
         result = self.run_script('update', '--image', self.new_image, '--yes', input='')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('rolled back to', result.stdout + result.stderr)
+        self.assertIn('Zurückgesetzt auf', result.stdout + result.stderr)
         calls = self.calls()
         worker_starts = [c for c in calls if 'up' in c['args'] and c['args'][-1] == 'declaration-worker']
         self.assertEqual(len(worker_starts), 1)
@@ -1180,6 +1566,39 @@ os.execv({str(self.base / "bin/docker")!r}, ["docker", *sys.argv[1:]])
         self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
         self.assertIn("Container verwalino-app progress", log.read_text())
         self.assert_update_rollback(subprocess.CompletedProcess(command, process.returncode, "", log.read_text()))
+
+    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_host_mktemp(self):
+        self.update_setup()
+        self.assert_update_log_name()
+
+    def test_update_log_name_ends_in_a_unique_id_and_log_suffix_on_bsd_and_gnu_mktemp(self):
+        # Model BSD's trailing-X rule even on a host where mktemp accepts a suffix.
+        self.update_setup()
+        mktemp = Path(self.env["PATH"]) / "mktemp"
+        host_mktemp = str(mktemp.resolve())
+        mktemp.unlink()
+        mktemp.write_text(f"#!{sys.executable}\n" + f'''\
+import os, sys
+
+template = sys.argv[-1]
+if template.endswith("X"):
+    os.execv({host_mktemp!r}, [{host_mktemp!r}, *sys.argv[1:]])
+with os.fdopen(os.open(template, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"):
+    pass
+print(template)
+''')
+        mktemp.chmod(0o755)
+        self.assert_update_log_name()
+
+    def assert_update_log_name(self):
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log, = (self.base / "logs").iterdir()
+        self.assertRegex(log.name, r"^update-\d{8}T\d{6}Z\.[A-Za-z0-9_]{6}\.log$")
+        self.assertNotIn("XXXXXX", log.name)
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(log.parent.stat().st_mode), 0o700)
+        self.assertIn(f"Update-Protokoll: {log}\n", result.stdout)
 
     def test_update_preserves_read_only_config_mode_on_success(self):
         self.update_setup()
@@ -1283,7 +1702,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_INTERRUPT_STAGE="stop", FAKE_INTERRUPT_SIGNAL="SIGHUP")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertEqual(result.returncode, 129, result.stdout + result.stderr)
-        self.assertIn("interrupted before the switch; config and data unchanged; app stopped", result.stderr)
+        self.assertIn("Update vor der Umstellung unterbrochen. Konfiguration und Daten sind unverändert. Die App ist angehalten.", result.stderr)
         self.assertEqual(self.config.read_bytes(), before)
         self.assertEqual(self.schema_state.read_text(), "0138")
         self.assertEqual(self.update_archives(), [])
@@ -1322,7 +1741,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 result = self.run_script("update", "--image", self.new_image, "--yes")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("bash scripts/self-host.sh stop", result.stderr)
-                self.assertIn("then", result.stderr)
+                self.assertIn("und danach „update“ aus", result.stderr)
                 self.assertIn("update", result.stderr)
                 self.assertFalse(any(set(c["args"]) & {"pull", "stop", "pack", "migrate"} for c in self.calls()))
 
@@ -1331,7 +1750,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env["FAKE_IMAGE_TARGETS"] = json.dumps({self.old_image: "0138", self.new_image: "0137"})
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("downgrades are not supported", result.stderr)
+        self.assertIn("Migrationen auf ältere Versionen werden nicht unterstützt", result.stderr)
         self.assertTrue(any("pull" in c["args"] for c in self.calls()))
         self.assertFalse(any("pack" in c["args"] or "stop" in c["args"] for c in self.calls()))
         self.assertIn("VERWALINO_IMAGE=" + self.old_image + "\n", self.config.read_text())
@@ -1342,7 +1761,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env["FAKE_IMAGE_TARGET"] = "missing"
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Cannot read the new image release target.", result.stderr)
+        self.assertIn("Die Zielversion des Datenbankschemas für das neue Image konnte nicht gelesen werden.", result.stderr)
         self.assertTrue(any("pull" in c["args"] for c in self.calls()))
         self.assertFalse(any(set(c["args"]) & {"stop", "pack", "pg_dump"} or c["args"][-1] == "migrate" for c in self.calls()))
         self.assertEqual(self.update_archives(), [])
@@ -1355,7 +1774,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="stop", FAKE_FAIL_IMAGE=self.old_image)
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("config and data unchanged", result.stderr)
+        self.assertIn("Konfiguration und Daten sind unverändert", result.stderr)
         self.assertEqual(self.update_archives(), [])
         self.assertFalse(any("verify" in c["args"] or c["args"][-1] == "migrate" for c in self.calls()))
         self.assertIn("VERWALINO_IMAGE=" + self.old_image + "\n", self.config.read_text())
@@ -1370,8 +1789,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_INTERRUPT_STAGE"] = stage
                 result = self.run_script("update", "--image", self.new_image, "--yes")
                 self.assertEqual(result.returncode, 130, result.stderr)
-                self.assertIn("interrupted before the switch; config and data unchanged; app stopped", result.stderr)
-                self.assertIn("run start", result.stderr)
+                self.assertIn("Update vor der Umstellung unterbrochen. Konfiguration und Daten sind unverändert. Die App ist angehalten.", result.stderr)
+                self.assertIn("Führen Sie „start“ aus", result.stderr)
                 self.assertEqual(self.config.read_bytes(), before)
                 self.assertEqual(self.schema_state.read_text(), "0138")
                 self.assertEqual(json.loads(self.containers.read_text())["app"], "exited||app-id")
@@ -1383,9 +1802,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_INTERRUPT_STAGE="stop", FAKE_DOCKER_FAIL="stop", FAKE_FAIL_IMAGE=self.old_image)
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertEqual(result.returncode, 130, result.stderr)
-        self.assertIn("config and data unchanged; could not confirm app stopped", result.stderr)
-        self.assertIn("inspect status before running start", result.stderr)
-        self.assertNotIn("unchanged; app stopped — run start", result.stderr)
+        self.assertIn("Konfiguration und Daten sind unverändert. Es ließ sich nicht bestätigen, dass die App angehalten ist.", result.stderr)
+        self.assertIn("Prüfen Sie mit „status“ den Zustand, bevor Sie „start“ ausführen.", result.stderr)
+        self.assertNotIn("unverändert. Die App ist angehalten. Führen Sie „start“ aus", result.stderr)
         self.assertEqual(self.update_archives(), [])
 
     def test_update_database_query_failure_explains_how_to_recover(self):
@@ -1393,8 +1812,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="psql", FAKE_FAIL_IMAGE=self.old_image)
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("database not running", result.stderr.lower())
-        self.assertIn("run start/doctor", result.stderr)
+        self.assertIn("datenbank läuft nicht", result.stderr.lower())
+        self.assertIn("Führen Sie vor dem Update „start“ oder „doctor“ aus", result.stderr)
         self.assertFalse(any("stop" in c["args"] or "pack" in c["args"] for c in self.calls()))
 
     def test_update_from_stopped_stack_skips_current_health_and_starts_database(self):
@@ -1414,8 +1833,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="health", FAKE_FAIL_IMAGE=self.old_image)
         result = self.run_script("update", "--image", self.old_image, "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("app stopped", result.stdout)
-        self.assertNotIn("and healthy", result.stdout)
+        self.assertIn("Die App ist angehalten", result.stdout)
+        self.assertNotIn("und ist betriebsbereit", result.stdout)
         self.assertFalse(any("exec" in c["args"] and "app" in c["args"] for c in self.calls()))
 
     def test_update_from_stopped_https_stack_restarts_caddy_after_app(self):
@@ -1431,6 +1850,22 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertIn("https", args[caddy])
         self.assertEqual(json.loads(self.containers.read_text())["caddy"], "running|healthy|caddy-id")
 
+    def test_update_proxy_restarts_app_without_caddy(self):
+        self.update_setup()
+        self.switch_to_proxy()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VERWALINO_IMAGE=" + self.new_image + "\n", self.config.read_text())
+        self.assertTrue(any("up" in c["args"] and c["args"][-1] == "app" for c in self.calls()))
+        self.assert_no_bundled_proxy()
+
+    def test_update_proxy_rolls_back_without_caddy(self):
+        self.update_setup()
+        self.switch_to_proxy()
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_DIRTY_SCHEMA="0139")
+        self.assert_update_rollback(self.run_script("update", "--image", self.new_image, "--yes"))
+        self.assert_no_bundled_proxy()
+
     def test_update_https_manual_recovery_command_restarts_caddy(self):
         self.update_setup(https=True)
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore")
@@ -1443,12 +1878,32 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual(args[args.index("up"):],
                          ["up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120", "db", "app", "caddy"])
 
+    def assert_recovery_command_carries_the_mail_link_host(self, expected, **setup):
+        self.update_setup(**setup)
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139")
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        command = next(line for line in result.stderr.splitlines() if line.startswith("env -u "))
+        self.assertIn(f"VERWALINO_PUBLIC_HOST={expected}", shlex.split(command))
+        del self.env["FAKE_DOCKER_FAIL"], self.env["FAKE_ROLLBACK_FAIL"]
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        self.log.unlink(missing_ok=True)
+        launched = run(shlex.split(command), env=self.env, text=True, capture_output=True, check=False, timeout=15)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        self.assertEqual({call["public_host"] for call in self.calls()}, {expected})
+
+    def test_update_local_manual_recovery_command_carries_the_empty_mail_link_host(self):
+        self.assert_recovery_command_carries_the_mail_link_host("")
+
+    def test_update_https_manual_recovery_command_carries_the_domain_as_mail_link_host(self):
+        self.assert_recovery_command_carries_the_mail_link_host("verwaltung.example.org", https=True)
+
     def test_update_final_doctor_blocker_reports_without_discarding_updated_data(self):
         self.update_setup()
         self.env["FAKE_DISK_AFTER_MIGRATION"] = "1"
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Update completed, but doctor reported blockers", result.stderr)
+        self.assertIn("Update abgeschlossen, aber „doctor“ hat Fehler gemeldet", result.stderr)
         self.assertIn("VERWALINO_IMAGE=" + self.new_image + "\n", self.config.read_text())
         self.assertFalse(any("verify" in c["args"] for c in self.calls()))
         self.assertEqual(self.schema_state.read_text(), "0139")
@@ -1482,12 +1937,12 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("update", "--image", self.old_image)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK Proxy-Subnetz: ", result.stdout)
-        self.assertIn("already using", result.stdout)
+        self.assertIn("Die Installation verwendet bereits", result.stdout)
         self.env["FAKE_NETWORKS"] = json.dumps([*own, fake_network("shop_default", "172.30.0.0/16")])
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FEHLER Proxy-Subnetz: ", result.stdout)
-        self.assertIn("Update refused: doctor reported blockers.", result.stderr)
+        self.assertIn("Update abgelehnt: „doctor“ hat Fehler gemeldet.", result.stderr)
         self.assertFalse(any(set(call["args"]) & {"pull", "pack"} for call in self.calls()))
 
     def test_update_same_digest_is_a_healthy_noop(self):
@@ -1495,7 +1950,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         before = self.config.read_bytes()
         result = self.run_script("update", "--image", self.old_image)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("already using", result.stdout)
+        self.assertIn("Die Installation verwendet bereits", result.stdout)
         self.assertTrue(any("exec" in c["args"] and "app" in c["args"] for c in self.calls()))
         self.assertFalse(any(set(c["args"]) & {"pull", "pack", "stop", "up", "build"} for c in self.calls()))
         self.assertEqual(self.config.read_bytes(), before)
@@ -1508,12 +1963,12 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139", FAKE_CONTAINER_APP="")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Rollback failed", result.stderr)
-        self.assertIn("Installation state:", result.stderr)
-        self.assertIn("app container state: not created", result.stderr)
-        self.assertIn("keep the app stopped", result.stderr)
-        self.assertIn("Restore failed before cutover; old database and documents are untouched", result.stderr)
-        self.assertIn("half-migrated data may remain", result.stderr)
+        self.assertIn("Zurücksetzen fehlgeschlagen bei „", result.stderr)
+        self.assertIn("Zustand der Installation:", result.stderr)
+        self.assertIn("Containerstatus von app: nicht erstellt", result.stderr)
+        self.assertIn("Starten Sie die App nicht", result.stderr)
+        self.assertIn("Wiederherstellung vor der Umstellung fehlgeschlagen. Die bisherige Datenbank und die Dokumente sind unverändert", result.stderr)
+        self.assertIn("Möglicherweise sind noch teilweise migrierte Daten vorhanden", result.stderr)
         self.assertFalse(Path(str(self.config) + ".lock").exists())
         self.assertEqual(list(self.base.glob(".env.verwalino-update.*")), [])
         self.assert_restore_cleaned()
@@ -1529,8 +1984,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="swap-documents", FAKE_DIRTY_SCHEMA="0139")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Restore failed during cutover; keep the app stopped.", result.stderr)
-        self.assertIn("Installation state:", result.stderr)
+        self.assertIn("Wiederherstellung bei der Umstellung fehlgeschlagen. Starten Sie die App nicht.", result.stderr)
+        self.assertIn("Zustand der Installation:", result.stderr)
         self.assertIn("hausverwaltung=present", result.stderr)
         self.assertIn("hausverwaltung_restore=present", result.stderr)
         self.assertIn("hausverwaltung_previous=absent", result.stderr)
@@ -1548,7 +2003,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_DIRTY_SCHEMA="0139", FAKE_SWAP_FAIL="after-first-install")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Rollback failed at restore", result.stderr)
+        self.assertIn("Zurücksetzen fehlgeschlagen bei „restore“", result.stderr)
         self.assertIn("documents=rolled back", result.stderr)
         self.assertIn("hausverwaltung_previous=absent", result.stderr)
         self.assertEqual(json.loads(self.db_state.read_text()),
@@ -1568,7 +2023,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                         FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139")
         result = self.run_script("update", "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Rollback failed", result.stderr)
+        self.assertIn("Zurücksetzen fehlgeschlagen bei „", result.stderr)
         command = next(line for line in result.stderr.splitlines() if line.startswith("env -u "))
         for key in SECRETS:
             secret = next(line.split("=", 1)[1] for line in self.config.read_text().splitlines() if line.startswith(key + "="))
@@ -1592,6 +2047,10 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
     def test_update_manual_recovery_command_reads_mail_settings_from_the_file_not_the_caller(self):
         self.update_setup()
         self.smtp_config(SMTP)
+        configured_data = self.base / "other-disk"
+        configured_data.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={configured_data}\n")
         self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ROLLBACK_FAIL="pg_restore", FAKE_DIRTY_SCHEMA="0139")
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
@@ -1600,12 +2059,13 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         del self.env["FAKE_DOCKER_FAIL"], self.env["FAKE_ROLLBACK_FAIL"]
         self.env.update(HV_SMTP_HOST="attacker.invalid", HV_SMTP_PORT="25", HV_SMTP_FROM="attacker@attacker.invalid",
                         HV_SMTP_SECURITY="starttls", HV_SMTP_USERNAME="attacker", HV_SMTP_PASSWORD="wrong",
-                        HV_SMTP_TIMEOUT_SECONDS="5")
+                        HV_SMTP_TIMEOUT_SECONDS="5", VERWALINO_DATA_DIR="/wrong-disk")
         self.log.unlink()
         launched = run(shlex.split(command), env=self.env, text=True, capture_output=True, check=False, timeout=15)
         app, = [c for c in self.calls() if "up" in c["args"] and c["args"][-1] == "app"]
         self.assertEqual(app["smtp"], {key: value for key, value in SMTP.items() if key != "HV_SMTP_PASSWORD"})
         self.assertTrue(app["smtp_password_matches"])
+        self.assertEqual(app["data_dir"], str(configured_data))
         self.assertEqual(launched.returncode, 0, launched.stderr)
 
     def test_update_backup_failure_leaves_app_stopped_and_config_unchanged(self):
@@ -1614,7 +2074,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="pg_dump", FAKE_FAIL_IMAGE=self.old_image)
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("app stopped", result.stderr)
+        self.assertIn("Die App ist angehalten", result.stderr)
         self.assertTrue(any("pg_dump" in c["args"] for c in self.calls()))
         self.assertTrue(any(c["args"][-5:] == ["stop", "app", "declaration-worker", "migrate", "bootstrap"] for c in self.calls()))
         self.assertEqual(self.config.read_bytes(), before)
@@ -1656,7 +2116,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(any("build" in c["args"] for c in self.calls()))
         self.assertTrue(any(c["args"][:2] == ["image", "tag"] and c["args"][-1] == "verwalino:local" for c in self.calls()))
-        self.assertIn(f"updated verwalino:local → verwalino:local, migrations {RELEASE_TARGET} → {RELEASE_TARGET}", result.stdout)
+        self.assertIn(f"Aktualisiert: verwalino:local → verwalino:local, Migrationen: {RELEASE_TARGET} → {RELEASE_TARGET}", result.stdout)
         self.assertEqual(result.stdout.count("Zusammenfassung:"), 2)
         self.assertEqual(len(self.update_archives()), 1)
 
@@ -1690,7 +2150,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.image_tags.write_text(json.dumps(["verwalino:rollback-older"]))
         result = self.run_script("update", "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("WARN Update completed, but local image tag cleanup failed", result.stdout + result.stderr)
+        self.assertIn("WARN Update abgeschlossen, aber die lokalen Image-Tags konnten nicht bereinigt werden", result.stdout + result.stderr)
         self.assertIn("verwalino:rollback-older", json.loads(self.image_tags.read_text()))
         self.assertEqual(result.stdout.count("Zusammenfassung:"), 2)
         self.assertEqual(self.schema_state.read_text(), RELEASE_TARGET)
@@ -1796,7 +2256,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.init()
         result = self.run_script("backup", "--out", str(self.root / "."))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("checkout root", result.stderr)
+        self.assertIn("Wurzelverzeichnis der Installation", result.stderr)
         self.assertEqual(self.calls(), [])
         paths = ["backups/private.dump", "verwalino-backup-20261030T120000Z.tar", ".verwalino-backup.abcdef/db.dump"]
         for path in paths:
@@ -1810,7 +2270,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_SCHEMA"] = schema
                 result = self.run_script("backup")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Missing or ambiguous", result.stderr)
+                self.assertIn("Die aktuelle Version des Datenbankschemas fehlt oder ist nicht eindeutig.", result.stderr)
                 self.assertFalse(any("pg_dump" in c["args"] for c in self.calls()))
 
     def test_backup_warns_on_chown_failure_and_copies_when_hardlink_is_denied(self):
@@ -1833,9 +2293,19 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertIn("image predates backup support; update the image first", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
-    def test_release_layout_holds_only_the_files_the_release_ships(self):
+    def test_release_layout_holds_only_the_release_files_configuration_and_bound_data(self):
         files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
         self.assertEqual(files, set(RELEASE_ASSETS.values()))
+        self.assertFalse((self.root / "backend").exists())
+        self.config = self.root / ".env.selfhost"
+        self.env.update(VERWALINO_CONFIG=str(self.config), FAKE_CREATE_BOUND_DATA="1")
+        self.init()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
+        self.assertEqual(files, set(RELEASE_ASSETS.values()) | {
+            ".env.selfhost", "infra/data/postgres/PG_VERSION", "infra/data/documents/original.pdf",
+        })
         self.assertFalse((self.root / "backend").exists())
 
     def test_backup_on_the_release_layout_names_the_archive_it_wrote(self):
@@ -1867,9 +2337,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.update_setup()
         result = self.run_script("update", "--image", self.new_image, "--yes")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("Update failed before the switch", result.stdout + result.stderr)
+        self.assertNotIn("Update vor der Umstellung fehlgeschlagen", result.stdout + result.stderr)
         archive, = self.update_archives()
-        self.assertIn(f"backup kept at {archive}", result.stdout)
+        self.assertIn(f"Backup aufbewahrt unter {archive}", result.stdout)
 
     def archive_runs(self):
         """Every docker call that runs the archive module of the image, as the script made it."""
@@ -1897,6 +2367,13 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.assertEqual(switches, ["--no-deps", "--rm", "-T"])
                 volume, = values.pop("--volume")
                 self.assertTrue(volume.startswith("/") and volume.endswith(":/backup"), volume)
+                work_directory = Path(volume.removesuffix(":/backup"))
+                if args[args.index("app.selfhost_backup") + 1] == "pack":
+                    self.assertEqual(work_directory.parent.resolve(), (self.root / "backups").resolve())
+                    self.assertTrue(work_directory.name.startswith(".verwalino-backup."), volume)
+                else:
+                    self.assertEqual(work_directory.parent.resolve(), self.config.parent.resolve())
+                    self.assertTrue(work_directory.name.startswith(".env.verwalino-restore."), volume)
                 self.assertEqual(values, {
                     "--user": ["0:0"], "--cap-add": ["CHOWN", "DAC_OVERRIDE"], "--entrypoint": ["python"],
                     "--env": [f"BACKUP_OWNER={os.getuid()}:{os.getgid()}"]})
@@ -1909,7 +2386,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
 
     def assert_image_named_without_archive_module(self, result, image):
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("image predates backup support; update the image first", result.stderr)
+        self.assertIn("Dieses Image unterstützt noch keine Backups. Aktualisieren Sie zuerst das Image.", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         # The image is asked after the failure, without privileges, network or mounts.
         probe, = [c["args"] for c in self.calls() if c["args"][:1] == ["run"] and "app.selfhost_backup" in c["args"][-1]]
@@ -1951,6 +2428,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("backup")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("predates backup support", result.stderr)
+        self.assertNotIn("unterstützt noch keine Backups", result.stderr)
         self.assertEqual(list((self.root / "backups").glob("*.tar")), [])
 
     def test_a_refusal_by_the_archive_module_is_not_blamed_on_the_image(self):
@@ -1958,8 +2436,13 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         archive, _ = self.archive(config, schema_head="9999")
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("archive schema is newer than the selected image release target", result.stderr)
+        self.assertRegex(
+            result.stderr,
+            r"Das Backup hat den Datenbankstand 9999, das gewählte Image reicht nur bis \d{4}\. "
+            r"Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 9999 hat\.",
+        )
         self.assertNotIn("predates backup support", result.stderr)
+        self.assertNotIn("unterstützt noch keine Backups", result.stderr)
 
     def test_restore_refuses_running_writers_before_any_changes(self):
         config = self.init()
@@ -1968,8 +2451,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bash scripts/self-host.sh stop", result.stderr)
-        self.assertTrue(self.calls())
-        self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+        self.assert_restore_writer_probe()
 
     def test_restore_refuses_active_inbox_worker_before_any_changes(self):
         config = self.init()
@@ -1978,7 +2460,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("bash scripts/self-host.sh stop", result.stderr)
-        self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+        self.assert_restore_writer_probe()
 
     def test_restore_refuses_restarting_and_paused_writers(self):
         config = self.init()
@@ -1986,9 +2468,16 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         for state in ("restarting", "paused"):
             with self.subTest(state=state):
                 self.env.update(FAKE_STATE=state, FAKE_RUNNING="app-id")
+                self.log.unlink(missing_ok=True)
                 result = self.run_script("restore", str(archive), "--yes")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(all("ps" in c["args"] for c in self.calls()))
+                self.assert_restore_writer_probe()
+
+    def assert_restore_writer_probe(self):
+        self.assert_legacy_volume_lookups_then_ps(
+            "--all", "--status", "running", "--status", "restarting", "--status", "paused", "--quiet",
+            "app", "declaration-worker", "migrate", "bootstrap", "inbox-worker",
+        )
 
     def test_restore_uses_image_target(self):
         config = self.init()
@@ -1996,7 +2485,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env["FAKE_IMAGE_TARGET"] = "0122"
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("newer", result.stderr)
+        self.assertIn("das gewählte Image reicht nur bis 0122", result.stderr)
         self.assertFalse(any("up" in c["args"] for c in self.calls()))
         self.env["FAKE_IMAGE_TARGET"] = "0140"
         archive, _ = self.archive(config, schema_head="0140")
@@ -2006,7 +2495,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
     def test_restore_refuses_newer_unknown_or_foreign_archives_before_starting_db(self):
         config = self.init()
         newer_head = f"{int(RELEASE_TARGET) + 1:04d}"
-        for changes, message in [({"schema_head": newer_head}, "newer"),
+        for changes, message in [({"schema_head": newer_head}, f"datenbankstand {newer_head}"),
                                  ({"schema_head": "unknown"}, "schema"),
                                  ({"format": "foreign"}, "manifest"),
                                  ({"format_version": 2}, "format")]:
@@ -2117,9 +2606,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung_restore": "restored data"})
         self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
-        self.assertIn("No previous database existed", result.stderr)
+        self.assertIn("Es gab keine vorherige Datenbank", result.stderr)
         self.assertIn("documents=rolled back", result.stderr)
-        self.assertNotIn("previous database was already dropped", result.stderr)
+        self.assertNotIn("bisherige Datenbank wurde bereits gelöscht", result.stderr)
 
     def test_restore_without_live_database_keeps_completed_swap_if_document_cleanup_fails(self):
         config = self.init()
@@ -2130,9 +2619,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "restored data"})
         self.assertEqual((self.documents / "nested/original.pdf").read_bytes(), b"restored original")
-        self.assertIn("No previous database existed; restored data remains live", result.stderr)
+        self.assertIn("Es gab keine vorherige Datenbank. Die wiederhergestellten Daten bleiben aktiv.", result.stderr)
         self.assertIn("bash scripts/self-host.sh start", result.stderr)
-        self.assertNotIn("Recovery SQL", result.stderr)
+        self.assertNotIn("SQL zur Wiederherstellung", result.stderr)
 
     def test_restore_pre_cutover_failures_preserve_old_data_and_clean_scratch(self):
         config = self.init()
@@ -2143,8 +2632,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_DOCKER_FAIL"] = failure
                 result = self.run_script("restore", str(archive), "--yes")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("Restored", result.stdout)
-                self.assertIn("old database and documents are untouched", result.stderr)
+                self.assertNotIn("wiederhergestellt", result.stdout)
+                self.assertIn("Die bisherige Datenbank und die Dokumente sind unverändert", result.stderr)
                 self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "old data"})
                 self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
                 self.assertTrue(any("stop" in c["args"] for c in self.calls()))
@@ -2161,8 +2650,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_RESTORED_SCHEMA"] = schema
                 result = self.run_script("restore", str(archive), "--yes")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("does not match the manifest", result.stderr)
-                self.assertIn("old database and documents are untouched", result.stderr)
+                self.assertIn("stimmt nicht mit dem Manifest überein", result.stderr)
+                self.assertIn("Die bisherige Datenbank und die Dokumente sind unverändert", result.stderr)
                 self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "old data"})
 
     def test_restore_database_cutover_failures_roll_back_and_keep_staged_documents(self):
@@ -2182,7 +2671,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "old data", "hausverwaltung_restore": "restored data"})
                 self.assertIn("hausverwaltung=present", result.stderr)
                 self.assertIn("hausverwaltung_previous=absent", result.stderr)
-                self.assertIn("keep the app stopped", result.stderr)
+                self.assertIn("Starten Sie die App nicht", result.stderr)
                 self.assert_restore_cleaned()
                 self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
                 staged = [path for path in self.documents.glob(".restore-*") if (path / "documents/nested/original.pdf").exists()]
@@ -2268,8 +2757,8 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.db_state.write_text(json.dumps(databases))
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("hausverwaltung_previous already exists", result.stderr)
-        self.assertIn("inspect", result.stderr)
+        self.assertIn("hausverwaltung_previous ist bereits vorhanden", result.stderr)
+        self.assertIn("Prüfen Sie vor der Wiederherstellung", result.stderr)
         self.assertIn(".restore-*", result.stderr)
         self.assertEqual(json.loads(self.db_state.read_text()), databases)
         self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
@@ -2287,7 +2776,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env.update(FAKE_DOCKER_FAIL=failure, FAKE_SWAP_FAIL="after-aside")
                 result = self.run_script("restore", str(archive), "--yes")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Automatic rollback failed", result.stderr)
+                self.assertIn("Automatisches Zurücksetzen fehlgeschlagen", result.stderr)
                 self.assertIn("hausverwaltung=" + live, result.stderr)
                 self.assertIn("hausverwaltung_restore=" + scratch, result.stderr)
                 self.assertIn("hausverwaltung_previous=present", result.stderr)
@@ -2302,7 +2791,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.env.update(FAKE_DOCKER_FAIL="rollback-documents", FAKE_SWAP_FAIL="after-aside")
         result = self.run_script("restore", str(archive), "--yes")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Automatic rollback failed", result.stderr)
+        self.assertIn("Automatisches Zurücksetzen fehlgeschlagen", result.stderr)
         temporary, = self.documents.glob(".restore-*")
         self.assertIn(str(temporary / "documents"), result.stderr)
         self.assertIn(str(temporary / "previous"), result.stderr)
@@ -2319,11 +2808,11 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertEqual((self.documents / "nested/original.pdf").read_bytes(), b"restored original")
         temporary, = self.documents.glob(".restore-*")
         self.assertEqual((temporary / "previous/original.pdf").read_bytes(), b"synthetic original")
-        self.assertIn("previous database was already dropped", result.stderr)
+        self.assertIn("bisherige Datenbank wurde bereits gelöscht", result.stderr)
         self.assertIn(str(temporary), result.stderr)
-        self.assertIn("After verifying the live database and documents, remove", result.stderr)
+        self.assertIn("Prüfen Sie die aktive Datenbank und die Dokumente. Entfernen Sie danach", result.stderr)
         self.assertIn("bash scripts/self-host.sh start", result.stderr)
-        self.assertNotIn("Recovery SQL", result.stderr)
+        self.assertNotIn("SQL zur Wiederherstellung", result.stderr)
         self.assertNotIn("ALTER DATABASE", result.stderr)
 
     def test_backup_keeps_existing_output_directory_permissions(self):
@@ -2365,7 +2854,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             port = listener.getsockname()[1]
             result = self.run_script("init", "--port", str(port))
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(f"Port {port} is already in use", result.stderr)
+            self.assertIn(f"Port {port} ist bereits belegt", result.stderr)
             self.assertFalse(self.config.exists())
             self.assertEqual(self.calls(), [])
         self.init("--port", str(port))
@@ -2374,8 +2863,15 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             listener.listen()
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(f"Port {port} is already in use", result.stderr)
-            self.assertTrue(all("ps" in call["args"] for call in self.calls()))
+            self.assertIn(f"Port {port} ist bereits belegt", result.stderr)
+            self.assert_legacy_volume_lookups_then_ps("--status", "running", "--quiet", "app")
+
+    def assert_legacy_volume_lookups_then_ps(self, *options):
+        pgdata, documents, containers = [call["args"] for call in self.calls()]
+        self.assertEqual([pgdata, documents], LEGACY_VOLUME_LOOKUPS)
+        self.assertEqual(containers[0], "compose")
+        self.assertEqual(containers[containers.index("--profile"):], ["--profile", "ops", "ps", *options])
+        self.assert_isolated([containers])
 
     def test_init_and_start_succeed_when_default_port_is_occupied(self):
         with socket.socket() as listener:
@@ -2389,7 +2885,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.init()
             result = self.run_script("start")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("App ready:", result.stdout)
+            self.assertIn("Verwalino ist bereit:", result.stdout)
 
     def test_separate_installations_get_fresh_secrets(self):
         first = self.init()
@@ -2446,7 +2942,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.config.write_text(before + setting + "\n")
                 result = self.run_script("start")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Unknown configuration key", result.stderr)
+                self.assertIn("Unbekannter Konfigurationsschlüssel", result.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_local_start_builds_migrates_then_starts_app_without_https(self):
@@ -2478,6 +2974,1167 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.assertTrue(call["smtp_password_matches"])
         self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
         self.assert_isolated(args)
+
+    def test_start_initializes_only_the_bound_documents_directory_before_starting_the_runtime(self):
+        self.init()
+        ownership = ["run", "--rm", "--no-deps", "-T", "--user", "0:0", "--cap-add", "CHOWN",
+                     "--entrypoint", "chown", "app", "10001:10001", "/data/documents"]
+        for _ in range(2):
+            with self.subTest(start=_):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                invocations = [call["args"] for call in self.calls()]
+                runs = [(index, args[args.index("run"):]) for index, args in enumerate(invocations)
+                        if args[0] == "compose" and "run" in args]
+                (index, argv), = [(index, argv) for index, argv in runs if "--entrypoint" in argv]
+                self.assertEqual(argv, ownership)
+                self.assertLess(next(i for i, args in enumerate(invocations) if "build" in args), index)
+                self.assertLess(index, next(i for i, args in enumerate(invocations) if "up" in args and args[-1] == "app"))
+                self.assert_isolated(invocations)
+
+    def test_failed_documents_ownership_step_prevents_runtime_start(self):
+        self.init()
+        self.env["FAKE_DOCKER_FAIL"] = "chown"
+        result = self.run_script("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Verwalino ist bereit", result.stdout)
+        self.assertFalse(any("up" in call["args"] and call["args"][-1] in ("app", "declaration-worker")
+                             for call in self.calls()))
+
+    def test_start_reports_default_and_configured_data_paths_and_ignores_the_caller(self):
+        self.env["VERWALINO_DATA_DIR"] = "/wrong-disk"
+        self.assertNotIn("VERWALINO_DATA_DIR", self.init())
+        before = self.config.read_text()
+        custom = self.base / "other-disk"
+        custom.mkdir()
+        for value, data_dir in [(None, self.root / "infra/data"), ("", self.root / "infra/data"), (str(custom), custom)]:
+            with self.subTest(value=value):
+                self.config.write_text(before if value is None else before + f"VERWALINO_DATA_DIR={value}\n")
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Datenverzeichnis: {data_dir}\n", result.stdout)
+                self.assertIn(f"PostgreSQL: {data_dir}/postgres\n", result.stdout)
+                self.assertIn(f"Dokumente: {data_dir}/documents\n", result.stdout)
+                self.assertNotIn("/wrong-disk", result.stdout)
+                self.assertEqual({call["data_dir"] for call in self.calls() if call["args"][0] == "compose"},
+                                 {value or ""})
+
+    def test_invalid_data_path_is_refused_before_docker(self):
+        self.init()
+        before = self.config.read_text()
+        for value in ("relative/data", "/has space", "/has\ttab", "/has:colon", "/has$dollar"):
+            with self.subTest(value=value):
+                self.config.write_text(before + f"VERWALINO_DATA_DIR={value}\n")
+                result = self.run_script("start")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("VERWALINO_DATA_DIR", result.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def mounting_calls(self):
+        # Compose commands that start a container and so mount the data directories.
+        return [call for call in self.calls()
+                if call["args"][0] == "compose" and ("run" in call["args"] or "up" in call["args"])]
+
+    def test_start_creates_the_default_bound_directories_before_any_compose_command_mounts_them(self):
+        self.init()
+        data_dir = self.root / "infra/data"
+        self.assertFalse(data_dir.exists())
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+        self.assertEqual(list((data_dir / "postgres").iterdir()) + list((data_dir / "documents").iterdir()), [])
+        mounting = self.mounting_calls()
+        self.assertTrue(mounting)
+        for call in mounting:
+            self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_start_creates_the_two_subdirectories_of_an_existing_configured_directory_and_keeps_their_content(self):
+        self.init()
+        data_dir = self.base / "other-disk"
+        (data_dir / "documents").mkdir(parents=True)
+        (data_dir / "documents/one.pdf").write_bytes(b"synthetic")
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={data_dir}\n")
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+                self.assertEqual((data_dir / "documents/one.pdf").read_bytes(), b"synthetic")
+                self.assertEqual(list((data_dir / "postgres").iterdir()), [])
+                self.assertFalse((self.root / "infra/data").exists())
+                self.assertTrue(self.mounting_calls())
+                for call in self.mounting_calls():
+                    self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_missing_configured_data_directory_refuses_start_and_restore_before_compose_and_is_not_created(self):
+        archive, _ = self.archive(self.init())
+        missing = self.base / "unmounted-disk"
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={missing}\n")
+        for command in (("start",), ("restore", str(archive), "--yes")):
+            with self.subTest(command=command[0]):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(*command)
+                self.assertNotEqual(result.returncode, 0)
+                for item in (str(missing), "existiert nicht", "nichts geändert", "vor dem Befehl"):
+                    self.assertIn(item, result.stderr)
+                # Only the legacy volume lookups of the preceding check may reach Docker.
+                self.assertEqual([call["args"] for call in self.calls()], LEGACY_VOLUME_LOOKUPS)
+                self.assertFalse(missing.exists())
+                self.assertFalse((self.root / "infra/data").exists())
+                self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_restore_on_a_fresh_installation_creates_the_bound_directories_before_compose_mounts_them(self):
+        archive, _ = self.archive(self.init(), schema_head="0122")
+        self.env["FAKE_RESTORED_SCHEMA"] = "0122"
+        data_dir = self.root / "infra/data"
+        self.assertFalse(data_dir.exists())
+        result = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in data_dir.iterdir()), ["documents", "postgres"])
+        mounting = self.mounting_calls()
+        self.assertTrue(mounting)
+        for call in mounting:
+            self.assertEqual(call["bound"], {"postgres": True, "documents": True}, call["args"])
+
+    def test_legacy_volumes_refuse_every_data_command_before_compose_on_missing_or_empty_postgres(self):
+        self.init()
+        archive = self.base / "input.tar"
+        archive.touch()
+        data_dir = self.root / "infra/data"
+        project = "com.docker.compose.project=verwalino"
+        volumes = [{"name": f"legacy_{kind}", "labels": [project, f"com.docker.compose.volume={kind}"]}
+                   for kind in ("pgdata", "documents")]
+        for postgres_exists in (False, True):
+            if postgres_exists:
+                (data_dir / "postgres").mkdir(parents=True)
+                (data_dir / "documents").mkdir()
+                (data_dir / "documents/one.pdf").touch()
+            for existing in (volumes[:1], volumes[1:], volumes):
+                self.env["FAKE_VOLUMES"] = json.dumps(existing)
+                for command in [("start",), ("admin", "--org", "Test", "--email", "admin@example.org", "--password-stdin"),
+                                ("backup",), ("restore", str(archive), "--yes"), ("update", "--yes")]:
+                    with self.subTest(command=command[0], postgres_exists=postgres_exists, volumes=existing):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_script(*command, input="long-enough-password\n" if command[0] == "admin" else None)
+                        self.assertNotEqual(result.returncode, 0)
+                        for item in [str(data_dir), "Ein Start würde mit einer leeren Datenbank beginnen.",
+                                     "nichts geändert", "DEPLOY.md", "bash scripts/self-host.sh move-data",
+                                     *(volume["name"] for volume in existing)]:
+                            self.assertIn(item, result.stderr)
+                        calls = [call["args"] for call in self.calls()]
+                        self.assertEqual(calls, LEGACY_VOLUME_LOOKUPS)
+                        self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_unrelated_volumes_do_not_block_start_and_populated_postgres_allows_legacy_volumes(self):
+        self.init()
+        data_dir = self.base / "custom-data"
+        data_dir.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={data_dir}\n")
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": "unrelated_pgdata", "labels": ["com.docker.compose.project=other", "com.docker.compose.volume=pgdata"]},
+            {"name": "proxy", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=caddy_data"]},
+        ])
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": "legacy_pgdata", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=pgdata"]},
+        ])
+        postgres = data_dir / "postgres"
+        self.assertTrue(postgres.is_dir())
+        (postgres / ".populated").touch()
+        self.log.unlink()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call["args"][:2] == ["volume", "ls"] for call in self.calls()))
+        (postgres / ".populated").unlink()
+        postgres.chmod(0)
+        try:
+            if not os.access(postgres, os.R_OK | os.X_OK):
+                result = self.run_script("start")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call["args"][:2] == ["volume", "ls"] for call in self.calls()))
+        finally:
+            postgres.chmod(0o700)
+
+    def test_inherited_noglob_cannot_hide_empty_postgres_from_the_legacy_volume_guard(self):
+        self.init()
+        (self.root / "infra/data/postgres").mkdir(parents=True)
+        self.env.update(SHELLOPTS="noglob", FAKE_VOLUMES=json.dumps([
+            {"name": "legacy_pgdata", "labels": ["com.docker.compose.project=verwalino", "com.docker.compose.volume=pgdata"]},
+        ]))
+        result = self.run_script("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ein Start würde mit einer leeren Datenbank beginnen.", result.stderr)
+        self.assertFalse(any(call["args"][0] == "compose" for call in self.calls()))
+
+    # ---- move-data: from the named volumes into the data directory (issue #1416) ----
+    PGDATA_VOLUME, DOCUMENTS_VOLUME = "verwalino_pgdata", "verwalino_documents"
+    IDENTIFIER_SQL = "SELECT system_identifier FROM pg_control_system()"
+    MOVE_NO_OWNERS = ("Das Dateisystem des Datenverzeichnisses speichert keine Eigentümer (wie bei Docker unter macOS). "
+                      "Eigentümer und Gruppe werden beim Vergleich ausgelassen.")
+    # The options of every docker run that touches the data: nothing pulled, no network, no capability beyond ownership and modes.
+    MOVE_TOOL_FLAGS = ["--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0", "--cap-drop", "ALL",
+                       "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "FSETID",
+                       "--security-opt", "no-new-privileges"]
+
+    @property
+    def data(self):
+        return self.root / "infra/data"
+
+    @staticmethod
+    def owner_key(path):
+        # The fake keys its ownership overlay by the resolved parent directory and the entry's own name.
+        path = Path(path)
+        return os.path.join(os.path.realpath(path.parent), path.name)
+
+    def tree(self, root):
+        """What a directory holds, by relative path: type, mode, owner, size, content hash or link target, mtime."""
+        overlay_file = Path(self.env.get("FAKE_OWNERS", os.devnull))
+        overlay = json.loads(overlay_file.read_text()) if overlay_file.is_file() else {}
+        entries = {}
+        for path in [root, *sorted(root.rglob("*"))]:
+            info = path.lstat()
+            uid, gid = overlay.get(self.owner_key(path), [info.st_uid, info.st_gid])
+            kind = ("link" if path.is_symlink() else "dir" if path.is_dir() else "file" if path.is_file() else "special")
+            detail = (os.readlink(path) if kind == "link"
+                      else hashlib.sha256(path.read_bytes()).hexdigest() if kind == "file" else None)
+            entries[str(path.relative_to(root))] = (
+                kind, None if kind == "link" else stat.S_IMODE(info.st_mode), uid, gid,
+                info.st_size if kind == "file" else None, detail, info.st_mtime_ns)
+        return entries
+
+    def legacy_setup(self, db="running"):
+        """An installation whose database and documents live in two named volumes, as the last release with them left it.
+
+        Returns the two volume directories. The fake docker shows the ownership a root-run program sets
+        (70 for the database, 10001 for the documents) and answers the lookups of the volumes."""
+        self.init()
+        postgres, documents = (self.base / "volumes" / name for name in (self.PGDATA_VOLUME, self.DOCUMENTS_VOLUME))
+        for directory in (postgres / "base/1", postgres / "pg_wal", documents / "2024/Mieter Müller", documents / "leer"):
+            directory.mkdir(parents=True)
+        content = {
+            postgres / "PG_VERSION": b"16\n", postgres / "base/1/1259": bytes(range(256)) * 16,
+            postgres / ".s.hidden": b"hidden database file", postgres / "pg_wal/000000010000000000000001": b"\0" * 4096,
+            documents / "legacy-original.pdf": b"%PDF legacy original", documents / ".hidden-document": b"hidden",
+            documents / "2024/Mieter Müller/Mietvertrag Müller.pdf": b"%PDF contract " * 100,
+        }
+        for path, data in content.items():
+            path.write_bytes(data)
+        (postgres / "PG_VERSION").chmod(0o600)
+        (documents / "legacy-original.pdf").chmod(0o640)
+        (postgres / "base").chmod(0o700)
+        (documents / "leer").chmod(0o750)
+        os.symlink("PG_VERSION", postgres / "version-link")
+        os.symlink("/var/lib/postgresql/elsewhere", postgres / "dangling-link")
+        postgres.chmod(0o700)
+        documents.chmod(0o755)
+        owners = {}
+        for root, owner in ((postgres, [70, 70]), (documents, [10001, 10001])):
+            for number, path in enumerate(sorted([root, *root.rglob("*")], key=lambda item: -len(item.parts))):
+                os.utime(path, ns=(1_700_000_000_000_000_000 + number * 1_000_003, 1_700_000_100_000_000_000 + number * 1_000_007),
+                         follow_symlinks=False)
+                owners[self.owner_key(path)] = owner
+        self.env.update(
+            FAKE_OWNERS=str(self.base / "owners.json"),
+            FAKE_VOLUMES=json.dumps([
+                {"name": name, "labels": ["com.docker.compose.project=verwalino", f"com.docker.compose.volume={kind}"]}
+                for name, kind in ((self.PGDATA_VOLUME, "pgdata"), (self.DOCUMENTS_VOLUME, "documents"))]),
+            FAKE_VOLUME_DIRS=json.dumps({self.PGDATA_VOLUME: str(postgres), self.DOCUMENTS_VOLUME: str(documents)}),
+            FAKE_VOLUME_USERS=json.dumps({self.PGDATA_VOLUME: ["db"], self.DOCUMENTS_VOLUME: ["app", "declaration-worker"]}))
+        Path(self.env["FAKE_OWNERS"]).write_text(json.dumps(owners))
+        self.containers.write_text(json.dumps({} if db == "running" else {"db": "exited||db-id"}))
+        return postgres, documents
+
+    @staticmethod
+    def compose_tail(args):
+        return args[args.index("--profile") + 2:] if args[0] == "compose" else None
+
+    def move_tool_calls(self, action):
+        return [call["args"] for call in self.calls() if call["args"][0] == "run" and "--mount" in call["args"]
+                and "-c" in call["args"] and call["args"][call["args"].index("-c") + 2] == action]
+
+    def assert_move_data_changed_nothing(self, volumes, before):
+        self.assertFalse(self.data.exists())
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+        self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def assert_data_directory_empty_again(self):
+        # The two directories the installation uses are what the installer's own mkdir made them: empty, never
+        # chowned or emptied by the cleanup. The staging directory is gone.
+        for name in ("postgres", "documents"):
+            with self.subTest(directory=name):
+                self.assertEqual(list((self.data / name).iterdir()), [])
+                self.assertEqual(stat.S_IMODE((self.data / name).stat().st_mode), 0o700)
+                self.assertNotIn(self.owner_key(self.data / name), json.loads(Path(self.env["FAKE_OWNERS"]).read_text()))
+        self.assertFalse((self.data / ".move-data").exists())
+
+    @contextlib.contextmanager
+    def environment(self, **values):
+        saved = dict(self.env)
+        self.env.update(values)
+        try:
+            yield
+        finally:
+            self.env.clear()
+            self.env.update(saved)
+
+    def reset_move_data_run(self):
+        # A new run on the same fixture: no copy, no backup, no stale ownership of the removed copy.
+        owners_file = Path(self.env["FAKE_OWNERS"])
+        prefix = os.path.realpath(self.data)
+        owners_file.write_text(json.dumps({key: owner for key, owner in json.loads(owners_file.read_text()).items()
+                                           if not key.startswith(prefix + os.sep)}))
+        shutil.rmtree(self.data, ignore_errors=True)
+        shutil.rmtree(self.root / "backups", ignore_errors=True)
+        self.containers.write_text("{}")
+        self.schema_state.write_text("0139")
+        self.log.unlink(missing_ok=True)
+        Path(self.env["FAKE_INTERRUPT_SENT"]).unlink(missing_ok=True)
+        Path(self.env["FAKE_DB_UP_MARKER"]).unlink(missing_ok=True)
+
+    def test_move_data_is_listed_in_the_help_and_accepts_no_arguments(self):
+        result = self.run_script("--help")
+        self.assertRegex(result.stdout, r"(?m)^  move-data +\S")
+        self.legacy_setup()
+        for arguments in (("--yes",), ("now",), ("",)):
+            with self.subTest(arguments=arguments):
+                result = self.run_script("move-data", *arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Dieser Befehl akzeptiert keine zusätzlichen Argumente.", result.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.data.exists())
+
+    def test_move_data_takes_the_installer_lock(self):
+        self.legacy_setup()
+        lock = Path(str(self.config) + ".lock")
+        lock.mkdir()
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Ein anderer Vorgang läuft bereits", result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(lock.is_dir())
+
+    def test_move_data_refuses_a_data_directory_that_already_holds_data_and_changes_nothing(self):
+        volumes = self.legacy_setup()
+        volumes_before = [self.tree(volume) for volume in volumes]
+        custom = self.base / "other-disk"
+        for configured in (None, custom):
+            data = custom if configured else self.data
+            if configured:
+                custom.mkdir()
+                with self.config.open("a") as config:
+                    config.write(f"VERWALINO_DATA_DIR={custom}\n")
+            for populated in ("postgres/PG_VERSION", "documents/one.pdf", "documents/.hidden", "postgres/base/1/file"):
+                with self.subTest(data=str(data), populated=populated):
+                    shutil.rmtree(data / populated.split("/")[0], ignore_errors=True)
+                    (data / populated).parent.mkdir(parents=True)
+                    (data / populated).write_bytes(b"synthetic")
+                    before = (self.tree(data / "postgres") if (data / "postgres").exists() else None,
+                              self.tree(data / "documents") if (data / "documents").exists() else None)
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_script("move-data")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Abbruch: Das Datenverzeichnis {data} enthält bereits Daten "
+                                  f"({data}/postgres oder {data}/documents ist nicht leer oder nicht lesbar).", result.stderr)
+                    self.assertIn("Es wurde nichts geändert.", result.stderr)
+                    # The data directory is judged before Docker is asked anything.
+                    self.assertEqual(self.calls(), [])
+                    self.assertEqual(before, (self.tree(data / "postgres") if (data / "postgres").exists() else None,
+                                              self.tree(data / "documents") if (data / "documents").exists() else None))
+                    self.assertEqual(volumes_before, [self.tree(volume) for volume in volumes])
+                    self.assertFalse((self.root / "backups").exists())
+                    self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_move_data_refuses_an_unreadable_postgres_directory_as_data(self):
+        self.legacy_setup()
+        (self.data / "postgres").mkdir(parents=True)
+        (self.data / "postgres").chmod(0)
+        self.addCleanup((self.data / "postgres").chmod, 0o700)
+        if os.access(self.data / "postgres", os.R_OK | os.X_OK):
+            self.skipTest("the process can read a directory without permissions")
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("enthält bereits Daten", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_move_data_refuses_a_missing_configured_data_directory_before_docker(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        missing = self.base / "unmounted-disk"
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={missing}\n")
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        for item in (str(missing), "existiert nicht", "nichts geändert", "vor dem Befehl"):
+            self.assertIn(item, result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(missing.exists())
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_refuses_without_exactly_one_volume_of_each_kind_and_changes_nothing(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        project = "com.docker.compose.project=verwalino"
+        pgdata = {"name": self.PGDATA_VOLUME, "labels": [project, "com.docker.compose.volume=pgdata"]}
+        documents = {"name": self.DOCUMENTS_VOLUME, "labels": [project, "com.docker.compose.volume=documents"]}
+        second = {"name": "verwalino_pgdata_2", "labels": [project, "com.docker.compose.volume=pgdata"]}
+        for existing, message in (
+                ([], "Abbruch: Es gibt kein Docker-Volume pgdata des Projekts verwalino; es gibt nichts zu verschieben."),
+                ([documents], "Abbruch: Es gibt kein Docker-Volume pgdata des Projekts verwalino; es gibt nichts zu verschieben."),
+                ([pgdata], f"Abbruch: Das Docker-Volume {self.PGDATA_VOLUME} ist vorhanden, aber das Volume documents des Projekts "
+                           "verwalino fehlt.\nDatenbank und Dokumente werden nur gemeinsam verschoben"),
+                ([pgdata, second, documents], "Abbruch: Es gibt mehrere Docker-Volumes pgdata des Projekts verwalino "
+                                              f"({self.PGDATA_VOLUME}, verwalino_pgdata_2)")):
+            with self.subTest(volumes=[volume["name"] for volume in existing]):
+                self.env["FAKE_VOLUMES"] = json.dumps(existing)
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertIn("Es wurde nichts geändert.", result.stderr)
+                self.assertEqual([call["args"] for call in self.calls()], LEGACY_VOLUME_LOOKUPS)
+                self.assert_move_data_changed_nothing(volumes, before)
+
+    def test_move_data_refuses_when_the_database_container_is_gone_or_not_on_the_volume(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        gone = ("Abbruch: Der Datenbank-Container (Dienst db) der Installation existiert nicht mehr, "
+                "zum Beispiel nach docker compose down.")
+        elsewhere = f"Abbruch: Der Datenbank-Container (Dienst db) nutzt das Docker-Volume {self.PGDATA_VOLUME} nicht."
+        for name, setting, message in (
+                ("gone", {"FAKE_CONTAINER_DB": ""}, gone),
+                ("elsewhere", {"FAKE_VOLUME_USERS": json.dumps({self.PGDATA_VOLUME: [], self.DOCUMENTS_VOLUME: ["app"]})}, elsewhere)):
+            with self.subTest(case=name), self.environment(**setting):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertIn("Es wurde nichts geändert.", result.stderr)
+                if name == "gone":
+                    self.assertIn("Starten Sie die Installation einmal mit dem Installer und der Compose-Datei des Releases, "
+                                  "mit dem sie installiert wurde", result.stderr)
+                # Only questions: no container is started, stopped or created, and no database of its own is brought up.
+                for call in self.calls():
+                    self.assertNotIn((self.compose_tail(call["args"]) or [""])[0], {"start", "stop", "up", "run", "exec"})
+                self.assert_move_data_changed_nothing(volumes, before)
+
+    def test_move_data_backs_up_stops_copies_verifies_and_starts_in_that_order(self):
+        postgres, documents = volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(self.MOVE_NO_OWNERS, result.stdout)
+        calls = self.calls()
+        args = [call["args"] for call in calls]
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        image = "verwalino:local"
+        tails = [self.compose_tail(a) for a in args]
+
+        def first(predicate):
+            found = [index for index, a in enumerate(args) if predicate(a)]
+            self.assertTrue(found)
+            return found[0]
+        project = "label=com.docker.compose.project=verwalino"
+        stop_database = first(lambda a: self.compose_tail(a) == ["stop", "db"])
+        steps = {
+            "volumes": first(lambda a: a[:2] == ["volume", "ls"]),
+            "database container": first(lambda a: self.compose_tail(a) is not None and self.compose_tail(a)[:1] == ["ps"] and a[-1] == "db"),
+            "nobody else uses the volumes": first(lambda a: a == ["ps", "--quiet", "--filter", f"volume={self.DOCUMENTS_VOLUME}"]),
+            "identifier before": first(lambda a: self.IDENTIFIER_SQL in a),
+            "dump": first(lambda a: "pg_dump" in a),
+            "pack": first(lambda a: a[0] == "run" and "app.selfhost_backup" in a),
+            "stop writers": first(lambda a: self.compose_tail(a) == ["stop", "app", "declaration-worker", "migrate", "bootstrap"]),
+            "stop database": stop_database,
+            "nothing runs on the volumes": next(index for index, a in enumerate(args) if index > stop_database
+                                                and a == ["ps", "--quiet", "--filter", f"volume={self.DOCUMENTS_VOLUME}"]),
+            "probe owners": first(lambda a: a in self.move_tool_calls("probe")),
+            "copy": first(lambda a: a in self.move_tool_calls("copy")),
+            "verify": first(lambda a: a in self.move_tool_calls("verify")),
+            "place": first(lambda a: a in self.move_tool_calls("place")),
+            "start database": first(lambda a: (self.compose_tail(a) or [""])[0] == "up" and a[-1] == "db"),
+            "migrate": first(lambda a: a[-1] == "migrate"),
+            "start app": first(lambda a: (self.compose_tail(a) or [""])[0] == "up" and a[-1] == "app"),
+            "identifier after": max(index for index, a in enumerate(args) if self.IDENTIFIER_SQL in a),
+            "health": first(lambda a: (self.compose_tail(a) or [""])[0] == "exec" and "app" in a),
+        }
+        self.assertEqual(list(steps.values()), sorted(steps.values()), steps)
+        self.assertEqual(len([a for a in args if self.IDENTIFIER_SQL in a]), 2)
+        # Both volumes are asked about before anything changes, the first time for every container, then for the project's.
+        for volume in (self.PGDATA_VOLUME, self.DOCUMENTS_VOLUME):
+            lookups = [index for index, a in enumerate(args) if a[:1] == ["ps"] and "--all" not in a and f"volume={volume}" in a]
+            self.assertEqual([args[index] for index in lookups[:2]], [
+                ["ps", "--quiet", "--filter", f"volume={volume}"],
+                ["ps", "--quiet", "--filter", f"volume={volume}", "--filter", project]])
+            self.assertLess(lookups[1], steps["identifier before"])
+        # Neither up nor run creates a container before the copy: a database started on the empty directory would fill it.
+        # Until the copy is placed both directories of the installation stay empty, so that start still refuses.
+        for index in range(steps["place"] + 1):
+            self.assertNotIn((tails[index] or [""])[0], {"up", "run"}, args[index])
+            self.assertIn(calls[index]["data_entries"]["postgres"], (None, 0))
+            self.assertIn(calls[index]["data_entries"]["documents"], (None, 0))
+        self.assertGreater(calls[steps["start database"]]["data_entries"]["postgres"], 0)
+        self.assertGreater(calls[steps["start database"]]["data_entries"]["documents"], 0)
+        # The documents of the backup come from the named volume, read-only, at a path of their own.
+        pack = args[steps["pack"]]
+        self.assertEqual(pack[0], "run")
+        self.assertEqual(pack[1:13], ["--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0",
+                                      "--cap-drop", "ALL", "--cap-add", "CHOWN"])
+        self.assertEqual([pack[i + 1] for i, option in enumerate(pack) if option == "--mount"],
+                         [f"type=volume,src={self.DOCUMENTS_VOLUME},dst=/legacy/documents,readonly,volume-nocopy"])
+        self.assertEqual(pack[pack.index("--env") + 1], f"BACKUP_OWNER={os.getuid()}:{os.getgid()}")
+        self.assertEqual(pack[pack.index("--entrypoint") + 1:pack.index("--entrypoint") + 3], ["python", image])
+        self.assertEqual(pack[pack.index("-m") + 1:pack.index("-m") + 4], ["app.selfhost_backup", "pack", "0139"])
+        self.assertEqual(pack[-2:], ["/backup", "/legacy/documents"])
+        self.assertFalse(any(a[0] == "compose" and "pack" in a for a in args))
+        # The probe uses the staging directory alone; both volumes are mounted read-only during copy and verification.
+        # The verification writes nothing, and the placement moves the verified copies onto the two empty directories.
+        probe, = self.move_tool_calls("probe")
+        copy, = self.move_tool_calls("copy")
+        verify, = self.move_tool_calls("verify")
+        place, = self.move_tool_calls("place")
+        self.assertEqual(self.move_tool_calls("clean"), [])
+        sources = [f"type=volume,src={self.PGDATA_VOLUME},dst=/from/postgres,readonly,volume-nocopy",
+                   f"type=volume,src={self.DOCUMENTS_VOLUME},dst=/from/documents,readonly,volume-nocopy"]
+        staged = ["/from/postgres", "/to/.move-data/postgres", "/from/documents", "/to/.move-data/documents"]
+        for call, suffix, mounts, arguments in (
+                (probe, "", [], ["probe", "/to/.move-data"]),
+                (copy, "", sources, ["copy", *staged]), (verify, ",readonly", sources, ["verify", *staged]),
+                (place, "", [], ["place", "/to/.move-data", "/to", "documents", "postgres"])):
+            self.assertEqual(call[:len(self.MOVE_TOOL_FLAGS) + 1], ["run", *self.MOVE_TOOL_FLAGS])
+            self.assertEqual(sorted(call[i + 1] for i, option in enumerate(call) if option == "--mount"),
+                             sorted([*mounts, f"type=bind,src={self.data},dst=/to{suffix}"]))
+            self.assertEqual(call[call.index("--entrypoint") + 1:call.index("--entrypoint") + 3], ["python", image])
+            self.assertEqual(call[call.index("-c") + 2:], arguments)
+        # Every container that mounts a volume is stopped; the installation's other services are left alone.
+        stops = [tail for tail in tails[:steps["start database"]] if tail and tail[0] == "stop"]
+        self.assertEqual(stops, [["stop", "app", "declaration-worker", "migrate", "bootstrap"], ["stop", "db"]])
+        self.assertIn(["ps", "--all", "--quiet", "inbox-worker"], tails)
+        # The data directory holds exactly what the volumes held, with owner, mode, links and times; nothing is left staged.
+        self.assertEqual(self.tree(self.data / "postgres"), before[0])
+        self.assertEqual(self.tree(self.data / "documents"), before[1])
+        self.assertFalse((self.data / ".move-data").exists())
+        self.assertEqual(sorted(path.name for path in self.data.iterdir()), ["documents", "postgres"])
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+        self.assertEqual(self.tree(self.data / "postgres")["PG_VERSION"][2:4], (70, 70))
+        self.assertEqual(self.tree(self.data / "documents")["legacy-original.pdf"][2:4], (10001, 10001))
+        # Nothing is removed or recreated by name: the volumes stay.
+        for a in args:
+            self.assertFalse({"rm", "down", "prune", "-v", "--volumes"} & set(a), a)
+            self.assertNotEqual(a[:2], ["volume", "rm"])
+        self.assert_isolated(args)
+        # The backup is an ordinary archive of the volumes, not of the empty directory.
+        with tarfile.open(archive) as tar:
+            self.assertEqual(set(tar.getnames()), {"db.dump", "documents.tar.gz", "manifest.json"})
+            self.assertEqual(json.loads(tar.extractfile("manifest.json").read())["schema_head"], "0139")
+            with tarfile.open(fileobj=io.BytesIO(tar.extractfile("documents.tar.gz").read())) as docs:
+                self.assertEqual(set(docs.getnames()), {"legacy-original.pdf", ".hidden-document", "2024", "2024/Mieter Müller",
+                                                        "2024/Mieter Müller/Mietvertrag Müller.pdf", "leer"})
+                self.assertEqual(docs.extractfile("legacy-original.pdf").read(), b"%PDF legacy original")
+        for line in (f"Backup: {archive.resolve()} ",
+                     f"Die Daten wurden in das Datenverzeichnis {self.data} verschoben.\n",
+                     f"Backup vor dem Verschieben: {archive.resolve()}\n",
+                     f"Die Docker-Volumes {self.PGDATA_VOLUME} und {self.DOCUMENTS_VOLUME} bestehen unverändert weiter "
+                     "und werden nicht mehr benutzt. Der Installer entfernt sie nie; wann Sie sie entfernen können, steht in "
+                     "DEPLOY.md, Abschnitt Existing installations with named volumes.\n"):
+            self.assertIn(line, result.stdout)
+        self.assertIn(f"Verwalino ist bereit: http://127.0.0.1:{TEST_PORT}", result.stdout)
+        self.assertEqual(list(self.base.glob(".env.verwalino-*")), [])
+        self.assertEqual(list((self.root / "backups").glob(".verwalino-backup.*")), [])
+        self.assertFalse(Path(str(self.config) + ".lock").exists())
+        # The installer's own restore accepts the archive.
+        self.containers.write_text(json.dumps({service: f"exited||{service}-id" for service in (
+            "app", "db", "declaration-worker", "migrate", "bootstrap")}))
+        restore = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
+
+    def test_move_data_starts_a_stopped_database_with_start_and_waits_for_it(self):
+        self.legacy_setup(db="exited")
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tails = [self.compose_tail(call["args"]) for call in self.calls()]
+        started = tails.index(["start", "db"])
+        ready = next(i for i, tail in enumerate(tails) if tail and tail[:4] == ["exec", "-T", "db", "pg_isready"])
+        dump = next(i for i, tail in enumerate(tails) if tail and "pg_dump" in tail)
+        self.assertLess(started, ready)
+        self.assertLess(ready, dump)
+        self.assertEqual(tails.count(["start", "db"]), 1)
+
+    def test_move_data_does_not_start_a_database_that_is_running(self):
+        self.legacy_setup()
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(["start", "db"], [self.compose_tail(call["args"]) for call in self.calls()])
+
+    def test_move_data_copies_into_the_configured_data_directory(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        custom = self.base / "other-disk"
+        custom.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={custom}\n")
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"Die Daten wurden in das Datenverzeichnis {custom} verschoben.", result.stdout)
+        self.assertEqual([self.tree(custom / "postgres"), self.tree(custom / "documents")], before)
+        self.assertFalse(self.data.exists())
+
+    def test_move_data_stops_before_anything_is_stopped_when_the_backup_cannot_be_made(self):
+        for db in ("running", "exited"):
+            for name in ("symbolic link", "named pipe", "pg_dump"):
+                with self.subTest(database=db, failure=name):
+                    self.setUp()
+                    volumes = self.legacy_setup(db=db)
+                    if name == "symbolic link":
+                        os.symlink("legacy-original.pdf", volumes[1] / "link.pdf")
+                    elif name == "named pipe":
+                        os.mkfifo(volumes[1] / "pipe")
+                    else:
+                        self.env["FAKE_DOCKER_FAIL"] = "pg_dump"
+                    before = [self.tree(volume) for volume in volumes]
+                    result = self.run_script("move-data")
+                    self.assertNotEqual(result.returncode, 0)
+                    if name != "pg_dump":
+                        self.assertIn("Archive operation failed: pack.", result.stderr)
+                    self.assertIn("Abgebrochen, bevor etwas angehalten wurde. Installation, Datenverzeichnis und "
+                                  "Docker-Volumes sind unverändert.", result.stderr)
+                    tails = [self.compose_tail(call["args"]) for call in self.calls()]
+                    # Nothing but the database that was started for the dump is stopped again.
+                    self.assertEqual([tail for tail in tails if tail and tail[0] == "stop"],
+                                     [["stop", "db"]] if db == "exited" else [])
+                    self.assertEqual(json.loads(self.containers.read_text()).get("db", "running|").split("|")[0],
+                                     "exited" if db == "exited" else "running")
+                    self.assertEqual(self.move_tool_calls("copy"), [])
+                    self.assertEqual(list((self.root / "backups").glob("*")), [])
+                    self.assert_move_data_changed_nothing(volumes, before)
+                    self.assertEqual(list(self.base.glob(".env.verwalino-*")), [])
+
+    def test_move_data_refuses_a_container_of_someone_else_on_a_volume_before_anything_changes(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for volume, users in (
+                (self.DOCUMENTS_VOLUME, {self.PGDATA_VOLUME: ["db"], self.DOCUMENTS_VOLUME: ["app", "declaration-worker", "other:nightly-job"]}),
+                (self.PGDATA_VOLUME, {self.PGDATA_VOLUME: ["db", "other:pg-tool"], self.DOCUMENTS_VOLUME: ["app"]})):
+            with self.subTest(volume=volume), self.environment(FAKE_VOLUME_USERS=json.dumps(users)):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Abbruch: Auf dem Docker-Volume {volume} läuft ein Container, der nicht zur Installation gehört.",
+                              result.stderr)
+                self.assertIn("Es wurde nichts geändert.", result.stderr)
+                # Questions only: nothing is started, stopped, run or made, and no backup is taken.
+                for call in self.calls():
+                    self.assertNotIn((self.compose_tail(call["args"]) or [""])[0], {"start", "stop", "up", "run", "exec"})
+                    self.assertNotEqual(call["args"][0], "run")
+                self.assertFalse((self.root / "backups").exists())
+                self.assertEqual(self.containers.read_text(), "{}")
+                self.assert_move_data_changed_nothing(volumes, before)
+
+    def test_move_data_stops_before_copying_when_a_container_still_runs_on_a_volume_after_the_stop(self):
+        volumes = self.legacy_setup()
+        # A service of the installation the installer does not know about stays up on the documents.
+        self.env["FAKE_VOLUME_USERS"] = json.dumps({
+            self.PGDATA_VOLUME: ["db"], self.DOCUMENTS_VOLUME: ["app", "declaration-worker", "inbox-worker"]})
+        before = [self.tree(volume) for volume in volumes]
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Abbruch: Auf dem Docker-Volume {self.DOCUMENTS_VOLUME} läuft nach dem Anhalten noch ein Container.",
+                      result.stderr)
+        self.assertIn("Abgebrochen, nachdem die Installation angehalten wurde. Die Docker-Volumes wurden nicht verändert. "
+                      "Das Datenverzeichnis wurde nicht verändert.", result.stderr)
+        self.assertEqual(self.move_tool_calls("copy") + self.move_tool_calls("clean") + self.move_tool_calls("place"), [])
+        self.assertFalse(self.data.exists())
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_refuses_a_data_directory_with_a_comma_in_its_path_and_changes_nothing(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        custom = self.base / "disk,two"
+        custom.mkdir()
+        with self.config.open("a") as config:
+            config.write(f"VERWALINO_DATA_DIR={custom}\n")
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Abbruch: Der Pfad des Datenverzeichnisses {custom} enthält ein Komma; Docker kann ihn in einer "
+                      "--mount-Angabe nicht verwenden.", result.stderr)
+        self.assertIn("Es wurde nichts geändert.", result.stderr)
+        self.assertIn("VERWALINO_DATA_DIR", result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(list(custom.iterdir()), [])
+        self.assert_move_data_changed_nothing(volumes, before)
+
+    def test_move_data_failed_copy_removes_what_it_copied_and_leaves_the_installation_stopped(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        # Inside the database files, at the border of the two directories, inside the documents.
+        for fail_after in ("1", "4", "6"):
+            with self.subTest(files_copied_before_the_failure=fail_after):
+                self.reset_move_data_run()
+                self.env["FAKE_COPY_FAIL_AFTER"] = fail_after
+                result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+                self.assertIn("Abgebrochen, nachdem die Installation angehalten wurde. Die Docker-Volumes wurden nicht "
+                              "verändert. Das Datenverzeichnis ist wieder leer.", result.stderr)
+                self.assertIn("bash scripts/self-host.sh start", result.stderr)
+                self.assertIn("DEPLOY.md", result.stderr)
+                self.assertIn(f"Backup: {archive.resolve()}", result.stderr)
+                self.assertEqual(len(self.move_tool_calls("copy")), 1)
+                # Only the staging directory is removed; the two directories of the installation are never emptied.
+                clean, = self.move_tool_calls("clean")
+                self.assertEqual(clean[clean.index("-c") + 2:], ["clean", "/to/.move-data"])
+                self.assertEqual([clean[i + 1] for i, option in enumerate(clean) if option == "--mount"],
+                                 [f"type=bind,src={self.data},dst=/to"])
+                self.assertEqual(self.move_tool_calls("verify") + self.move_tool_calls("place"), [])
+                self.assert_data_directory_empty_again()
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+                # Nothing is started again; the previous release starts the old containers.
+                tails = [self.compose_tail(call["args"]) for call in self.calls()]
+                self.assertFalse([tail for tail in tails if tail and tail[0] in ("up", "start", "run")])
+                self.assertEqual({service: state.split("|")[0] for service, state in json.loads(self.containers.read_text()).items()},
+                                 {"app": "exited", "declaration-worker": "exited", "migrate": "exited", "bootstrap": "exited",
+                                  "db": "exited"})
+                self.assertFalse(Path(str(self.config) + ".lock").exists())
+
+    def test_move_data_that_cannot_clean_up_says_so_and_names_the_staging_directory(self):
+        self.legacy_setup()
+        self.env.update(FAKE_COPY_FAIL_AFTER="2", FAKE_DOCKER_FAIL="clean")
+        result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Das Zwischenverzeichnis {self.data}/.move-data konnte nicht entfernt werden; move-data entfernt es "
+                      "beim nächsten Lauf.", result.stderr)
+
+    def test_move_data_interrupted_during_the_copy_removes_the_copy(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for name, status in (("SIGINT", 130), ("SIGTERM", 143), ("SIGHUP", 129)):
+            with self.subTest(signal=name):
+                self.reset_move_data_run()
+                self.env.update(FAKE_COPY_SIGNAL=name, FAKE_COPY_FAIL_AFTER="3")
+                result = self.run_script("move-data")
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertTrue(self.move_tool_calls("clean"))
+                self.assert_data_directory_empty_again()
+                self.assertIn("Das Datenverzeichnis ist wieder leer.", result.stderr)
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+                self.assertFalse(Path(str(self.config) + ".lock").exists())
+                self.assertEqual(list(self.base.glob(".env.verwalino-*")), [])
+
+    def test_move_data_compares_every_entry_and_a_difference_cleans_the_copy(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for setting in ({"FAKE_COPY_CORRUPT": "postgres"}, {"FAKE_COPY_CORRUPT": "documents"}, {"FAKE_COPY_SKIP_CHOWN": "1"}):
+            with self.subTest(setting=setting):
+                self.reset_move_data_run()
+                with self.environment(**setting):
+                    result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(self.MOVE_NO_OWNERS, result.stdout)
+                self.assertIn("Unterschied zwischen Volume und Kopie: ", result.stderr)
+                self.assertIn("Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.", result.stderr)
+                self.assertIn("Das Datenverzeichnis ist wieder leer.", result.stderr)
+                self.assertEqual(len(self.move_tool_calls("verify")), 1)
+                self.assertEqual(len(self.move_tool_calls("clean")), 1)
+                self.assertEqual(self.move_tool_calls("place"), [])
+                self.assert_data_directory_empty_again()
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+                tails = [self.compose_tail(call["args"]) for call in self.calls()]
+                self.assertFalse([tail for tail in tails if tail and tail[0] in ("up", "start", "run")])
+
+    def test_move_data_compares_the_copies_when_the_data_directory_drops_owners(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        with self.environment(FAKE_COPY_SKIP_CHOWN="all"):
+            result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines().count(self.MOVE_NO_OWNERS), 1)
+        self.assertIn("Geprüft: postgres,", result.stdout)
+        self.assertIn("Geprüft: documents,", result.stdout)
+        self.assertFalse((self.data / ".move-data").exists())
+        for name, source in zip(("postgres", "documents"), before):
+            target = self.tree(self.data / name)
+            self.assertNotEqual(source["."][2:4], target["."][2:4])
+            self.assertEqual({key: entry[:2] + entry[4:] for key, entry in source.items()},
+                             {key: entry[:2] + entry[4:] for key, entry in target.items()})
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_still_refuses_different_modes_sizes_and_contents_when_owners_are_dropped(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for difference in ("postgres-mode", "postgres-size", "postgres"):
+            with self.subTest(difference=difference):
+                self.reset_move_data_run()
+                with self.environment(FAKE_COPY_SKIP_CHOWN="all", FAKE_COPY_CORRUPT=difference):
+                    result = self.run_script("move-data")
+                self.assertEqual(result.stdout.splitlines().count(self.MOVE_NO_OWNERS), 1)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unterschied zwischen Volume und Kopie: .s.hidden\n", result.stderr)
+                self.assertIn("Die Prüfung der Kopie ist fehlgeschlagen: Volume und Datenverzeichnis unterscheiden sich.", result.stderr)
+                self.assertEqual(self.move_tool_calls("place"), [])
+                self.assert_data_directory_empty_again()
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_cleans_the_staging_directory_when_the_ownership_probe_fails(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        with self.environment(FAKE_COPY_SKIP_CHOWN="probe-error"):
+            result = self.run_script("move-data")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Das Datenverzeichnis ist wieder leer.", result.stderr)
+        self.assertEqual(self.move_tool_calls("copy") + self.move_tool_calls("verify") + self.move_tool_calls("place"), [])
+        self.assert_data_directory_empty_again()
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def test_move_data_removes_the_staging_directory_of_an_earlier_run_only_after_every_check(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        leftover = self.data / ".move-data"
+        (leftover / "postgres/base").mkdir(parents=True)
+        (leftover / "postgres/base/partial").write_bytes(b"not verified")
+        # A refusal leaves it alone: it is only the command's own unverified copy, and nothing has been decided yet.
+        with self.environment(FAKE_CONTAINER_DB=""):
+            refused = self.run_script("move-data")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("existiert nicht mehr", refused.stderr)
+        self.assertEqual(self.move_tool_calls("clean"), [])
+        self.assertEqual((leftover / "postgres/base/partial").read_bytes(), b"not verified")
+        # It is never counted as data of the data directory: the command runs, says so in one line and starts from nothing.
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("wird entfernt"), 1)
+        self.assertIn(f"Ein früherer, abgebrochener Lauf hat ein unvollständiges Zwischenverzeichnis hinterlassen; es wird entfernt: {leftover}\n",
+                      result.stdout)
+        args = [call["args"] for call in self.calls()]
+        clean, = self.move_tool_calls("clean")
+        self.assertEqual(clean[clean.index("-c") + 2:], ["clean", "/to/.move-data"])
+        stop = next(index for index, a in enumerate(args) if self.compose_tail(a) == ["stop", "db"])
+        self.assertLess(stop, args.index(clean))
+        self.assertLess(args.index(clean), args.index(self.move_tool_calls("copy")[0]))
+        self.assertFalse(leftover.exists())
+        self.assertEqual([self.tree(self.data / "postgres"), self.tree(self.data / "documents")], before)
+
+    def test_move_data_checks_both_directories_again_before_placing_and_cleans_only_the_staging(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for name, other in (("postgres", "documents"), ("documents", "postgres")):
+            with self.subTest(filled=name):
+                self.reset_move_data_run()
+                with self.environment(FAKE_FILL_TARGET=name):
+                    result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Das Zielverzeichnis ist nicht leer: {self.data}/{name}", result.stderr)
+                self.assertIn("Die geprüfte Kopie konnte nicht an ihren Platz gestellt werden.", result.stderr)
+                self.assertIn(f"Das Datenverzeichnis enthält Daten ({self.data}/postgres oder {self.data}/documents ist nicht leer); "
+                              "leeren Sie beide Verzeichnisse, bevor Sie move-data wiederholen", result.stderr)
+                # What appeared is not ours: it stays. Nothing of the copy was placed, and the staging is gone.
+                self.assertEqual([path.name for path in (self.data / name).iterdir()], ["appeared-later"])
+                self.assertEqual(list((self.data / other).iterdir()), [])
+                self.assertFalse((self.data / ".move-data").exists())
+                clean, = self.move_tool_calls("clean")
+                self.assertEqual(clean[clean.index("-c") + 2:], ["clean", "/to/.move-data"])
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+
+    def kill_script_and_return_to_the_operator(self, **setting):
+        """A run of move-data that dies the way a power loss kills it: no trap runs, the installer lock stays."""
+        with self.environment(**setting):
+            result = self.run_script("move-data")
+        self.assertEqual(result.returncode, -9, result.stdout + result.stderr)
+        self.assertEqual(self.move_tool_calls("clean"), [])
+        lock = Path(str(self.config) + ".lock")
+        self.assertTrue(lock.is_dir())
+        # What the operator does after checking that no installer runs.
+        lock.rmdir()
+        self.log.unlink()
+
+    def assert_start_is_refused_by_the_legacy_volumes(self, volumes, before):
+        start = self.run_script("start")
+        self.assertNotEqual(start.returncode, 0)
+        self.assertIn("Abbruch: Die Docker-Volumes", start.stderr)
+        self.assertIn("bash scripts/self-host.sh move-data", start.stderr)
+        self.assertEqual([call["args"] for call in self.calls()], LEGACY_VOLUME_LOOKUPS)
+        self.assertEqual(before, [self.tree(volume) for volume in volumes])
+        self.log.unlink()
+
+    def test_move_data_killed_during_the_copy_leaves_only_the_staging_and_start_stays_refused(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        self.kill_script_and_return_to_the_operator(FAKE_COPY_FAIL_AFTER="3", FAKE_COPY_KILL_SCRIPT="1")
+        self.assertTrue(any((self.data / ".move-data").rglob("*")))
+        self.assertEqual(list((self.data / "postgres").iterdir()), [])
+        self.assertEqual(list((self.data / "documents").iterdir()), [])
+        self.assert_start_is_refused_by_the_legacy_volumes(volumes, before)
+        # The command can be run again: it removes the leftover of the crash and moves everything.
+        shutil.rmtree(self.root / "backups")
+        again = self.run_script("move-data")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("es wird entfernt: ", again.stdout)
+        self.assertFalse((self.data / ".move-data").exists())
+        self.assertEqual([self.tree(self.data / "postgres"), self.tree(self.data / "documents")], before)
+
+    def test_move_data_killed_between_the_two_placements_leaves_the_documents_and_refuses_a_repeat(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        self.kill_script_and_return_to_the_operator(FAKE_PLACE_KILL_AFTER_FIRST="1")
+        # The documents come first and the database last: start sees an empty postgres directory and refuses.
+        self.assertEqual(self.tree(self.data / "documents"), before[1])
+        self.assertEqual(list((self.data / "postgres").iterdir()), [])
+        self.assertEqual(self.tree(self.data / ".move-data/postgres"), before[0])
+        self.assert_start_is_refused_by_the_legacy_volumes(volumes, before)
+        # A repeat refuses, because the documents directory is not empty, and changes nothing.
+        staged = self.tree(self.data / ".move-data/postgres")
+        repeat = self.run_script("move-data")
+        self.assertNotEqual(repeat.returncode, 0)
+        self.assertIn(f"Abbruch: Das Datenverzeichnis {self.data} enthält bereits Daten", repeat.stderr)
+        self.assertIn("Es wurde nichts geändert.", repeat.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.tree(self.data / ".move-data/postgres"), staged)
+        self.assertEqual(self.tree(self.data / "documents"), before[1])
+
+    def test_move_data_failure_after_a_verified_copy_keeps_the_data_and_names_the_way_back(self):
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        for setting, reason in (
+                ({"FAKE_DOCKER_FAIL": "app-ready"}, None),
+                # The database that answers after the start is not the one that was moved (a new, migrated one would pass a schema check).
+                ({"FAKE_SYSTEM_IDENTIFIER_AFTER_START": "7449381206655031742"},
+                 "Die gestartete Datenbank ist nicht die verschobene: ihre Kennung (system_identifier) ist 7449381206655031742, "
+                 "die der verschobenen Datenbank war 7449381206655031741."),
+                ({"FAKE_SYSTEM_IDENTIFIER_UNREADABLE_AFTER_START": "1"},
+                 "Die Kennung der Datenbank (system_identifier) konnte nach dem Start nicht gelesen werden."),
+                ({"FAKE_MIGRATED_SCHEMA": "0138"}, "Das Schema der Datenbank (0138) ist älter als das des Backups (0139)."),
+                ({"FAKE_DOCKER_FAIL": "health"}, "Die Anwendung ist nach dem Start nicht bereit.")):
+            with self.subTest(setting=setting):
+                self.reset_move_data_run()
+                with self.environment(**setting):
+                    result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                if reason:
+                    self.assertIn(reason, result.stderr)
+                self.assertIn(f"Die Kopie in {self.data} ist geprüft und bleibt dort; die Docker-Volumes wurden nicht verändert.",
+                              result.stderr)
+                self.assertIn("bash scripts/self-host.sh start", result.stderr)
+                self.assertIn("DEPLOY.md, Abschnitt Existing installations with named volumes", result.stderr)
+                self.assertEqual(self.move_tool_calls("clean"), [])
+                self.assertEqual([self.tree(self.data / "postgres"), self.tree(self.data / "documents")], before)
+                self.assertEqual(before, [self.tree(volume) for volume in volumes])
+                self.assertNotIn("Die Daten wurden in das Datenverzeichnis", result.stdout)
+
+    def test_move_data_accepts_a_schema_that_the_start_migrated_further(self):
+        # A start migrates to the release target; a newer image or a rebuilt local image moves the schema on.
+        volumes = self.legacy_setup()
+        before = [self.tree(volume) for volume in volumes]
+        self.env["FAKE_MIGRATED_SCHEMA"] = "0140"
+        result = self.run_script("move-data")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Datenbank wurde migriert.", result.stdout)
+        self.assertIn(f"Die Daten wurden in das Datenverzeichnis {self.data} verschoben.", result.stdout)
+        self.assertEqual(self.schema_state.read_text(), "0140")
+        self.assertEqual([self.tree(self.data / "postgres"), self.tree(self.data / "documents")], before)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        with tarfile.open(archive) as tar:
+            self.assertEqual(json.loads(tar.extractfile("manifest.json").read())["schema_head"], "0139")
+
+    def test_move_data_refuses_before_anything_is_stopped_when_the_system_identifier_cannot_be_read(self):
+        for db in ("running", "exited"):
+            with self.subTest(database=db):
+                self.setUp()
+                volumes = self.legacy_setup(db=db)
+                self.env["FAKE_SYSTEM_IDENTIFIER_UNREADABLE"] = "1"
+                before = [self.tree(volume) for volume in volumes]
+                result = self.run_script("move-data")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Die Kennung der Datenbank (system_identifier) konnte nicht gelesen werden", result.stderr)
+                self.assertIn("Abgebrochen, bevor etwas angehalten wurde. Installation, Datenverzeichnis und Docker-Volumes "
+                              "sind unverändert.", result.stderr)
+                tails = [self.compose_tail(call["args"]) for call in self.calls()]
+                # Only the database that was started to be asked is stopped again; no writer, no backup, no copy.
+                self.assertEqual([tail for tail in tails if tail and tail[0] == "stop"], [["stop", "db"]] if db == "exited" else [])
+                self.assertFalse([tail for tail in tails if tail and ("pg_dump" in tail or tail[0] in ("up", "run"))])
+                self.assertEqual(self.move_tool_calls("copy"), [])
+                self.assertFalse((self.root / "backups").exists())
+                self.assert_move_data_changed_nothing(volumes, before)
+
+    def test_move_data_refuses_a_second_run_and_changes_nothing(self):
+        volumes = self.legacy_setup()
+        first = self.run_script("move-data")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        archives = sorted((self.root / "backups").glob("*"))
+        after_first = [self.tree(self.data / "postgres"), self.tree(self.data / "documents")]
+        volumes_after_first = [self.tree(volume) for volume in volumes]
+        self.log.unlink()
+        second = self.run_script("move-data")
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn(f"Abbruch: Das Datenverzeichnis {self.data} enthält bereits Daten", second.stderr)
+        self.assertIn("Es wurde nichts geändert.", second.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual([self.tree(self.data / "postgres"), self.tree(self.data / "documents")], after_first)
+        self.assertEqual(volumes_after_first, [self.tree(volume) for volume in volumes])
+        self.assertEqual(sorted((self.root / "backups").glob("*")), archives)
+
+    def move_tool_source(self):
+        """The program the installer hands to Python in the image, read from the installer."""
+        _, found, rest = (ROOT / "scripts/self-host.sh").read_text().partition("\nmove_tool_source() {\n    cat <<'PY'\n")
+        self.assertTrue(found, "move_tool_source() not found in scripts/self-host.sh")
+        return rest.split("\nPY\n", 1)[0]
+
+    def run_move_tool(self, *arguments):
+        return run([sys.executable, "-c", self.move_tool_source(), *arguments], capture_output=True, text=True, timeout=30)
+
+    def test_move_data_tool_excludes_ownership_for_the_roots_and_entries_only_when_requested(self):
+        source, target = self.base / "tool-source", self.base / "tool-target"
+        source.mkdir()
+        (source / "file").write_bytes(b"data")
+        copy = self.run_move_tool("copy", str(source), str(target))
+        self.assertEqual(copy.returncode, 0, copy.stderr)
+        # Show different ownership on the scratch source without requiring root or changing any real owner.
+        preamble = """
+import os, sys
+source = sys.argv.pop(1)
+real_lstat = os.lstat
+def lstat(path, *args, **kwargs):
+    info = real_lstat(path, *args, **kwargs)
+    if path == source or path.startswith(source + os.sep):
+        values = list(info)
+        values[4:6] = [info.st_uid + 1, info.st_gid + 1]
+        return os.stat_result(values)
+    return info
+os.lstat = lstat
+"""
+        command = [sys.executable, "-c", preamble + self.move_tool_source(), str(source), "verify", str(source), str(target)]
+        strict = run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(strict.returncode, 1, strict.stderr)
+        self.assertIn("Unterschied zwischen Volume und Kopie: .\n", strict.stderr)
+        self.assertIn("Unterschied zwischen Volume und Kopie: file\n", strict.stderr)
+        relaxed = run([*command, "--ignore-owners"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(relaxed.returncode, 0, relaxed.stderr)
+        self.assertEqual(relaxed.stdout, "1 4\n")
+
+    def test_move_data_tool_copies_every_kind_of_entry_and_verifies_each_property(self):
+        source, target = self.base / "tool-source", self.base / "tool-target"
+        (source / "d").mkdir(parents=True)
+        (source / "d/file").write_bytes(b"content")
+        (source / "d/file").chmod(0o640)
+        (source / "empty").mkdir(mode=0o700)
+        (source / ".dot").write_bytes(b"")
+        os.symlink("d/file", source / "link")
+        os.symlink("missing", source / "dangling")
+        os.utime(source / "d/file", ns=(1_600_000_000_111_111_111, 1_600_000_000_222_222_222))
+        copy = self.run_move_tool("copy", str(source), str(target))
+        self.assertEqual(copy.returncode, 0, copy.stderr)
+        self.assertEqual(self.tree(source), self.tree(target))
+        self.assertEqual(os.readlink(target / "dangling"), "missing")
+        verify = self.run_move_tool("verify", str(source), str(target))
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        # entries and bytes of what was compared, for the message of the installer
+        self.assertEqual(verify.stdout.split(), ["6", "7"])
+        mutations = {
+            "content of the same size": lambda: (target / "d/file").write_bytes(b"CONTENT"),
+            "mode": lambda: (target / "d/file").chmod(0o600),
+            "mode of a directory": lambda: (target / "empty").chmod(0o755),
+            "a missing entry": lambda: (target / ".dot").unlink(),
+            "an extra entry": lambda: (target / "extra").write_bytes(b""),
+            "an extra directory": lambda: (target / "extra-dir").mkdir(),
+            "the target of a link": lambda: (os.unlink(target / "link"), os.symlink("d/other", target / "link")),
+            "a link that became a file": lambda: (os.unlink(target / "link"), (target / "link").write_bytes(b"content")),
+            "a file that became a directory": lambda: (os.unlink(target / "d/file"), (target / "d/file").mkdir()),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(difference=name):
+                shutil.rmtree(target)
+                self.assertEqual(self.run_move_tool("copy", str(source), str(target)).returncode, 0)
+                mutate()
+                result = self.run_move_tool("verify", str(source), str(target))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stderr, r"(?m)^Unterschied zwischen Volume und Kopie: \S")
+        # A special file cannot be moved faithfully: the copy refuses it instead of leaving it out.
+        os.mkfifo(source / "pipe")
+        shutil.rmtree(target)
+        result = self.run_move_tool("copy", str(source), str(target))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pipe", result.stderr)
+
+    def test_move_data_tool_copy_makes_a_private_staging_parent_and_never_overwrites(self):
+        source, staging = self.base / "tool-copy-source", self.base / "tool-copy-staging"
+        source.mkdir()
+        (source / "file").write_bytes(b"x")
+        copy = self.run_move_tool("copy", str(source), str(staging / "postgres"), str(source), str(staging / "documents"))
+        self.assertEqual(copy.returncode, 0, copy.stderr)
+        self.assertEqual(stat.S_IMODE(staging.stat().st_mode), 0o700)
+        self.assertEqual(sorted(path.name for path in staging.iterdir()), ["documents", "postgres"])
+        # A target that exists is somebody's: the tool stops instead of mixing into it.
+        again = self.run_move_tool("copy", str(source), str(staging / "postgres"))
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("postgres", again.stderr)
+
+    def test_move_data_tool_clean_removes_the_whole_directory_and_accepts_what_is_not_there(self):
+        target = self.base / "tool-clean"
+        (target / "a/b").mkdir(parents=True)
+        (target / "a/b/file").write_bytes(b"x")
+        os.symlink("a", target / "link")
+        (target / ".dot").write_bytes(b"x")
+        result = self.run_move_tool("clean", str(target), str(self.base / "tool-clean-absent"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(target.exists())
+        self.assertEqual(self.run_move_tool("clean", str(target)).returncode, 0)
+        # A link to a directory is removed as a link, never followed.
+        outside = self.base / "tool-clean-outside"
+        outside.mkdir()
+        (outside / "kept").write_bytes(b"x")
+        os.symlink(outside, target)
+        self.assertEqual(self.run_move_tool("clean", str(target)).returncode, 0)
+        self.assertFalse(target.is_symlink())
+        self.assertEqual((outside / "kept").read_bytes(), b"x")
+
+    def test_move_data_tool_place_moves_documents_first_and_only_onto_empty_directories(self):
+        staging, root = self.base / "tool-place-staging", self.base / "tool-place-root"
+        for name in ("documents", "postgres"):
+            (staging / name / "sub").mkdir(parents=True)
+            (staging / name / "sub/file").write_bytes(name.encode())
+        (staging / "postgres").chmod(0o700)
+        (root / "documents").mkdir(parents=True)
+        (root / "postgres").mkdir()
+        staged = {name: self.tree(staging / name) for name in ("documents", "postgres")}
+        place = ["place", str(staging), str(root), "documents", "postgres"]
+        # Hidden entries count: nothing is moved when one of the targets holds anything at all.
+        (root / "postgres/.hidden").write_bytes(b"")
+        refused = self.run_move_tool(*place)
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertIn(f"Das Zielverzeichnis ist nicht leer: {root}/postgres", refused.stderr)
+        self.assertEqual({name: self.tree(staging / name) for name in ("documents", "postgres")}, staged)
+        self.assertEqual(list((root / "documents").iterdir()), [])
+        (root / "postgres/.hidden").unlink()
+        # One rename per directory, the documents first and the database last, then the empty staging directory goes.
+        namespace, order, real = {"__name__": "__main__"}, [], os.rename
+        def recording(source, destination, **kwargs):
+            order.append(os.path.relpath(destination, root))
+            real(source, destination, **kwargs)
+        os.rename = recording
+        try:
+            with self.assertRaises(SystemExit) as finished:
+                sys.argv, saved = ["-c", *place], sys.argv
+                try:
+                    exec(compile(self.move_tool_source(), "<move-tool>", "exec"), namespace)
+                finally:
+                    sys.argv = saved
+        finally:
+            os.rename = real
+        self.assertEqual(finished.exception.code, 0)
+        self.assertEqual(order, ["documents", "postgres"])
+        self.assertFalse(staging.exists())
+        self.assertEqual({name: self.tree(root / name) for name in ("documents", "postgres")}, staged)
+        # A target that is not there yet is made by the rename itself.
+        again, nothing = self.base / "tool-place-again", self.base / "tool-place-nothing"
+        (again / "postgres").mkdir(parents=True)
+        nothing.mkdir()
+        self.assertEqual(self.run_move_tool("place", str(again), str(nothing), "postgres").returncode, 0)
+        self.assertTrue((nothing / "postgres").is_dir())
+        self.assertFalse(again.exists())
 
     def smtp_config(self, values):
         with self.config.open("a") as config:
@@ -2631,6 +4288,54 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                     self.assertNotIn(SMTP["HV_SMTP_PASSWORD"].encode(), bundle.extractfile(member).read())
         self.assertNotIn(SMTP["HV_SMTP_PASSWORD"], result.stdout + result.stderr + self.log.read_text())
 
+    def test_init_and_start_print_german_setup_instructions(self):
+        init = self.run_script("init")
+        self.assertEqual(init.returncode, 0, init.stderr)
+        self.env["FAKE_ORGANIZATION_COUNT"] = "0"
+        start = self.run_script("start")
+        self.assertEqual(start.returncode, 0, start.stderr)
+        for old in ("Configuration created:", "Next: bash scripts/self-host.sh start", "App ready:",
+                    "Browser setup:", "Valid once for 24 hours.",
+                    "Another start replaces this token.", "CLI alternative:"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, init.stdout + init.stderr + start.stdout + start.stderr)
+        self.assertIn(f"Konfiguration erstellt: {self.config}\nNächster Schritt: bash scripts/self-host.sh start\n",
+                      init.stdout)
+        self.assertIn(f"Verwalino ist bereit: http://127.0.0.1:{TEST_PORT}\n", start.stdout)
+        self.assertIn(f"Einrichtung im Browser: http://127.0.0.1:{TEST_PORT}/setup\n", start.stdout)
+        self.assertRegex(start.stdout, r"(?m)^Setup token: [a-f0-9]{64}$")
+        self.assertIn("Der Einrichtungs-Token ist 24 Stunden lang gültig und kann einmal verwendet werden. "
+                      "Ein erneuter Aufruf von start ersetzt ihn.\n", start.stdout)
+        self.assertIn("Alternative auf der Kommandozeile: bash scripts/self-host.sh admin --org NAME --email EMAIL\n",
+                      start.stdout)
+        again = self.run_script("init")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout, f"Vorhandene Konfiguration bleibt unverändert: {self.config}\n")
+
+    def test_start_prints_one_migration_success_line_and_hides_both_migration_streams(self):
+        self.init()
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stdout, stderr = result.stdout, result.stderr
+        for detail in ("Preparing migration on stdout", "Running upgrade", "Final migration detail"):
+            with self.subTest(detail=detail):
+                self.assertNotIn(detail, stdout + stderr)
+        self.assertEqual(stdout.splitlines().count("Datenbank wurde migriert."), 1)
+        self.assertEqual(list(self.base.glob(".env.verwalino-migrate.*")), [])
+
+    def test_start_reports_complete_migration_failure_before_setup_and_keeps_status(self):
+        self.init()
+        self.env.update(FAKE_DOCKER_FAIL="migrate", FAKE_ORGANIZATION_COUNT="0")
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 17)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Preparing migration on stdout\n"
+                         "INFO [alembic.runtime.migration] Running upgrade 0138 -> 0139\n"
+                         "Final migration detail\x00\n\n")
+        self.assertFalse(any("psql" in call["args"] for call in self.calls()))
+        self.assertEqual(list(self.base.glob(".env.verwalino-migrate.*")), [])
+        self.assertFalse(Path(str(self.config) + ".lock").exists())
+
     def test_fresh_start_prints_one_token_and_url_but_persists_only_its_hash(self):
         self.init()
         self.env["FAKE_ORGANIZATION_COUNT"] = "0"
@@ -2662,6 +4367,9 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         for _ in range(2):
             result = self.run_script("start")
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Verwalino ist bereit: https://verwaltung.example.org "
+                          "(Caddy stellt das TLS-Zertifikat möglicherweise noch aus.)\n", result.stdout)
+            self.assertNotIn("App ready; Caddy certificate provisioning may still be pending", result.stdout + result.stderr)
             tokens.append(re.search(r"^Setup token: ([a-f0-9]{64})$", result.stdout, re.M).group(1))
             self.assertIn("https://verwaltung.example.org/setup", result.stdout)
         self.assertNotEqual(*tokens)
@@ -2680,7 +4388,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             result = self.run_script("start")
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Setup token:", result.stdout)
-            self.assertNotIn("App ready", result.stdout)
+            self.assertNotIn("Verwalino ist bereit", result.stdout)
 
     def assert_isolated(self, calls):
         for args in calls:
@@ -2711,6 +4419,134 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
             self.assertEqual(call["hosts"], "verwaltung.example.org,localhost,127.0.0.1")
         self.assertIn("https://verwaltung.example.org", result.stdout)
         self.assert_isolated([call["args"] for call in calls])
+
+    def test_local_mode_derives_an_empty_mail_link_host_and_ignores_the_callers(self):
+        # Issue #580: the app builds mail links from this derived value; the operator has no key for it.
+        self.init()
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {""})
+
+    def test_https_mode_derives_the_mail_link_host_from_the_domain_and_ignores_the_callers(self):
+        self.init("--https", "verwaltung.example.org")
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
+
+    def test_proxy_mode_derives_the_mail_link_host_from_the_domain_and_ignores_the_callers(self):
+        self.init("--proxy", "verwaltung.example.org")
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls)
+        self.assertEqual({call["public_host"] for call in calls}, {"verwaltung.example.org"})
+
+    def test_every_command_that_calls_compose_derives_the_mail_link_host(self):
+        self.init()
+        self.env["VERWALINO_PUBLIC_HOST"] = "attacker.example"
+        for command in ("start", "status", "stop"):
+            with self.subTest(command=command):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                compose_calls = [call for call in self.calls() if "--project-name" in call["args"]]
+                self.assertTrue(compose_calls)
+                self.assertEqual({call["public_host"] for call in compose_calls}, {""})
+
+    def test_mail_links_need_no_operator_key_and_the_private_config_still_refuses_the_public_host(self):
+        self.init()
+        before = self.config.read_text()
+        self.smtp_config(SMTP)
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({call["public_host"] for call in self.calls()}, {""})
+        for setting in ("VERWALINO_PUBLIC_HOST=app.example.org", "HV_PUBLIC_HOST=app.example.org",
+                        "HV_LOCAL_LINK_PORT=18080"):
+            with self.subTest(setting=setting):
+                self.config.write_text(before + setting + "\n")
+                self.log.unlink(missing_ok=True)
+                refused = self.run_script("start")
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("Unbekannter Konfigurationsschlüssel", refused.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_help_says_that_mail_links_point_to_this_installation(self):
+        result = self.run_script("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Passwort vergessen“ und Einladungen", result.stdout)
+        self.assertIn("Adresse dieser Installation", result.stdout)
+
+    def switch_to_proxy(self):
+        self.config.write_text(self.config.read_text()
+                               .replace("VERWALINO_MODE=local\n", "VERWALINO_MODE=proxy\n")
+                               .replace("VERWALINO_DOMAIN=\n", "VERWALINO_DOMAIN=verwaltung.example.org\n"))
+
+    def assert_no_bundled_proxy(self):
+        args = [call["args"] for call in self.calls()]
+        for call in args:
+            self.assertNotIn("https", call)
+            self.assertNotIn("caddy", call)
+        self.assertNotIn("caddy", json.loads(self.containers.read_text()))
+
+    def assert_proxy_start(self):
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("https://verwaltung.example.org", result.stdout)
+        self.assertIn(f"http://127.0.0.1:{TEST_PORT}", result.stdout)
+        app, = [c for c in self.calls() if "up" in c["args"] and c["args"][-1] == "app"]
+        self.assertEqual(app["secure"], "true")
+        self.assertEqual(app["cookie_name"], "__Host-hv_session")
+        self.assertEqual(app["hosts"], "verwaltung.example.org,localhost,127.0.0.1")
+        self.assert_no_bundled_proxy()
+        return result
+
+    def test_proxy_init_and_start_use_secure_cookies_and_the_public_domain(self):
+        config = self.init("--proxy", "verwaltung.example.org")
+        self.assertEqual(config["VERWALINO_MODE"], "proxy")
+        self.assertEqual(config["VERWALINO_DOMAIN"], "verwaltung.example.org")
+        self.env["FAKE_ORGANIZATION_COUNT"] = "0"
+        result = self.assert_proxy_start()
+        self.assertIn("Einrichtung im Browser: https://verwaltung.example.org/setup", result.stdout)
+
+    def test_start_applies_proxy_settings_after_editing_the_local_configuration(self):
+        self.init()
+        self.assertEqual(self.run_script("start").returncode, 0)
+        self.log.unlink()
+        self.switch_to_proxy()
+        config = self.config.read_bytes()
+        self.assert_proxy_start()
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_proxy_and_https_options_are_mutually_exclusive(self):
+        for first, second in (("--https", "--proxy"), ("--proxy", "--https")):
+            with self.subTest(first=first):
+                result = self.run_script("init", first, "verwaltung.example.org", second, "verwaltung.example.org")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--https und --proxy", result.stderr)
+                self.assertFalse(self.config.exists())
+                self.assertFalse(self.calls())
+
+    def test_proxy_requires_a_valid_domain_in_init_and_existing_configuration(self):
+        for domain in ("", "verwaltung", "https://verwaltung.example.org", "Verwaltung.example.org", "verwaltung.example.org:443"):
+            with self.subTest(domain=domain):
+                result = self.run_script("init", "--proxy", domain)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("DNS-Hostnamen", result.stderr)
+                self.assertFalse(self.config.exists())
+        self.init()
+        self.switch_to_proxy()
+        self.config.write_text(self.config.read_text().replace("VERWALINO_DOMAIN=verwaltung.example.org", "VERWALINO_DOMAIN="))
+        result = self.run_script("start")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DNS-Hostnamen", result.stderr)
+        self.assertFalse(self.calls())
 
     def test_digest_image_is_pulled_not_built(self):
         image = "ghcr.io/example/verwalino@sha256:" + "a" * 64
@@ -2817,20 +4653,27 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.addCleanup(output.chmod, 0o700)
         result = self.run_script("diagnose", "--out", str(output))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Output directory is not writable", result.stderr)
+        self.assertIn("Das Ausgabeverzeichnis ist nicht beschreibbar", result.stderr)
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o500)
         self.assertEqual(self.calls(), [])
 
-    def test_status_and_stop_are_non_destructive(self):
+    def test_status_and_stop_are_non_destructive_with_legacy_volumes_and_no_bind(self):
         self.init()
+        self.env["FAKE_VOLUMES"] = json.dumps([
+            {"name": f"legacy_{kind}", "labels": ["com.docker.compose.project=verwalino", f"com.docker.compose.volume={kind}"]}
+            for kind in ("pgdata", "documents")
+        ])
         before = self.config.read_bytes()
         for command in ("status", "stop"):
             result = self.run_script(command)
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any("ps" in c["args"] for c in self.calls()))
-        self.assertTrue(any("stop" in c["args"] for c in self.calls()))
-        self.assert_isolated([c["args"] for c in self.calls()])
+        calls = [call["args"] for call in self.calls()]
+        self.assertTrue(all(args[0] == "compose" for args in calls))
+        self.assertEqual([args[args.index("--profile") + 2:] for args in calls],
+                         [["ps"], ["ps", "--all", "--quiet", "inbox-worker"], ["stop"]])
+        self.assert_isolated(calls)
         self.assertEqual(before, self.config.read_bytes())
+        self.assertFalse((self.root / "infra/data").exists())
 
     def test_start_stops_existing_inbox_worker_before_migration(self):
         self.init()
@@ -2880,7 +4723,7 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
                 self.env["FAKE_DOCKER_FAIL"] = stage
                 result = self.run_script("start")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("App ready", result.stdout)
+                self.assertNotIn("Verwalino ist bereit", result.stdout)
         self.assertFalse(Path(str(self.config) + ".lock").exists())
 
     def test_incomplete_config_never_uses_inherited_passwords(self):
@@ -2966,6 +4809,7 @@ class StackContractTests(unittest.TestCase):
     def test_project_network_and_volume_isolation(self):
         self.assertEqual(self.stack["name"], "verwalino")
         self.assertEqual(set(self.stack["services"]), {"db", "app", "migrate", "bootstrap", "caddy", "inbox-worker", "declaration-worker"})
+        self.assertEqual(self.stack["volumes"], {"caddy_data": None, "caddy_config": None})
         for config in self.stack["volumes"].values():
             self.assertFalse(config and (config.get("external") or config.get("name")))
         self.assertTrue(self.stack["networks"]["backend"]["internal"])
@@ -2975,6 +4819,38 @@ class StackContractTests(unittest.TestCase):
                          ["127.0.0.1:${VERWALINO_PORT:?missing port}:8000"])
         self.assertEqual(self.stack["services"]["caddy"]["profiles"], ["https"])
         self.assertEqual(self.stack["services"]["caddy"]["networks"], ["proxy"])
+
+    @staticmethod
+    def data_bind(directory, target, read_only=False):
+        # Long syntax with create_host_path false: Docker must refuse a missing directory
+        # instead of creating it and letting PostgreSQL initialize an empty database.
+        mount = {"type": "bind", "source": f"${{VERWALINO_DATA_DIR:-./data}}/{directory}", "target": target,
+                 "bind": {"create_host_path": False}}
+        return mount | {"read_only": True} if read_only else mount
+
+    def test_portable_data_mounts_keep_the_same_targets_and_access(self):
+        services = self.stack["services"]
+        self.assertEqual(services["db"]["volumes"], [
+            self.data_bind("postgres", "/var/lib/postgresql/data"),
+            "./db/prod-init.sh:/docker-entrypoint-initdb.d/10-app-roles.sh:ro",
+        ])
+        for service in ("app", "declaration-worker"):
+            self.assertEqual(services[service]["volumes"], [self.data_bind("documents", "/data/documents")])
+        self.assertEqual(services["inbox-worker"]["volumes"], [
+            self.data_bind("documents", "/data/documents", read_only=True),
+            {"type": "bind", "source": "${HV_CLAMAV_DATABASE_DIR:-./clamav}", "target": "/var/lib/clamav",
+             "read_only": True, "bind": {"create_host_path": False}},
+        ])
+
+    def test_no_data_directory_mount_can_create_its_host_path(self):
+        mounts = [(name, mount) for name, service in self.stack["services"].items() for mount in service.get("volumes", [])
+                  if "VERWALINO_DATA_DIR" in (mount if isinstance(mount, str) else mount.get("source", ""))]
+        self.assertEqual(len(mounts), 4, mounts)
+        for name, mount in mounts:
+            with self.subTest(service=name):
+                self.assertIsInstance(mount, dict, "short syntax lets Docker create a missing host path")
+                self.assertEqual(mount["type"], "bind")
+                self.assertIs(mount["bind"]["create_host_path"], False)
 
     def test_declaration_worker_has_tenant_credentials_encryption_secret_and_private_egress(self):
         worker = self.stack['services']['declaration-worker']
@@ -2997,7 +4873,7 @@ class StackContractTests(unittest.TestCase):
         # reads an unstructured document with the organization's models: the documents, the worker role, the secret and the
         # route to the provider asserted above are all it needs, and the inbox worker has none of the latter two.
         self.assertEqual(worker['environment']['HV_DOCUMENT_STORAGE_ROOT'], '/data/documents')
-        self.assertIn('documents:/data/documents', worker['volumes'])
+        self.assertIn(self.data_bind("documents", "/data/documents"), worker["volumes"])
 
     def test_inbox_worker_is_opt_in_and_has_only_local_worker_authority(self):
         worker = self.stack["services"]["inbox-worker"]
@@ -3016,7 +4892,7 @@ class StackContractTests(unittest.TestCase):
         self.assertEqual(worker["networks"], ["backend"])
         self.assertNotIn("--stage", worker["command"])
         self.assertNotIn("ports", worker)
-        self.assertIn("documents:/data/documents:ro", worker["volumes"])
+        self.assertIn(self.data_bind("documents", "/data/documents", read_only=True), worker["volumes"])
         self.assertTrue(worker["read_only"])
         self.assertEqual(worker["cap_drop"], ["ALL"])
         self.assertIn("--healthcheck", worker["healthcheck"]["test"])
@@ -3050,7 +4926,32 @@ class StackContractTests(unittest.TestCase):
         self.assertTrue(app["read_only"])
         self.assertEqual(app["cap_drop"], ["ALL"])
         self.assertIn("health/ready", " ".join(app["healthcheck"]["test"]))
-        self.assertEqual(app["volumes"], ["documents:/data/documents"])
+        self.assertEqual(app["volumes"], [self.data_bind("documents", "/data/documents")])
+
+    def test_app_builds_mail_links_from_the_installers_derived_host_and_the_published_port(self):
+        # Issue #580: no operator key; self-host.sh derives VERWALINO_PUBLIC_HOST and the port is the published one.
+        services = self.stack["services"]
+        env = services["app"]["environment"]
+        self.assertEqual(env["HV_PUBLIC_HOST"], "${VERWALINO_PUBLIC_HOST-}")
+        self.assertEqual(env["HV_LOCAL_LINK_PORT"], "${VERWALINO_PORT:?missing port}")
+        self.assertEqual(services["app"]["ports"], ["127.0.0.1:${VERWALINO_PORT:?missing port}:8000"])
+        # Only the API sends mail links; no other service reads these keys.
+        for name, service in services.items():
+            if name != "app":
+                self.assertEqual([key for key in service.get("environment", {})
+                                  if key in ("HV_PUBLIC_HOST", "HV_LOCAL_LINK_PORT")], [], name)
+
+    def test_the_installers_mail_link_values_give_the_app_a_usable_origin(self):
+        from app.core.config import Settings
+        from app.services.mail_service import password_reset_available, public_origin
+
+        mail = dict(smtp_host="smtp.example.invalid", smtp_from="verwaltung@example.invalid", smtp_security="starttls")
+        for host, origin in (("", f"http://127.0.0.1:{TEST_PORT}"),
+                             ("verwaltung.example.org", "https://verwaltung.example.org")):
+            with self.subTest(host=host):
+                config = Settings(_env_file=None, public_host=host, local_link_port=str(TEST_PORT), **mail)
+                self.assertEqual(public_origin(config), origin)
+                self.assertTrue(password_reset_available(config))
 
     def test_app_defaults_parse_as_selfhost_with_mail_disabled(self):
         from app.core.config import Settings
@@ -3171,8 +5072,8 @@ class ReleaseBundleGuardTests(unittest.TestCase):
         # and are made by the script itself), or a path built from $0 or BASH_SOURCE (the third check
         # pins the single BASH_SOURCE that defines ROOT; an unquoted $0 is not seen).
         source = (ROOT / "scripts/self-host.sh").read_text()
-        # ROOT is the installation directory. The script creates its own configuration and backups.
-        created = {".env.selfhost", "backups"}
+        # ROOT is the installation directory. The script creates config, backups and the two data subdirectories.
+        created = {".env.selfhost", "backups", "infra/data"}
         referenced = set(re.findall(r'\$\{?ROOT\}?"?/([\w.][\w./-]*)', source))
         self.assertEqual(sorted(referenced - set(RELEASE_ASSETS.values()) - created), [])
         # A path derived another way would escape the scan above.
@@ -3252,7 +5153,8 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
     suite.addTests(loader.loadTestsFromTestCase(ArchiveContractTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
-                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_")))
+                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_",
+                                       "test_doctor_never_started_", "test_move_data_")))
     return suite
 
 

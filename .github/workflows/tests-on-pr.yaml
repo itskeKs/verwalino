@@ -166,7 +166,7 @@ jobs:
   backend-checks:
     name: Backend checks (ruff, installer, collection)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       UV_LOCKED: "1"
     steps:

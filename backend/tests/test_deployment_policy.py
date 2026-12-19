@@ -145,4 +145,73 @@ async def test_selfhost_smtp_and_public_host_enable_mail_and_public_metadata(cli
     assert response.json()['mail_available'] is True
 
 
+def _mail_settings(**changes):
+    """A Settings object (no .env file) with usable SMTP and exactly the link settings the test names."""
+    values = {'smtp_host': '127.0.0.1', 'smtp_port': 1025, 'smtp_from': 'verwaltung@example.invalid',
+              'smtp_security': 'plain', 'public_host': None, 'local_link_port': None, 'deployment_mode': 'selfhost'}
+    return Settings(_env_file=None, **(values | changes))
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('changes,origin', [
+    # The portable installer publishes the app on 127.0.0.1:<port> and passes only the port (issue #580).
+    ({'local_link_port': 18080}, 'http://127.0.0.1:18080'),
+    ({'public_host': '', 'local_link_port': 1}, 'http://127.0.0.1:1'),
+    ({'local_link_port': 65535}, 'http://127.0.0.1:65535'),
+    # A valid public host always wins and keeps HTTPS; the port is not part of the link then.
+    ({'public_host': 'verwaltung.example.org', 'local_link_port': 18080}, 'https://verwaltung.example.org'),
+    ({'public_host': 'verwaltung.example.org'}, 'https://verwaltung.example.org'),
+    ({'deployment_mode': 'hosted', 'public_host': 'signup.example.test', 'local_link_port': 18080},
+     'https://signup.example.test'),
+])
+def test_mailbox_links_use_the_public_host_or_the_installers_loopback_port(changes, origin):
+    from app.services.mail_service import password_reset_available, public_origin
+
+    config = _mail_settings(**changes)
+    assert public_origin(config) == origin
+    assert password_reset_available(config) is True
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('changes', [
+    {},  # neither a host nor a port
+    {'public_host': ''},
+    {'deployment_mode': 'hosted', 'local_link_port': 18080},  # hosted never links over HTTP
+    {'deployment_mode': 'hosted', 'public_host': '', 'local_link_port': 18080},
+    {'public_host': 'bad..example.test', 'local_link_port': 18080},  # an invalid host is refused, never replaced
+    {'public_host': 'https://verwaltung.example.org', 'local_link_port': 18080},
+    {'public_host': 'verwaltung.example.org:8443', 'local_link_port': 18080},
+    {'public_host': ' ', 'local_link_port': 18080},
+    {'local_link_port': 0},
+    {'local_link_port': 65536},
+    {'local_link_port': -1},
+])
+def test_mailbox_links_are_refused_without_a_valid_origin(changes):
+    from app.services.mail_service import MailConfigurationError, password_reset_available, public_origin
+
+    config = _mail_settings(**changes)
+    with pytest.raises(MailConfigurationError, match='HV_PUBLIC_HOST'):
+        public_origin(config)
+    assert password_reset_available(config) is False
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('changes,available', [
+    ({'public_host': None, 'local_link_port': 18080}, True),
+    ({'public_host': None, 'local_link_port': None}, False),
+    ({'public_host': None, 'local_link_port': 18080, 'deployment_mode': 'hosted'}, False),
+    ({'public_host': 'bad..example.test', 'local_link_port': 18080}, False),
+    ({'public_host': 'signup.example.test', 'local_link_port': 18080}, True),
+])
+async def test_meta_offers_mail_on_a_portable_install_with_smtp_and_only_the_link_port(
+        client_unauth, signup_mail, monkeypatch, changes, available):
+    from app.core.config import settings
+
+    for field, value in changes.items():
+        monkeypatch.setattr(settings, field, value)
+    response = await client_unauth.get('/api/meta')
+    assert response.status_code == 200
+    assert response.json()['mail_available'] is available
+
+
 from tests.signup_support import signup_mail as signup_mail  # noqa: E402,F401

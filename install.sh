@@ -4,20 +4,22 @@ main() {
 set -euo pipefail
 export LC_ALL=C
 
-fail() { printf 'Install failed: %s\n' "$1" >&2; exit 1; }
+fail() { printf 'Installation fehlgeschlagen: %s\n' "$1" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-Usage: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN] [--port PORT]
+Usage: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN | --proxy DOMAIN] [--port PORT]
                        [--offline-bundle DIR] [--force]
 Default: latest stable release, ./verwalino, HTTP on 127.0.0.1:18080.
 Requires Bash, Docker/Compose >= 2.24 with a reachable daemon, OpenSSL,
 curl or wget, and sha256sum or shasum. Cosign is optional for signature checks.
+--https uses the bundled Caddy for TLS; --proxy expects your own reverse proxy
+  to terminate TLS and leaves ports 80/443 free. Use one of the two.
 --offline-bundle reads flat release assets locally and requires --version.
   No download/registry lookup is made by this wrapper; start still pulls images
   and needs registry access. With cosign, supply trusted trusted_root.json
   in the offline bundle directory to verify without fetching service keys.
 --force retries an existing config with the same image, preserving its bytes.
-  It cannot upgrade or reconfigure; omit --https and --port when retrying.
+  It cannot upgrade or reconfigure; omit --https, --proxy and --port when retrying.
 A non-empty DIR without .env.selfhost also requires --force to replace files.
 Runs init, then doctor if available (failure stops installation), then start.
 Writes installation files only under DIR; never overwrites .env.selfhost.
@@ -26,72 +28,74 @@ HELP
 }
 
 version='' directory=./verwalino offline='' force=0
-https='' port='' stage=''
+https='' proxy='' port='' stage=''
 while [[ "$#" -gt 0 ]]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --force) force=1; shift ;;
-        --version|--dir|--https|--port|--offline-bundle)
-            [[ "$#" -ge 2 && -n "$2" && "$2" != --* ]] || fail "Missing value for $1."
+        --version|--dir|--https|--proxy|--port|--offline-bundle)
+            [[ "$#" -ge 2 && -n "$2" && "$2" != --* ]] || fail "Für $1 fehlt ein Wert."
             case "$1" in
                 --version) version="$2" ;;
                 --dir) directory="$2" ;;
                 --https) https="$2" ;;
+                --proxy) proxy="$2" ;;
                 --port) port="$2" ;;
                 --offline-bundle) offline="$2" ;;
             esac
             shift 2 ;;
-        *) fail "Unknown option: $1 (see --help)." ;;
+        *) fail "Unbekannte Option: $1. Siehe --help." ;;
     esac
 done
-[[ -z "$offline" || -n "$version" ]] || fail '--offline-bundle requires --version vX.Y.Z.'
+[[ -z "$https" || -z "$proxy" ]] || fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
+[[ -z "$offline" || -n "$version" ]] || fail 'Geben Sie für --offline-bundle auch --version vX.Y.Z an.'
 stable_version() { [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
-[[ -z "$version" ]] || stable_version "$version" || fail 'Use a stable version vX.Y.Z (no prereleases or leading zeroes).'
+[[ -z "$version" ]] || stable_version "$version" || fail 'Geben Sie eine stabile Version im Format vX.Y.Z an. Vorabversionen und führende Nullen sind nicht erlaubt.'
 
 # Resolve paths before changing directory. Never inherit an external config path.
 [[ "$directory" = /* ]] || directory="$PWD/$directory"
 [[ -z "$offline" || "$offline" = /* ]] || offline="$PWD/$offline"
-[[ ! -L "$directory" ]] || fail 'Symlink installation directories are refused.'
+[[ ! -L "$directory" ]] || fail 'Das Installationsverzeichnis darf kein symbolischer Link sein.'
 export VERWALINO_CONFIG="$directory/.env.selfhost"
-[[ ! -L "$VERWALINO_CONFIG" ]] || fail 'Symlink configurations are refused.'
+[[ ! -L "$VERWALINO_CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
-    [[ "$force" = 1 ]] || fail 'Configuration exists; use --force to retry the same release without changing it.'
-    [[ -z "$https" && -z "$port" ]] || fail '--force cannot reconfigure an existing installation.'
+    [[ "$force" = 1 ]] || fail 'Die Konfiguration ist bereits vorhanden. Verwenden Sie --force, um die Installation derselben Version zu wiederholen, ohne die Konfiguration zu ändern.'
+    [[ -z "$https" && -z "$proxy" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
 fi
 for path in scripts infra infra/db install.sh scripts/self-host.sh infra/docker-compose.yml \
             infra/Caddyfile infra/db/prod-init.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.json; do
-    [[ ! -L "$directory/$path" ]] || fail "Symlink destination refused: $path."
+    [[ ! -L "$directory/$path" ]] || fail "Das Ziel $path ist ein symbolischer Link. Die Installation wurde abgebrochen."
 done
 
 if [[ -d "$directory" && ! -e "$VERWALINO_CONFIG" && "$force" != 1 ]]; then
     for path in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
         [[ ! -e "$path" && ! -L "$path" ]] \
-            || fail 'Installation directory is not empty; use --force to replace installation files.'
+            || fail 'Das Installationsverzeichnis ist nicht leer. Verwenden Sie --force, um die Installationsdateien zu ersetzen.'
     done
 fi
 
-command -v docker >/dev/null || fail 'Docker with Compose >= 2.24 is required.'
-compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose >= 2.24 is required.'
+command -v docker >/dev/null || fail 'Docker mit Compose ab Version 2.24 ist erforderlich.'
+compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose ab Version 2.24 ist erforderlich.'
 # Same rule as doctor_version_at_least in scripts/self-host.sh, which is not downloaded yet.
 [[ "$compose_version" =~ ^v?([0-9]+)\.([0-9]+)(\.|$) ]] \
     && (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 24) )) \
-    || fail 'Docker Compose >= 2.24 is required.'
-docker info >/dev/null 2>&1 || fail 'Docker daemon is unreachable; start Docker and check your access.'
-command -v openssl >/dev/null || fail 'OpenSSL is required to generate installation secrets.'
+    || fail 'Docker Compose ab Version 2.24 ist erforderlich.'
+docker info >/dev/null 2>&1 || fail 'Der Docker-Daemon ist nicht erreichbar. Starten Sie Docker und prüfen Sie Ihre Zugriffsrechte.'
+command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um Passwörter und Schlüssel für die Installation zu erzeugen.'
 if command -v curl >/dev/null; then downloader=curl
 elif command -v wget >/dev/null; then downloader=wget
-else fail 'Install curl or wget to download release assets.'
+else fail 'Installieren Sie curl oder wget, um die Release-Dateien herunterzuladen.'
 fi
 if command -v sha256sum >/dev/null; then checksum=sha256sum
 elif command -v shasum >/dev/null; then checksum=shasum
-else fail 'Install sha256sum or shasum to verify release checksums.'
+else fail 'Installieren Sie sha256sum oder shasum, um die Prüfsummen der Release-Dateien zu überprüfen.'
 fi
 
 download() {
     if [[ "$downloader" = curl ]]; then
-        curl -fsSL --proto '=https' --proto-redir '=https' -o "$2" "$1" || fail "Download failed: $1."
+        curl -fsSL --proto '=https' --proto-redir '=https' -o "$2" "$1" || fail "Der Download ist fehlgeschlagen: $1."
     else
-        wget --https-only -q -O "$2" "$1" || fail "Download failed: $1."
+        wget --https-only -q -O "$2" "$1" || fail "Der Download ist fehlgeschlagen: $1."
     fi
 }
 cleanup() { [[ -z "$stage" ]] || rm -rf "$stage"; }
@@ -106,18 +110,18 @@ if [[ -z "$version" ]]; then
     download 'https://api.github.com/repos/itskeKs/verwalino/releases/latest' "$stage/latest.json"
     version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$stage/latest.json")
     if grep -Eq '"prerelease"[[:space:]]*:[[:space:]]*true' "$stage/latest.json"; then
-        fail 'The API did not return a stable release.'
+        fail 'Die API hat keine stabile Version zurückgegeben.'
     fi
-    stable_version "$version" || fail 'The API did not return a stable version vX.Y.Z.'
+    stable_version "$version" || fail 'Die API hat keine stabile Version im Format vX.Y.Z zurückgegeben.'
 fi
-printf 'Installing Verwalino %s in %s\n' "$version" "$directory"
+printf 'Verwalino %s wird in %s installiert.\n' "$version" "$directory"
 
 # GitHub assets are flat; the verified files are arranged for self-host.sh below.
 payload=(install.sh self-host.sh docker-compose.yml Caddyfile prod-init.sh env.example IMAGE_DIGEST)
 assets=("${payload[@]}" SHA256SUMS SHA256SUMS.sigstore.json)
 for file in "${assets[@]}"; do
     if [[ -n "$offline" ]]; then
-        [[ -f "$offline/$file" && ! -L "$offline/$file" ]] || fail "Missing regular bundle file: $file."
+        [[ -f "$offline/$file" && ! -L "$offline/$file" ]] || fail "Im Paket fehlt eine reguläre Datei: $file."
         cp "$offline/$file" "$stage/$file"
     else
         download "https://github.com/itskeKs/verwalino/releases/download/$version/$file" "$stage/$file"
@@ -131,15 +135,15 @@ if command -v cosign >/dev/null; then
         --certificate-identity "$identity" --certificate-oidc-issuer "$issuer")
     if [[ -n "$offline" ]]; then
         [[ -f "$offline/trusted_root.json" && ! -L "$offline/trusted_root.json" ]] \
-            || fail 'Offline cosign verification requires independently trusted trusted_root.json in the bundle directory.'
+            || fail 'Für die Offline-Prüfung mit Cosign muss eine vertrauenswürdige trusted_root.json aus einer unabhängigen Quelle im Paketverzeichnis liegen.'
         cp "$offline/trusted_root.json" "$stage/trusted_root.json"
         verify_args+=(--trusted-root "$stage/trusted_root.json")
     fi
     TUF_ROOT="$stage/.sigstore" cosign "${verify_args[@]}" "$stage/SHA256SUMS" \
-        || fail 'Checksum signature verification failed.'
+        || fail 'Die Signatur der Prüfsummendatei konnte nicht bestätigt werden.'
 else
-    printf 'Cosign is not installed; checksum signature has NOT been verified.\n'
-    printf 'Install cosign, then verify (or verify a downloaded bundle before running it):\n'
+    printf 'Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft. Die Signaturprüfung ist optional. Die Installation wird fortgesetzt.\n'
+    printf 'Wenn Sie die Signatur prüfen möchten, installieren Sie Cosign und führen Sie den folgenden Befehl aus. Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun.\n'
     printf 'cosign verify-blob --bundle %q --certificate-identity %q --certificate-oidc-issuer %q %q\n' \
         "$directory/SHA256SUMS.sigstore.json" "$identity" "$issuer" "$directory/SHA256SUMS"
 fi
@@ -147,29 +151,29 @@ fi
 # Do not let an incomplete manifest, duplicate entry or foreign path skip a file.
 seen='|' count=0
 while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ "$line" =~ ^([a-f0-9]{64})[[:space:]][\ *]([a-zA-Z0-9._-]+)$ ]] || fail 'Malformed checksum entry.'
+    [[ "$line" =~ ^([a-f0-9]{64})[[:space:]][\ *]([a-zA-Z0-9._-]+)$ ]] || fail 'Ungültiger Prüfsummeneintrag.'
     expected="${BASH_REMATCH[1]}" file="${BASH_REMATCH[2]}"
     case "$file" in
         install.sh|self-host.sh|docker-compose.yml|Caddyfile|prod-init.sh|env.example|IMAGE_DIGEST) ;;
-        *) fail "Unexpected checksum file: $file." ;;
+        *) fail "Unerwartete Datei in der Prüfsummenliste: $file." ;;
     esac
-    [[ "$seen" != *"|$file|"* ]] || fail "Duplicate checksum entry: $file."
+    [[ "$seen" != *"|$file|"* ]] || fail "Doppelter Prüfsummeneintrag: $file."
     seen="$seen$file|"
     count=$((count + 1))
     if [[ "$checksum" = sha256sum ]]; then actual=$(sha256sum "$stage/$file")
     else actual=$(shasum -a 256 "$stage/$file")
     fi
-    [[ "${actual%% *}" = "$expected" ]] || fail "Checksum mismatch: $file."
+    [[ "${actual%% *}" = "$expected" ]] || fail "Die Prüfsumme stimmt nicht überein: $file."
 done < "$stage/SHA256SUMS"
-[[ "$count" = "${#payload[@]}" ]] || fail 'Checksum manifest does not cover every bundle file.'
-printf 'All %s release payload checksums verified.\n' "$count"
+[[ "$count" = "${#payload[@]}" ]] || fail 'Die Prüfsummenliste enthält nicht alle Release-Dateien.'
+printf 'Alle %s Prüfsummen der Release-Dateien wurden überprüft.\n' "$count"
 
 digest=$(cat "$stage/IMAGE_DIGEST")
-[[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'IMAGE_DIGEST must contain one SHA-256 image index digest.'
+[[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'IMAGE_DIGEST muss genau einen SHA-256-Digest des Image-Index enthalten.'
 image="ghcr.io/itskeks/verwalino@$digest"
 if [[ -e "$VERWALINO_CONFIG" ]]; then
     saved_image=$(sed -n 's/^VERWALINO_IMAGE=//p' "$VERWALINO_CONFIG")
-    [[ "$saved_image" = "$image" ]] || fail '--force cannot change the configured image; select the original --version.'
+    [[ "$saved_image" = "$image" ]] || fail 'Mit --force können Sie das konfigurierte Image nicht ändern. Geben Sie die ursprüngliche Version mit --version an.'
 fi
 
 mkdir -p "$directory/scripts" "$directory/infra/db"
@@ -182,20 +186,29 @@ for file in install.sh env.example IMAGE_DIGEST SHA256SUMS SHA256SUMS.sigstore.j
     mv "$stage/$file" "$directory/$file"
 done
 cd "$directory"
+printf '%s\n' 'Der Installer richtet Verwalino ein, prüft die Installation und startet Verwalino.' \
+    'Wenn die Ausgabe unten „bash scripts/self-host.sh start“ empfiehlt, führt der Installer diesen Befehl nach erfolgreichen Prüfungen für Sie aus. Schlägt eine Prüfung fehl, bricht der Installer mit einer Fehlermeldung ab.'
 if [[ -e "$VERWALINO_CONFIG" ]]; then
-    bash scripts/self-host.sh init </dev/null || fail 'Self-host init failed.'
+    bash scripts/self-host.sh init </dev/null || fail 'Die Einrichtung mit „init“ ist fehlgeschlagen.'
 else
     init_args=(--image "$image")
     [[ -z "$https" ]] || init_args+=(--https "$https")
+    [[ -z "$proxy" ]] || init_args+=(--proxy "$proxy")
     [[ -z "$port" ]] || init_args+=(--port "$port")
-    bash scripts/self-host.sh init "${init_args[@]}" </dev/null || fail 'Self-host init failed.'
+    bash scripts/self-host.sh init "${init_args[@]}" </dev/null || fail 'Die Einrichtung mit „init“ ist fehlgeschlagen.'
 fi
 help_text=$(bash scripts/self-host.sh help </dev/null 2>&1 || true)
 if [[ "$help_text" == *doctor* ]]; then
-    bash scripts/self-host.sh doctor </dev/null || fail 'Self-host doctor check failed.'
+    bash scripts/self-host.sh doctor </dev/null || fail 'Die Prüfung mit „doctor“ ist fehlgeschlagen.'
 fi
+printf 'Verwalino wird jetzt gestartet. Das kann einige Minuten dauern.\n'
 # Keep stdout/stderr attached: never capture or persist the setup token.
-bash scripts/self-host.sh start </dev/null || fail 'Self-host start failed; retry this release with --force after resolving the error.'
+bash scripts/self-host.sh start </dev/null || fail 'Verwalino konnte nicht gestartet werden. Beheben Sie den Fehler und wiederholen Sie die Installation derselben Version mit --force.'
+# Only after a successful start. PWD is the cleaned absolute installation directory.
+printf 'Installation abgeschlossen. Mit diesen Befehlen können Sie die Installation später prüfen.\n  cd %q\n  bash scripts/self-host.sh status\n' "$PWD"
+if [[ "$help_text" == *doctor* ]]; then
+    printf '  bash scripts/self-host.sh doctor\n'
+fi
 }
 
 main "$@"

@@ -193,8 +193,10 @@ corrections. See the [reserve correction rules](m4-weg-abrechnung.md#maintenance
 ## Portable Operation (2026-10-23)
 
 `scripts/self-host.sh` and `infra/docker-compose.yml` provide the portable
-first-installation path (project `verwalino`). The hosted instance on the Contabo
-server uses the same installer in HTTPS mode; `scripts/deploy-server.sh` and
+first-installation path (project `verwalino`), with PostgreSQL and documents bound
+to the host's [portable data directory](../DEPLOY.md#portable-data-directory). The
+hosted instance on the Contabo server uses the managed HTTPS Compose overlay,
+which keeps the existing named volumes. `scripts/deploy-server.sh` and
 `.github/workflows/deploy.yaml` deploy published release images with a backup
 before migration. Web app, private PostgreSQL DB and one-off migration/admin jobs
 use the existing image; only Ops receives migrator rights. The default is
@@ -1098,13 +1100,26 @@ sign-up page reads it. The sub-processor
 notice (30 days ahead, 21-day objection from receipt, Q14) is the operator command
 `python -m app.operator_notice subprocessor-notice --notice-id … --subprocessor …
 --effective-date … [--dry-run]`: it sends the existing `operator_notice` template
-to every organization's OWNER_ADMINs and writes one audit event per organization
-(notice id, effective date, objection deadline); a second run for the same notice
-id sends nothing.
+to every organization's OWNER_ADMINs and writes one audit event per notified recipient
+(notice id, sub-processor, recipient, effective date, objection deadline); a second run
+for the same notice id sends nothing to a recipient that has an event. The periods count
+from the Berlin day (`booking_date`, #749) read per recipient right before the notice is
+handed to the mail transport: the objection deadline in the mail and in the event is that
+day plus 21 days, and the effective date must be at least 30 days after that day. The
+command refuses an effective date that is already too close when it starts. When midnight
+passes during a run and the effective date is then too close for the recipients still
+unsent, none of them is sent a shortened notice; each is listed as not delivered (exit
+code 1, no event). When the Berlin day has changed once the transport has returned, that
+notice is not recorded either and the recipient is listed the same way; the mail may have
+arrived with dates one day short, and the rerun's notice replaces it. The operator reruns
+the same notice id, with a later `--effective-date` when the old one is now less than 30
+days away; the rerun skips everyone already notified, who keep the effective date and
+deadline of their own notice, and sends the rest with the dates of its own send day.
 
 Mail uses the shared SMTP transport after the HTTP response body. Hosted startup
-requires SMTP and a valid `HV_PUBLIC_HOST`; confirmation links always use HTTPS
-and never derive their origin from request headers. The public routing hostname
+requires SMTP and a valid `HV_PUBLIC_HOST`, also when `HV_LOCAL_LINK_PORT` is set;
+signup stays hosted and HTTPS only, and confirmation links never derive their origin
+from request headers. The public routing hostname
 also configures deployment routing; no second public URL setting is introduced.
 Failed mail submission retains pending state and the generic response. The
 `self_service_signup.feature` journey submits over real SMTP to the digest-pinned
@@ -1158,7 +1173,13 @@ GET requests never provision a tenant.
 A filled honeypot returns the same receipt before side effects. Other requests
 perform equivalent Argon2 dummy hashing and mail construction outside transactions;
 only active, unambiguous principals get mail, submitted after the response body.
-SMTP and a trusted `HV_PUBLIC_HOST` routing hostname are required; links use HTTPS. The public metadata boolean
+SMTP and a link origin from the configuration are required (`mail_service.public_origin`, never request
+headers): `https://<HV_PUBLIC_HOST>` for a valid routing hostname; with an empty or unset one, in selfhost mode only,
+`http://127.0.0.1:<HV_LOCAL_LINK_PORT>`. The portable installer sets both without an operator key: Compose passes
+`VERWALINO_PUBLIC_HOST` (the domain in HTTPS and proxy modes, empty in local mode, derived by `scripts/self-host.sh`) as
+`HV_PUBLIC_HOST` and the published loopback port as `HV_LOCAL_LINK_PORT`. An invalid `HV_PUBLIC_HOST` is refused, not
+replaced by the port, and hosted mode never uses the port. The same origin serves invitation links. The public
+metadata boolean
 `mail_available` exposes only configuration usability; login hides the recovery link
 without it. Missing configuration logs one WARNING per process, with no addresses.
 No SMTP probe or tenant data is exposed.
@@ -1322,7 +1343,7 @@ error handler builds. The 429 never depends on the address and the 409 body is
 unchanged below the bound. No migration: the table and its grants are the ones of 0142.
 
 **Invitation refusals (issue #940):** `POST /api/users/invitations` asks
-`public.signup_email_registered` across organizations and answers a taken address, of
+`public.signin_address_taken` across organizations and answers a taken address, of
 the own or of any other organization, with the same generic `409` as the user creation
 (no lookup tells the own organization apart, so the answer cannot either). Its refusals
 use the mechanism above unchanged: `admit_address_attempt` reserves one count in each of
@@ -1339,6 +1360,19 @@ taken before the recipient and IP windows (scopes `user_invitation_organization`
 a refusal sends no mail and must not spend those windows (the hosted IP window is 10),
 and a request that fails later (an open invitation for the address, a window) is rolled
 back with its reservations, so only taken addresses count. No migration.
+
+**Sign-in address lookup (issue #1362, revision 0244):** whether an address is the sign-in address of a
+user of any organization (global uniqueness, #134) is answered to a runtime role only by
+`public.signin_address_taken(org, address)`. The definer function `signup_email_registered(text)`
+(0144, row security off) that it wraps is no longer executable by `app_rw`, `app_worker` or `app_review`
+(0183 had granted `app_rw` and with it `app_worker`); the definer functions of signup, invitation
+acceptance and provisioning call it with their owner's rights. `signin_address_taken` refuses with
+SQLSTATE `42501` and the one message `Current administrator required`, whatever the address, unless
+`session_user` is `app_rw`, `org` is the session's `app.current_org_id` and `scope_actor_role(org)` is
+`OWNER_ADMIN`; `app_review` has no EXECUTE at all. Its two callers pass the authenticated organization:
+the invitation above and the organization import, which keeps an archived user's address off a live one
+(`@imported.archive.invalid`). Both run in the administrator's request session, the same one for which
+`organization_import_admission` answers. The downgrade drops it and gives `app_rw` the raw lookup back.
 
 **Invitation mails per address (issue #969):** `POST /api/users/invitations` and
 `POST /api/users/invitations/{id}/resend` limit the mails a recipient gets, without
@@ -1426,7 +1460,7 @@ This section refines the SDD entities (§11/§13) with (a) tenant scoping, (b) t
 | **Monetary amounts (I4)** | **`NUMERIC(14,2)`** for EUR amounts — **never** `float`/`double`/`real`. Sign allowed (back payment/credit). | Exact decimal arithmetic; floating point is ruled out for money (rounding errors, not audit-proof). |
 | **Shares/keys** | MEA (Miteigentumsanteil, co-ownership share) and distribution shares as **`NUMERIC`** with sufficient scale (e.g., `NUMERIC(12,6)` for shares/numerator-denominator) — stored exactly, not rounded; rounding only at the final presentation (rule comes with M3). | Settlement reliability; rounding is a deliberate, documented operation, not a side effect of floating point. |
 | **Timestamps** | `created_at`, `updated_at` as `TIMESTAMPTZ` (UTC). | Traceability, time zone safety. |
-| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL that works out and compares a retention end reads it too since revision 0232 (#1209): `retention_base_until` takes the year of a retained row's `created_at` or `registered_at` as `(<stamp> AT TIME ZONE 'Europe/Berlin')::date` and, for a row without any date, the German day of today; `organization_deletion_preview` and `apply_person_privacy` compare with `(now() AT TIME ZONE 'Europe/Berlin')::date`; `organization_retention_plan` and the status of a person take their ends from `retention_base_until`. `backend/tests/test_booking_day_guard.py` reads every module of `backend/app/` and fails, naming file and line, for a `date.today()`; a `.date()`, `.year`, `.month` or `.day` of an instant read in UTC or stored as a timestamp (`datetime.now(...)`, a `*_at` column or attribute, `.astimezone(timezone.utc)`, a name or `datetime` parameter that holds one); a `.date()` of anything not moved to a zone first (the two bank-file parsers that read the day a document states are the one reasoned entry in `ALLOWED`); `CURRENT_DATE`, `current_timestamp::date`, `CAST(now() AS date)`, `extract(year FROM now())` or the same of a `*_at` column in SQL text; and `func.current_date()`, `func.date(...)`, `func.date_trunc(...)`, `cast(..., Date)` or `extract(...)` of a bare timestamp. The dunning notices read the reference day and year the same way (`DunningService`); a window that is no booking day, such as the monthly AI spend window of `organization_quota_usage` and `organization_ai_monthly_usage`, stays on UTC; `backend/tests/test_retention_german_time.py` checks the SQL functions under session time zones that bracket Berlin. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
+| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL that works out and compares a retention end reads it too since revision 0232 (#1209): `retention_base_until` takes the year of a retained row's `created_at` or `registered_at` as `(<stamp> AT TIME ZONE 'Europe/Berlin')::date` and, for a row without any date, the German day of today; `organization_deletion_preview` and `apply_person_privacy` compare with `(now() AT TIME ZONE 'Europe/Berlin')::date`; `organization_retention_plan` and the status of a person take their ends from `retention_base_until`. The answer of a person's privacy command (`DsgvoService._apply_privacy_command`, both the deletion request and the explicit anonymization) takes its reference day from the same transaction (`DsgvoRepository.transaction_day`), so it names the day `apply_person_privacy` decided on also across German midnight (#1363); the status preview reads `booking_date` of the moment. `backend/tests/test_booking_day_guard.py` reads every module of `backend/app/` and fails, naming file and line, for a `date.today()`; a `.date()`, `.year`, `.month` or `.day` of an instant read in UTC or stored as a timestamp (`datetime.now(...)`, a `*_at` column or attribute, `.astimezone(timezone.utc)`, a name or `datetime` parameter that holds one); a `.date()` of anything not moved to a zone first (the two bank-file parsers that read the day a document states are the one reasoned entry in `ALLOWED`); `CURRENT_DATE`, `current_timestamp::date`, `CAST(now() AS date)`, `extract(year FROM now())` or the same of a `*_at` column in SQL text; and `func.current_date()`, `func.date(...)`, `func.date_trunc(...)`, `cast(..., Date)` or `extract(...)` of a bare timestamp. The dunning notices read the reference day and year the same way (`DunningService`); a window that is no booking day, such as the monthly AI spend window of `organization_quota_usage` and `organization_ai_monthly_usage`, stays on UTC; `backend/tests/test_retention_german_time.py` checks the SQL functions under session time zones that bracket Berlin. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
 | **Temporal validity** | History tables: `valid_from DATE NOT NULL`, `valid_to DATE NULL` (NULL = open). | I3 (chronological integrity); pro rata periods. |
 | **Soft/append semantics** | No hard deletes on history- or voucher-bearing tables; status fields instead of deletion. | I2/I3 and GDPR blocking concept (Section 3.3). |
 | **Money precision note** | Consistently `Decimal`/decimal type on the application side; no implicit float conversions (see stack, Section 6). | I4 throughout from storage to computation. |
@@ -1789,7 +1823,7 @@ A `SECURITY DEFINER` function in `public` runs with its owner's rights and row s
 
 A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list.
 
-Every other definer function can be called by a role that may execute it with any organization's ids, so isolation rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` (issue #972) has one line per definer function a runtime role may execute: the role that holds EXECUTE by name (`app_worker` inherits `app_rw`), the caller (a file under `backend/app/` that calls it, or the row-level security policy whose expression runs it with the caller's rights) and how it binds the caller's organization: `org` (compares its organization with `app.current_org_id`, itself or through `scope_actor_role`, `lock_intake` or an access helper, before it reads or writes a row), `token` (a worker or import job's lease or fence token in the current organization), `pre-auth` (sign-in lookup, session check, signup, invitation, password reset and first setup, which run before a session exists) or `global` (`signup_email_registered`: sign-in addresses are unique across organizations). The test checks that each named file calls the function in its code (a `func.` call or an SQL string, never a comment or a docstring) with an argument count that the overload accepts, so that two overloads are told apart, and that the expression of each named policy runs the exact function, directly or through the invoker functions it calls. A revision that grants a definer function to a runtime role adds its line; a function no runtime path calls is revoked instead of listed. A definer function that only other definer functions or definer triggers call needs no runtime grant, because the inner call runs with the owner's rights; revision 0237 revoked thirteen such functions from `app_rw`, and the file probes each as `app_rw` under organization B with organization A's real ids and with guesses and requires SQLSTATE `42501` for both. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
+Every other definer function can be called by a role that may execute it with any organization's ids, so isolation rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` (issue #972) has one line per definer function a runtime role may execute: the role that holds EXECUTE by name (`app_worker` inherits `app_rw`), the callers (the files under `backend/app/` that call it, or the row-level security policy whose expression runs it with the caller's rights) and how it binds the caller's organization: `org` (compares its organization with `app.current_org_id`, itself or through `scope_actor_role`, `lock_intake` or an access helper, before it reads or writes a row), `token` (a worker or import job's lease or fence token in the current organization), `pre-auth` (sign-in lookup, session check, signup, invitation, password reset and first setup, which run before a session exists) or `administrator` (`signin_address_taken`: answers across organizations only for the current administrator of the organization it is called for, in an `app_rw` session, and refuses everyone else with `42501`; the test checks its body for the session-role check, `OWNER_ADMIN` and `42501`). The test checks that each named file calls the function in its code (a `func.` call or an SQL string, never a comment or a docstring) with an argument count that the overload accepts, so that two overloads are told apart, and that the expression of each named policy runs the exact function, directly or through the invoker functions it calls. A revision that grants a definer function to a runtime role adds its line; a function no runtime path calls is revoked instead of listed. A definer function that only other definer functions or definer triggers call needs no runtime grant, because the inner call runs with the owner's rights; revision 0237 revoked thirteen such functions from `app_rw`, and the file probes each as `app_rw` under organization B with organization A's real ids and with guesses and requires SQLSTATE `42501` for both. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
 
 ### 7.4 The concrete isolation test (`test_tenant_isolation.py`) — core of the M0 exit
 

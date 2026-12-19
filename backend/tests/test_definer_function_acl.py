@@ -1,4 +1,4 @@
-"""Who may execute the SECURITY DEFINER functions of the `public` schema (issues #719 and #972, revisions 0211, 0237).
+"""Who may execute the SECURITY DEFINER functions of the `public` schema (issues #719, #972 and #1362, revisions 0211, 0237 and 0244).
 
 A definer function runs with its owner's rights and, in this schema, with row security off. A role that may execute a
 definer *trigger* function can attach it to a temporary table of its own (the runtime role has the TEMP privilege) and
@@ -14,8 +14,8 @@ privilege buys for such a function is that probe. Hence, without exception:
 
 Every other definer function can be called by a role that may execute it with any organization's ids, so isolation
 rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` names each definer function a runtime role may
-execute, the role that holds EXECUTE by name, the caller (a file under `backend/app/`, or the row-level security policy
-whose expression runs it with the caller's rights) and how it binds the caller's organization. A runtime role executes
+execute, the role that holds EXECUTE by name, the callers (files under `backend/app/`, separated by a space, or the
+row-level security policy whose expression runs it with the caller's rights) and how it binds the caller's organization. A runtime role executes
 exactly the functions on the list: a revision that grants a new one adds its line here, with its caller and binding,
 and a function no runtime path calls any more is revoked (0237 revoked thirteen) instead of staying listed. A definer
 function that only other definer functions call needs no runtime grant: the inner call runs with the owner's rights.
@@ -29,8 +29,13 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
+from tests.test_invoice_source_custody import store as store, fixture
 from tests.test_m6_zahlungen import m6_seed as m6_seed  # noqa: F401  (organization A's rows the probes name)
+from tests.test_scoped_account_statements import client
+from tests.test_visual_extract_artifacts import basis
 
 RUNTIME_ROLES = ("app_rw", "app_worker", "app_review")
 REVISION = "migrations.versions.0211_definer_trigger_functions_closed"
@@ -47,9 +52,15 @@ BINDINGS = {
     # runs before a session exists (sign-in lookup, session check, signup, invitation, password reset, first setup):
     # refused while an organization is set, or answers only for a secret token or the exact credentials;
     "pre-auth",
-    # answers across organizations by design: sign-in addresses are unique across organizations (#134).
-    "global",
+    # answers across organizations by design (sign-in addresses are unique across organizations, #134), but only the
+    # current administrator of the organization it is called for, in an `app_rw` session; anyone else gets SQLSTATE
+    # 42501 and one constant message whatever the arguments. The body is checked against ADMINISTRATOR_GUARD below.
+    "administrator",
 }
+# What the body of an `administrator` function contains: the session role, the organization the session is set to, the
+# administrator role of that organization and the refusal.
+ADMINISTRATOR_GUARD = ("session_user<>'app_rw'", "current_setting('app.current_org_id'", "scope_actor_role(org)",
+                       "'OWNER_ADMIN'", "ERRCODE='42501'")
 
 # signature: (the runtime roles that hold EXECUTE by name, the caller, the binding). app_worker inherits app_rw.
 DEFINER_ALLOW_LIST = {
@@ -268,8 +279,8 @@ DEFINER_ALLOW_LIST = {
     "scope_actor_role(uuid)": ("app_rw app_review", "api/fristen.py", "org"),
     "scope_financial_inputs_classified(uuid,uuid)": ("app_rw", "services/financial_scope_service.py", "org"),
     "setup_first_organization(text,text,text,text,text)": ("app_rw", "api/setup.py", "pre-auth"),
+    "signin_address_taken(uuid,text)": ("app_rw", "api/user_invitations.py services/organization_import_service.py", "administrator"),
     "signup_confirmation(text)": ("app_rw", "api/signup.py", "pre-auth"),
-    "signup_email_registered(text)": ("app_rw", "api/user_invitations.py", "global"),  # the invitation (throttled, #940) and the import answer the same
     "source_partition_access(uuid,uuid,boolean)": ("app_rw", "services/allocation_treatment_service.py", "org"),
     "source_partition_status(uuid,uuid,uuid)": ("app_rw", "api/source_partitions.py", "org"),
     "source_security_status(uuid)": ("app_rw", "services/access_coverage_service.py", "org"),
@@ -288,7 +299,7 @@ DEFINER_ALLOW_LIST = {
     "visual_disclosure_list(uuid,uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
     "visual_disclosure_outgoing(uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
     "visual_disclosure_target(uuid,uuid,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
-    "visual_extract_content(uuid,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),  # looks its artifact up before the organization check (follow-up of #972)
+    "visual_extract_content(uuid,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),
     "visual_extract_history(uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_extract_service.py", "org"),
     "weg_draft_delete_reason(uuid,uuid)": ("app_rw", "repositories/settlement_repo.py", "org"),
     "withdraw_visual_disclosure(uuid,uuid,uuid,uuid,text,boolean)": ("app_rw", "services/visual_disclosure_service.py", "org"),
@@ -634,14 +645,17 @@ async def test_each_allow_list_line_names_its_caller_and_binding(migrator_sessio
     wrong = []
     for signature, (roles, caller, binding) in DEFINER_ALLOW_LIST.items():
         name = signature.split("(")[0]
+        overloads = [(sig, least, most) for sig, (other, least, most, _, _) in functions.items() if other == name]
         if not set(roles.split()) <= set(RUNTIME_ROLES) or binding not in BINDINGS:
             wrong.append((signature, roles, binding))
+        elif binding == "administrator" and not all(
+                part in (functions[signature][4] if signature in functions else "") for part in ADMINISTRATOR_GUARD):
+            wrong.append((signature, "its body does not refuse everyone but the current administrator"))
         elif caller.startswith("policy "):
             if signature not in _policy_executes(caller.removeprefix("policy "), policy_calls, functions):
                 wrong.append((signature, caller))
-        elif not (APP / caller).is_file() or signature not in _reached(
-                _file_calls(APP / caller, name),
-                [(sig, least, most) for sig, (other, least, most, _, _) in functions.items() if other == name]):
+        elif any(not (APP / file).is_file() or signature not in _reached(_file_calls(APP / file, name), overloads)
+                 for file in caller.split()):
             wrong.append((signature, caller))
     assert not wrong, "allow-list lines whose caller or binding does not hold:\n" + "\n".join(map(str, wrong))
 
@@ -727,3 +741,154 @@ async def test_revision_0237_revokes_execute_and_its_downgrade_restores_the_gran
         assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
     finally:
         await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+async def test_visual_extract_content_refuses_foreign_and_unknown_artifacts_equally(
+    migrator_session, app_rw_session, scope_seed, store, seed_data,
+):
+    # Confirm the patch is installed before exercising runtime denials.
+    definition = await migrator_session.scalar(text(
+        "SELECT pg_get_functiondef('public.visual_extract_content(uuid,uuid)'::regprocedure)"
+    ))
+    lookup = definition.index("SELECT * INTO artifact FROM public.visual_extract_artifact")
+    role_check = definition.find("IF session_user <> 'app_rw' THEN")
+    organization_check = definition.find("PERFORM public.lock_intake(org);")
+    assert 0 <= role_check < organization_check < lookup
+
+    ids = await fixture(migrator_session, scope_seed)
+    async with client(ids) as api:
+        _, _, first, _, body = await basis(api, ids)
+        reply = await api.post('/api/logical-documents/' + first['id'] + '/visual-extracts', json=body,
+                               headers={'Idempotency-Key': str(uuid.uuid4())})
+        assert reply.status_code == 201, reply.text
+
+    artifact = uuid.UUID(reply.json()['id'])
+    unknown = uuid.uuid4()
+    session = app_rw_session
+    await session.execute(text("SELECT set_config('app.current_org_id', :org, true), "
+                               "set_config('app.current_user_id', :actor, true)"),
+                          {'org': str(seed_data['org_b_id']), 'actor': str(seed_data['user_b_admin_id'])})
+    read_content = text('SELECT public.visual_extract_content(:org,:target)')
+    for org, message in ((ids['org'], 'Intake organization required'),
+                         (seed_data['org_b_id'], 'Visual extract inaccessible')):
+        for target in (artifact, unknown):
+            with pytest.raises(DBAPIError) as error:
+                async with session.begin_nested():
+                    await session.execute(read_content, {'org': org, 'target': target})
+            assert (error.value.orig.sqlstate, error.value.orig.__cause__.message) == ('42501', message)
+
+
+# ---------------------------------------------------------------------------
+# The sign-in address lookup (issue #1362). `signup_email_registered(text)` (0144) answers for any address whether it is
+# the sign-in address of a user of any organization, with row security off. Revision 0183 granted it to `app_rw` for two
+# runtime callers, and `app_worker` inherits the grant: any runtime role could ask it for any address outside the
+# invitation form's throttle (#940) and outside an import. A runtime role has no EXECUTE on it any more; the two runtime
+# callers ask `signin_address_taken(uuid,text)`, which answers only the current administrator of the organization it is
+# called for, and refuses everyone else with the same SQLSTATE for every address.
+# ---------------------------------------------------------------------------
+ADMINISTRATOR_REQUIRED = "Current administrator required"  # the one message of the function's refusal
+
+
+async def _answer(session, role, context, statement, params):
+    """What `role` gets from one statement with the session settings `context` (organization, user; None: none): the
+    value, or the refusal as (SQLSTATE, message); the work is rolled back."""
+    try:
+        async with session.begin_nested() as work:
+            try:
+                if context is not None:
+                    await session.execute(text("SELECT set_config('app.current_org_id', :o, true), "
+                                               "set_config('app.current_user_id', :u, true)"),
+                                          {"o": str(context[0]), "u": str(context[1])})
+                if role is not None:
+                    await session.execute(text(f"SET LOCAL ROLE {role}"))
+                return (await session.execute(text(statement), params)).scalar_one()
+            finally:
+                await work.rollback()
+    except Exception as exc:  # noqa: BLE001 - the state code and the message are the answer
+        refusal = getattr(exc, "orig", None)
+        return getattr(refusal, "sqlstate", repr(exc)), getattr(getattr(refusal, "__cause__", None), "message", None)
+
+
+async def _addresses(session, seed):
+    """Two reserved synthetic addresses (organization A's and B's administrator) and one nobody holds."""
+    emails = {user: (await session.execute(text('SELECT email FROM "user" WHERE id = :id'), {"id": str(user)})).scalar_one()
+              for user in (seed["user_a_admin_id"], seed["user_b_admin_id"])}
+    return emails[seed["user_a_admin_id"]], emails[seed["user_b_admin_id"]], f"{uuid.uuid4().hex}@example.invalid"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", RUNTIME_ROLES)
+@pytest.mark.parametrize("session_of", ["administrator of organization B", "no organization"])
+async def test_a_runtime_role_cannot_ask_the_registration_lookup_for_any_address(migrator_session, m6_seed, role, session_of):
+    """`app_rw`, `app_worker` (which inherits `app_rw`'s grants) and `app_review` get SQLSTATE 42501 for an address of
+    organization A, one of the own organization and one nobody holds, and the same message for all three, so that the
+    refusal says nothing about any."""
+    reserved_a, reserved_b, unregistered = await _addresses(migrator_session, m6_seed)
+    context = (m6_seed["org_b_id"], m6_seed["user_b_admin_id"]) if session_of != "no organization" else None
+    lookup = "SELECT public.signup_email_registered(:address)"
+    answers = [await _answer(migrator_session, role, context, lookup, {"address": address})
+               for address in (reserved_a, reserved_b, unregistered)]
+    assert answers[0][0] == "42501" and answers == [answers[0]] * 3
+
+
+@pytest.mark.asyncio
+async def test_the_administrators_lookup_answers_only_the_current_administrator_of_the_organization_it_is_called_for(
+    migrator_session, app_rw_session, m6_seed,
+):
+    """Organization B's administrator gets what the invitation form already says (a taken address of any organization is
+    taken, a free one is not); every other caller, also a runtime role under the wrong settings, gets 42501 for a reserved
+    and a free address alike."""
+    reserved_a, reserved_b, unregistered = await _addresses(migrator_session, m6_seed)
+    org_a, org_b = str(m6_seed["org_a_id"]), str(m6_seed["org_b_id"])
+    admin_b, clerk_a = (org_b, m6_seed["user_b_admin_id"]), (org_a, m6_seed["user_a_clerk_id"])
+    lookup = "SELECT public.signin_address_taken(CAST(:org AS uuid), :address)"
+
+    async def ask(session, role, context, org, address):
+        return await _answer(session, role, context, lookup, {"org": org, "address": address})
+
+    assert [await ask(app_rw_session, None, admin_b, org_b, address)
+            for address in (reserved_a, reserved_b, unregistered)] == [True, True, False]
+    refused = {
+        "B's administrator, for organization A": (app_rw_session, None, admin_b, org_a),
+        "a clerk of A, for organization A": (app_rw_session, None, clerk_a, org_a),
+        "no session settings": (app_rw_session, None, None, org_b),
+        # A session that is not `app_rw`'s own (here the migrator under SET ROLE) is refused whatever it sets.
+        "another session user acting as app_rw": (migrator_session, "app_rw", admin_b, org_b),
+        "app_review": (migrator_session, "app_review", admin_b, org_b),
+    }
+    for caller, (session, role, context, org) in refused.items():
+        # `app_review` has no EXECUTE on the function; every other caller reaches its body and gets its one message.
+        refusal = ("42501", "permission denied for function signin_address_taken" if role == "app_review"
+                   else ADMINISTRATOR_REQUIRED)
+        assert [await ask(session, role, context, org, address)
+                for address in (reserved_a, unregistered)] == [refusal, refusal], caller
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("login", ["app_worker", "app_review"])
+async def test_a_worker_or_review_connection_is_refused_by_the_administrators_lookup_whatever_it_sets(
+    migrator_session, m6_seed, login,
+):
+    """A real `app_worker` connection (its `session_user` is not `app_rw`, though it inherits the grant) and a real
+    `app_review` connection (which has no grant) get SQLSTATE 42501 under organization B's administrator for
+    organization B, with the same answer for a reserved address of A, one of B and one nobody holds."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from tests.conftest import APP_RW_URL
+
+    password = {"app_worker": "worker_secret", "app_review": "review_secret"}[login]
+    reserved_a, reserved_b, unregistered = await _addresses(migrator_session, m6_seed)
+    org_b, admin_b = str(m6_seed["org_b_id"]), (m6_seed["org_b_id"], m6_seed["user_b_admin_id"])
+    lookup = "SELECT public.signin_address_taken(CAST(:org AS uuid), :address)"
+    engine = create_async_engine(make_url(APP_RW_URL).set(username=login, password=password))
+    try:
+        async with async_sessionmaker(engine, class_=AsyncSession)() as session:
+            async with session.begin():
+                answers = [await _answer(session, None, admin_b, lookup, {"org": org_b, "address": address})
+                           for address in (reserved_a, reserved_b, unregistered)]
+    finally:
+        await engine.dispose()
+    assert answers[0][0] == "42501" and answers == [answers[0]] * 3
+    assert answers[0][1] == ("permission denied for function signin_address_taken" if login == "app_review"
+                             else ADMINISTRATOR_REQUIRED)

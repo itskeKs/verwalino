@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseGermanAmount } from "../lib/germanAmount";
+import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
 import { centsFromDecimal, formatDate, formatIban, formatMoney } from "../lib/format";
 import { ApiError } from "../api/client";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -349,10 +349,10 @@ const PAYMENT_TYPES: Record<BankAssignmentLine["payment_type"], string> = {
 const TENANT_TYPES = new Set(["KALTMIETE", "NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG", "KAUTION"]);
 const OWNER_TYPES = new Set(["HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"]);
 
-// No Number/parseFloat conversion: bank and user decimal strings stay exact.
+// API decimal strings only (typed text goes through splitInput); no Number/parseFloat conversion: amounts stay exact.
 function cents(value: string): bigint | null {
   if (typeof value !== "string") return null;
-  const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(value.trim());
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) return null;
   const amount = BigInt(match[2]) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return match[1] ? -amount : amount;
@@ -365,9 +365,9 @@ function positiveAmount(value: string): string | null {
   const amount = cents(value);
   return amount !== null && amount > 0n && amount <= 99999999999999n ? decimal(amount) : null;
 }
-// A bare dot remains the API decimal separator, so "850.001" stays invalid.
+// A typed split amount is read by the one German parser only; text that is no amount stays "" and is refused.
 function splitInput(value: string): string {
-  return value.includes(",") ? parseGermanAmount(value) ?? "" : value;
+  return parseGermanAmount(value) ?? "";
 }
 function validLine(line: BankAssignmentLine): boolean {
   const lease = Boolean(line.lease_agreement_id);
@@ -459,7 +459,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
     const [year, month] = transaction.value_date.split("-");
     const payment_type = line?.payment_type ?? "KALTMIETE";
     const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : line?.owner_profile_id ? "owner" : "lease";
-    return { key, payment_type, amount: line?.amount ?? "",
+    return { key, payment_type, amount: amountInputValue(line?.amount),
       period_year: String(line?.period_year ?? year), period_month: String(line?.period_month ?? Number(month)),
       targetKind, target: (targetKind === "owner" ? line?.owner_profile_id : line?.lease_agreement_id) ?? "", note: "",
       ...(targetKind === "owner" && line?.unit_id ? { unit: line.unit_id } : {}) };

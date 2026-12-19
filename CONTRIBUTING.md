@@ -223,9 +223,11 @@ If `frontend/node_modules` is missing, eslint is skipped with a message.
    [DESIGN.md](DESIGN.md) is the frontend design contract: new screens follow it, and changes to the
    look or copy update it in the same PR.
 6. `make lint` green before every push; `make test` (the whole suite) before the merge — CI runs it on
-   every PR. A change is merged by the session that made it, or by a maintainer session for a PR
-   no session works on any more, after a fresh review and on green CI, with the command below;
-   the implementers a session delegates to never push or merge.
+   every PR. A change is merged by the session that owns its PR, after a fresh review and on green
+   CI, with the command below. In the default chain that is the fresh maintainer session that
+   receives the open PR from the issue session, which never merges its own. A maintainer session
+   that the owner starts can take over a PR no session owns; the implementers a session delegates
+   to never push or merge.
 
 **Merging a reviewed PR.** `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` is the
 whole merge under the lock. `<sha>` is the full id of the commit the last review covered; the note
@@ -341,7 +343,7 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
-| `scripts/install-scenarios.sh` | five install journeys on disposable VMs, the last one a backup and restore; JSON/Markdown reports and failure artifacts |
+| `scripts/install-scenarios.sh` | six install journeys on disposable VMs, the fifth a backup and restore, the sixth the move of an installation from named volumes into the data directory; JSON/Markdown reports and failure artifacts |
 | `scripts/test-install.py`, `scripts/test-self-host.py`, `scripts/test-install-scenarios.py` | installer, portable stack and scenario-report contracts; fake downloads/Docker, no database |
 | `scripts/testdb-lock.sh`, `scripts/test-testdb-lock.py`, `backend/tests/testdb_lock.py` | the shared test database lock for make targets and direct pytest runs, and the refusal of a database-bound run that does not hold it; sandbox lock, fake uv, no database |
 | `scripts/acceptance-env.sh`, `scripts/test-acceptance-env.py` | per-PR acceptance instance of a commit on the shared test database (start, organization, erase, stop); fake uv/npm/Alembic/app contracts, no database ([acceptance](docs/acceptance/README.md#where-a-run-happens)) |

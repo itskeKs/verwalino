@@ -34,14 +34,28 @@ in the Traefik router rules. The API healthcheck requests
 
 ## Password recovery configuration
 
-Password recovery works in both deployment modes. Configure the existing SMTP
-settings and `HV_PUBLIC_HOST` as the trusted public routing hostname, using the
-same validation rules as hosted signup. Links always use HTTPS and never use
-the request Host.
-No new configuration key is required. The public `/api/meta` boolean
-`mail_available` reports only whether this configuration is usable, with no secrets
-or SMTP network probe. Login hides “Passwort vergessen?” when it is false or metadata
-is unavailable. Selfhost setup and login continue to work without mail.
+Password recovery and e-mail invitations work in both deployment modes. Configure the
+existing SMTP settings. The origin of the mailed links comes from the configuration and
+never from the request Host:
+
+- A custom deployment, and the managed server's app overlay, set `HV_PUBLIC_HOST` as the
+  trusted public routing hostname, using the same validation rules as hosted signup. Links
+  then always use HTTPS.
+- The portable installer (`scripts/self-host.sh`) needs no key: it derives the origin from
+  what `init` stored. In HTTPS and proxy modes the links are `https://<domain>`. In local mode they are
+  `http://127.0.0.1:<port>` with the port of `init --port`, the address the installation is
+  published on, so they open only on the machine that runs it, like the installation itself.
+  Use HTTPS or proxy mode when other people must open the links. Compose passes the derived values as
+  `HV_PUBLIC_HOST` and `HV_LOCAL_LINK_PORT`; `HV_PUBLIC_HOST` stays a refused key of
+  `.env.selfhost`, and so does `HV_LOCAL_LINK_PORT`.
+- `HV_LOCAL_LINK_PORT` is used only when `HV_PUBLIC_HOST` is empty or unset, and never in hosted mode,
+  which always needs `HV_PUBLIC_HOST` and refuses to start without it. An invalid
+  `HV_PUBLIC_HOST` is refused, not replaced by the port.
+
+The public `/api/meta` boolean `mail_available` reports only whether SMTP and a link origin are
+usable, with no secrets or SMTP network probe. Login hides “Passwort vergessen?” and the user
+page offers no e-mail invitation when it is false or metadata is unavailable. Selfhost setup and
+login continue to work without mail.
 
 `POST /api/auth/password-reset` accepts `{email, website}` and returns the same
 202 conditional receipt for known, unknown, throttled and mail-unavailable requests.
@@ -206,11 +220,11 @@ The same command removes the run directories of imports whose process was killed
 original is changed by that command. Hosted operators must keep
 archive storage private and include transient archives in their deletion and
 backup-expiry procedures. An import extracts its archive into a private run
-directory on the documents volume, not into the container's temporary directory:
+directory in the document store, with the originals it will move into place:
 each running import needs up to the capacity table's `expanded_bytes` (512 MiB
-today) of free space on that volume and gives it back when it ends; size the
-volume for one such import per organization that imports at the same time.
-Both backups archive the whole documents volume without an exclusion
+today) of free space in the document store and gives it back when it ends. Allow
+space for one such import per organization that imports at the same time.
+Both backups archive the whole document store without an exclusion
 (`scripts/server-backup.sh` runs `tar -C /data -cf - .`; `scripts/self-host.sh backup`
 archives every entry with `archive_documents`), so `.organization-imports` and
 the export artifacts are in them and fall under the same backup-expiry
@@ -359,9 +373,11 @@ key is the direct peer. Set `FORWARDED_ALLOW_IPS` to only the addresses/subnets
 of proxies that actually front the app, never `*` on a publicly reachable app.
 Uvicorn walks the forwarding chain from the trusted end and supplies the resolved
 client once; the limiter must not parse it again. The portable stack already
-passes `VERWALINO_PROXY_SUBNET` for its dedicated Caddy network, including local
-HTTP mode. The stock Caddy proxy replaces incoming forwarding headers. The
-loopback diagnostic listener remains untrusted. For direct uvicorn development,
+passes `VERWALINO_PROXY_SUBNET` for its dedicated proxy network. The stock Caddy
+proxy replaces incoming forwarding headers. Requests to the published loopback
+port reach the app through that network's gateway. **In every mode, anyone who
+can reach `127.0.0.1:<port>` on the host is trusted for forwarded headers.**
+Keep access to that listener restricted. For direct uvicorn development,
 use `--no-proxy-headers` when there is no trusted proxy. No additional
 `HV_TRUSTED_PROXY_COUNT` is introduced alongside the existing address allowlist.
 
@@ -462,7 +478,7 @@ docker compose --project-name verwalino --env-file .env.selfhost \
   --email admin@example.org --reason "<date, channel, ticket>"
 ```
 
-With HTTPS mode use `VERWALINO_ALLOWED_HOSTS=<domain>,localhost,127.0.0.1`,
+In HTTPS and proxy modes use `VERWALINO_ALLOWED_HOSTS=<domain>,localhost,127.0.0.1`,
 `VERWALINO_COOKIE_SECURE=true` and `VERWALINO_COOKIE_NAME=__Host-hv_session`.
 On the hosted server (production project `verwalino`, checkout
 `/srv/verwalino/app`):
@@ -553,17 +569,24 @@ tag formats are refused. It verifies **every payload file** against
 `SHA256SUMS`, including `install.sh` and `IMAGE_DIGEST`, before running the
 downloaded helper. If cosign is installed, it first verifies the checksum
 signature against the exact release workflow identity and GitHub OIDC issuer;
-failure stops installation. Without cosign it prints a manual verification
-command and continues with checksum verification. Checksums detect corruption;
+failure stops installation. Without Cosign, the installer says the signature
+check is optional, prints a manual verification command and continues installing
+after verifying the checksums. Checksums detect corruption;
 the signature authenticates the checksum file. The piped bootstrap itself runs
 before it can check its downloaded copy; use the manual path below to verify
 the script before executing it.
 
 The verified `IMAGE_DIGEST` pins the multi-platform GHCR image without a
 registry lookup. The script runs `scripts/self-host.sh init --image
-ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--https`/`--port`, then `start`.
+ghcr.io/itskeks/verwalino@sha256:…`, forwarding `--port` and either `--https` or
+[`--proxy`](#behind-your-own-reverse-proxy) when supplied, then `start`.
 If that release's helper advertises `doctor` in its help, the installer runs it
-after `init` creates the config and before `start`, stopping if it fails.
+after `init` creates the config and before `start`, stopping if it fails. Before
+`init`, the installer explains that it configures, checks and starts Verwalino
+automatically. Immediately before `start`, it prints „Verwalino wird jetzt
+gestartet. Das kann einige Minuten dauern.“
+After a successful `start` it prints the absolute installation directory as a `cd`
+command, then `bash scripts/self-host.sh status` and, when the helper has it, `doctor`.
 All installation files and any temporary signature cache stay under `--dir`;
 the script does not send telemetry. Docker pulls images and creates the existing portable stack's
 volumes/networks as described below. It does not clone the source or build the
@@ -574,7 +597,7 @@ A non-empty `--dir` (default `./verwalino`) without `.env.selfhost` is refused
 unless `--force` is given. An existing config blocks the installer before
 downloading anything. To retry a failed start, rerun with **the same `--version`
 and `--dir`**, plus `--force`; omit
-`--https` and `--port`. The existing config is kept byte for byte, and a
+`--https`, `--proxy` and `--port`. The existing config is kept byte for byte, and a
 different image digest is refused. This is a retry, not an upgrade mechanism.
 Use the installed helper for normal operations:
 
@@ -678,27 +701,30 @@ scenario children omit cosign from PATH; release signature verification remains
 covered by the existing installer contracts. This does not verify release signing,
 anonymous downloads, multi-platform publication or public TLS.
 
-`scripts/install-scenarios.sh` runs these five dependent scenarios in order:
+`scripts/install-scenarios.sh` runs these six dependent scenarios in order:
 
 | Scenario | Pass criteria |
 | --- | --- |
-| Fresh install reaches setup | One `install.sh --version v0.0.0 --offline-bundle … --dir … --port …` command succeeds; `/api/health/ready` succeeds; `/api/setup` says `required: true`; `/setup` serves HTML; setup URL and token were printed. |
-| Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every installed file is unchanged, readiness still succeeds. |
-| Busy port is refused | Stop the instance and occupy its app port with a dummy listener; new init and existing start both refuse with `Port … is already in use; choose a free --port or stop its listener.`; no installation containers run. |
-| Restart keeps data | Start, create an admin through the CLI with stdin password, log in, stop, remove containers without deleting named volumes, start again, then log in with the same credentials and user/organization identity and check the named documents volume. |
-| Restore returns to the backup | The installation holds only the files a release ships (no `backend/`). `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start: that administrator's login is answered with `401`, and the first administrator logs in again with the same user and organization identity. |
+| Fresh install reaches setup | One `install.sh --version v0.0.0 --offline-bundle … --dir … --port …` command succeeds; `/api/health/ready` succeeds; `/api/setup` says `required: true`; `/setup` serves HTML; the setup URL, token and data directory were printed. The database and an app-written probe file are present in the two bound subdirectories. |
+| Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every release and configuration file is unchanged, and readiness still succeeds. |
+| Busy port is refused | Stop the instance and occupy its app port with a dummy listener. Both a new init and an existing start refuse with `Port … ist bereits belegt. Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.` No installation containers run. |
+| Restart keeps data | Start, create an admin through the CLI with stdin password, log in, then stop. The disposable VM runs `docker compose down -v` and checks both bind mounts before starting again. The same administrator logs in with the same user and organization identity. |
+| Restore returns to the backup | Outside `infra/data/`, the installation holds exactly the release payload and the private configuration. `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start. That administrator's login returns `401`, and the first administrator logs in again with the same user and organization identity. |
+| Named volumes move into the data directory | The running installation is removed and the data directory emptied. With the Compose file of the older layout (derived from the installed one: the two bind mounts become the Compose volumes `pgdata` and `documents`, as in v0.6.0) the stack runs on `verwalino_pgdata` and `verwalino_documents`: administrator, documents with known content written as the app user. After the last login the row count of every table and the SHA-256 of every document are recorded, the Compose file of this release is put back, and [`move-data`](#existing-installations-with-named-volumes) runs. Before any request after it, every count is equal, every document has the same SHA-256 and belongs to 10001:10001, and the directory of PostgreSQL belongs to 70:70 with mode 0700 (read from its own entry: the files of a running PostgreSQL are never walked or hashed). Both volumes are still listed by `docker volume ls`, and the administrator logs in with the same identity. With the instance stopped, everything in `postgres/` belongs to 70:70, a second `move-data` is refused, and a listing of the data directory with owners, modes and SHA-256 is identical before and after. The instance starts again. |
 
-The restart scenario proves that administrator and organization data survive
-container recreation and that the named documents volume still exists. The
+The restart scenario checks that the database and document probe survive
+removal of the containers and their named volumes. The
 restore scenario runs the helper exactly as `install.sh` lays it out, so a
 helper that reads a file only a checkout has (as the archive step did before
 #880) fails its `backup` step. The archive module runs from the image under test.
 
 An existing `verwalino` container or volume blocks the run before any installation
 operation. A failed scenario fails the job and skips dependent scenarios.
-Cleanup always terminates the dummy listener, calls the installed helper's
-`stop`, and removes the temporary installation directory. Data volumes and
-stopped containers survive until the disposable VM is discarded.
+Cleanup terminates the dummy listener, calls the installed helper's
+`stop`, removes its containers, removes the two named volumes of the sixth
+scenario (the installer never does) and deletes the temporary installation and
+its container-owned data. A failed teardown retains the installation and
+reports its path. Use the matrix only in its disposable Docker context.
 Setup tokens, generated admin passwords and sessions are not put in the report.
 
 The Actions run contains **`install-<os>-<UTC date>`** artifacts retained for
@@ -732,7 +758,7 @@ bash scripts/install-scenarios.sh --version v0.0.0 \
   --bundle ./checkout-bundle --report ./report
 ```
 
-The command runs the five scenarios together against that VM's Docker daemon.
+The command runs the six scenarios together against that VM's Docker daemon.
 Inspect `report/summary.md` and failure artifacts, then discard the VM. Do not
 reuse retained volumes as a fresh-install test. On the development machine,
 run only `python3 -B scripts/test-install-scenarios.py` or `make test-installer`:
@@ -747,9 +773,9 @@ backend tests still use **only** `infra/docker-compose.declaration-test.yml`
 and `scripts/test-env.sh`. Never run the portable stack as a test database or
 on the existing production Docker host. Agent execution of this stack or an
 isolated Caddy validation container requires separate authorization and must
-satisfy the narrow exceptions in `AGENTS.md` and the installed guard. Current
-checks use simulated Docker and static contracts; no real-container or complete
-installation test is claimed.
+satisfy the narrow exceptions in `AGENTS.md` and the installed guard. Local
+installer contracts simulate Docker. The [install matrix](#install-matrix)
+runs the portable stack on disposable CI runners.
 
 Prerequisites: Linux or macOS with Bash (including macOS Bash 3.2), OpenSSL, Docker Engine >= 24
 (or Docker Desktop with that engine) and Compose >= 2.24 (including later major releases).
@@ -763,8 +789,11 @@ bash scripts/self-host.sh start
 No host Python, Node, uv, API key, external proxy network or SMTP account is
 required. By default, `start` builds the checked-out Dockerfile (including its
 frontend checks). The release workflow publishes to `ghcr.io/itskeks/verwalino`
-for `linux/amd64` and `linux/arm64`; the native arm64 installation still needs
-maintainer acceptance. [Find and verify a release's digest](#published-image-verification)
+for `linux/amd64` and `linux/arm64`. A native arm64 installation from a published
+image of `main`, selected by digest, was accepted on a Raspberry Pi 4 (Debian 13,
+Docker 29, Compose 5): first start, browser setup, restart, backup and restore (#6);
+the same run with a release's digest and `cosign verify` is still open there.
+[Find and verify a release's digest](#published-image-verification)
 before selecting it on first init:
 
 ```bash
@@ -782,16 +811,17 @@ not the Compose project. Only `.env.*` filenames are accepted and these are
 excluded recursively from Git and Docker build contexts. Do not run with shell
 tracing or print the environment/config in support logs.
 
-The Compose project is always **verwalino**, with project-owned `pgdata`,
-`documents`, `caddy_data` and `caddy_config` volumes, no externally owned volumes
-or networks. Only one portable installation per Docker context is supported.
+The Compose project is always **verwalino**. PostgreSQL and documents use
+[host directories](#portable-data-directory). Caddy retains the project-owned
+`caddy_data` and `caddy_config` volumes. Only one portable installation per Docker
+context is supported.
 Keep the checkout and file paths stable: moving bind-mounted infrastructure
 files may cause Docker to recreate containers. An interrupted operation can
 leave `<config>.lock`; remove that empty directory only after verifying no
 installer operation is active. A partial/absent config on an existing database
 requires restoring the original config, not regenerating different passwords.
 
-Start order is build/pull -> database readiness -> stop any existing web writer
+Start order is build/pull -> prepare document-directory ownership -> database readiness -> stop existing app writers
 -> one-shot migration -> setup-token issuance when empty -> app readiness
 (DB and document-store probe) -> optional Caddy. Migration, build, database or app failures return nonzero without a
 success message. A failed migration leaves the web app stopped; no automatic
@@ -802,11 +832,12 @@ PostgreSQL has no published port and runs on an internal backend network.
 
 Default local mode publishes only **127.0.0.1:18080**, without secure-cookie
 requirements over HTTP. `init --port 19080` selects another loopback port.
-Init and start refuse an occupied app port with `Port … is already in use;
-choose a free --port or stop its listener.` before creating configuration or
+Init and start refuse an occupied app port with `Port … ist bereits belegt.
+Wählen Sie mit --port einen freien Port oder beenden Sie den Dienst, der ihn belegt.` before creating configuration or
 starting services. Start permits the app's own listener on a running instance.
 Do not expose this HTTP listener publicly or tunnel it as a production endpoint.
-For a new Internet-facing installation choose HTTPS at init instead:
+For public access, use [your own reverse proxy](#behind-your-own-reverse-proxy)
+or choose HTTPS with the bundled Caddy at init.
 
 ```bash
 bash scripts/self-host.sh init --https verwaltung.example.org
@@ -817,8 +848,9 @@ Configure A/AAAA records correctly (remove an unusable AAAA record); open TCP
 and persists certificates. The app uses secure `__Host-` session cookies,
 explicit allowed hosts, security headers and a 30 MB proxy upload limit. The
 loopback diagnostic listener remains published, but use the HTTPS URL to log
-in. Uvicorn trusts forwarded headers only from the dedicated private proxy
-subnet (default `172.30.97.0/28`). If it conflicts with a host/VPN/Docker route,
+in. Uvicorn trusts the dedicated private proxy subnet (default `172.30.97.0/28`),
+including its gateway for [requests to the loopback port](#login-lockout-and-proxy-trust)
+in every mode. If the subnet conflicts with a host/VPN/Docker route,
 choose an unused aligned private /24 through /28 at init with
 `--proxy-subnet 192.168.240.0/28`; `doctor` reports an overlap with an existing
 Docker network before `start`, and an installation that exists already follows
@@ -826,6 +858,27 @@ Docker network before `start`, and an installation that exists already follows
 as pending, not as a successful TLS/Internet reachability check. The stock
 Caddy configuration relies on the persistent application login limiter described
 above; it does not replicate Traefik's separate alpha middleware.
+
+During `start`, a successful database migration produces one line, „Datenbank
+wurde migriert.“ If the migration fails, `start` prints its full output to stderr
+and exits with the migration's status before preparing browser setup.
+The installer prints German errors and progress. The bootstrap help
+(`install.sh --help`) is in English. The portable helper's own help and
+messages for `init`, `start`, `admin`, `diagnose`, `status`, `doctor`, `stop`,
+`move-data`, `backup`, `restore` and `update` are in German, including recovery
+instructions and exit messages about cleanup or the installation lock.
+The app container still uses English
+for `admin` results (organization created or user already exists), `admin`
+argument and password policy errors, and the `diagnose` failure message
+`Diagnostics collection failed; no bundle created.`
+The image's archive module (`app.selfhost_backup`), which `backup`, `restore`
+and `update` run in the app container, also still prints English: its refusals
+of an archive or of a leftover `.restore-*` directory, its warnings and the
+document state lines inside the helper's German recovery output. One refusal is
+German: [the one of an archive whose schema is newer than the image](#portable-backup-and-restore).
+Docker prints its own output. The token line keeps
+its label `Setup token: ` so the previous release's
+`scripts/deploy-server.sh` can still redact the token during deployment.
 
 On a database with no organization, `start` prints a `/setup` URL and a new
 256-bit **Setup token** exactly once after app readiness. Open that URL, enter
@@ -843,7 +896,7 @@ receive 422. Leading/trailing spaces in the token and organization/admin names
 are trimmed; control characters in these fields and the admin email are rejected. If the initial
 setup-status request fails, login and signed-in pages remain available; reload
 after connectivity recovers to open setup on a fresh installation.
-Signup remains deferred to #19; application login lockout is enabled in both modes.
+Signup remains deferred to #19. Application login lockout is enabled in every mode.
 
 CLI bootstrap remains the alternative:
 
@@ -872,6 +925,250 @@ There is deliberately no destroy command or unattended update scheduler. An olde
 is not a schema rollback. Version upgrades require a reviewed migration and
 recovery plan.
 
+### Behind your own reverse proxy
+
+Use proxy mode when an existing reverse proxy terminates TLS on the Docker host.
+For a new installation, run `bash install.sh --proxy verwaltung.example.org`
+with a release that supports this mode, or run these commands from a checkout.
+
+```bash
+bash scripts/self-host.sh init --proxy verwaltung.example.org
+bash scripts/self-host.sh start
+```
+
+Choose either `--proxy` or `--https`. Both require a lowercase DNS hostname
+without a scheme or port. In proxy mode, `start` prints the public address
+(`https://verwaltung.example.org`) and the HTTP upstream
+(`http://127.0.0.1:18080` by default). Use the public address for setup and
+sign-in. The app allows the domain, `localhost` and `127.0.0.1` and sets the
+`Secure` cookie `__Host-hv_session`. The stack leaves ports 80 and 443 to your
+proxy. Startup, update and rollback leave the bundled Caddy disabled.
+
+**Switching from local HTTP.** Keep the existing private configuration
+(`.env.selfhost` by default) and change only these two entries in place.
+
+```dotenv
+VERWALINO_MODE=proxy
+VERWALINO_DOMAIN=verwaltung.example.org
+```
+
+Run `bash scripts/self-host.sh start`. `init` never reconfigures an installation.
+Everyone signs in again once because the cookie name changes from `hv_session`
+to `__Host-hv_session`. An installation in HTTPS mode runs
+`bash scripts/self-host.sh stop` before the change; otherwise the bundled Caddy
+keeps running on ports 80 and 443.
+
+**Proxy settings.** Point DNS at the proxy and serve the domain over HTTPS.
+Forward all paths to the printed upstream, preserving `Host`. Replace incoming
+`X-Forwarded-For` with the client address and set `X-Forwarded-Proto` to `https`.
+Anyone who can reach the host's loopback port is trusted for these headers
+in every mode. Limit request bodies to 30 MB and set all five response headers
+shown below to match [the bundled Caddyfile](infra/Caddyfile). Substitute your
+domain, certificate paths and configured loopback port in the examples.
+
+#### nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name verwaltung.example.org;
+    ssl_certificate /etc/letsencrypt/live/verwaltung.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/verwaltung.example.org/privkey.pem;
+    client_max_body_size 30000000;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://127.0.0.1:18080;
+    }
+}
+```
+
+Keep all `add_header` directives at the same level. By default,
+[nginx inherits them](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+only if the current level defines none of its own. A single `add_header` inside
+`location` would drop HSTS and the other headers set on `server` for that location.
+
+#### Caddy
+
+For this HTTP upstream, [Caddy's default forwarding rules](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)
+preserve `Host` and set both forwarded headers.
+
+```caddyfile
+verwaltung.example.org {
+    request_body {
+        max_size 30MB
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        -Server
+    }
+    reverse_proxy 127.0.0.1:18080
+}
+```
+
+After startup, run `bash scripts/self-host.sh doctor`. It checks the loopback
+port and uses curl with an eight-second timeout to check the public health
+endpoint. Missing curl, a failed request, a response other than HTTP 200 or
+a missing [security header](#portable-troubleshooting-start-with-doctor) yields
+a warning. It skips the Caddy, DNS, port 80/443 and certificate checks.
+
+### Portable data directory
+
+The default host directory is `infra/data` relative to the installation root,
+next to `infra/docker-compose.yml`. A successful `start` prints
+„Datenverzeichnis“ and the paths to both subdirectories.
+
+| Subdirectory | Holds |
+| --- | --- |
+| `postgres/` | PostgreSQL data. PostgreSQL's container entrypoint sets the required owner and permissions. |
+| `documents/` | Uploaded and generated documents. On each start the installer sets the directory owner to the app's UID and GID `10001:10001`. |
+
+For a fresh installation on another disk, add
+`VERWALINO_DATA_DIR=/absolute/path/to/data` to `.env.selfhost` after `init` and
+before `start`. The path must be absolute and contain no whitespace, colon or
+dollar sign. `init` omits this optional key. The installer reads it from the
+private configuration, ignoring values exported in the shell.
+
+`start` and `restore` create the missing `postgres/` and `documents/` subdirectories,
+including the default `infra/data` itself. A configured directory must already exist,
+for example because its disk is mounted: otherwise both commands refuse before running
+Compose and change nothing. The containers bind these directories without letting Docker
+create them, so a missing directory stops the container instead of beginning with an
+empty database. An existing empty directory is not detected: when the configured path
+is the mount point of a disk that is not mounted, `start` creates the subdirectories
+there and begins with an empty database, so configure a directory below the mount point.
+
+For the portable stack, `docker compose down -v` leaves the bound PostgreSQL
+and document files on disk while removing Compose volumes such as Caddy state.
+Use the installer's [backup and restore](#portable-backup-and-restore) and keep
+the private configuration with your backups.
+
+#### Existing installations with named volumes
+
+Releases before the portable data directory keep the database and the documents in the Docker
+volumes `verwalino_pgdata` and `verwalino_documents`. When the Docker project still has such a
+volume and the configured `postgres/` directory is missing or empty, the installer refuses
+`start`, `admin`, `backup`, `restore` and `update` before running Compose: a start would begin
+with an empty database. The message names the volumes, the directory and the command that moves
+the data: `bash scripts/self-host.sh move-data`. `status` and `stop` still work. The original
+Compose file and installer of a named-volume release keep starting the volumes, and the volumes
+stay untouched by everything described here. Image-only updates of older release-bundle
+installations retain the compose file and installer they shipped with. The
+[managed hosted stack](#production-app-mode-and-mail-opt-in) keeps its named volumes: the move is
+not part of any deploy, and for the hosted production instance and the instance on the owner's Mac
+it runs only on the owner's explicit go-ahead, never automatically.
+
+**Prerequisites.**
+
+- The installer (`scripts/self-host.sh`) and the Compose file (`infra/docker-compose.yml`) of the
+  release that has the data directory are in place, with the private configuration unchanged. A Git
+  checkout gets them with the release tag. For an installation made by `install.sh` from an older
+  release no procedure is documented that brings both files onto a newer release: `install.sh --force`
+  refuses another version, and [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050)
+  replaces the script only.
+- The image named by `VERWALINO_IMAGE` in the private configuration is on this host: the backup and the
+  copy run in it and pull nothing. `move-data` does not change the image. The start at the end migrates the
+  database to the release target of that image. A newer image comes after the move, with
+  [`update`](#portable-update-and-recovery), which refuses until the data has been moved.
+- The containers of the old installation still exist, the database container at least. After
+  `docker compose down` start the installation once with the installer and Compose file of the
+  release it was installed with; `move-data` refuses without the container and starts no database of its own
+  on the old volume.
+- `<data>/postgres` and `<data>/documents` are missing or empty, and a configured `VERWALINO_DATA_DIR`
+  exists and has no comma in its path (a comma ends the `--mount` option Docker is given). Both volumes exist
+  (a volume of only one kind is refused: database and documents move together).
+- Free disk space of about twice the size of the data: the copy in the data directory and the backup in `backups/`.
+
+**The command.** `bash scripts/self-host.sh move-data` takes no options. It holds the installer lock and
+runs, in this order:
+
+1. Checks that change nothing. It refuses a data directory whose `postgres/` or `documents/` is not empty
+   or not readable (a `.move-data` directory of an earlier run does not count), a missing configured data
+   directory or one with a comma in its path, a missing or ambiguous volume, a database container that does
+   not exist or does not use the volume, and a running container of someone else (not of the project
+   `verwalino`) on either volume.
+2. Backup, while the installation runs: an ordinary archive in `backups/` that [`restore`](#portable-backup-and-restore)
+   accepts. The database is dumped from the installation's own database container (started again if it is
+   stopped, never recreated) and the documents are read from the named volume, mounted read-only.
+   A volume with symbolic links or special files among the documents stops the move here, as it stops `backup`.
+   Before the dump the command reads PostgreSQL's system identifier from that container
+   (`SELECT system_identifier FROM pg_control_system()`); a database that cannot answer refuses the move here.
+3. Stop: every container of the project that mounts one of the volumes (app, workers, database). A container
+   that still runs on a volume afterwards, whoever it belongs to, stops the move.
+4. Copy of both volumes, mounted read-only, into the staging directory `<data>/.move-data` (`postgres` and
+   `documents` below it), in a container of the installation's image without network: numeric owner and
+   group where supported (the database files belong to 70, the documents to 10001), modes, times and links. A leftover
+   `<data>/.move-data` of an earlier crashed run is the command's own unverified copy: it is removed first, and
+   the command says so in one line. Before copying, the command tests whether the staging directory retains a change
+   to numeric owner and group.
+5. Verification before the start: every entry of both volumes and of its copy agrees in path, type, size,
+   mode, SHA-256 (files) and link target, plus owner and group where supported. When the filesystem drops ownership,
+   as can happen with Docker on macOS, the installer reports that it skips comparing owner and group.
+6. Placement, in a container as root (a host user cannot rename the directory of PostgreSQL, uid 70, mode 0700):
+   both target directories are looked at once more and must still be empty, then `documents/` and last
+   `postgres/` are each renamed onto the empty target directory, and the empty staging directory is removed.
+   Until the last rename `postgres/` is empty, so `start` keeps refusing.
+7. Start, exactly as `start` does it (pull or build, migrate to the release target, app, workers, proxy), and a
+   final check: the schema head is not older than the one of the backup (the start may have migrated further), the
+   database that answers has the system identifier read in step 2, which proves that the moved database runs and not
+   a new, empty one, and the app is ready.
+
+The command then prints the data directory, the backup file and the volumes that still exist.
+**Downtime** runs from step 3 to the end of step 7: the copy and the verification read every byte once, so
+plan for the time a copy of the data takes. Writes between the backup and the stop are in the data directory
+and not in the backup.
+
+**If it fails.** Before the stop nothing changed (a database container started for the dump is stopped
+again). After the stop and before the copy is in place, a failed or interrupted step (error, Ctrl-C, closed
+terminal) removes the staging directory and nothing else: `postgres/` and `documents/` are never emptied by
+the command and stay empty, the installation stays stopped, the volumes are untouched, and the message names
+the backup. Repeat `move-data` after fixing the cause, or go back as below. If removing the staging directory
+fails the message says so, and the next run removes it. After the copy is in place the data stays in the data
+directory whatever the start or the final check says; fix the cause and run `start`.
+
+**After a crash.** A killed installer (SIGKILL, power loss) runs no clean-up and leaves its lock; verify that no
+installer is active before removing the empty `<config>.lock` directory (see
+[Portable Docker first installation](#portable-docker-first-installation)). The volumes are untouched in every
+state, and `start` still refuses while `postgres/` is empty, so a half-finished move never starts an empty
+database. Two states are possible:
+
+- `<data>/.move-data` exists and `postgres/` and `documents/` are empty: nothing was placed. Run `move-data` again;
+  it removes the staging directory, says so, and starts over.
+- `documents/` holds files and `postgres/` is empty (a crash between the two renames; the unplaced copy of the
+  database is `<data>/.move-data/postgres`): `move-data` refuses, because `documents/` is not empty, and so does
+  `start`. Nothing is lost, because the volumes hold everything: empty `documents/` (its files belong to uid
+  10001, so this needs root) and run `move-data` again.
+
+**The way back.** The named volumes are never written or removed. Stop the installation, put the installer and
+Compose file of the previous release back and run its `start`: the old containers run on the old volumes again.
+Whatever was written after the move exists only in the data directory; keep it (and a fresh `backup`) before
+deciding to go back.
+
+**Removing the old volumes.** The installer never does it; it is your decision, after the installation has run on
+the data directory long enough, `doctor` reports no blocker and a fresh `backup` of the moved installation exists.
+Remove exactly the volumes the command printed, once no container references them (also a stopped one, which
+`docker ps -a --filter volume=verwalino_pgdata` and `--filter volume=verwalino_documents` list; `start` recreates
+the database, app and worker, and a stopped inbox-worker is recreated by its next start or removed with `docker rm`):
+
+```bash
+docker volume rm verwalino_pgdata verwalino_documents
+```
+
+This cannot be undone. The [install matrix](#install-matrix) runs the move on a clean Docker context and compares
+the row count of every table and the SHA-256 of every document before and after.
+
 ### Ausgehende Mail
 
 Outbound mail is optional. After `init`, add these keys to the existing private
@@ -899,6 +1196,14 @@ No `HV_SMTP_*` value may contain `$` because Compose interpolates the env file;
 the installer refuses such values without printing them.
 Caller-exported SMTP values are ignored; edit the private file instead.
 
+With SMTP configured, “Passwort vergessen?” and e-mail invitations are offered
+(`/api/meta` reports `mail_available: true`), and the mailed links open the right page
+of this installation. Links use `https://<domain>` after `init --https DOMAIN` or
+`init --proxy DOMAIN`. In local mode they use `http://127.0.0.1:<port>`, reachable only
+on the machine that runs the installation (see
+[Password recovery configuration](#password-recovery-configuration)). No key is needed for
+this; `start` passes the origin to the app.
+
 Keep the file at mode 0600 or 0400 and retain the original generated secrets.
 Run `bash scripts/self-host.sh start` to apply changes; no re-init is needed.
 Invalid mail settings are refused before any service is stopped or started;
@@ -919,8 +1224,9 @@ for the application's mail behavior and local synthetic testing limits.
 ### Changing the proxy subnet
 
 The proxy subnet (`VERWALINO_PROXY_SUBNET`, default `172.30.97.0/28`) is the range of
-the dedicated Docker network `verwalino_proxy`, the only range from which the app trusts
-forwarded headers. Docker refuses to create that network when another network already
+the dedicated Docker network `verwalino_proxy`. The app trusts forwarded headers
+from this subnet, including [traffic through the published loopback port](#login-lockout-and-proxy-trust)
+in every mode. Docker refuses to create that network when another network already
 holds an overlapping range, and `start` finds out only after the migration, with
 `Pool overlaps with other one on this address space`. `doctor` compares the range with
 every other Docker network first and reports `FEHLER Proxy-Subnetz` with the name and
@@ -953,8 +1259,11 @@ does not notice that the key and the existing network differ):
 3. Run `bash scripts/self-host.sh doctor`. It compares the range with every Docker
    network except `verwalino_proxy`, including the installation's other networks
    (`verwalino_backend`, `verwalino_egress`). When it reports `FEHLER Proxy-Subnetz`,
-   repeat step 2 with another range and run `doctor` again; go on only after
-   `OK Proxy-Subnetz`. The installation stays stopped meanwhile.
+   repeat step 2 with another range and run `doctor` again. `WARN Proxy-Subnetz` means
+   that Docker's networks could not be read or the configuration is invalid, so nothing
+   was compared: check that the Docker daemon is reachable and that `doctor` reports no
+   `FEHLER Einstellungen`, then run `doctor` again. Go on only after `OK Proxy-Subnetz`.
+   The installation stays stopped meanwhile.
 4. Remove the old network with `docker network rm verwalino_proxy`, so that `start`
    creates it with the new range. Compose 5.5.0 also replaces a network whose range
    changed by itself; older releases down to the supported 2.24 were not tested for that,
@@ -985,13 +1294,23 @@ reported explicitly; a warning is not proof that the installation works.
 | Private configuration | Missing, symlink, unsafe filename, mode other than 0600/0400, incomplete or invalid keys/settings/secrets | Restore the original `.env.selfhost`; `chmod 600` it. Existing database credentials must not be regenerated |
 | Port occupancy | Foreign listener on the configured HTTP port, or on 80/443 in HTTPS mode | Install `ss`, `lsof` or `nc` when inspection is unavailable; identify conflicting services before changing their listeners |
 | Free disk | Less than **2 GiB** available | Less than **10 GiB**: free space before backups/updates. Both thresholds use binary GiB (1,048,576 KiB); exactly 2 GiB warns, exactly 10 GiB passes |
-| Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | Missing, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands |
+| Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | A container missing while another exists, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands. None exists yet: `OK Installation`, see below |
 | Proxy subnet | An IPv4 range of another Docker network overlaps `VERWALINO_PROXY_SUBNET`; the installation's own `proxy` network is not compared | Docker's networks or the subnet cannot be read: compare `docker network ls` ranges by hand. A change of range: [Changing the proxy subnet](#changing-the-proxy-subnet) |
 | Migration state | Database revision newer than the configured image's release target | Behind: back up, then `start` migrates. Empty/missing version table: not initialized yet, run `start`. Unknown/ambiguous/query failure or unavailable image target: inspect config/image/logs |
-| First organization | — | Count zero: `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
+| First organization | — | Count zero: open `/setup` in a browser with the setup token printed by `start`. Run `start` again for a new token. The CLI alternative is `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
 | HTTPS local reachability | — | Cannot connect to 127.0.0.1:80/443 or `nc` unavailable: start Caddy, check port publishing and firewall |
+| Proxy mode public address | — | If `https://DOMAIN/api/health/live` does not answer or lacks `Strict-Transport-Security`, `Content-Security-Policy` or `X-Content-Type-Options`, check the [reverse proxy settings](#behind-your-own-reverse-proxy) |
 | HTTPS certificate | — | Caddy stopped, domain certificate absent/unreadable in `/data/caddy/certificates`, OpenSSL unavailable, TLS probe fails, invalid certificate or expiry within **14 days**: inspect Caddy logs, DNS and renewal access |
+
+Before the first `start`, and after the containers were removed (`docker compose down`), no
+container exists. When Compose answers and none of the checked
+containers exists, doctor prints the single line `OK Installation: Keine Container vorhanden …`
+instead of a warning per container and the `Migration` and `Organisation` lines, and in HTTPS
+mode it leaves out `Erreichbarkeit`, `Zertifikat` and `Zertifikatslaufzeit`, which need a running
+Caddy. In proxy mode it skips the public health request. Disk, ports, proxy subnet
+and, in HTTPS mode, domain and DNS are still checked. A container
+that exists, even a stopped one, or a status that cannot be read keeps every finding above.
 
 Disk is measured with `df -Pk` at both the checkout and Docker's reported data
 root (`docker info -f '{{.DockerRootDir}}'`). An inaccessible Docker data root
@@ -999,8 +1318,8 @@ root (`docker info -f '{{.DockerRootDir}}'`). An inaccessible Docker data root
 or VM disk separately. Allow additional room for complete backup/restore copies.
 Port checks try `ss`, `lsof`, then `nc`. An existing listener is accepted as owned
 only when the running service belongs to this checkout's Compose file and
-publishes the expected port. HTTPS checks inspect ports 80/443; HTTP checks
-inspect the configured `VERWALINO_PORT`.
+publishes the expected port. HTTPS mode checks ports 80/443. Local and proxy
+modes check the configured `VERWALINO_PORT`.
 
 The proxy subnet check reads Docker's networks with one `docker network ls -q` and one
 `docker network inspect` and compares IPv4 ranges. It identifies the installation's own
@@ -1041,14 +1360,18 @@ first: see [Installations made with a release up to v0.5.0](#installations-made-
 
 `backup` works with the app and database running. It writes one private (0600)
 `verwalino-backup-YYYYMMDDTHHMMSSZ.tar`, prints its absolute path and size in
-bytes, and never overwrites a same-named archive. Its three members are:
+bytes, and never overwrites a same-named archive. Backup and restore use the
+PostgreSQL and document paths selected by the private configuration. Before
+restoring, verify these paths point to the intended installation. The archive
+format stays the same, and `VERWALINO_DATA_DIR` is excluded from the fingerprint.
+Its three members are:
 
 - `db.dump`: a consistent PostgreSQL custom-format snapshot (`pg_dump -Fc`),
   executed inside this installation's `db` container as `app_migrator`.
-- `documents.tar.gz`: the documents volume copied **after** the database dump.
+- `documents.tar.gz`: the contents of the bound documents directory copied **after** the database dump.
   A one-shot app-image helper (`python -m app.selfhost_backup`, run from the image,
   not from a file of the installation directory) overrides the web entrypoint,
-  starts no dependent services, and uses the existing project-owned documents volume. Concurrent
+  starts no dependent services, and uses the existing document mount. Concurrent
   uploads can add later files; deletions between the dump and the documents copy
   can leave restored database rows pointing at missing files. Run backup when no
   one uploads or deletes documents. For a cold backup, stop the app first, then
@@ -1064,8 +1387,11 @@ bytes, and never overwrites a same-named archive. Its three members are:
 The helper runs as root with only `CHOWN` and `DAC_OVERRIDE` added to the app's
 otherwise dropped capabilities, so it can access the private staging bind and
 restore app-owned files (UID/GID 10001). It uses the app image's Python; host
-Python is not required. An image without the archive module or the document
-helpers fails with `image predates backup support; update the image first`. If
+Python is not required. If the helper confirms that the image lacks the
+archive module, it prints
+`Dieses Image unterstützt noch keine Backups. Aktualisieren Sie zuerst das Image.`
+If the module exists but cannot import the document helpers, the image's Python
+module prints `image predates backup support; update the image first`. If
 rootless Docker or user-namespace remapping prevents host ownership changes, the
 helper warns; publication copies the archive privately if hard-linking is refused. The archive contains application data, including account
 and session data; protect it accordingly. Installation passwords, session signing
@@ -1085,7 +1411,9 @@ then refuses running, restarting or paused app/migration/bootstrap containers
 with the `stop` command.
 It copies the input to private staging, requires all three regular archive members,
 checks the manifest marker and format version, and refuses a schema newer than
-the selected image's `app.deployment.TARGET`, read inside the helper container.
+the selected image's `app.deployment.TARGET`, read inside the helper container,
+naming both: „Das Backup hat den Datenbankstand 0250, das gewählte Image reicht nur bis 0245.
+Stellen Sie es mit einem Image wieder her, das mindestens den Datenbankstand 0250 hat.“
 Unknown/ambiguous heads,
 unsafe document paths, links, special files and invalid document archives are
 refused before the database starts. An older numeric schema head is allowed;
@@ -1100,11 +1428,11 @@ type `restore`; `--yes` explicitly skips that prompt for automation. It starts
 `pg_restore -U app_migrator -d hausverwaltung_restore --exit-on-error
 --single-transaction`. It queries that database's own `alembic_version` and
 requires exactly the manifest head. It then extracts, verifies and sets ownership
-of staged documents on the documents volume, before changing the old database
+of staged documents in the bound documents directory, before changing the old database
 or document contents. Allow free space for both databases and both document copies.
 An existing `hausverwaltung_restore` or `hausverwaltung_previous` is refused;
 inspect it and recover the intended live database before removing any leftover.
-Restore also refuses any `.restore-*` directory on the documents volume before
+Restore also refuses any `.restore-*` directory in the bound documents directory before
 creating the scratch database. Verify the live data, then remove the named
 directory, then retry; it may contain the only retained copy of previous documents.
 Before cutover, failures remove the scratch database and staged documents and
@@ -1114,7 +1442,7 @@ After staging succeeds, cutover renames `hausverwaltung` to
 `hausverwaltung_previous` (skipped if no live database exists) and
 `hausverwaltung_restore` to `hausverwaltung`, moves
 old document entries into `.restore-<id>/previous/` and staged entries into place
-on the same volume, then drops the previous database and deletes the previous
+in the same directory, then drops the previous database and deletes the previous
 documents only after the swap succeeds.
 If no live database existed, there is no previous database to drop.
 Failures before that drop attempt to rename the old database and move previous
@@ -1124,9 +1452,9 @@ and move instructions if rollback fails; keep the app stopped until recovery is 
 If interruption happens after the previous database was dropped but before
 document cleanup, the restored database and documents remain live. Verify them,
 manually remove the retained `.restore-<id>` directory (including `previous/`)
-from the documents volume, then run `bash scripts/self-host.sh start`.
+from the documents directory, then run `bash scripts/self-host.sh start`.
 Do not run the rollback SQL in this state. Avoid backups until the retained
-directory is removed: document archives include it while it remains on the volume.
+directory is removed because it is included in document archives.
 When no live database existed initially, an incomplete document swap rolls back
 to that absent-live state and retains the restored database as
 `hausverwaltung_restore`; a completed swap keeps the restored data live and
@@ -1158,7 +1486,7 @@ The portable stack starts the declaration worker with no configured AI credentia
 ([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)), and runs the reading and extraction stage of
 the inbox. The optional [inbox worker](#inbox-worker) inspects
 intake documents locally and requires scanner signatures; it reaches no provider and reads no document with a model. The T10 worker is configured in the local production Compose file. The
-native arm64 image installation,
+native arm64 installation from a release's digest,
 complete clean-host setup/login/restart and real domain/TLS acceptance still
 need operator checks; do not treat the mock installer tests as
 proof of those behaviors. Run the portable tests without Docker using
@@ -1172,9 +1500,10 @@ automation remains outstanding; this is not yet a general production release.
 In an installation made by the `install.sh` of any release from v0.1.0 to v0.5.0,
 `backup`, `update` and `restore` do not work. The `scripts/self-host.sh` of these
 releases reads `backend/app/selfhost_backup.py` from the installation directory, and
-no release ships that file. `backup` ends with `Could not copy backup for publication.`
-and writes no archive; `restore` ends with `Cannot read the image release target.`
-before it changes anything; `update` stops the app and then fails at its automatic
+no release ships that file. In these releases `backup` ends with
+`Could not copy backup for publication.` and writes no archive; `restore` ends with
+`Cannot read the image release target.` before it changes anything; `update` stops
+the app and then fails at its automatic
 backup, leaving configuration and data unchanged and the app stopped until
 `bash scripts/self-host.sh start`. Do not run `update` before the script is replaced
 or the workaround below is in place. Later releases run `python -m app.selfhost_backup`
@@ -1216,6 +1545,7 @@ certificate identity and OIDC issuer. Digest pinning in the installer does not
 verify signatures or publisher identity. Pause external writers before confirming
 the update and keep them paused until the final diagnostics are accepted.
 The installer stops app writes and uploads before taking its backup.
+The update and its rollback use the same [portable data directory](#portable-data-directory).
 An installation made by `install.sh` from a release up to v0.5.0 must not run `update`
 first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
@@ -1285,7 +1615,7 @@ previous documents. A cutover failure calls `recover_restore()` to rename the
 previous database back and move the previous documents back, retaining staged
 data for inspection and reporting the exact state. After restore succeeds,
 update starts db and the previous app and runs the same health probes. A successful recovery prints
-`rolled back to <previous image>, data from <archive>` and still exits nonzero.
+`Zurückgesetzt auf <previous image>, Daten aus <archive>` and still exits nonzero.
 No Alembic downgrade is run. The archive is kept after success and failure;
 choose archive retention/off-site storage yourself. Local image tags follow the
 cleanup rule above.
@@ -1408,6 +1738,14 @@ create the admin, open the local URL and sign in. Check
 sign in again to confirm persistence. Record the host, release digest and result
 in the PR. A local cross-platform build alone does not prove installation.
 
+Raspberry Pi OS (Debian 13 on the accepted host) passes `cgroup_disable=memory` to
+its kernel. Docker then has no memory limits: `docker info` warns "No memory limit
+support", Compose prints "Your kernel does not support memory limit capabilities or
+the cgroup is not mounted. Limitation discarded." whenever it creates a container,
+and the containers' `mem_limit` values (768 MiB for the app) do not apply. The
+installation works. The limits apply only once the kernel runs with the memory
+cgroup enabled; that was not tried on the accepted host.
+
 ### Maintainer release checklist
 
 1. Choose `X.Y.Z`, bump the application versions in `backend/pyproject.toml`
@@ -1449,8 +1787,8 @@ in the PR. A local cross-platform build alone does not prove installation.
 7. Copy the successful release tag and index digest into the examples in this
    section.
 
-The **fresh-VM run from `install.sh` and the arm64 installation check remain
-acceptance steps for the maintainer** (#6). Full `make test`
+The **fresh-VM run from `install.sh` and the arm64 installation check with the
+release's digest remain acceptance steps for the maintainer** (#6). Full `make test`
 remains a pre-merge gate; the local workflow/installer checks need no database.
 
 ## Diagnostics and reporting a problem
@@ -1561,10 +1899,16 @@ strings and exercise the installer with fake Docker.
 ## Hosted server
 
 The hosted service runs on the Contabo server with Debian 13; the bootstrap also accepts Ubuntu, untested.
-It uses the [portable stack](#portable-docker-first-installation)
-in HTTPS mode, updated by a GitHub workflow that logs in over a second SSH key of the admin user, restricted to
-the deploy script. Off-site encrypted backups and the restore drill belong to #42 and are not covered here.
+It uses the portable services with the [managed app overlay](#production-app-mode-and-mail-opt-in)
+in HTTPS mode. A GitHub workflow logs in over a second SSH key of the admin user, restricted to
+the deploy script. Off-site encrypted backups and the restore drill belong to #42.
 Placeholders: `SERVER_IP`, `verwaltung.example.org`; the admin user is called `chris` below.
+
+Caddy is the one reverse proxy for the self-host install and the hosted server
+([ADR 0019](docs/adr/0019-caddy-is-the-one-reverse-proxy.md)). Hosted production mounts the installer's
+`infra/Caddyfile` itself, and the [staging site block](infra/Caddyfile.staging) keeps the installer's headers and body
+limit; `StagingLayoutTests` in `scripts/test-server-deploy.py` (run by `make test-installer`) fails when either differs.
+Traefik exists only in the owner's local `docker-compose.prod.yml` stack.
 
 ### Bootstrap
 
@@ -1593,7 +1937,7 @@ Everything belongs to the admin user, who is also a member of `docker`; nothing 
 | `/srv/verwalino/config` | **700** | `.env.selfhost` (**0600**, the installer insists), `deploy_key` (read-only GitHub deploy key for `git fetch`) and the installer's lock directory |
 | `/srv/verwalino/backups` | 700 | `<timestamp>[.NNNNNN][-label]/` backups (directories 0700, files 0600) |
 | `/srv/verwalino/logs` | 750 | `deploy-<timestamp>.log` (0640), `backup.log` |
-| `/srv/verwalino/data` | 755 | reserved and empty: the stack keeps its data in the Docker volumes `verwalino_pgdata` and `verwalino_documents`, under Docker's data root |
+| `/srv/verwalino/data` | 755 | Reserved for a future owner-approved migration. The hosted app overlay keeps both named Docker volumes, `verwalino_pgdata` and `verwalino_documents`. |
 
 ```bash
 sudo install -d -o chris -g chris /srv/verwalino /srv/verwalino/{app,data}
@@ -1604,8 +1948,21 @@ git clone -c core.sshCommand='ssh -i /srv/verwalino/config/deploy_key -o Identit
   git@github.com:itskeKs/verwalino.git /srv/verwalino/app
 ```
 
-The repository is public, so an HTTPS remote works without the deploy key too. Initialise and start the stack once
-by hand with a [verified image digest](#published-image-verification):
+The repository is public, so an HTTPS remote works without the deploy key too.
+
+**Limitation.** The first-setup steps below match the managed app overlay only up to
+the last release whose base stack used the named volumes. From the release that binds the
+[portable data directory](#portable-data-directory), the manual `self-host.sh start`
+writes PostgreSQL and documents to `infra/data` under the checkout. The managed app overlay
+and `scripts/server-backup.sh` use the named volumes `verwalino_pgdata` and
+`verwalino_documents`, which a new server does not have. A new hosted server therefore
+cannot be set up this way until the hosted stack has moved to the data directory. The
+[`move-data` command](#existing-installations-with-named-volumes) exists, but the production migration is
+a separate step that runs only on the owner's explicit go-ahead; no other procedure is documented yet.
+The existing production server is unaffected: its volumes exist and the overlay keeps them.
+
+For a release with a named-volume base stack, initialize and start the stack
+once by hand with a [verified image digest](#published-image-verification):
 
 ```bash
 cd /srv/verwalino/app; export VERWALINO_CONFIG=/srv/verwalino/config/.env.selfhost
@@ -1613,8 +1970,9 @@ bash scripts/self-host.sh init --https verwaltung.example.org --image 'ghcr.io/i
 bash scripts/self-host.sh start
 ```
 
-Create the first organization as in the [first installation](#portable-docker-first-installation). The deploy
-script masks the setup token, so always run the first `start` in a terminal. To pull the image, make the GHCR
+Create the first organization as in the [first installation](#portable-docker-first-installation).
+On a named-volume release, run the first `start` in a terminal to see the setup token that the
+deployer masks. To pull the image, make the GHCR
 package public (package settings → visibility) or run `docker login ghcr.io` once as `chris` with a `read:packages`
 token.
 
@@ -1734,7 +2092,9 @@ does not issue portable first-run setup tokens; use this opt-in for the existing
 or hosted public signup on an empty database. Keep both private configs in the operator's
 separate secure config backup; the server backup's `config.env` contains only `.env.selfhost`.
 
-The overlay forwards the three private settings to `app` and only `HV_DEPLOYMENT_MODE` to
+The overlay replaces the portable data binds at the same container paths with the existing
+hosted named volumes. The inbox worker retains read-only access to the documents and its separate
+ClamAV mount. The overlay forwards the three private settings to `app` and only `HV_DEPLOYMENT_MODE` to
 `declaration-worker`, which validates provider destinations by it. `migrate` and `inbox-worker`
 do not read this deployment policy. The installer's `bootstrap` service also retains the
 default `selfhost` policy: `admin_cli` run through that service skips hosted quota locks,
@@ -1742,11 +2102,11 @@ including during `quota-recount`. For a recount, use the configured migrator env
 and document store described above with `HV_DEPLOYMENT_MODE=hosted` explicitly set;
 the installer bootstrap service does not forward that mode or mount the document store.
 
-Without `.env.hosted-app`, the release path and its Compose command vectors remain unchanged.
-Staging, site-only deploys and portable status/restore/update behavior are unchanged.
-Use the release deploy path to apply app settings; a manual portable `start` or `update`
-starts the stock selfhost app and does not retain this overlay. Removing the opt-in takes
-effect on the next release deploy, restoring stock selfhost behavior without a public host.
+Keep `.env.hosted-app` in place while the hosted data lives in named volumes.
+Without that file the release script invokes the portable installer, which
+[refuses the legacy data layout](#existing-installations-with-named-volumes) before
+running Compose when the portable database directory is empty. Use the managed
+release deploy path to apply app settings and resume the hosted services.
 There is no automatic rollback; keep the existing schema compatibility/restore procedure.
 
 Owner acceptance on the server (these are live checks, not proven by fake-Docker contracts):
@@ -1932,11 +2292,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0242
+## Migration compatibility: 0029–0245
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0242 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0245 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -1985,7 +2345,7 @@ before that release is declared done.
 | 0180 (parent 0179) | Adds a nullable administrator request timeout per configured provider endpoint (1–3600 seconds). Existing settings keep their function defaults; compatible endpoints default to 180 seconds. Downgrade refuses explicit configured timeouts. |
 | 0181 (parent 0180) | Allows `RESERVE_SOLL` owner statement lines for the planned reserve contribution. Existing finalized statements remain unchanged; downgrade explicitly refuses retained `RESERVE_SOLL` rows with "Retain planned reserve statement evidence; populated downgrade refused" before changing the CHECK; without those rows it restores the prior line types. |
 | 0182 (parent 0181) | Adds a trigger on `settlement_run` that refuses a non-identical overlap between a new or moved lease run and another active run of the same lease and type that belongs to a different accounting scope, including runs the acting user cannot read (a legacy run without a scope counts as its own context; row security off, no row data returned, per-lease advisory lock). Identical bounds, superseded runs, runs of one scope and runs without a lease are unaffected. Also adds the integer-only `financial_property_settlement_start_month(org, property)` reader (current organization and live member only, `app_rw` execute). No rows are read or rewritten, so existing overlaps are retained. Downgrade drops the trigger and both functions. |
-| 0183 (parent 0182) | Makes the sign-in address globally unique across organizations with a unique index on `lower(btrim(email))`; the per-organization canonical expression index it subsumes is dropped. No rows are rewritten. Upgrade refuses pre-existing cross-organization duplicates by naming a bounded sample of canonical addresses and never rewrites rows; resolve them by hand before the upgrade as described in [Migration 0183: duplicate sign-in addresses](#migration-0183-duplicate-sign-in-addresses); downgrade restores the 0027 per-organization canonical index exactly. Grants `app_rw` EXECUTE on the existing definer lookup `signup_email_registered(text)` (0144), so the runtime import can keep archived placeholders off live addresses without a global read grant; downgrade takes the grant back. |
+| 0183 (parent 0182) | Makes the sign-in address globally unique across organizations with a unique index on `lower(btrim(email))`; the per-organization canonical expression index it subsumes is dropped. No rows are rewritten. Upgrade refuses pre-existing cross-organization duplicates by naming a bounded sample of canonical addresses and never rewrites rows; resolve them by hand before the upgrade as described in [Migration 0183: duplicate sign-in addresses](#migration-0183-duplicate-sign-in-addresses); downgrade restores the 0027 per-organization canonical index exactly. Grants `app_rw` EXECUTE on the existing definer lookup `signup_email_registered(text)` (0144), so the runtime import can keep archived placeholders off live addresses without a global read grant; downgrade takes the grant back. Revision 0244 withdraws this grant again and gives the import the administrator-bound `signin_address_taken(uuid,text)` instead. |
 | 0184 (parent 0183) | Adds the tenant-scoped `user_invitation` table (RLS, hashed single-use tokens, audit) and the `accept_user_invitation` definer that creates user and membership at acceptance; invitation rows are excluded from import admission and the retention catalog classifies them for erasure; finished invitations (accepted, revoked or expired) can be deleted seven days after they finished by the shared `cleanup_password_reset_requests` run (at most 100 invitations per run), which the app starts after each invitation an administrator creates and after every 100th password-reset request per web process; there is no scheduled worker. The revision also lets that cleanup delete (only DELETE) invitation rows of an organization in its erasure period through `organization_lifecycle_guard`, as it already does for reset requests; invitation inserts and updates stay refused. Downgrade refuses retained invitation rows with "Cannot discard retained invitation state" and restores the previous catalog, admission, cleanup and guard bodies. |
 | 0185 (parent 0184) | Adds two nullable version columns to `signup_request` and the new definer `request_signup_assented` storing them; the hosted sign-up API refuses a request without both current versions before any state or mail. Adds the tenant-scoped `legal_document_assent` table (RLS read-only for the runtime, composite user key, lifecycle guard) recording terms and AV-Vertrag version, time and administrator; a trigger on `signup_request` DELETE writes both rows in the provisioning transaction (identified by the administrator created in the same transaction), so the 0144 definer remains byte-identical for rehearsals. The retention catalog classifies the table as retained contract-conclusion evidence and excludes it from import admission; the import accepts archives carrying the entity but never restores its rows (they are evidence the installation collected at its own sign-up), and the runtime EXECUTE on the legacy four-argument `request_signup` is revoked (0144's own upgrade re-grants it, so rehearsals lift the grant around the roundtrip). Downgrade re-grants `request_signup` and drops the trigger, the new definer, the table and the columns; it refuses retained assent rows with "Cannot discard retained assent state". 0144's `request_signup(text×4)` stays as the rehearsed accepted source. |
 
@@ -2045,23 +2405,32 @@ before that release is declared done.
 | 0239 (accepted source; parent 0238) | The GoBD trigger freezes the identifier of an already confirmed cost entry, including a row without dependent foreign keys (#1377). The revision uses a transaction-local NOWAIT lock and replaces the function definition in place. Draft edits, correction links, technical timestamps, RLS and function privileges retain their existing behavior. Downgrade restores the prior function definition. |
 | 0240 (accepted source; parent 0239) | The GoBD trigger freezes the identifier of an already finalized settlement run, including a run without dependent rows (#1378). A transaction-local NOWAIT lock protects replacement of the live function definition. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. The revision preserves function attributes and privileges. Downgrade restores the exact 0239 definition. |
 | 0241 (accepted source; parent 0240) | The GoBD trigger freezes the identifier of an already finalized economic plan, including a plan without dependent rows (#1379). The migration replaces the live function definition under a transaction-local NOWAIT lock and preserves its attributes and privileges. Draft edits, correction links and technical timestamps continue to work under the existing RLS rules. Downgrade restores the exact 0240 definition. |
-| 0242 (head; parent 0241) | Adds the scoped lease-end credit guard reader (#977). It checks organization and lease write access before reading limited frozen credit and historical booking evidence. Downgrade drops the reader. No rows or table permissions change. |
+| 0242 (accepted source; parent 0241) | Adds the scoped lease-end credit guard reader (#977). It checks organization and lease write access before reading limited frozen credit and historical booking evidence. Downgrade drops the reader. No rows or table permissions change. |
+| 0243 (accepted source; parent 0242) | Checks the session role and organization before reading a visual extract artifact (#1342). The revision preserves the function owner, security settings and grants. Downgrade restores the exact 0117 function definition. |
+| 0244 (accepted source; parent 0243) | Binds the sign-in address lookup to the organization's current administrator (#1362). Adds the definer function `signin_address_taken(uuid,text)`, which answers like `signup_email_registered(text)` only for an `app_rw` session whose organization setting equals its first argument and whose actor is that organization's `OWNER_ADMIN`, and otherwise raises SQLSTATE `42501` with one constant message whatever the address; the invitation and the organization import call it. `app_rw` and `app_worker` lose EXECUTE on `signup_email_registered(text)`, which 0183 had granted; the definer functions of signup, invitation acceptance and provisioning run with their owner's rights and are unaffected. No rows change. Downgrade drops the new function and restores the 0183 grant. |
+| 0245 (head; parent 0244) | Reads the engine minor of a finalized statement with any number of digits in the lease-end credit reader `lease_end_credit_inputs` (#1367). Revision 0242 matched `m3.<digit>.0` only, so a statement finalized under m3.10.0 had no minor, was answered as incomplete booking history and every lease end edit after it was refused with „Die Buchungshistorie … ist unvollständig“. The revision replaces the live function in place, so owner, security settings and grants stay and only the pattern changes to `m3.<digits>.0`. Statements of m3.1.0 to m3.9.0 read the same minor as before and nothing is recomputed. Downgrade restores the one-digit pattern, which reads m3.10.0 and later as unknown again; it loses no data. |
 
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0242 rehearsal compares every old table column/row and retained RLS flags;
-the 0122→0242, 0139→0242 and accepted-source 0140→0242, 0141→0242 and
-0142→0242, 0143→0242, 0144→0242, 0145→0242, 0146→0242, 0147→0242, 0148→0242, 0149→0242, 0150→0242, 0151→0242, 0152→0242, 0153→0242, 0154→0242, 0155→0242, 0159→0242, 0160→0242, 0161→0242, 0162→0242, 0163→0242, 0164→0242, 0165→0242, 0166→0242, 0167→0242, 0168→0242, 0169→0242, 0170→0242, 0171→0242, 0172→0242, 0173→0242, 0174→0242, 0175→0242, 0176→0242, 0177→0242, 0178→0242, 0179→0242, 0180→0242, 0181→0242 and 0182→0242 (accepted sources), 0183→0242, 0184→0242 and 0185→0242 rehearsals, and the 0187→0188 rehearsal of the new tables, also
+0028→0245 rehearsal compares every old table column/row and retained RLS flags;
+the 0122→0245, 0139→0245 and accepted-source 0140→0245, 0141→0245 and
+0142→0245, 0143→0245, 0144→0245, 0145→0245, 0146→0245, 0147→0245, 0148→0245, 0149→0245, 0150→0245, 0151→0245, 0152→0245, 0153→0245, 0154→0245, 0155→0245, 0159→0245, 0160→0245, 0161→0245, 0162→0245, 0163→0245, 0164→0245, 0165→0245, 0166→0245, 0167→0245, 0168→0245, 0169→0245, 0170→0245, 0171→0245, 0172→0245, 0173→0245, 0174→0245, 0175→0245, 0176→0245, 0177→0245, 0178→0245, 0179→0245, 0180→0245, 0181→0245 and 0182→0245 (accepted sources), 0183→0245, 0184→0245 and 0185→0245 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
-The 0239→0242 and 0240→0242 rehearsals also check that the settlement and economic
+The 0239→0245 and 0240→0245 rehearsals also check that the settlement and economic
 plan trigger changes, respectively, preserve privileges and restore their prior
 definition on downgrade.
-The 0241→0242 rehearsal also checks the lease-end reader's owner, security
+The 0241→0245 rehearsal also checks the lease-end reader's owner, security
 settings and runtime grants, then drops and recreates it with no change to
 existing rows.
+The 0242→0243 rehearsal compares the live content reader definition, security
+settings and grants across upgrade, downgrade and re-upgrade.
+The 0243→0244 rehearsal compares the raw registration lookup's owner, attributes and grants
+and the new function's owner, security settings and grants across upgrade, downgrade and re-upgrade.
+The 0244→0245 rehearsal compares the lease-end reader's definition (only the engine minor pattern differs), owner, security settings,
+result type and grants across upgrade, downgrade and re-upgrade.
 
 ### Migration 0183: duplicate sign-in addresses
 
@@ -2134,11 +2503,11 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0242**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0245**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0242**,
-**0122 → 0242**, **0139 → 0242**, **0140 → 0242**, **0141 → 0242**, **0142 → 0242**, **0143 → 0242**, **0144 → 0242**, **0145 → 0242**, **0146 → 0242**, **0147 → 0242**, **0148 → 0242**, **0149 → 0242**, **0150 → 0242**, **0151 → 0242**, **0152 → 0242**, **0153 → 0242**, **0154 → 0242**, **0155 → 0242**, **0159 → 0242**, **0160 → 0242**, **0161 → 0242**, **0162 → 0242**, **0163 → 0242**, **0164 → 0242**, **0165 → 0242**, **0166 → 0242** (accepted sources), **0167 → 0242** (accepted source), **0168 → 0242** (accepted source), **0169 → 0242** (accepted source), **0170 → 0242** (accepted source), **0171 → 0242** (accepted source), **0172 → 0242** (accepted source), **0173 → 0242** (accepted source), **0174 → 0242** (accepted source), **0175 → 0242** (accepted source), **0176 → 0242** (accepted source), **0177 → 0242**, **0178 → 0242**, **0179 → 0242**, **0180 → 0242**, **0181 → 0242**, **0182 → 0242**, **0183 → 0242**, **0184 → 0242**, **0185 → 0242**, **0186 → 0242** and subsequent sources in `SUPPORTED` through
-**0240 → 0242** and **0241 → 0242**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
+by the migration rehearsals. Those checks accept measured **0028 → 0245**,
+**0122 → 0245**, **0139 → 0245**, **0140 → 0245**, **0141 → 0245**, **0142 → 0245**, **0143 → 0245**, **0144 → 0245**, **0145 → 0245**, **0146 → 0245**, **0147 → 0245**, **0148 → 0245**, **0149 → 0245**, **0150 → 0245**, **0151 → 0245**, **0152 → 0245**, **0153 → 0245**, **0154 → 0245**, **0155 → 0245**, **0159 → 0245**, **0160 → 0245**, **0161 → 0245**, **0162 → 0245**, **0163 → 0245**, **0164 → 0245**, **0165 → 0245**, **0166 → 0245** (accepted sources), **0167 → 0245** (accepted source), **0168 → 0245** (accepted source), **0169 → 0245** (accepted source), **0170 → 0245** (accepted source), **0171 → 0245** (accepted source), **0172 → 0245** (accepted source), **0173 → 0245** (accepted source), **0174 → 0245** (accepted source), **0175 → 0245** (accepted source), **0176 → 0245** (accepted source), **0177 → 0245**, **0178 → 0245**, **0179 → 0245**, **0180 → 0245**, **0181 → 0245**, **0182 → 0245**, **0183 → 0245**, **0184 → 0245**, **0185 → 0245**, **0186 → 0245** and subsequent sources in `SUPPORTED` through
+**0240 → 0245**, **0241 → 0245**, **0242 → 0245**, **0243 → 0245** and **0244 → 0245**. Unknown, missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
 The portable installer and hosted workflow run the selected image's
@@ -2422,7 +2791,7 @@ KI-Verarbeitung“).
 (whose invoice switch is fixed to `false` because that stack has a dedicated invoice worker; the inbox stage does not depend on
 the switch), `declaration-worker` in `infra/docker-compose.yml` (self-hosted installations and the hosted server) and in
 `infra/docker-compose.staging.yml`. It already had everything the stage needs, so **no Compose file, network, key or limit
-changed**: the documents volume it reads, the worker database role, the session secret the organization's key is stored under,
+changed**: the document mount it reads, the worker database role, the session secret the organization's key is stored under,
 the route to the provider and the PDF renderer. The `inbox-worker` keeps its privileges: no session secret, no egress, documents
 read-only; its runner has no extraction stage. Operationally this means: while no declaration worker runs, an inbox document
 stays queued (nothing fails and nothing is sent), and the inbox worker alone never ends a document with `ai_key_unreadable`.
@@ -2507,7 +2876,7 @@ The portable stack (`infra/docker-compose.yml`: self-hosted installations and th
 (`infra/docker-compose.staging.yml`) start no invoice worker. Their `declaration-worker` also processes invoices: after
 each step of the declaration import it claims and processes at most one waiting invoice, with the code, leases, bounds
 and metering of the [invoice worker](#invoice-worker-t10). No new service, network or key: the worker already had the
-worker database role, the documents volume, the session secret, the PDF renderer and the provider route, and keeps its
+worker database role, the document mount, the session secret, the PDF renderer and the provider route, and keeps its
 limits (768 MiB, one CPU), and the same loop gives the inbox's extraction stage its turn
 ([inbox documents](#inbox-documents-and-the-organizations-models)). Which process processes invoices is decided once, in `core/invoice_claimant.py`
 ([invoice extraction](docs/operations/invoice-extraction.md#worker-and-deployment)).
@@ -2978,7 +3347,7 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0180 is an accepted source for upgrades to 0242 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0245 alongside the
 previous sources; production moves only through a reviewed release.
 
 ### Document reading and extraction models (0196)

@@ -1,0 +1,48 @@
+fail() { printf 'Installation fehlgeschlagen: %s\n' "$1" >&2; exit 1; }
+[[ "$#" -ge 2 && -n "$2" && "$2" != --* ]] || fail "Für $1 fehlt ein Wert."
+*) fail "Unbekannte Option: $1. Siehe --help." ;;
+[[ -z "$https" || -z "$proxy" ]] || fail 'Die Optionen --https und --proxy schließen sich gegenseitig aus.'
+[[ -z "$offline" || -n "$version" ]] || fail 'Geben Sie für --offline-bundle auch --version vX.Y.Z an.'
+[[ -z "$version" ]] || stable_version "$version" || fail 'Geben Sie eine stabile Version im Format vX.Y.Z an. Vorabversionen und führende Nullen sind nicht erlaubt.'
+[[ ! -L "$directory" ]] || fail 'Das Installationsverzeichnis darf kein symbolischer Link sein.'
+[[ ! -L "$VERWALINO_CONFIG" ]] || fail 'Die Konfigurationsdatei darf kein symbolischer Link sein.'
+[[ "$force" = 1 ]] || fail 'Die Konfiguration ist bereits vorhanden. Verwenden Sie --force, um die Installation derselben Version zu wiederholen, ohne die Konfiguration zu ändern.'
+[[ -z "$https" && -z "$proxy" && -z "$port" ]] || fail 'Mit --force können Sie die Konfiguration einer vorhandenen Installation nicht ändern.'
+[[ ! -L "$directory/$path" ]] || fail "Das Ziel $path ist ein symbolischer Link. Die Installation wurde abgebrochen."
+|| fail 'Das Installationsverzeichnis ist nicht leer. Verwenden Sie --force, um die Installationsdateien zu ersetzen.'
+command -v docker >/dev/null || fail 'Docker mit Compose ab Version 2.24 ist erforderlich.'
+compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose ab Version 2.24 ist erforderlich.'
+|| fail 'Docker Compose ab Version 2.24 ist erforderlich.'
+docker info >/dev/null 2>&1 || fail 'Der Docker-Daemon ist nicht erreichbar. Starten Sie Docker und prüfen Sie Ihre Zugriffsrechte.'
+command -v openssl >/dev/null || fail 'OpenSSL ist erforderlich, um Passwörter und Schlüssel für die Installation zu erzeugen.'
+else fail 'Installieren Sie curl oder wget, um die Release-Dateien herunterzuladen.'
+else fail 'Installieren Sie sha256sum oder shasum, um die Prüfsummen der Release-Dateien zu überprüfen.'
+curl -fsSL --proto '=https' --proto-redir '=https' -o "$2" "$1" || fail "Der Download ist fehlgeschlagen: $1."
+wget --https-only -q -O "$2" "$1" || fail "Der Download ist fehlgeschlagen: $1."
+fail 'Die API hat keine stabile Version zurückgegeben.'
+stable_version "$version" || fail 'Die API hat keine stabile Version im Format vX.Y.Z zurückgegeben.'
+printf 'Verwalino %s wird in %s installiert.\n' "$version" "$directory"
+[[ -f "$offline/$file" && ! -L "$offline/$file" ]] || fail "Im Paket fehlt eine reguläre Datei: $file."
+|| fail 'Für die Offline-Prüfung mit Cosign muss eine vertrauenswürdige trusted_root.json aus einer unabhängigen Quelle im Paketverzeichnis liegen.'
+|| fail 'Die Signatur der Prüfsummendatei konnte nicht bestätigt werden.'
+printf 'Cosign ist nicht installiert. Die Signatur der Prüfsummendatei wurde nicht überprüft. Die Signaturprüfung ist optional. Die Installation wird fortgesetzt.\n'
+printf 'Wenn Sie die Signatur prüfen möchten, installieren Sie Cosign und führen Sie den folgenden Befehl aus. Bei einem heruntergeladenen Paket können Sie das vor der Ausführung tun.\n'
+printf 'cosign verify-blob --bundle %q --certificate-identity %q --certificate-oidc-issuer %q %q\n' \
+"$directory/SHA256SUMS.sigstore.json" "$identity" "$issuer" "$directory/SHA256SUMS"
+[[ "$line" =~ ^([a-f0-9]{64})[[:space:]][\ *]([a-zA-Z0-9._-]+)$ ]] || fail 'Ungültiger Prüfsummeneintrag.'
+*) fail "Unerwartete Datei in der Prüfsummenliste: $file." ;;
+[[ "$seen" != *"|$file|"* ]] || fail "Doppelter Prüfsummeneintrag: $file."
+[[ "${actual%% *}" = "$expected" ]] || fail "Die Prüfsumme stimmt nicht überein: $file."
+[[ "$count" = "${#payload[@]}" ]] || fail 'Die Prüfsummenliste enthält nicht alle Release-Dateien.'
+printf 'Alle %s Prüfsummen der Release-Dateien wurden überprüft.\n' "$count"
+[[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'IMAGE_DIGEST muss genau einen SHA-256-Digest des Image-Index enthalten.'
+[[ "$saved_image" = "$image" ]] || fail 'Mit --force können Sie das konfigurierte Image nicht ändern. Geben Sie die ursprüngliche Version mit --version an.'
+printf '%s\n' 'Der Installer richtet Verwalino ein, prüft die Installation und startet Verwalino.' \
+'Wenn die Ausgabe unten „bash scripts/self-host.sh start“ empfiehlt, führt der Installer diesen Befehl nach erfolgreichen Prüfungen für Sie aus. Schlägt eine Prüfung fehl, bricht der Installer mit einer Fehlermeldung ab.'
+bash scripts/self-host.sh init </dev/null || fail 'Die Einrichtung mit „init“ ist fehlgeschlagen.'
+bash scripts/self-host.sh init "${init_args[@]}" </dev/null || fail 'Die Einrichtung mit „init“ ist fehlgeschlagen.'
+bash scripts/self-host.sh doctor </dev/null || fail 'Die Prüfung mit „doctor“ ist fehlgeschlagen.'
+printf 'Verwalino wird jetzt gestartet. Das kann einige Minuten dauern.\n'
+bash scripts/self-host.sh start </dev/null || fail 'Verwalino konnte nicht gestartet werden. Beheben Sie den Fehler und wiederholen Sie die Installation derselben Version mit --force.'
+printf 'Installation abgeschlossen. Mit diesen Befehlen können Sie die Installation später prüfen.\n  cd %q\n  bash scripts/self-host.sh status\n' "$PWD"
+printf '  bash scripts/self-host.sh doctor\n'
