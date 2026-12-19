@@ -108,13 +108,13 @@ def test_an_item_the_ledger_does_not_hold_is_not_listed_so_it_is_neither_zero_no
 
 
 def test_a_key_that_two_positions_share_holds_none_not_one_of_them_and_not_their_sum():
-    # Two bookings without a year of one type are two positions of the same identity (year 0, no month).
+    # Two bookings without a year of one type are two positions of the same identity (no year, no month).
     twice = [OpenItem(None, None, "KALTMIETE", D("0.00"), D("-50.00"), D("50.00")),
              OpenItem(None, None, "KALTMIETE", D("0.00"), D("30.00"), D("-30.00"))]
     owed = dunning.open_principal_by_item(twice)
     (key,) = owed
     assert owed[key] is None
-    item = dunning.OverdueItem(0, None, "KALTMIETE", D("0.00"), D("-50.00"), D("50.00"))
+    item = dunning.OverdueItem(None, None, "KALTMIETE", D("0.00"), D("-50.00"), D("50.00"))
     assert dunning.item_identity(item) == key
 
 

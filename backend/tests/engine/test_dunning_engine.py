@@ -24,6 +24,8 @@ from app.engine.dunning import (
     assemble_dunning,
     dunning_fee,
     find_overdue_items,
+    is_dated_yearless,
+    item_identity,
     item_key,
     next_dunning_level,
 )
@@ -470,12 +472,34 @@ def test_an_item_with_a_year_and_no_due_date_has_none_in_its_key_and_an_item_wit
     assert item_key(undated) == {"payment_type": "KALTMIETE", "period_year": 2025, "period_month": 3}
     # A booking without a year (a refund) is one item per value date (#1187): its due date is its value date, and it
     # tells two refunds of one type apart, whatever year a notice is made in.
-    yearless = OverdueItem(0, None, "SONDERZAHLUNG", Decimal("10.00"), Decimal("0.00"), Decimal("10.00"),
+    yearless = OverdueItem(None, None, "SONDERZAHLUNG", Decimal("10.00"), Decimal("0.00"), Decimal("10.00"),
                            due_date=date(2026, 3, 10))
-    assert item_key(yearless) == {"payment_type": "SONDERZAHLUNG", "period_year": 0, "period_month": None,
+    assert item_key(yearless) == {"payment_type": "SONDERZAHLUNG", "period_year": None, "period_month": None,
                                   "due_date": "2026-03-10"}
-    assert item_key(replace(yearless, due_date=None)) == {"payment_type": "SONDERZAHLUNG", "period_year": 0,
+    assert item_key(replace(yearless, due_date=None)) == {"payment_type": "SONDERZAHLUNG", "period_year": None,
                                                           "period_month": None}
+
+
+def test_an_item_stored_under_the_old_rule_keeps_the_key_it_had_and_is_never_the_key_of_a_dated_item():
+    """A notice issued before #1187 stored a refund without a year as the year 0 and, as its due date, the first of January of
+    the year it was made in. That row is read as it was (the key of an item with the year 0 has no due date), and a refund of
+    the new rule that is valued exactly on that first of January has another key: no year at all, and the value date."""
+    old = OverdueItem(0, None, "HAUSGELD_VORSCHUSS", Decimal("0.00"), Decimal("-50.00"), Decimal("50.00"),
+                      due_date=date(2026, 1, 1))
+    new = replace(old, period_year=None)
+    assert item_key(old) == {"payment_type": "HAUSGELD_VORSCHUSS", "period_year": 0, "period_month": None}
+    assert item_key(new) == {"payment_type": "HAUSGELD_VORSCHUSS", "period_year": None, "period_month": None,
+                             "due_date": "2026-01-01"}
+    assert item_identity(old) != item_identity(new)
+
+
+def test_one_function_tells_a_dated_item_without_a_year_from_what_the_old_rule_stored():
+    """No year at all and a due date: a booking without a period, dated by its value date. The year 0 is what the old rule
+    stored for it (with the first of January of the clock year as its date), a year is a period, and no date dates nothing."""
+    assert is_dated_yearless(None, date(2026, 3, 10)) and is_dated_yearless(None, "2026-03-10")
+    assert not is_dated_yearless(0, "2026-01-01") and not is_dated_yearless(0, date(2026, 1, 1))
+    assert not is_dated_yearless(None, None)
+    assert not is_dated_yearless(2026, "2026-03-06") and not is_dated_yearless(2026, None)
 
 
 @pytest.mark.parametrize("payment_type", [

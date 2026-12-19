@@ -398,7 +398,8 @@ the same interest) on every day of the year, also across New Year.
   after the reference date is not demanded; a notice with an earlier reference date, made later, judges it on that date.
 - **One item per value date.** A position of an owner or unit account that merges refunds of several days is split: each day
   is an item with its own due date (`due_date` in the frozen item, the value date) and its own interest from the day after
-  it. The debtors of such a claim are the owners of the unit on its value date, so a refund valued on a day on which the unit
+  it; the item stores no year at all (`period_year` null, `is_dated_yearless`), where an item of an earlier notice stores the
+  year 0 and the first of January of the year it was made in. The debtors of such a claim are the owners of the unit on its value date, so a refund valued on a day on which the unit
   had no owner is refused like any item of a period whose owners are unknown or changed (422 when the notice is made, 409 at
   issue). Receipts without a year (a refund the other way) settle the oldest of these claims first; the sum of the items is
   what the merged position was. The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
@@ -408,19 +409,24 @@ the same interest) on every day of the year, also across New Year.
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
   open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
   open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not
-  count it. The letter's arrears table and the draft's „Rückstandsaufstellung“ name such an item „Fällig am DD.MM.YYYY“ in the
-  period column, and the sentences of the refusals „Hausgeldvorschuss (fällig am DD.MM.YYYY)“, so two refunds of one type
-  are told apart where a user reads them.
+  count it. The letter's arrears table and the „Rückstandsaufstellung“ of a draft or of a notice issued under this rule name
+  such an item „Fällig am DD.MM.YYYY“ in the period column, and the sentences of the refusals „Hausgeldvorschuss (fällig am
+  DD.MM.YYYY)“, so two refunds of one type are told apart where a user reads them.
 - **No value date, no due date.** A booking that has neither a year nor a value date cannot be dated, and nothing guesses
   it: the notice is refused for it with 422 `dunning_value_date_missing` and the sentence „Die Fälligkeit ist nicht bekannt
   für: Hausgeldvorschuss 50,00 €. Die Buchung hat weder einen Zeitraum noch ein Wertstellungsdatum. Bitte korrigieren Sie
   die Buchung.“ (every such claim named). The deadline monitor (Fristenmonitor) counts that claim as overdue instead of
   refusing: it is a reminder that misses nothing, and one booking never answers 409 for the whole organization. A payment
   always has a value date in the database, so the case arises only for a position read without its dates.
-- **Notices already made.** An issued notice is frozen: its items and due dates stay as issued and are never read again. A
-  draft made before this rule holds the first of a year as the due date of such an item; issuing it is refused with 409
-  `dunning_item_missing` (below) and the draft is made again, never issued with a day nobody booked. A refund that an issued
-  notice demanded under the old rule is counted again from level 1 in a new notice (its old stored date is another date).
+- **Notices already made.** An issued notice is frozen: its items and due dates stay as issued and are never read again, and
+  it shows what it showed when it was issued. A notice issued before this rule stored the booking as the year 0 with the first
+  of January of the year it was made in as its due date; its letter keeps the period „0“ and its page the „—“, and neither names
+  a date, because that day was never booked. Only an item the new rule stored (no year at all, the value date) is named by
+  „Fällig am DD.MM.YYYY“. A draft made before this rule stores the year 0 and a date of the clock; issuing it is refused with
+  409 `dunning_item_missing` (below) and the draft is made again, never issued with a day nobody booked. A refund that an issued
+  notice demanded under the old rule is counted again from level 1 in a new notice (owner decision of 2026-12-19): the year 0
+  of its row is another item than the new one (no year at all), also for a refund valued on that very first of January, so the
+  new notice inherits neither the level nor the fee of the old demand.
 
 ## Issuing a dunning draft
 
@@ -468,7 +474,7 @@ notice is frozen):
 
    | Code | When | The sentence asks |
    |---|---|---|
-   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month, a refund without a year of a draft made before #1187 that stored the first of a year as its due date) | for a new draft, over whole months only when the draft was made before its period was stored |
+   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month, a refund without a year of a draft made before #1187 that stored the year 0 and the first of a year as its due date) | for a new draft, over whole months only when the draft was made before its period was stored |
    | `dunning_scope_required` | an unscoped draft whose read is refused: no assignment gives it a scope | for a new draft |
    | `SCOPE_ACCOUNT_UNCLASSIFIED`, `SCOPE_INPUTS_UNCLASSIFIED` | a scoped draft while an input of the property has no accounting scope | to assign what is named: the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“; after that the same draft is issued or refused for its amounts |
    | `dunning_payments_unknown` | any other refusal of the read of a scoped draft (an issuer without the read right) | for the open assignments first („Berechtigungen“ → „Bestand prüfen“) |

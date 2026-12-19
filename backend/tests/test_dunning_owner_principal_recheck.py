@@ -601,7 +601,8 @@ async def test_a_draft_with_refunds_without_a_year_is_issued_as_drafted_when_not
     async with ownership_client(w) as api:
         draft = await unscoped_draft(api, w)
         assert draft['principal_amount'] == '450.00'
-        assert sorted((row['period_year'], row['open_amount']) for row in draft['included_items']) == [(0, '50.00'), (2026, '400.00')]
+        assert sorted(((row['period_year'], row['open_amount']) for row in draft['included_items']),
+                      key=lambda shown: shown[0] or 0) == [(None, '50.00'), (2026, '400.00')]
         issued = await issue(api, draft)
         assert (issued['principal_amount'], issued['included_items']) == ('450.00', draft['included_items'])
 

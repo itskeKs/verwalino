@@ -1509,7 +1509,10 @@ export interface DunningIncludedItem {
   soll: string;
   ist: string;
   open_amount: string;
-  /** Stored with the item when it has one; an item without a year (a refund or payout) is due on its value date, one item per date. */
+  /**
+   * Stored with the item when it has one. An item without a year at all (`period_year` null: a refund or payout) is due on its
+   * value date, one item per date; a notice issued before #1187 stored the year 0 and the first of January instead.
+   */
   due_date?: string;
 }
 

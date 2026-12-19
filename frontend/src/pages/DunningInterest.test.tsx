@@ -91,7 +91,8 @@ it("puts complete principal, interest and open amounts before descriptive column
 });
 
 it("names an item without a year by its due date, so that two refunds of one type read differently", async () => {
-  const refund = (open: string, due_date?: string) => ({ payment_type: "HAUSGELD_VORSCHUSS", period_year: 0, period_month: null, soll: "0.00", ist: `-${open}`, open_amount: open, ...(due_date ? { due_date } : {}) });
+  // A refund of the new rule stores no year at all (null) and its value date; the old rule stored the year 0 and the first of January of the year it was made in.
+  const refund = (open: string, due_date?: string, period_year: number | null = null) => ({ payment_type: "HAUSGELD_VORSCHUSS", period_year, period_month: null, soll: "0.00", ist: `-${open}`, open_amount: open, ...(due_date ? { due_date } : {}) });
   vi.mocked(api.get).mockImplementation(async url => url === "/api/dunning/notice" ? { ...notice, interest_snapshot: null, included_items: [
     { payment_type: "HAUSGELD_VORSCHUSS", period_year: 2026, period_month: 3, soll: "400.00", ist: "0.00", open_amount: "400.00", due_date: "2026-03-06" },
     refund("50.00", "2026-03-10"), refund("30.00", "2026-03-25"), refund("20.00"),
@@ -106,6 +107,19 @@ it("names an item without a year by its due date, so that two refunds of one typ
     ["30,00 €", "0,00 €", "-30,00 €", "Fällig am 25.03.2026", "Hausgeld-Vorschuss"],
     ["20,00 €", "0,00 €", "-20,00 €", "—", "Hausgeld-Vorschuss"],
   ]);
+});
+
+it("shows a notice issued under the old rule as it showed it: the year 0 with the first of January it stored is no due date", async () => {
+  const stored = (open: string, due_date: string, period_year: number | null) => ({ payment_type: "HAUSGELD_VORSCHUSS", period_year, period_month: null, soll: "0.00", ist: `-${open}`, open_amount: open, due_date });
+  vi.mocked(api.get).mockImplementation(async url => url === "/api/dunning/notice" ? { ...notice, interest_snapshot: null, included_items: [
+    stored("50.00", "2026-01-01", 0), stored("30.00", "2026-01-01", null),
+  ] } : []);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByText("Rückstandsaufstellung");
+  const table = screen.getAllByRole("table").find(candidate => within(candidate).queryByRole("columnheader", { name: "Periode" }))!;
+  const periods = within(table).getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[3].textContent);
+  // The year 0 (old rule) reads "—" as it always did; no year at all with a date (new rule) reads the value date, also on 1 January.
+  expect(periods).toEqual(["—", "Fällig am 01.01.2026"]);
 });
 
 const segmented = (premium: 5 | 9, extra: object = {}) => ({

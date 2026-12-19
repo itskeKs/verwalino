@@ -84,7 +84,7 @@ def test_a_refund_without_a_year_is_due_on_its_value_date(statement):
     """Hausgeld March 2026 400.00 (due 3 March) and a refund of 50.00 without a year, value date 10 March, as of 20 March:
     both are overdue, 450.00, the refund since 10 March."""
     items = overdue_of(statement([booked("50.00", date(2026, 3, 10))]))
-    assert shown(items) == [(0, None, HAUSGELD, D("50.00"), date(2026, 3, 10)),
+    assert shown(items) == [(None, None, HAUSGELD, D("50.00"), date(2026, 3, 10)),
                             (2026, 3, HAUSGELD, D("400.00"), date(2026, 3, 3))]
     assert total(items) == D("450.00")
 
@@ -92,8 +92,8 @@ def test_a_refund_without_a_year_is_due_on_its_value_date(statement):
 @STATEMENTS
 def test_two_refunds_of_different_days_are_two_items_with_a_due_date_each(statement):
     items = overdue_of(statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 15))]))
-    assert shown(items) == [(0, None, HAUSGELD, D("50.00"), date(2026, 3, 10)),
-                            (0, None, HAUSGELD, D("30.00"), date(2026, 3, 15)),
+    assert shown(items) == [(None, None, HAUSGELD, D("50.00"), date(2026, 3, 10)),
+                            (None, None, HAUSGELD, D("30.00"), date(2026, 3, 15)),
                             (2026, 3, HAUSGELD, D("400.00"), date(2026, 3, 3))]
     assert total(items) == D("480.00")
 
@@ -101,7 +101,7 @@ def test_two_refunds_of_different_days_are_two_items_with_a_due_date_each(statem
 @STATEMENTS
 def test_two_refunds_of_one_day_are_one_item(statement):
     items = overdue_of(statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 10))]))
-    assert shown(items)[0] == (0, None, HAUSGELD, D("80.00"), date(2026, 3, 10))
+    assert shown(items)[0] == (None, None, HAUSGELD, D("80.00"), date(2026, 3, 10))
     assert len(items) == 2
 
 
@@ -169,7 +169,7 @@ def test_a_refund_without_a_year_and_without_a_value_date_is_refused_with_a_code
     assert [(item.payment_type, item.open_amount, item.due_date) for item in refused.value.undated] == [
         (HAUSGELD, D("50.00"), None)]
     # What could be dated is handed on, so that a caller that only counts can count it too.
-    assert shown(refused.value.overdue) == [(0, None, HAUSGELD, D("30.00"), date(2026, 3, 10)),
+    assert shown(refused.value.overdue) == [(None, None, HAUSGELD, D("30.00"), date(2026, 3, 10)),
                                             (2026, 3, HAUSGELD, D("400.00"), date(2026, 3, 3))]
 
 
@@ -198,7 +198,7 @@ def test_an_incoming_booking_without_a_year_pays_the_oldest_refund_first(stateme
     in full and 10.00 of the next one, 20.00 are left, due on 15 March. 80.00 - 60.00 = 20.00 is the position's own amount."""
     result = statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 15)),
                         booked("60.00", date(2026, 3, 18), direction="IN")], charges=[])
-    assert shown(overdue_of(result)) == [(0, None, HAUSGELD, D("20.00"), date(2026, 3, 15))]
+    assert shown(overdue_of(result)) == [(None, None, HAUSGELD, D("20.00"), date(2026, 3, 15))]
 
 
 @STATEMENTS
@@ -212,7 +212,7 @@ def test_a_refund_that_was_paid_back_in_full_is_no_claim(statement):
 @STATEMENTS
 def test_money_paid_before_the_refund_is_taken_off_it_whatever_the_order_of_the_days(statement):
     result = statement([booked("20.00", date(2026, 3, 5), direction="IN"), booked("50.00", date(2026, 3, 10))], charges=[])
-    assert shown(overdue_of(result)) == [(0, None, HAUSGELD, D("30.00"), date(2026, 3, 10))]
+    assert shown(overdue_of(result)) == [(None, None, HAUSGELD, D("30.00"), date(2026, 3, 10))]
 
 
 @pytest.mark.parametrize("events", [
@@ -281,7 +281,7 @@ def test_of_two_refunds_the_one_that_is_paid_back_stays_listed_at_zero_and_only_
                      booked("50.00", date(2026, 3, 18), direction="IN")], charges=[])
     owed = open_principal_by_item(now.open_items)
     assert [owed[item_identity(item)] for item in draft] == [D("0.00"), D("30.00")]
-    assert shown(overdue_of(now)) == [(0, None, HAUSGELD, D("30.00"), date(2026, 3, 15))]
+    assert shown(overdue_of(now)) == [(None, None, HAUSGELD, D("30.00"), date(2026, 3, 15))]
     assert sum((value for value in owed.values()), D("0.00")) == now.open_items[0].open_amount == D("30.00")
 
 
@@ -321,7 +321,7 @@ def test_interest_on_a_part_paid_refund_runs_on_what_was_left_and_stops_when_the
 
 
 def test_the_interest_of_a_claim_that_is_not_dated_is_refused_not_started_on_a_guessed_day():
-    item = OverdueItem(0, None, HAUSGELD, D("0.00"), D("-10.00"), D("10.00"))
+    item = OverdueItem(None, None, HAUSGELD, D("0.00"), D("-10.00"), D("10.00"))
     for issued in (date(2026, 3, 20), date(2027, 3, 20)):
         with pytest.raises(UnknownDueDate):
             assemble_dunning([item], 0, issued, rate_periods=RATES)
@@ -333,8 +333,8 @@ def test_two_refunds_of_one_type_are_two_keys_and_two_identities_and_each_finds_
     result = unit_statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 15))], charges=[])
     items = overdue_of(result)
     keys = [item_key(item) for item in items]
-    assert keys == [{"payment_type": HAUSGELD, "period_year": 0, "period_month": None, "due_date": "2026-03-10"},
-                    {"payment_type": HAUSGELD, "period_year": 0, "period_month": None, "due_date": "2026-03-15"}]
+    assert keys == [{"payment_type": HAUSGELD, "period_year": None, "period_month": None, "due_date": "2026-03-10"},
+                    {"payment_type": HAUSGELD, "period_year": None, "period_month": None, "due_date": "2026-03-15"}]
     owed = open_principal_by_item(result.open_items)
     assert [owed[item_identity(item)] for item in items] == [D("50.00"), D("30.00")]
     # What the draft froze finds the same positions again: the identity of a frozen row is the one of the item it came from.
@@ -357,8 +357,22 @@ def test_a_position_that_moved_is_not_found_under_its_old_identity():
 
 def test_a_credit_or_a_settled_position_is_listed_without_a_due_date_and_matches_no_item():
     credit = unit_statement([booked("50.00", date(2026, 3, 10), direction="IN")], charges=[]).open_items[0]
-    assert open_item_identity(credit) == (("payment_type", HAUSGELD), ("period_month", None), ("period_year", 0))
+    assert open_item_identity(credit) == (("payment_type", HAUSGELD), ("period_month", None), ("period_year", None))
     assert open_principal_by_item([credit]) == {open_item_identity(credit): D("-50.00")}
+
+
+def test_a_row_of_the_old_rule_is_never_the_identity_of_a_refund_valued_on_the_day_it_stored():
+    """The old rule stored a refund without a year as the year 0 with the first of January of the year it was made in as its date.
+    A refund of the new rule valued exactly on 1 January has the same date, and still is another item: its ledger position is
+    found by its own identity, and the identity of that old row finds no position of the ledger (a position is never dated by
+    the clock)."""
+    result = unit_statement([booked("50.00", date(2026, 1, 1))], charges=[])
+    (new,) = overdue_of(result)
+    assert (new.period_year, new.due_date) == (None, date(2026, 1, 1))
+    old = OverdueItem(0, None, HAUSGELD, D("0.00"), D("-50.00"), D("50.00"), due_date=date(2026, 1, 1))
+    owed = open_principal_by_item(result.open_items)
+    assert owed[item_identity(new)] == D("50.00")
+    assert item_identity(old) not in owed
 
 
 def test_an_item_with_a_year_keeps_its_key_whatever_its_due_date():

@@ -38,6 +38,7 @@ from app.engine.dunning import (
     due_day,
     find_overdue_items,
     frozen_soll_charges,
+    is_dated_yearless,
     item_identity,
     open_item_identity,
     item_key,
@@ -312,7 +313,7 @@ class DunningService:
         for entry in account.items:
             overdue_entries += [(item, entry.debtors) for item in self._engine_result(
                 find_overdue_items, [entry.item], ref_date, grace_days=grace_days)]
-        overdue_entries.sort(key=lambda found: (found[0].period_year, found[0].period_month or 0, found[0].payment_type))
+        overdue_entries.sort(key=lambda found: (found[0].period_year or 0, found[0].period_month or 0, found[0].payment_type))
         if not overdue_entries:
             raise HTTPException(
                 status_code=422,
@@ -822,13 +823,14 @@ class DunningService:
         """The item as the refusals name it: its label, its month or year and, for a levy or an item without a year, its due date.
 
         An item without a year is a booking without a period (a refund or payout) and is one item per value date, so the date is
-        what tells two of them apart (#1187).
+        what tells two of them apart (#1187, `is_dated_yearless`). The row of an earlier notice stores the year 0 and the first of
+        a year nobody booked, which no sentence names.
         """
         from app.services.dunning_pdf import _payment_label
 
         year, month = row.get("period_year"), row.get("period_month")
         when = f" {month:02d}/{year}" if year and month else f" {year}" if year else ""
-        dated = item.payment_type in DUE_DATE_KEYED_TYPES or not year
+        dated = item.payment_type in DUE_DATE_KEYED_TYPES or is_dated_yearless(item.period_year, item.due_date)
         due = f" (fällig am {item.due_date:%d.%m.%Y})" if dated and item.due_date else ""
         return f"{_payment_label(row)}{when}{due}"
 

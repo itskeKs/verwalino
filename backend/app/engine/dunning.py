@@ -133,8 +133,12 @@ def open_principal(soll: Decimal, ist: Decimal) -> Decimal:
 
 @dataclass(frozen=True)
 class OverdueItem:
-    """An open item that is overdue (arrears, past grace period)."""
-    period_year: int
+    """An open item that is overdue (arrears, past grace period).
+
+    `period_year` is None for a booking without a year (a refund or payout), which is due on its value date (`due_date`,
+    #1187). The year 0 is what a notice issued before that stored for it; such a row is read as it was (`is_dated_yearless`).
+    """
+    period_year: int | None
     period_month: int | None
     payment_type: str
     soll: Decimal
@@ -182,6 +186,18 @@ class DunningInput:
 DUE_DATE_KEYED_TYPES = frozenset({PT_SONDERZAHLUNG})
 
 
+def is_dated_yearless(period_year: int | None, due_date: date | str | None) -> bool:
+    """Whether an item is a booking without a year that is dated by its value date, the rule of #1187.
+
+    The one decision of what a stored or a built item is: it has no year at all (None) and a due date, the value date of its
+    refund or payout. The old rule stored the year 0 for such an item and, as its due date, the first of January of the
+    year the notice was made in; a notice issued under it is a document and reads as it was issued, so the year 0 is never
+    a dated item. The letter, the refusals, the item key (and with it the level that counts earlier demands) and the page all
+    decide by this: what the key stores is what the others read.
+    """
+    return period_year is None and due_date is not None
+
+
 def item_key(item: OverdueItem) -> dict:
     """Identity of an overdue item across notices; the level counts demands per key.
 
@@ -190,8 +206,10 @@ def item_key(item: OverdueItem) -> dict:
     rule, so it is not part of their key. One month can hold several special levies, which
     only their due dates tell apart: for DUE_DATE_KEYED_TYPES a dated item's key adds the due
     date. An item without a year is a booking without a period (a refund or payout) and has one item per
-    value date (`dated_positions`): its key adds the due date, the value date, which tells two refunds apart
-    (#1187). Part payments and corrected or reversed postings leave the key as it is. The notice stores
+    value date (`dated_positions`): its year is None and its key adds the due date, the value date, which tells two
+    refunds apart (#1187, `is_dated_yearless`). The year 0 and the first of January of the clock year, which an earlier
+    notice stored for such an item, are another key: a refund of the new rule never counts as demanded by it, not even one
+    valued on that very day. Part payments and corrected or reversed postings leave the key as it is. The notice stores
     these fields in every item row and the next notice counts earlier demands with the key.
     """
     key = {
@@ -199,7 +217,9 @@ def item_key(item: OverdueItem) -> dict:
         "period_year": item.period_year,
         "period_month": item.period_month,
     }
-    if item.due_date is not None and (not item.period_year or item.payment_type in DUE_DATE_KEYED_TYPES):
+    if item.due_date is not None and (
+            is_dated_yearless(item.period_year, item.due_date)
+            or (item.payment_type in DUE_DATE_KEYED_TYPES and item.period_year)):
         key["due_date"] = item.due_date.isoformat()
     return key
 
@@ -212,7 +232,7 @@ def item_identity(item: OverdueItem) -> tuple:
 def open_item_identity(item: OpenItem) -> tuple:
     """`item_identity` of an open position of a ledger: the identity a notice counts its demands by."""
     return item_identity(OverdueItem(
-        period_year=item.period_year if item.period_year is not None else 0, period_month=item.period_month,
+        period_year=item.period_year, period_month=item.period_month,
         payment_type=item.payment_type, soll=item.soll, ist=item.ist, open_amount=item.open_amount,
         due_date=item.due_date))
 
@@ -351,7 +371,7 @@ def find_overdue_items(
         deadline = item_due + timedelta(days=grace_days)
         if reference_date > deadline:
             overdue.append(OverdueItem(
-                period_year=item.period_year if item.period_year is not None else 0,
+                period_year=item.period_year,
                 period_month=item.period_month,
                 payment_type=item.payment_type,
                 soll=_money(item.soll),
@@ -361,7 +381,7 @@ def find_overdue_items(
                 payment_changes=item.payment_changes,
                 combined_advance=item.combined_advance,
             ))
-    overdue.sort(key=lambda x: (x.period_year, x.period_month or 0, x.payment_type))
+    overdue.sort(key=lambda x: (x.period_year or 0, x.period_month or 0, x.payment_type))
     if undated:
         raise UnknownDueDate(undated, overdue)
     return overdue
@@ -515,7 +535,9 @@ def _interest_item(
     return {
         "payment_type": item.payment_type,
         **({"combined_advance": True} if item.combined_advance else {}),
-        "period_year": item.period_year, "period_month": item.period_month,
+        # The table of the interest names the item by this year and its due date: a booking without a year keeps the 0 it always had
+        # there (the key of the item in the notice is the one that tells the rules apart).
+        "period_year": item.period_year or 0, "period_month": item.period_month,
         "due_date": due.isoformat(),
         "interest_start": date.fromordinal(first_day).isoformat() if first_day < through else None,
         "days": sum(row["days"] for row in segments),

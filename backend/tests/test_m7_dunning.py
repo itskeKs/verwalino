@@ -1011,10 +1011,37 @@ class TestDunningAPI:
             # Fingerprint of the pre-date-rendering template, including an old dated levy; spelled with umlauts since #637.
             assert sha256(html.encode()).hexdigest() == '4522f79c7af80f12fb4a4d4a5ea9e92e5f8484ca4236a0483586584bd325d7ab'
 
-    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_names_it_in_the_letter(self):
+    @pytest.mark.no_db
+    def test_owner_notice_omits_the_fallback_date_for_a_payment_without_a_period(self):
+        """A notice issued before #1187 stored a refund without a year as the year 0 and the first of January of the year it was made
+        in as its due date. It is a document: re-rendered it reads as it was issued, the period cell "0" and no date nobody booked,
+        byte for byte (the fingerprint is the letter as the renderer of main made it)."""
+        from hashlib import sha256
+        from types import SimpleNamespace
+        from app.engine.dunning import OverdueItem, assemble_dunning
+        from app.services.dunning_pdf import build_dunning_html
+
+        issue_date = date(2026, 7, 4)
+        overdue = [OverdueItem(period_year=0, period_month=None, payment_type='HAUSGELD_VORSCHUSS', soll=Decimal('0.00'),
+            ist=Decimal('-600.00'), open_amount=Decimal('600.00'), due_date=date(2026, 1, 1))]
+        draft = assemble_dunning(overdue, 0, issue_date)
+        items = draft.items_snapshot()
+        assert items == [{'period_year': 0, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
+            'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-01-01',
+            '_dunning_format': 2}]
+
+        issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
+        html = build_dunning_html(issued)
+        assert 'Fällig am 01.01.2026' not in html
+        assert '<td>0</td>' in html
+        assert sha256(html.encode()).hexdigest() == '2bfdba5e44469749acf965d501095537e938e150bded2a619dc78046f3da7d9a'
+
+    @pytest.mark.no_db
+    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_names_it_in_the_letter(self, monkeypatch):
         from types import SimpleNamespace
         from app.engine.dunning import assemble_dunning, find_overdue_items
         from app.engine.mietkonto import PaymentInput, account_statement
+        from app.services import dunning_pdf
         from app.services.dunning_pdf import build_dunning_html
 
         issue_date = date(2026, 7, 4)
@@ -1024,13 +1051,25 @@ class TestDunningAPI:
         overdue = find_overdue_items(list(statement.open_items), issue_date)
         draft = assemble_dunning(overdue, 0, issue_date)
         items = draft.items_snapshot()
-        # Due on its value date (#1187), the day nobody can read from the clock; the letter names it in the period cell of the row.
-        assert items == [{'period_year': 0, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
+        # Due on its value date (#1187), the day nobody can read from the clock. The item stores no year at all (null), which is
+        # what tells it from a row of the old rule (the year 0 with the first of January); the letter names the date in the period
+        # cell of the row.
+        assert items == [{'period_year': None, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
             'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-06-15',
             '_dunning_format': 2}]
 
         issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
         assert '<td>Fällig am 15.06.2026</td>' in build_dunning_html(issued)
+
+        # Rendered again later it reads the same: the letter is a function of the stored rows, no day of the year decides it.
+        class NoClock(date):
+            @classmethod
+            def today(cls):
+                raise AssertionError('the letter read the clock')
+
+        first = build_dunning_html(issued)
+        monkeypatch.setattr(dunning_pdf, 'date', NoClock)
+        assert build_dunning_html(issued) == first
 
     @pytest.mark.parametrize("issued_at", [None, datetime(2026, 11, 1, 12, 26, 4, 611054, tzinfo=_tz.utc)])
     def test_issue_time_serializes_as_iso_with_timezone(self, issued_at):
@@ -1921,7 +1960,7 @@ async def test_yearless_owner_payout_is_due_on_its_value_date_and_not_before(iso
     assert next_day.status_code == 201, next_day.text
     assert next_day.json()["principal_amount"] == "100.00"
     assert [(row["period_year"], row["due_date"], row["open_amount"]) for row in next_day.json()["included_items"]] == [
-        (0, "2025-05-15", "100.00")]
+        (None, "2025-05-15", "100.00")]
 
 
 @pytest.mark.asyncio
@@ -2729,6 +2768,7 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         [_stored("SONDERZAHLUNG", 6, "2026-06-25"), _stored("HAUSGELD_VORSCHUSS", 6, "2026-06-03")],
         [_stored("SONDERZAHLUNG", 7)],
         [_stored("SONDERZAHLUNG", None, "2026-01-01", year=0)],
+        [_stored("SONDERZAHLUNG", None, "2026-03-10", year=None)],
         [_stored("KALTMIETE", 1, "2026-01-06")],
     ):
         await _insert_issued_notice(rent_db, w, lease, items)
@@ -2755,10 +2795,12 @@ async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for
         assert await count(_key("SONDERZAHLUNG", None, year=0)) == 1
         assert await count(_key("SONDERZAHLUNG", None, year=0), _key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
         # An item without a year is due on its value date (#1187): a notice that demands it for that day counts what was demanded
-        # for that day, never the refund of another day. A row stored under the old rule carries the first of the year of the
-        # day it was made as its date and matches only itself, so a refund demanded then starts again at the first level.
-        assert await count(_key("SONDERZAHLUNG", None, "2026-01-01", year=0)) == 1
-        assert await count(_key("SONDERZAHLUNG", None, "2026-03-10", year=0)) == 0
+        # for that day, never the refund of another day. The row of the old rule stored the year 0 with the first of the year it
+        # was made in as its date; a refund of the new rule (no year at all) never matches it, not even one valued on that very
+        # day, so a refund the old rule demanded starts again at the first level. A row of the new rule matches only its own day.
+        assert await count(_key("SONDERZAHLUNG", None, "2026-01-01", year=None)) == 0
+        assert await count(_key("SONDERZAHLUNG", None, "2026-03-10", year=None)) == 1
+        assert await count(_key("SONDERZAHLUNG", None, "2026-03-11", year=None)) == 0
         # Another payment type of the same month is another item. A monthly obligation has one item per
         # month and type: it counts whatever due date it was stored with, and a moved due date changes nothing.
         assert await count(_key("HAUSGELD_VORSCHUSS", 6, "2026-06-03")) == 1

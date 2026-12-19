@@ -30,6 +30,7 @@ from app.engine.dunning import (
     PREMIUM_RULE_UNIT_USAGE,
     SEGMENTED_NOTICE_FORMAT,
     STANDARD_PREMIUM,
+    is_dated_yearless,
 )
 from app.models.dunning_notice import DunningNotice, fee_resolved_on
 
@@ -152,9 +153,10 @@ def build_dunning_html(
         year, month = it.get("period_year"), it.get("period_month")
         period = _period_label(year, month)
         monthly_due = ''
-        if not int(year or 0) and it.get('due_date'):
+        if is_dated_yearless(year, it.get('due_date')):
             # A booking without a year (a refund or payout) has no period: it is due on its value date, which is what tells
-            # two of them apart (#1187).
+            # two of them apart (#1187). A notice issued before stored the year 0 and the first of January of the clock year;
+            # it reads as it was issued ("0"), the date is no day anybody booked.
             period = f"Fällig am {date.fromisoformat(it['due_date']).strftime('%d.%m.%Y')}"
         elif (it.get('payment_type') == 'HAUSGELD_VORSCHUSS'
                 and int(year or 0) > 0 and month is not None and it.get('due_date')):
