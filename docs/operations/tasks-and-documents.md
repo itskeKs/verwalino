@@ -45,12 +45,17 @@ Its browser checks measure the dialog itself, including empty, long and short ch
 Open **Heute** for open tasks through the next seven Berlin calendar days and due
 or overdue entries from the deadline monitor. **Objekt**, **Meine Aufgaben** and
 **Fristen** narrow the list. **Vorgänge suchen** matches names, titles and available
-record context. If there are more tasks to check, use **Weitere Aufgaben durchsuchen**.
-Undated and later tasks are available under **Aufgaben**.
+record context. The task list has no total, so a count reads “auf dieser Seite” as soon
+as there is more than one page, and “weitere vorhanden” while another page follows.
+Deadline entries appear once, with the first page. Overdue tasks on a later page appear
+when you open that page with **Weitere Aufgaben** (**Weitere Aufgaben durchsuchen** while
+searching); **Vorherige Aufgaben** returns. Undated and later tasks are available under
+**Aufgaben**.
 
 Select a record to open its dossier. On a phone, **Zurück zur Arbeitsübersicht**
 returns to the same search, filters and record. An owner/admin or clerk can use
-**Erledigen**. The task leaves the list after the server saves the change. A reader
+**Erledigen**; the sentence beside the button and its accessible name give the task’s
+title. The task leaves the list after the server saves the change. A reader
 can open the authorized task list. For deadline entries, follow **Fristenmonitor
 öffnen**. Choose the accounting scope again there when required.
 
@@ -59,7 +64,7 @@ unit’s Hausgeld in scoped organizations. In a legacy unscoped context the unit
 statement uses the authorized finalized plan directly. The dossier lists monthly
 expected, paid and open amounts through the reference date. Each amount comes from
 the unit statement. The displayed balance covers Hausgeld entries for that period.
-Absent plan data, unavailable scope and failed reads have separate messages.
+Loading, absent plan data, unavailable scope and failed reads have separate messages.
 
 Tasks remain usable while financial deadlines are pending or unavailable.
 `GET /api/fristen/context` checks whether a deliberate scope selection is necessary.

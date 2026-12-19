@@ -305,6 +305,8 @@
   border-top: 1px solid var(--today-forest);
   background: var(--today-base);
 }
+.today-action > div { min-width: 0; }
+.today-action p { overflow-wrap: anywhere; }
 .today-action strong { color: var(--today-forest); }
 .today-action .btn { flex: 0 0 auto; }
 

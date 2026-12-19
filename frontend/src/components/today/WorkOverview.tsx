@@ -44,6 +44,9 @@ function matchingTask(task: Task, terms: string[]) {
   return matchesWords([task.title, task.property_name, task.assigned_user_name, task.unit_number, task.lease_label, task.note], terms);
 }
 
+/** What is known about the financial context that a Hausgeld read depends on. */
+export type HausgeldContext = "loading" | "failed" | "scope-needed" | "ready";
+
 interface Props {
   today: string;
   organizationName?: string;
@@ -56,7 +59,9 @@ interface Props {
   scopeId: string | null;
   scopeType: string | null;
   scopePropertyId: string | null;
-  hausgeldReadReady: boolean;
+  hausgeldContext: HausgeldContext;
+  onRetryHausgeldContext: () => void;
+  propertiesFailed: boolean;
   summary: ReactNode;
   financialContext: ReactNode;
   notices: ReactNode;
@@ -89,7 +94,8 @@ function tasksLink(task: Task) {
 
 export function WorkOverview({
   today, organizationName, properties, userId, canWrite, deadlines, deadlinesReady, deadlinesLoading,
-  scopeId, scopeType, scopePropertyId, hausgeldReadReady, summary, financialContext, notices, children,
+  scopeId, scopeType, scopePropertyId, hausgeldContext, onRetryHausgeldContext, propertiesFailed,
+  summary, financialContext, notices, children,
 }: Props) {
   const mobile = useSyncExternalStore(subscribeToLayout, isMobile);
   const [propertyId, setPropertyId] = useState("");
@@ -148,7 +154,9 @@ export function WorkOverview({
   }, [pageKey, dueUntil, propertyId, assignee, offset, batchSize, query]);
 
   const names = new Map(properties?.map(property => [property.id, property.name]));
-  const matchingDeadlines = deadlines.filter(row => !propertyId || row.property_id === propertyId);
+  // Deadlines are not paged: they are listed once, with the first task page, and counted once.
+  const deadlinesListed = filter === "deadline" || (filter === "all" && offset === 0);
+  const matchingDeadlines = deadlinesListed ? deadlines.filter(row => !propertyId || row.property_id === propertyId) : [];
   const rows: WorkItem[] = [
     ...(filter === "deadline" ? [] : tasks.map(task => ({
       id: `task:${task.id}`,
@@ -159,7 +167,7 @@ export function WorkOverview({
       overdue: task.due_date !== null && task.due_date < today,
       task,
     }))),
-    ...(filter === "mine" ? [] : matchingDeadlines.map((deadline, index) => ({
+    ...matchingDeadlines.map((deadline, index) => ({
       id: JSON.stringify(["deadline", deadline.kind, deadline.property_id, deadline.reference, deadline.due_date, index]),
       title: DEADLINE_LABELS[deadline.kind] ?? deadline.kind,
       propertyName: deadline.property_id ? names.get(deadline.property_id) ?? deadline.reference : null,
@@ -167,7 +175,7 @@ export function WorkOverview({
       dueDate: deadline.due_date,
       overdue: deadline.status === "OVERDUE" || deadline.kind === "OFFENE_POSTEN",
       deadline,
-    }))),
+    })),
   ];
   const terms = query.split(/\s+/).filter(Boolean);
   const filtered = rows.filter(row => row.task || matchesWords(
@@ -177,12 +185,16 @@ export function WorkOverview({
   const selected = active ?? (!mobile ? filtered[0] : undefined);
   const showingDossier = mobile && open && active !== undefined;
   const selectedProperty = properties?.find(property => property.id === selected?.propertyId);
-  const showHausgeld = selected?.task?.unit_id && (selectedProperty?.management_type === "WEG" || selectedProperty?.management_type === "MISCH");
-  const canReadHausgeld = hausgeldReadReady && (scopeId === null || (scopeType === "WEG" && scopePropertyId === selectedProperty?.id));
+  const unitId = selected?.task?.unit_id;
+  const hausgeldProperty = selectedProperty?.management_type === "WEG" || selectedProperty?.management_type === "MISCH";
+  const canReadHausgeld = hausgeldContext === "ready" && (scopeId === null || (scopeType === "WEG" && scopePropertyId === selectedProperty?.id));
   const waiting = filter !== "deadline" && loading;
   const visibleTaskError = filter === "deadline" ? null : taskError;
   const partial = filter !== "deadline" && taskPage?.next != null;
-  const noRows = !waiting && !visibleTaskError && (filter === "mine" || deadlinesReady);
+  // The task API gives no total and orders by creation: a count is a page's count unless this is the only page.
+  const paged = filter !== "deadline" && taskPage !== null && (partial || offset > 0);
+  const countNote = visibleTaskError ? " geladen" : paged ? " auf dieser Seite" : "";
+  const noRows = !waiting && !visibleTaskError && (!deadlinesListed || deadlinesReady);
   const next = taskPage?.next;
   const dateLabel = new Intl.DateTimeFormat("de-DE", {
     weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin",
@@ -269,7 +281,9 @@ export function WorkOverview({
           <section className="today-queue" aria-label="Fällige Aufgaben und Fristen">
             <header className="today-list-heading">
               <h2 tabIndex={-1} ref={queueHeading}>Fällig</h2>
-              {(filtered.length > 0 || noRows) && <span className="today-muted">{filtered.length} {filtered.length === 1 ? "Vorgang" : "Vorgänge"}</span>}
+              {(filtered.length > 0 || noRows) && (
+                <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}`}</span>
+              )}
             </header>
             <div className="today-controls">
               <div className="today-filters" role="group" aria-label="Vorgänge filtern">
@@ -300,7 +314,7 @@ export function WorkOverview({
                 if (group.length === 0) return null;
                 return (
                   <div key={String(overdue)}>
-                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"} <span>· {group.length}</span></h3>
+                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"} <span>· {group.length}{countNote}</span></h3>
                     <ul>
                       {group.map(row => (
                         <li key={row.id}>
@@ -332,7 +346,7 @@ export function WorkOverview({
               })}
             </>}
             {filtered.length === 0 && noRows && (
-              <p className="today-list-message" role="status">{partial ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge."}</p>
+              <p className="today-list-message" role="status">{paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge."}</p>
             )}
             {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
               ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
@@ -374,15 +388,27 @@ export function WorkOverview({
                   {selected.task?.note && <div className="today-dossier-note"><dt>Notiz</dt><dd>{selected.task.note}</dd></div>}
                   {selected.deadline && <div className="today-dossier-note"><dt>{selected.deadline.reference}</dt><dd>{selected.deadline.detail}</dd></div>}
                 </dl>
-                {showHausgeld && selected.task?.unit_id && selectedProperty && (canReadHausgeld ? (
-                  <HausgeldSummary key={JSON.stringify([selectedProperty.id, selected.task.unit_id, scopeId, today])}
-                    unitId={selected.task.unit_id} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />
-                ) : (
-                  <p className="today-muted">Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.</p>
-                ))}
+                {unitId && propertiesFailed && (
+                  <p className="today-muted">Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.</p>
+                )}
+                {unitId && hausgeldProperty && selectedProperty && (
+                  hausgeldContext === "loading" ? (
+                    <p className="today-muted" role="status">Hausgeld wird geladen…</p>
+                  ) : hausgeldContext === "failed" ? (
+                    <div className="today-error" role="alert">
+                      <p>Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.</p>
+                      <button type="button" className="btn" onClick={onRetryHausgeldContext}>Hausgeld erneut laden</button>
+                    </div>
+                  ) : canReadHausgeld ? (
+                    <HausgeldSummary key={JSON.stringify([selectedProperty.id, unitId, scopeId, today])}
+                      unitId={unitId} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />
+                  ) : (
+                    <p className="today-muted">Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.</p>
+                  )
+                )}
                 {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
               </>
-            ) : <p className="today-muted">{waiting ? "Vorgänge werden geladen…" : "Wählen Sie einen Vorgang aus der Liste aus."}</p>}
+            ) : <p className="today-muted">{waiting ? "Vorgänge werden geladen…" : visibleTaskError ? "Kein Vorgang zum Anzeigen: Die Aufgaben konnten nicht geladen werden." : "Kein Vorgang zum Anzeigen."}</p>}
           </section>
         )}
       </div>
@@ -390,10 +416,10 @@ export function WorkOverview({
         <footer className="today-action">
           <div>
             <strong>Nächster Schritt</strong>
-            <p>{selected.task ? (canWrite ? "Die ausgewählte Aufgabe wird als erledigt markiert." : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>
+            <p>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>
           </div>
           {selected.task ? canWrite ? (
-            <button type="button" className="btn btn--primary" disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : "Erledigen"}</button>
+            <button type="button" className="btn btn--primary" disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : <>Erledigen<span className="sr-only">: {selected.task.title}</span></>}</button>
           ) : (
             <Link to={tasksLink(selected.task)} className="btn btn--primary">Aufgaben ansehen</Link>
           ) : (

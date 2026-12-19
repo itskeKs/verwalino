@@ -121,7 +121,7 @@ Tokens are HSL channels on `:root` in `index.css`, exposed to Tailwind in `tailw
 | `border` (`--ui-border`), `input` | 215 30% 89% / 215 30% 84% | `#dce3ec` / `#cbd5e3` | borders and input outlines |
 | `ring` | 221 72% 46% | `#2156ca` | keyboard focus ring |
 
-Semantic colours that are **not** tokens: `ui/badge.tsx` and `ui/stat-card.tsx` use the Tailwind palette
+Semantic colours that are **not** tokens: `ui/badge.tsx` uses the Tailwind palette
 (blue = primary/type, emerald = success, amber = warning/attention, red = destructive, slate = info/neutral).
 There is no `success` token; `warning` is a CSS variable read only by `.knowledge-status--needs_clarification`, and `--sidebar-foreground` and `--sidebar-accent` only override `--ring` and `--accent` in the Warm mobile topbar (navigation colours are the `--nav-*` variables); none of the three has a Tailwind colour. Legacy `.badge--*` classes use fixed
 hex pairs. `--border` (hex) and `--ui-border` (HSL) are different variables: the kit uses `--ui-border`.
@@ -139,7 +139,7 @@ for a new status colour reuse a `Badge` tone.
 - Scale as used: page title `h1` 1.5rem / 600 / -0.01em (`index.css`; dashboard uses `text-2xl`);
   section title `h2` 1.05rem / 600; card title `text-base font-semibold`; body 15 px; form labels
   `text-sm` (kit) or 0.82rem / 500 (`.form-grid`); table header 0.72rem uppercase, tracking 0.05em;
-  badges `text-xs`; nav group labels 0.68rem uppercase; stat values `text-2xl font-semibold`.
+  badges `text-xs`; nav group labels 0.68rem uppercase.
 - Numbers in tables and tiles use `tabular-nums`. `-webkit-font-smoothing: antialiased` is global.
 
 ### Spacing, radius, elevation
@@ -147,12 +147,12 @@ for a new status colour reuse a `Badge` tone.
 - Spacing is the default Tailwind scale (on the 15 px rem). Page gutter `px-4 py-6`, from `md`
   `px-8 py-8`; content is centred at `max-w-6xl` (72 rem). Vertical rhythm between blocks: `space-y-5`
   or `space-y-6` (kit pages), `1.5rem` bottom margin per legacy card. Card padding `p-5` (kit) or
-  `1.25rem 1.4rem` (`.card`). Grids: `gap-4` for stat tiles, `gap-6` for main panels, `.form-grid` gap
+  `1.25rem 1.4rem` (`.card`). Grids: `gap-4` for card grids, `gap-6` for main panels, `.form-grid` gap
   `1rem 1.1rem`.
 - Radius: `--radius` = 0.8 rem for Klar, 1 rem for Warm. `rounded-lg` = radius (cards, tiles), `rounded-md` = radius - 2 px
   (buttons, inputs, nav items), `rounded-sm` = radius - 4 px. Badges and the role chip are `rounded-full`.
-- Elevation is flat: cards and primary buttons `shadow-sm` with a 1 px border; a linked `StatCard` gains
-  `shadow-md` and `border-primary/40` on hover; dialogs `shadow-lg` over a `bg-black/50` overlay.
+- Elevation is flat: cards and primary buttons `shadow-sm` with a 1 px border; dialogs `shadow-lg`
+  over a `bg-black/50` overlay.
   Stacking: Warm desktop navigation/dropdown `z-20`/`z-25`, dialog and overlay `z-50`.
 
 ### Icons
@@ -161,7 +161,7 @@ for a new status colour reuse a `Badge` tone.
 button (`aria-label="Navigation umschalten"`), its close icon (`aria-label="Navigation schließen"`),
 and the topbar key button below `sm` (`title`). Sizes (rem,
 so x 15 px): `h-4 w-4` inside buttons (`Button` forces `[&_svg]:h-4 [&_svg]:w-4`) and in the quick-action
-tile, 1.05 rem in the nav, `h-5 w-5` in the `h-10 w-10` `StatCard` tile. Colour follows the text colour.
+tile; 1.05 rem in the nav. Colour follows the text colour.
 
 ### Interaction
 
@@ -581,6 +581,17 @@ a row opens the file in place of the list. “Zurück zur Arbeitsübersicht” r
 list, active filters, search text and row focus. Long labels can wrap. The Hausgeld
 table scrolls within the file if its formatted amounts need extra room.
 
+Navigation: the first entry of `GROUPS` is now “Heute” (it was “Übersicht”), on every
+page, in the drawer and in the phone shortcut row. Only on Heute at 900 px and wider
+(`todayDesktop` in `Sidebar.tsx`) does the horizontal bar show seven primary links:
+Heute, Posteingang, Bestand, Zahlungen, Abrechnungen, Versammlungen and Briefe. There
+“Bestand” is the entry “Objekte” and “Abrechnungen” the entry “Betriebskosten”; every
+other page and the drawer keep the labels of the table above. All other entries sit
+under “Weitere Bereiche”. Below 900 px Heute hides the shell’s shortcut row and the
+menu button opens the same drawer as elsewhere. The brand is smaller, the organization
+line wraps above the property filter, the four metrics form two columns, and the action
+bar stays at the bottom with a full-width button.
+
 The worklist combines open tasks due through the next seven Berlin calendar days
 and overdue or due entries from the deadline monitor. A property filter and “Meine
 Aufgaben” use the existing task API filters. “Fristen” restricts the list to deadlines.
@@ -589,13 +600,35 @@ batch reads up to five task pages of 50, with a continuation when more are avail
 While the deadline monitor loads, an empty list says “Fristen werden geladen…”, never “nicht verfügbar”.
 Missing deadline results and failed task requests keep their own messages.
 
+The task API returns no total and orders by creation, so the list is paged and a page
+never claims to be the whole list. Deadlines are listed once, with the first task page,
+and counted once; “Fristen” shows all of them. When all tasks fit on one page the heading
+reads “N Vorgänge” and the groups “Überfällig · N” and “Fällig · N”. When more pages exist,
+or a later page is shown, both say what they count: “50 Vorgänge auf dieser Seite · weitere
+vorhanden”, “Überfällig · 3 auf dieser Seite”. After a failed task request they say
+“N Vorgänge geladen”. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
+an overdue task on a later page appears once that page is loaded.
+
 The right-hand dossier shows the selected record’s available date and context.
 For a WEG unit task, the booked unit statement provides monthly Soll, Gezahlt, Offen
 and the Hausgeld balance from the one current finalized plan. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
-reads and unavailable inputs use explicit messages. The bottom action completes the
-selected task for writers, opens the task list for readers, or opens the deadline
-monitor for a deadline.
+reads and unavailable inputs use explicit messages. While the deadline context loads,
+after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
+failed context request shows “Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht
+geladen werden.” with “Hausgeld erneut laden”. Only a known context without a matching WEG
+scope shows “Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis …”.
+When the property list failed, a unit task’s file says “Ob für diese Einheit Hausgeld
+gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.” Without a record the
+file says “Kein Vorgang zum Anzeigen.”, or “Kein Vorgang zum Anzeigen: Die Aufgaben
+konnten nicht geladen werden.” after a failed task request; it never asks to select
+from an empty list.
+
+The bottom action completes the selected task for writers, opens the task list for
+readers, or opens the deadline monitor for a deadline. For writers the sentence beside
+the button reads “Die Aufgabe „<title>“ wird als erledigt markiert.” and the button’s
+accessible name is “Erledigen: <title>”, so the target is named although the first row
+is selected on a desktop without a click.
 
 | Synthetic browser capture | 1440 × 900 | 360 px |
 | --- | --- | --- |
@@ -1083,10 +1116,9 @@ wrap when a single word exceeds the available width.
 
 | Width | Behaviour |
 |---|---|
-| < 640 (`sm`) | stat tiles 1 column; `DialogFooter` stacks (Cancel under primary) |
+| < 640 (`sm`) | `DialogFooter` stacks (Cancel under primary) |
 | < 768 (`md`) | top shortcuts and dialog menu; role chip and topbar action labels hidden; page gutter 18 px; `.form-grid` 1 column; property cards; 44 px controls |
-| 640-1023 | stat tiles 2 columns |
-| >= 1024 (`lg`) | Warm horizontal desktop navigation and four-column stat grids |
+| >= 1024 (`lg`) | Warm horizontal desktop navigation |
 
 Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-table` (`index.css`). Long
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
@@ -1533,10 +1565,9 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (+ `DialogPortal`, `DialogOverlay`) | none | Short focused tasks and confirmations on Radix: focus trap, Esc, built-in close "Schließen". Max width 32 rem, full width on phones. |
 | `input.tsx` | `Input` (forwardRef) | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
 | `label.tsx` | `Label` (forwardRef) | none; `text-sm font-medium` | `Label htmlFor` + `Input id` in a `grid gap-2`. |
-| `stat-card.tsx` | `StatCard` | props `label`, `value`, `icon`, `tone` (`default`, `primary`, `success`, `warning`, `destructive`), `hint`, `to` | One headline number with an icon tile; with `to` the whole tile is a link. Value `…` while loading, `—` when unavailable (with hint "Nicht verfügbar"). |
 
 Kit adoption today, counted as non-test files with runtime imports (excluding type-only
-imports): `Badge` 8, `Dialog` 9, `Card` 7, `Button` 6, `Input` 3, `Label` 2, `StatCard` 1.
+imports): `Badge` 8, `Dialog` 9, `Card` 7, `Button` 6, `Input` 3, `Label` 2.
 The remaining UI uses the global classes below.
 
 Deviation: the archive form's "Abbrechen" in `MandateDetailPage.tsx` uses the default `primary` variant.

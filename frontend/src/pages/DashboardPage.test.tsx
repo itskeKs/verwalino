@@ -44,7 +44,7 @@ it("uses shared button styling for due-task actions including pagination", async
   const next = await region.findByRole("button", { name: "Weitere Aufgaben" });
   expect(next).toHaveClass("btn");
   expect(region.getByRole("button", { name: "Aufgaben erneut laden" })).toHaveClass("btn");
-  expect(screen.getByRole("button", { name: "Erledigen" })).toHaveClass("btn");
+  expect(screen.getByRole("button", { name: /^Erledigen/ })).toHaveClass("btn");
   fireEvent.click(next);
   expect(region.getByRole("button", { name: "Vorherige Aufgaben" })).toHaveClass("btn");
 });
@@ -70,7 +70,7 @@ it("shows tomorrow through seven calendar days inclusive, and removes only after
   show(); expect(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();
   const through = new Date(); through.setDate(through.getDate() + 7);
   expect(endpoints.listTasks).toHaveBeenCalledWith(expect.objectContaining({ completed: false, due_until: iso(through) }));
-  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith("task", { completed: true }));
   await waitFor(() => expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull());
 });
@@ -84,7 +84,11 @@ it("does not call unscoped financial GET when explicit scope is required, indepe
   await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "scope"));
 });
 it("retains authorized legacy unscoped financial overview", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   show(); await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), undefined));
+  // Tasks and the unscoped deadline monitor both loaded and nothing is due: the page says so, and counts zero.
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(screen.getByRole("link", { name: /^Fristen überfällig 0/ })).toBeVisible();
   expect(screen.queryByText("Finanzielle Fristen sind derzeit nicht verfügbar.")).toBeNull();
 });
 it("does not convert context failure to false and retries it", async () => {
@@ -95,13 +99,13 @@ it("does not convert context failure to false and retries it", async () => {
   await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledTimes(1));
 });
 it.each(["READ_ONLY", "UNKNOWN"])("does not offer task completion for %s", async role => {
-  show(role); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); expect(screen.queryByRole("button", { name: "Erledigen" })).toBeNull();
+  show(role); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); expect(screen.queryByRole("button", { name: /^Erledigen/ })).toBeNull();
 });
 it("keeps failed task completion visible and permits retry", async () => {
   vi.mocked(endpoints.updateTask).mockRejectedValueOnce(new Error("offline"));
-  show(); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  show(); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("offline"); expect(screen.getByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
   await waitFor(() => expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull());
 });
 it("ignores an old unscoped legacy response after scope selection", async () => {
@@ -214,7 +218,7 @@ it("keeps unavailable Hausgeld separate from a real zero and preserves a read-on
   const dossier = within(screen.getByRole("region", { name: "Vorgangsakte" }));
   expect(await dossier.findByRole("alert")).toHaveTextContent("Hausgeld nicht verfügbar");
   expect(dossier.queryByText("0,00 €")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Erledigen" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Erledigen/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Aufgaben ansehen" })).toHaveAttribute("href", "/aufgaben?unit_id=unit");
 });
 
@@ -296,7 +300,7 @@ it("opens a deadline as a record whose only next step is the deadline monitor", 
   expect(dossier.getByText("Abrechnung 2025")).toBeVisible();
   expect(dossier.getByText("Die Frist ist abgelaufen.")).toBeVisible();
   expect(screen.getByRole("link", { name: "Fristenmonitor öffnen" })).toHaveAttribute("href", "/fristen");
-  expect(screen.queryByRole("button", { name: "Erledigen" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Erledigen/ })).toBeNull();
   expect(endpoints.unitStatement).not.toHaveBeenCalled();
 });
 
@@ -360,9 +364,192 @@ it("returns a phone to the queue when the opened record is completed", async () 
     vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
     return { ...task, completed: true };
   });
-  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
   const queue = await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" });
   expect(screen.queryByRole("region", { name: "Vorgangsakte" })).toBeNull();
   expect(within(queue).queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull();
   expect(await within(queue).findByText("Keine fälligen Vorgänge.")).toBeVisible();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const dossierOf = () => within(screen.getByRole("region", { name: "Vorgangsakte" }));
+
+it("says Hausgeld loads while the deadline context is pending, never that the scope is wrong", async () => {
+  withHausgeld();
+  const context = deferred<{ requires_accounting_scope: boolean }>();
+  vi.mocked(endpoints.getFristenContext).mockReturnValue(context.promise);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const dossier = dossierOf();
+  expect(dossier.getByText("Hausgeld wird geladen…")).toBeVisible();
+  expect(dossier.queryByText(/derzeit nicht verfügbar/)).toBeNull();
+  expect(dossier.queryByText(/Kein Hausgeld im ausgewerteten Zeitraum/)).toBeNull();
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+  await act(async () => context.resolve({ requires_accounting_scope: false }));
+  expect(await dossier.findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+});
+
+it("reports a failed deadline context in the Hausgeld section with a retry, not as a scope hint", async () => {
+  withHausgeld();
+  const retry = deferred<{ requires_accounting_scope: boolean }>();
+  vi.mocked(endpoints.getFristenContext).mockRejectedValueOnce(new Error("Kontext offline")).mockReturnValueOnce(retry.promise);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const dossier = dossierOf();
+  expect(await dossier.findByRole("alert")).toHaveTextContent("Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.");
+  expect(dossier.queryByText(/WEG-Abrechnungskreis/)).toBeNull();
+  expect(dossier.queryByText(/Kein Hausgeld im ausgewerteten Zeitraum/)).toBeNull();
+  fireEvent.click(dossier.getByRole("button", { name: "Hausgeld erneut laden" }));
+  expect(await dossier.findByText("Hausgeld wird geladen…")).toBeVisible();
+  expect(dossier.queryByRole("alert")).toBeNull();
+  await act(async () => retry.resolve({ requires_accounting_scope: false }));
+  expect(await dossier.findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+});
+
+it("shows Hausgeld as loading after every scope change and as scope-dependent only once the context is known", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const dossier = dossierOf();
+  const hint = /Hausgeld derzeit nicht verfügbar\. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht\./;
+  expect(await dossier.findByText(hint)).toBeVisible();
+  const toWeg = deferred<{ requires_accounting_scope: boolean }>();
+  vi.mocked(endpoints.getFristenContext).mockReturnValueOnce(toWeg.promise);
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
+  expect(await dossier.findByText("Hausgeld wird geladen…")).toBeVisible();
+  expect(dossier.queryByText(/derzeit nicht verfügbar/)).toBeNull();
+  await act(async () => toWeg.resolve({ requires_accounting_scope: true }));
+  expect(await dossier.findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+  const toRental = deferred<{ requires_accounting_scope: boolean }>();
+  vi.mocked(endpoints.getFristenContext).mockReturnValueOnce(toRental.promise);
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "rental" } });
+  expect(await dossier.findByText("Hausgeld wird geladen…")).toBeVisible();
+  expect(dossier.queryByRole("table")).toBeNull();
+  await act(async () => toRental.resolve({ requires_accounting_scope: true }));
+  expect(await dossier.findByText(hint)).toBeVisible();
+  expect(dossier.queryByRole("table")).toBeNull();
+});
+
+it("keeps plain counts when the whole list is on one page", async () => {
+  show();
+  const queue = within(await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  await queue.findByRole("button", { name: `Akte öffnen: ${task.title}` });
+  expect(queue.getByText("1 Vorgang")).toBeVisible();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Fällig · 1$/);
+});
+
+it("never presents one task page as the total, lists deadlines once and shows later overdue tasks once loaded", async () => {
+  const bulk = (index: number): Task => ({
+    ...task, id: `bulk-${index}`, title: `Vorgang ${String(index).padStart(3, "0")}`, due_date: iso(index >= 110 ? yesterday : tomorrow),
+  });
+  vi.mocked(endpoints.listTasks).mockImplementation(async ({ offset = 0 } = {}) => ({
+    items: Array.from({ length: Math.min(50, 120 - offset) }, (_, index) => bulk(offset + index)),
+    next_offset: offset + 50 < 120 ? offset + 50 : null,
+  }));
+  vi.mocked(endpoints.listFristen).mockResolvedValue([overdueDeadline, { ...overdueDeadline, kind: "WIRTSCHAFTSPLAN", reference: "Plan 2026", status: "DUE" }]);
+  show();
+  const region = await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" });
+  const queue = within(region);
+  // Plain DOM reads: role queries over fifty rows are slow in jsdom.
+  const names = () => [...region.querySelectorAll("button.today-row")].map(row => row.getAttribute("aria-label") ?? "");
+  const groups = () => [...region.querySelectorAll("h3")].map(heading => heading.textContent);
+  const deadlineRows = () => names().filter(name => /^Akte öffnen: (Betriebskostenabrechnung|Wirtschaftsplan)/.test(name));
+  const loaded = (name: string) => waitFor(() => expect(names()).toContain(name));
+
+  await waitFor(() => expect(names()).toHaveLength(52));
+  expect(names()).toContain("Akte öffnen: Vorgang 000");
+  expect(deadlineRows()).toHaveLength(2);
+  expect(queue.getByText("52 Vorgänge auf dieser Seite · weitere vorhanden")).toBeVisible();
+  expect(groups()).toEqual(["Überfällig · 1 auf dieser Seite", "Fällig · 51 auf dieser Seite"]);
+
+  fireEvent.click(queue.getByText("Weitere Aufgaben"));
+  await loaded("Akte öffnen: Vorgang 050");
+  expect(names()).toHaveLength(50);
+  expect(deadlineRows()).toHaveLength(0);
+  expect(queue.getByText("50 Vorgänge auf dieser Seite · weitere vorhanden")).toBeVisible();
+  expect(groups()).toEqual(["Fällig · 50 auf dieser Seite"]);
+
+  fireEvent.click(queue.getByText("Weitere Aufgaben"));
+  await loaded("Akte öffnen: Vorgang 115");
+  expect(names()).toHaveLength(20);
+  expect(new Set(names()).size).toBe(20);
+  expect(names().filter(name => name === "Akte öffnen: Vorgang 115")).toHaveLength(1);
+  expect(deadlineRows()).toHaveLength(0);
+  expect(queue.getByText("20 Vorgänge auf dieser Seite")).toBeVisible();
+  expect(groups()).toEqual(["Überfällig · 10 auf dieser Seite", "Fällig · 10 auf dieser Seite"]);
+  expect(queue.queryByText("Weitere Aufgaben")).toBeNull();
+
+  fireEvent.click(queue.getByText("Vorherige Aufgaben"));
+  await loaded("Akte öffnen: Vorgang 099");
+  fireEvent.click(queue.getByText("Vorherige Aufgaben"));
+  await waitFor(() => expect(names()).toHaveLength(52));
+  expect(names()).toContain("Akte öffnen: Vorgang 000");
+  expect(deadlineRows()).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
+  expect(names()).toHaveLength(2);
+  expect(queue.getByText("2 Vorgänge")).toBeVisible();
+  expect(groups()).toEqual(["Überfällig · 1", "Fällig · 1"]);
+}, 30000);
+
+it("does not count tasks as complete when a later search page failed", async () => {
+  vi.mocked(endpoints.listTasks).mockImplementation(async ({ offset = 0 } = {}) => {
+    if (offset === 0) return { items: [{ ...task, title: "Schlüssel abholen" }], next_offset: 50 };
+    throw new Error("Seite offline");
+  });
+  show();
+  fireEvent.change(await screen.findByRole("searchbox", { name: "Vorgänge suchen" }), { target: { value: "schlüssel" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Seite offline");
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  expect(queue.getByText("1 Vorgang geladen")).toBeVisible();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Fällig · 1 geladen$/);
+});
+
+it("offers no selection instruction for an empty list and says why a failed request has no record", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
+  show();
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(dossierOf().getByText("Kein Vorgang zum Anzeigen.")).toBeVisible();
+  expect(screen.queryByText(/Wählen Sie einen Vorgang/)).toBeNull();
+  cleanup();
+  vi.mocked(endpoints.listTasks).mockRejectedValue(new Error("Aufgaben offline"));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Aufgaben offline");
+  expect(dossierOf().getByText("Kein Vorgang zum Anzeigen: Die Aufgaben konnten nicht geladen werden.")).toBeVisible();
+  expect(screen.queryByText(/Wählen Sie einen Vorgang/)).toBeNull();
+});
+
+it("tells a unit task's file that Hausgeld is unknown when the property list failed, not while it loads", async () => {
+  withHausgeld();
+  const properties = deferred<Property[]>();
+  vi.mocked(endpoints.listProperties).mockReturnValue(properties.promise);
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [wegTask], next_offset: null });
+  show();
+  const dossier = dossierOf();
+  await dossier.findByText("Hausgeld prüfen");
+  const unknown = "Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.";
+  expect(dossier.queryByText(unknown)).toBeNull();
+  await act(async () => properties.reject(new Error("Objekte offline")));
+  expect(await dossier.findByText(unknown)).toBeVisible();
+  expect(dossier.queryByText(/Hausgeld wird geladen/)).toBeNull();
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+});
+
+it("names the task that Erledigen completes, in the action and in the sentence beside it", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task, { ...task, id: "other", title: "Heizung ablesen" }], next_offset: null });
+  show();
+  const first = await screen.findByRole("button", { name: `Erledigen: ${task.title}` });
+  expect(first).toHaveTextContent("Erledigen");
+  expect(screen.getByText(`Die Aufgabe „${task.title}“ wird als erledigt markiert.`)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Akte öffnen: Heizung ablesen" }));
+  expect(screen.getByRole("button", { name: "Erledigen: Heizung ablesen" })).toBeVisible();
+  expect(screen.getByText("Die Aufgabe „Heizung ablesen“ wird als erledigt markiert.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Erledigen: Heizung ablesen" }));
+  await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith("other", { completed: true }));
 });

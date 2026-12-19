@@ -387,7 +387,7 @@ let browser;
   await json(scoped);
   await dashboardRow().waitFor();
   await dashboardRow().getByRole('button').click();
-  const { data: done, payload: donePayload } = await uiWrite('PATCH', `/api/tasks/${taskA.id}`, () => button(page, 'Erledigen').click(), 200);
+  const { data: done, payload: donePayload } = await uiWrite('PATCH', `/api/tasks/${taskA.id}`, () => button(page, /^Erledigen: /).click(), 200);
   assert.deepEqual(donePayload, { completed: true });
   checkTask(done, expectedA, true, taskA);
   await dashboardRow().waitFor({ state: 'detached' });

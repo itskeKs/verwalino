@@ -1,6 +1,7 @@
 """Real geometry and interactions for the two narrow-screen page regressions."""
 import hashlib
 import os
+import re
 from datetime import date
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def open_pages(browser_world, width, tmp_path):
             assert await region.evaluate(
                 "e => e.getBoundingClientRect().top === e.nextElementSibling.getBoundingClientRect().top"
             ), "Desktop queue and dossier have different top edges"
-        complete = page.get_by_role("button", name="Erledigen", exact=True)
+        complete = page.get_by_role("button", name=re.compile(r"^Erledigen: "))
         assert await complete.evaluate("e => e.classList.contains('btn')")
         await complete.click()
         await expect(region).to_be_visible()

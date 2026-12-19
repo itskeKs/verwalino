@@ -27,7 +27,7 @@ import { OrganizationQuotaCard } from "../components/OrganizationQuotaCard";
 import { useAuth } from "../auth/useAuth";
 import { Card, CardHeader, CardTitle, CardContent } from "../components/ui/card";
 
-import { WorkOverview } from "../components/today/WorkOverview";
+import { WorkOverview, type HausgeldContext } from "../components/today/WorkOverview";
 import "./DashboardPage.css";
 
 interface QuickAction {
@@ -148,6 +148,9 @@ function DashboardContent() {
     setScopeType(type ?? null);
     setScopePropertyId(propertyId ?? null);
   };
+  // The context request answers whether a Hausgeld read may run unscoped; until it has, or when it failed, nothing is known.
+  const hausgeldContext: HausgeldContext = !scopeContextReady ? (loading ? "loading" : "failed")
+    : scopeId === null && scopeRequired !== false ? "scope-needed" : "ready";
   const retryDeadlines = () => {
     setResultScope(undefined);
     setScopeContextReady(false);
@@ -167,7 +170,9 @@ function DashboardContent() {
       scopeId={scopeId}
       scopeType={scopeType}
       scopePropertyId={scopePropertyId}
-      hausgeldReadReady={scopeContextReady && (scopeId !== null || scopeRequired === false)}
+      hausgeldContext={hausgeldContext}
+      onRetryHausgeldContext={retryDeadlines}
+      propertiesFailed={!masterLoading && properties === null}
       summary={
         <dl className="today-totals" aria-label="Kennzahlen">
           <SummaryMetric label="Fristen überfällig" value={loading ? "…" : financeAvailable ? overdue : "—"}
