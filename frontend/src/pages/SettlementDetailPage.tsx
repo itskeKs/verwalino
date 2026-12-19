@@ -398,8 +398,8 @@ export function SettlementDetailPage() {
         setTenantProfiles(tp);
         setPersons(per);
         setCategories(c);
-        setAdvanceValue(r.advance_payments_total ?? "");
-        setHeatingAdvanceValue(r.heating_advance_payments_total ?? "");
+        setAdvanceValue(amountInputValue(r.advance_payments_total));
+        setHeatingAdvanceValue(amountInputValue(r.heating_advance_payments_total));
         // Load cost entries for the property
         if (r.property_id) {
           const entries = await listCostEntries({ property_id: r.property_id, status: "confirmed" });
@@ -496,12 +496,12 @@ export function SettlementDetailPage() {
   // --- Actions ---
 
   async function handleSaveAdvance() {
-    if (!runId || (advanceValue === (run?.advance_payments_total ?? "") && heatingAdvanceValue === (run?.heating_advance_payments_total ?? ""))) {
+    const operatingChanged = advanceValue !== amountInputValue(run?.advance_payments_total);
+    const heatingChanged = heatingAdvanceValue !== amountInputValue(run?.heating_advance_payments_total);
+    if (!runId || (!operatingChanged && !heatingChanged)) {
       setEditingAdvance(false);
       return;
     }
-    const operatingChanged = advanceValue !== (run?.advance_payments_total ?? "");
-    const heatingChanged = heatingAdvanceValue !== (run?.heating_advance_payments_total ?? "");
     const operating = parseGermanAmount(advanceValue);
     const heating = parseGermanAmount(heatingAdvanceValue);
     const errors = { operating: operatingChanged && operating === null, heating: heatingChanged && heating === null };
@@ -515,6 +515,8 @@ export function SettlementDetailPage() {
         ...(heatingChanged && heating !== null ? { heating_advance_payments_total: heating } : {}),
       });
       setRun(updated);
+      setAdvanceValue(amountInputValue(updated.advance_payments_total));
+      setHeatingAdvanceValue(amountInputValue(updated.heating_advance_payments_total));
       setEditingAdvance(false);
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : String(err));
@@ -536,8 +538,8 @@ export function SettlementDetailPage() {
     try {
       const updated = await setAdvancePaymentsDerived(runId, year);
       setRun(updated);
-      setAdvanceValue(updated.advance_payments_total ?? "");
-      setHeatingAdvanceValue(updated.heating_advance_payments_total ?? "");
+      setAdvanceValue(amountInputValue(updated.advance_payments_total));
+      setHeatingAdvanceValue(amountInputValue(updated.heating_advance_payments_total));
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : String(err));
     } finally {

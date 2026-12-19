@@ -130,7 +130,9 @@ administrator whose 20 refusals within ten minutes are used up, or whose organiz
 one) answers „Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen
 Sie es später erneut.“ Refused invitations send no mail and do not use up the
 invitation limits per address and per IP. The note that an invitation is already open
-for an address does not count.
+for an address does not count. Only an administrator's request for the own
+organization can ask the database whether an address is taken; any other caller, a background worker
+included, gets the same refusal for every address.
 An organization can send one address an invitation and two resends per hour; the next
 one answers „Zu viele Einladungen für diese Adresse. Bitte versuchen Sie es später
 erneut.“, whatever other organizations have done: nothing in an answer says that

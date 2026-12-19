@@ -1233,10 +1233,16 @@ calendar years), so both banners end with the sentence about whole months, which
 
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
-the standard responsive form grid, with fees stacked at 360 px. Organization
+the standard responsive form grid, with fees stacked at 360 px. The fees open in
+the notation of „Money input“ (`2,50`, `1.250,00`) and accept `2,50`, `1.250,00` and
+`2.50`; text that is no non-negative amount keeps the field and shows „Mahngebühr Stufe 2 (EUR): Bitte
+eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.“ (`role="alert"`)
+instead of saving. Organization
 administrators can save the form and receive an inline confirmation. Other members
 can read the fees and switch state. New individual notices and batch previews use
-the saved organization policy. The batch form uses the same responsive grid.
+the saved organization policy. The batch form uses the same responsive grid; its
+„Mindestrückstand (EUR) *“ reads the same notation and, while the text is no non-negative
+amount, shows the same message with its label and keeps „Mahnlauf prüfen“ disabled.
 
 From 60 days before the stored statutory base-rate table ends, the card shows
 every member the notice „Der amtliche Basiszinssatz ist nur bis 31.12.2026
@@ -1875,15 +1881,25 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   open with what its last saved “Datengrundlage” holds (`12.345,67`, `0,00`, `-250,00`; an account with none stays
   empty and is never filled with `0,00`); saving it unchanged sends the same decimal, and the
   edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
-- **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
-  (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
-  balances, receivables and payables), the WEG settlement (opening balance, paid Hausgeld), the settlement's
-  external and manual amounts, a new payment, and the tenancy forms, which `rentAmount` serves through the same
-  parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount is invalid.
+- **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”) and the edit and correction
+  forms of a cost item (“Bruttobetrag”, “USt-Betrag”, “USt-Satz (%)”, “Umlagef. Betrag (Mieter)”), the economic plan
+  (create form, positions, “Rücklagenzuführung (Jahr)”, the amounts of “Plan aus Vorjahres-Ist” and the monthly
+  amounts of “Hausgeld buchen”), the asset report (reserve opening balance, account balances, receivables and
+  payables), the WEG settlement (opening balance, paid Hausgeld, the corrections of the Rücklagenbuch: “Betrag”,
+  “Korrigierter Anfangsbestand (gesamt)”, “Verbleibender Korrekturbetrag”), the settlement's external and manual
+  amounts and its two advance totals (“Vorauszahlungssummen ändern”), a new payment, a special levy (“Betrag
+  (EUR)”), the split of a bank transaction (“Betrag (EUR)”), the dunning forms (“Mindestrückstand (EUR)” of the
+  Mahnlauf, “Mahngebühr Stufe 1–3 (EUR)” of the Mahneinstellungen) and the tenancy forms, which `rentAmount` serves
+  through the same parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount
+  is invalid. A field that cannot be sent while its text is invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the
+  amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
+  saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
   `replace(",", ".")` of the application: converted (`parsed`), no amount (`other`) or a place of issue #635 that
-  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`.
-  `lib/germanAmount.test.ts` holds the accepted and refused formats.
+  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`. Every
+  decimal input is converted; the places still open are the amount fields of the intake panels („Brutto · Zeile n“
+  and „Umsatzsteuer · Zeile n“ of the Kostenaufteilung, „Exakter Mieterbetrag · Zeile n“ of the Behandlungsprüfung and the
+  amounts of „Rechnungsfelder prüfen“), which have no `inputMode` and are found by their comma replacement. `lib/germanAmount.test.ts` holds the accepted and refused formats.
 
 Synthetic records on the test database, captured by the browser scenarios that reach each form
 (`VERWALINO_CAPTURE_DESIGN=1`; `VERWALINO_CAPTURE_STATE=before` on the previous frontend, `after` otherwise), at 1280 and
@@ -1941,7 +1957,8 @@ for a picture.
 - The individual tenant and owner fee fields accept `0,00` as an explicit zero.
   An empty field uses the standard fee. Invalid text leaves the form open and shows
   “Mahngebühr: Bitte einen Betrag wie 0,00 eingeben.”
-- “Betrag (EUR)” in the split dialog accepts `2.250,00`. The remaining amount and
+- “Betrag (EUR)” in the split dialog accepts `2.250,00` and is read by the same parser as every other
+  money input (`parseGermanAmount`). The remaining amount and
   the booking use the same exact value. Invalid input leaves all split rows editable
   and identifies the amount by row, starting with “Betrag in Splitzeile 1: Bitte einen
   positiven Betrag wie 2.250,00 eingeben”. On submission, the dialog scrolls the

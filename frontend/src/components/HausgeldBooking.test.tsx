@@ -285,6 +285,36 @@ it("sends only the ticked months and accepts a decimal comma amount", async () =
   expect(body.rows.map(r => [r.period_month, r.amount])).toEqual([[1, "400.00"], [2, "390.50"]]);
 });
 
+it.each([["1.250,50", "1250.50"], ["1250,5", "1250.50"], ["1250.50", "1250.50"]])("reads the typed Hausgeld amount %s as %s", async (typed, sent) => {
+  mocks();
+  const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  show(); await openFor("u2", "karl");
+  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  const first = within(dataRows()[0]).getByLabelText(/Betrag/);
+  fireEvent.click(within(dataRows()[0]).getByRole("checkbox"));
+  fireEvent.change(first, { target: { value: typed } });
+  expect(first).not.toHaveAttribute("aria-invalid", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect((post.mock.calls[0][1] as { rows: { amount: string }[] }).rows[0].amount).toBe(sent);
+});
+
+it("opens a stored amount of a thousand or more with its thousands dot", async () => {
+  mocks(months("u1", ["anna"], 1, 12, "1250.50")); show(); await openFor("u1");
+  expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("1.250,50");
+});
+
+it("refuses a thousands dot without the decimal comma instead of reading 1.250 as a decimal", async () => {
+  mocks(); show(); await openFor("u2", "karl");
+  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  const first = within(dataRows()[0]).getByLabelText(/Betrag/);
+  fireEvent.click(within(dataRows()[0]).getByRole("checkbox"));
+  fireEvent.change(first, { target: { value: "1.250" } });
+  expect(first).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
+});
+
 it("does not book when the confirmation is declined", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -430,7 +460,7 @@ it("keeps twelve rows with long owner and unit names usable", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveDisplayValue(`${longUnit} – 12 offen`));
   await waitFor(() => expect(screen.getByLabelText("Zahler")).toHaveDisplayValue(long));
-  await waitFor(() => expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("1234,56"));
+  await waitFor(() => expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("1.234,56"));
 });
 
 it("handles many units: twenty units of twelve months are listed once each", async () => {

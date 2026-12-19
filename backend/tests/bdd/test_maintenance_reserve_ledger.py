@@ -319,7 +319,7 @@ def opening_correction_viewport(world, reserve_scenario, browser_world, tmp_path
                 await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
                 await page.get_by_label('Art', exact=True).select_option('OPENING')
                 amount = page.get_by_role('dialog').locator('input')
-                await expect(amount).to_have_value('5000,00')
+                await expect(amount).to_have_value('5.000,00')
                 await amount.fill('5500,00')
                 await expect(page.get_by_text('Differenz:', exact=False)).to_contain_text('+500,00')
                 await page.get_by_label('Begründung *', exact=True).fill('Anfangsbestand anhand vollständiger Bankunterlagen berichtigt')

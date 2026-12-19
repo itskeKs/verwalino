@@ -28,6 +28,12 @@ it("adds money exactly beyond floating-point precision", () => {
   expect(sumPlanAmounts(["9007199254740993.01", "0.09"])).toBe("9007199254740993.10");
   expect(normalizePlanAmount(" 7000,1 ")).toBe("7000.10");
 });
-it.each(["", "-1", "0.001", "NaN", "Infinity", "1e3"])("rejects invalid money %s", value => {
+it.each([["7.000,10", "7000.10"], ["7000,1", "7000.10"], ["7000.10", "7000.10"], ["0,00", "0.00"], ["600", "600.00"]])("reads the typed amount %s as %s with the one German parser", (typed, sent) => {
+  expect(normalizePlanAmount(typed)).toBe(sent);
+});
+it.each(["", "-1", "0.001", "NaN", "Infinity", "1e3", "7.000", "7,000.00"])("rejects invalid money %s", value => {
   expect(normalizePlanAmount(value)).toBeNull();
+});
+it("refuses a value in a sum that is no API decimal", () => {
+  expect(() => sumPlanAmounts(["7.000,10"])).toThrow();
 });

@@ -161,7 +161,7 @@ it.each([['20500,00', '+500,00', '20500.00'], ['19.700,00', '-300,00', '19700.00
   expect(screen.getByRole('option', { name: 'Anfangsbestand korrigieren' })).toHaveValue('OPENING');
   expect(screen.getByRole('dialog')).toHaveAccessibleName('Anfangsbestand korrigieren');
   const input = screen.getByLabelText('Korrigierter Anfangsbestand (gesamt) *');
-  expect(input).toHaveValue('20000,00');
+  expect(input).toHaveValue('20.000,00');
   expect(screen.getByText(/Differenz:/)).toHaveTextContent('Differenz: 0,00');
   fireEvent.change(input, { target: { value: total } });
   expect(screen.getByText(/Differenz:/)).toHaveTextContent(`Differenz: ${preview}`);
@@ -178,7 +178,78 @@ it('uses the app German message instead of native validation for empty correctio
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
   expect(screen.getByRole('button', { name: 'Speichern' }).closest('form')).toHaveAttribute('novalidate');
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Bitte geben Sie einen Betrag mit höchstens zwei Nachkommastellen und eine Begründung ein.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+  fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: '5,00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Bitte begründen Sie die Rücklagenkorrektur.');
+});
+
+it.each([['1.234,56', '1234.56'], ['1234,5', '1234.50'], ['1234.56', '1234.56'], ['-1.234,56', '-1234.56']])('sends the typed correction amount %s as %s', async (typed, sent) => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'override-1' }, 201) : sourceJson(url, ledger));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+  await chooseEvidence();
+  fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: typed } });
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Beleg geprüft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
+  expect(JSON.parse(post[1]!.body as string)).toEqual(expect.objectContaining({ amount: sent }));
+});
+
+it.each(['1.234', 'abc', '12,345', '1,234.56'])('refuses the correction amount %s with a message that names the field and sends nothing', async typed => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'override-1' }, 201) : sourceJson(url, ledger));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+  await chooseEvidence();
+  fireEvent.change(screen.getByLabelText('Betrag *'), { target: { value: typed } });
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Beleg geprüft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+  expect(screen.getByLabelText('Betrag *')).toHaveValue(typed);
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('names the opening balance when its typed total is refused', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'opening-1' }, 201) : json(ledger)));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
+  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'OPENING' } });
+  fireEvent.change(screen.getByLabelText('Korrigierter Anfangsbestand (gesamt) *'), { target: { value: '20.500' } });
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Korrigierter Anfangsbestand (gesamt): Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+});
+
+it('opens a stored correction of a thousand or more in German notation and sends the typed reduction as a decimal', async () => {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'reversal-1' }, 201) : json({ ...ledger, entries: [
+    { id: 'correction-1', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31', amount: '2000.00', can_take_back: true, current_amount: '1250.50', unit_id: 'unit-1', unit_number: '1', reason: 'Hausgeld geprüft' },
+  ] }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur ändern / löschen' }));
+  expect(screen.getByLabelText('Verbleibender Korrekturbetrag *')).toHaveValue('1.250,50');
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Hausgeld abgeglichen' } });
+  fireEvent.change(screen.getByLabelText('Verbleibender Korrekturbetrag *'), { target: { value: '1.200,00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Korrektur speichern' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/reduce$/), expect.objectContaining({ body: JSON.stringify({ reduced_to: '1200.00', reason: 'Hausgeld abgeglichen' }) })));
+});
+
+it('refuses a reduction without the decimal comma, names the field and sends nothing', async () => {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'reversal-1' }, 201) : json({ ...ledger, entries: [
+    { id: 'correction-1', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31', amount: '2000.00', can_take_back: true, current_amount: '1250.50', unit_id: 'unit-1', unit_number: '1', reason: 'Hausgeld geprüft' },
+  ] }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur ändern / löschen' }));
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Hausgeld abgeglichen' } });
+  fireEvent.change(screen.getByLabelText('Verbleibender Korrekturbetrag *'), { target: { value: '1.200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Korrektur speichern' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Verbleibender Korrekturbetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.');
+  expect(screen.getByLabelText('Verbleibender Korrekturbetrag *')).toHaveValue('1.200');
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
 

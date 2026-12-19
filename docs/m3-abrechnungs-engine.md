@@ -320,6 +320,9 @@ amounts inside the database. A possible but unresolved change produces the
 incomplete-booking-history explanation. The replay uses the reversal and omitted
 bucket rules of the recorded engine version. The scalar-only m3.1.0 statements
 precede lease-dependent advance proration, which shipped with the bucket arrays.
+Revision 0245 (#1367) reads the minor of the engine version with any number of digits, so `m3.10.0` and
+later are read like `m3.6.0` to `m3.9.0`: only the all-scope basis. Revision 0242 matched one digit, and a statement of
+`m3.10.0` had no known minor.
 
 A recorded zero is replayed since a shorter occupied month can move a rounded
 share from zero to one cent. A later reversal leaves the original booking
@@ -999,11 +1002,28 @@ SDD §7.2/§8/§9: for `GEMISCHT_PRUEFEN` (caretaker), `TEILWEISE_PRUEFEN` (CO2)
 | `tenant_apportionable` | Amount to apportion (tenant) | Engine behavior |
 | --- | --- | --- |
 | `UMLAGEFAEHIG` | `gross_amount` | normal key (§2). |
-| `UMLAGEFAEHIG_EXTERN_PRUEFEN` | per-unit tenant share (external) | `EXTERNE_ABRECHNUNG` (§5.2). |
+| `UMLAGEFAEHIG_EXTERN_PRUEFEN` | per-unit tenant share (external); where an `apportionable_tenant_amount` was determined, that share, otherwise `gross_amount` | `EXTERNE_ABRECHNUNG` (§5.2); on a weighted key or in the internal heating pool the determined share is distributed, never the gross amount (#1367, below). |
 | `GEMISCHT_PRUEFEN` (caretaker) | `apportionable_tenant_amount` (the extracted apportionable part) | apportions **only** this part; if it is missing or beyond the cost (not between zero and `gross_amount`) → escalation. |
 | `TEILWEISE_PRUEFEN` (CO2) | `apportionable_tenant_amount` (tenant share), between zero and `gross_amount` | §5.3. |
 | `MANUELL_PRUEFEN` (other/cable) | `gross_amount` **only if** the user deliberately confirmed the item as apportionable (otherwise it does not belong in the tenant BK) | apportions if confirmed; otherwise not included. |
 | `NICHT_UMLAGEFAEHIG` | — | does **not** appear in the tenant BK (belongs in the owner/WEG settlement, M4). |
+
+**One pool for every key (#1367).** What a position passes on to tenants is decided once, by `tenant_pool` in `engine/distribution.py`, and
+every reader asks it: the weighted keys (`effective_total`), the internal heating pool (`distribute_heating_position`) and the limit of the
+direct keys (`direct_amounts_cap`). `GEMISCHT_PRUEFEN` and `TEILWEISE_PRUEFEN` pass on their `apportionable_tenant_amount` (required).
+`UMLAGEFAEHIG_EXTERN_PRUEFEN` passes on the `apportionable_tenant_amount` where the clerk determined one, and the `gross_amount` where none
+was determined: unknown is not zero, so nothing is cut and nothing is refused. A cost of 100,00 € with a determined tenant share of 60,00 €,
+weighted by area over two equal flats, charges 30,00 € to each tenant (60,00 € in total); a determined share of 0,00 € charges nothing, a share
+of 100,00 € charges the whole cost. Before engine `m3.10.0` such a position on a weighted key or in the heating pool distributed the 100,00 €.
+The share is a part of the cost, so it lies between zero and the `gross_amount` (a credit note: between its negative amount and zero); a share
+beyond that is refused on every key as the structured 422 `apportionable_amount_exceeds_cost` (§5.2, direct amounts), never cut to the cost. The
+Vorwegabzug Gewerbe (§6.3) takes its percentage or fixed amount from the same pool. A saved share on `UMLAGEFAEHIG`, `MANUELL_PRUEFEN` or any
+other class that does not pass on a share still does not limit the cost. The internal heating pool takes no negative total, with a credit
+share as with a credit gross amount. The calculation of a statement changes with engine `m3.10.0`; a finalized statement keeps its frozen
+figures, its snapshot and its engine version and is not recomputed, and a correction or a draft computed again is computed under `m3.10.0`.
+Revision 0245 belongs to this change and stores nothing: the lease-end credit reader of revision 0242 read the minor of an engine
+version as one digit, so a lease end edit after a statement finalized under `m3.10.0` was refused as incomplete booking history. The
+revision reads a minor of any number of digits; a statement finalized under `m3.9.0` or earlier is classified exactly as before.
 
 **Caretaker share (`GEMISCHT_PRUEFEN`):** The administration/repair/maintenance share is extracted **up front** (in the cost item); M3 apportions the remaining apportionable part stored in `apportionable_tenant_amount` according to the selected key. The engine checks that an `apportionable_tenant_amount` is set for `GEMISCHT_PRUEFEN` (otherwise escalation).
 

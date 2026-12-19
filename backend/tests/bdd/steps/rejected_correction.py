@@ -217,7 +217,7 @@ async def new_correction_in_page(browser_world, width, amount):
     form = page.locator(".card").filter(has=page.get_by_role("heading", name="Korrekturversion erstellen", exact=True))
     # The form starts from the confirmed version, not from what was rejected.
     await expect(form).to_contain_text(f"Die neue Korrektur geht von der bestätigten Version über {euro(_state(browser_world.world)['amount'])} aus")
-    await expect(form.get_by_label("Bruttobetrag", exact=True)).to_have_value(f"{_state(browser_world.world)['amount']}.00")
+    await expect(form.get_by_label("Bruttobetrag", exact=True)).to_have_value(f"{_state(browser_world.world)['amount']},00")
     await expect(form.get_by_label("Belegnummer", exact=True)).to_have_value("R-100")
     await _capture(browser_world, "new-correction-form", width)
     await form.get_by_label("Bruttobetrag", exact=True).fill(f"{amount}.00")
