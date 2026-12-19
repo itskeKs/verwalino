@@ -2343,6 +2343,114 @@ async def test_import_refuses_a_csv_batch_that_names_a_missing_record_and_writes
     await rent_db.rollback()
 
 
+@pytest.mark.no_db
+def test_a_csv_batch_row_keeps_its_key_while_its_id_follows_the_renewed_record():
+    """Only the `id` of a batch row is a reference; the `key` is CSV text, also where it spells a renewed identifier (#1366)."""
+    from app.services.organization_import_service import remap, remap_row
+    record, request = str(uuid.uuid4()), str(uuid.uuid4())
+    renewed = {record: str(uuid.uuid4()), request: str(uuid.uuid4())}
+    rows = [{'line': 2, 'kind': 'person', 'key': 'C1', 'id': record},
+            {'line': 3, 'kind': 'person', 'key': record, 'id': str(uuid.uuid4())},
+            {'line': 4, 'kind': 'unit', 'key': request, 'id': record}]
+    batch = {'request_key': request, 'request_digest': 'a' * 64, 'result': {'rows': rows, 'counts': {'persons': 2, 'units': 1}}}
+    restored = remap_row('master_import_batch', batch, renewed)
+    assert restored['request_key'] == renewed[request]
+    assert [(row['line'], row['kind'], row['key']) for row in restored['result']['rows']] == [
+        (2, 'person', 'C1'), (3, 'person', record), (4, 'unit', request)]
+    assert [row['id'] for row in restored['result']['rows']] == [renewed[record], rows[1]['id'], renewed[record]]
+    assert restored['result']['counts'] == batch['result']['counts']
+    assert rows[1]['key'] == record  # the archived row is not changed
+    # Every other row, receipts included, is remapped as before.
+    assert remap_row('property_creation_receipt', batch, renewed) == remap(batch, renewed)
+
+
+async def test_import_keeps_a_csv_record_key_that_spells_a_renewed_identifier(
+    rent_world, import_target, rent_db, export_store,
+):
+    """The `key` of a row of a CSV import batch is the clerk's own text, evidence of what was imported; only the `id` beside
+    it is a reference (#1366). A key that spells an identifier the restore renews comes back as typed, and each `id` follows
+    its record: the keys here are the request key of their own batch, the request key of the receipt of the property it made,
+    and the ids the records of an earlier import got, which the living source still holds and so the restore renews."""
+    from tests.test_master_import import apply, body, preview
+    receipt_retains = 'An immutable creation or import receipt retains this record.'
+    first, second = uuid.uuid4(), uuid.uuid4()
+    first_keys = ['P1', str(first), str(uuid.uuid5(first, 'property:P1'))]
+    first_rows = [
+        {'kind': 'property', 'key': first_keys[0], 'name': 'T1366 CSV Objekt', 'street': 'CSV-Weg 1', 'zip_code': '12345',
+         'city': 'Teststadt', 'management_type': 'MIET'},
+        {'kind': 'unit', 'key': first_keys[1], 'property_key': 'P1', 'number': '1', 'usage_type': 'WOHNUNG'},
+        {'kind': 'person', 'key': first_keys[2], 'last_name': 'Synthetic'},
+    ]
+    async with api_client(rent_world) as api:
+        value = body(first_rows)
+        applied = await apply(api, value, await preview(api, value), first)
+        assert applied.status_code == 201, applied.text
+        made = {row['kind']: row['id'] for row in applied.json()['rows']}
+        # A later import types the ids of the records the first one made as the keys of its own records.
+        second_rows = [{'kind': 'person', 'key': made[kind], 'last_name': f'Synthetic {kind}'}
+                       for kind in ('property', 'unit', 'person')]
+        value = body(second_rows)
+        applied = await apply(api, value, await preview(api, value), second)
+        assert applied.status_code == 201, applied.text
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    files = unpack(archive.content)
+    archived = {batch['request_digest']: batch for batch in
+                (json.loads(line) for line in files['entities/master_import_batch.jsonl'].splitlines())}
+    first_batch, second_batch = (next(batch for batch in archived.values() if batch['request_key'] == str(key))
+                                 for key in (first, second))
+    assert [row['key'] for row in first_batch['result']['rows']] == first_keys
+    assert [row['key'] for row in second_batch['result']['rows']] == [made['property'], made['unit'], made['person']]
+
+    # A key never stands for the record it spells: a batch row whose `id` the archive does not hold refuses the import,
+    # whatever its key says, and nothing is written.
+    stranger = str(uuid.uuid4())
+    broken = archive_with_entity_rows(files, 'master_import_batch', lambda rows: [
+        {**row, 'result': {**row['result'], 'rows': [{**row['result']['rows'][0], 'id': stranger}, *row['result']['rows'][1:]]}}
+        if row['request_key'] == str(second) else row for row in rows])
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', broken)})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail']['missing_dependencies'] == [{'entity': 'person', 'source_ids': [stranger], 'count': 1}]
+    org = {'org': import_target['org']}
+    assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), org) == 'Empty target'
+    for table in ('master_import_batch', 'property_creation_receipt', 'property', 'person', 'audit_event'):
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), org) == 0, table
+    await rent_db.rollback()
+
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('csv-keys.tar.gz', archive.content)})
+        assert answer.status_code == 200, answer.text
+        ids = answer.json()['id_map']
+        # The identifiers the keys spell are renewed: the receipt keys and the ids of the first import's records.
+        assert all(ids[kind][made[kind]] != made[kind] for kind in ('property', 'unit', 'person'))
+        restored = {row['request_digest']: row for row in (await rent_db.execute(text(
+            'SELECT request_key::text AS request_key, request_digest, result FROM master_import_batch '
+            'WHERE organization_id=:org'), org)).mappings()}
+        assert set(restored) == set(archived)
+        assert not {row['request_key'] for row in restored.values()} & {str(first), str(second)}
+        for digest, batch in archived.items():
+            # Every key as typed, each id the restored record, line, kind and counts as archived.
+            assert restored[digest]['result'] == {**batch['result'], 'rows': [
+                {**row, 'id': ids[row['kind']][row['id']]} for row in batch['result']['rows']]}
+        assert [row['key'] for row in restored[first_batch['request_digest']]['result']['rows']] == first_keys
+        assert [row['key'] for row in restored[second_batch['request_digest']]['result']['rows']] == [
+            made['property'], made['unit'], made['person']]
+        # The receipt is still read where it matters: the restored records, and only they, are the ones it retains.
+        route = {'property': 'properties', 'unit': 'units', 'person': 'persons'}
+        named = [(row['kind'], row['id']) for batch in restored.values() for row in batch['result']['rows']]
+        assert len(named) == 6
+        for kind, identity in named:
+            assert (await api.get(f'/api/{route[kind]}/{identity}')).status_code == 200, (kind, identity)
+            if kind != 'property':
+                refusal = await api.delete(f'/api/{route[kind]}/{identity}')
+                assert (refusal.status_code, refusal.json()['detail']) == (409, receipt_retains), (kind, identity)
+    async with api_client(rent_world, foreign=True) as foreign:
+        for kind, identity in named:
+            assert (await foreign.get(f'/api/{route[kind]}/{identity}')).status_code == 404, (kind, identity)
+    await rent_db.rollback()
+
+
 # creator, assignee, linked to the property, title, due date, done: the administrator and the
 # second user (clerk) of the source each make one task on the property and one without.
 TASK_FORM_ROWS = (
