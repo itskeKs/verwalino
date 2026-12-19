@@ -284,8 +284,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     from app.models.base import Base
     from tests.conftest import MIGRATOR_SYNC_URL
     from tests.migration_rehearsal import (
-        project_dunning_periods, project_legacy_advance_modes, project_payment_units, project_reserve_take_backs,
-        project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units)
+        lock_for_rehearsal, project_dunning_periods, project_legacy_advance_modes, project_payment_units,
+        project_reserve_take_backs, project_superseded_levy_allocations, project_weg_dunning_fees, project_dunning_units)
     from tests.test_letters import contract_body, create_template, issue_body
     from tests.test_reserve_ledger import reserve_world, finalize
     from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
@@ -401,7 +401,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     config.set_main_option('script_location', str(Path(__file__).parents[1] / 'migrations'))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [TARGET]
-    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244']
+    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245']
     assert [r.revision for r in scripts.iterate_revisions(TARGET, '0131')] == expected_ancestry[:0:-1]
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
@@ -481,8 +481,9 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 project_dunning_units(connection)
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
-                connection.execute(text('LOCK TABLE public.lease_agreement, public.lease_rent_change, '
-                                        'public.audit_event IN ACCESS EXCLUSIVE MODE'))
+                # The downgrades below pass revisions that probe their tables with NOWAIT (0224, 0225, 0227, ...): wait for a
+                # transient holder such as an autovacuum ANALYZE now, and hold every table to the end (#424).
+                lock_for_rehearsal(connection)
                 if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM public.special_levy_allocation_supersession)')):
                     # Earlier scenarios of the session may have moved levies (#681): 0191 refuses to discard the markers.
                     with pytest.raises(DBAPIError, match='Cannot discard superseded special levy allocations'):
@@ -535,6 +536,15 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     connection.execute(text('ALTER TABLE bank_transaction DISABLE TRIGGER guard_bank_cost_assignment'))
                     connection.execute(text('UPDATE bank_transaction SET cost_entry_id=NULL WHERE cost_entry_id IS NOT NULL'))
                     connection.execute(text('ALTER TABLE bank_transaction ENABLE ALWAYS TRIGGER guard_bank_cost_assignment'))
+                if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM public.dunning_settings)')):
+                    # Earlier scenarios of the session may have saved dunning settings: 0174 refuses to discard them. Every
+                    # downgrade below 0174 passes it, so this comes before the first probe that targets an older revision.
+                    with pytest.raises(DBAPIError, match='Downgrade would discard saved dunning settings'):
+                        with connection.begin_nested():
+                            migrate('0173', downgrade=True)
+                    # Older releases cannot represent them, nor the notices that rest on them. Project only inside
+                    # this rollback-only TX; the final snapshot proves restoration.
+                    connection.execute(text('TRUNCATE public.dunning_settings, public.dunning_notice CASCADE'))
                 long_note_lines = connection.execute(text('SELECT id FROM settlement_line WHERE char_length(note)>500')).scalars().all()
                 if long_note_lines:
                     before_notes_projection = _chain_snapshot(connection)
@@ -593,14 +603,6 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     connection.execute(text('ALTER TABLE settlement_line DISABLE TRIGGER USER'))
                     connection.execute(text('DELETE FROM settlement_line WHERE id=ANY(:ids)'), {'ids': wide_lines})
                     connection.execute(text('ALTER TABLE settlement_line ENABLE TRIGGER USER'))
-                if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM public.dunning_settings)')):
-                    # Earlier scenarios of the session may have saved dunning settings: 0174 refuses to discard them.
-                    with pytest.raises(DBAPIError, match='Downgrade would discard saved dunning settings'):
-                        with connection.begin_nested():
-                            migrate('0173', downgrade=True)
-                    # Older releases cannot represent them, nor the notices that rest on them. Project only inside
-                    # this rollback-only TX; the final snapshot proves restoration.
-                    connection.execute(text('TRUNCATE public.dunning_settings, public.dunning_notice CASCADE'))
                 before_household_projection = _chain_snapshot(connection)
                 with pytest.raises(RuntimeError, match='Cannot discard saved household history; repair forward'):
                     with connection.begin_nested():
