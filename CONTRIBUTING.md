@@ -119,6 +119,12 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 - While iterating, run one file: `cd backend && uv run pytest tests/test_x.py -k name`,
   `cd frontend && npm test -- src/pages/X.test.tsx`; `make test-backend PYTEST_ARGS="…"` does the
   same with the test environment loaded.
+- Every frontend test file runs with React's scheduler delayed by 15 ms (`frontend/test/schedulerDelay.setup.ts`),
+  so a test that asserts before the screen has settled fails on every run, not once in a hundred on a slow
+  runner. The files that still do are listed with a reason in `SCHEDULER_DELAY_EXEMPT`
+  (`frontend/test/schedulerDelay.ts`) and run undelayed; the list only shrinks, and `npm test` fails when it
+  names a missing file, is unsorted or repeats an entry, or names a file that passes under the delay.
+  `VERWALINO_DELAY_ALL=1 npm test -- src/pages/X.test.tsx` runs one file delayed.
 - `cd backend && uv run pytest -m no_db` runs the pure tests (all of `tests/engine` and every other test
   marked `no_db`) without the database: no migrations and no engine, so `infra-postgres-1` need not
   run and no lock is needed; the test environment still has to be loaded (`. scripts/test-env.sh`)
