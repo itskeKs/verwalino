@@ -41,6 +41,44 @@ it('starts without defaults and validates exact negative partial cents with ackn
   expect(JSON.parse(String(requests[0].body)).lines[0]).toEqual({ allocation_line_id: 'line', expense_intent: 'operating_expense', tax_intent: 'gross_without_input_vat', tenant_treatment: 'partial', tenant_amount: '-10.00', tenant_distribution_key: 'WOHNFLAECHE', owner_distribution_key: 'MEA', documentary_basis: 'Explicit signed invoice line basis' });
 });
 
+const large: TreatmentPreview = { ...preview, snapshot: { ...preview.snapshot, lines: [{ ...preview.snapshot.lines[0], gross_amount: '1234.56' }] } };
+const bad = 'Exakter Mieterbetrag · Zeile 1: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.';
+async function review(treatment: string, amount: string, requests: RequestInit[], shown = large) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(url.includes('treatment-preview') ? shown : empty); }));
+  await renderTreatment(); await waitForEditableTreatment();
+  choice('Aufwandsart', 'operating_expense'); choice('Steuerbehandlung', 'gross_without_input_vat'); choice('Mieteranteil', treatment);
+  choice('Exakter Mieterbetrag', amount); if (treatment !== 'none') choice('Mieterverteilung', 'WOHNFLAECHE'); choice('Eigentümerverteilung', 'MEA'); choice('Belegbezug der Behandlung', 'Explicit invoice line basis');
+  fireEvent.change(screen.getByLabelText('Begründung der Behandlungsprüfung'), { target: { value: 'Human treatment reviewed' } });
+  fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Behandlungsprüfung speichern' }));
+}
+
+it.each([['1234,56', '1234.56'], ['1.234,56', '1234.56'], ['1234.56', '1234.56']])('sends the full tenant amount %s as %s', async (typed, sent) => {
+  const requests: RequestInit[] = []; await review('full', typed, requests);
+  await waitFor(() => expect(requests).toHaveLength(1)); expect(JSON.parse(String(requests[0].body)).lines[0]).toMatchObject({ tenant_treatment: 'full', tenant_amount: sent });
+});
+
+it.each([['partial', '1.000,5', '1000.50'], ['partial', '999,99', '999.99'], ['none', '-0,00', '0.00']])('sends the %s tenant amount %s as %s', async (treatment, typed, sent) => {
+  const requests: RequestInit[] = []; await review(treatment, typed, requests);
+  await waitFor(() => expect(requests).toHaveLength(1)); expect(JSON.parse(String(requests[0].body)).lines[0]).toMatchObject({ tenant_treatment: treatment, tenant_amount: sent });
+});
+
+it('holds the longest amount the parser accepts in the tenant amount', async () => {
+  await review('full', '', []); await waitFor(() => expect(screen.getByLabelText('Exakter Mieterbetrag · Zeile 1')).toBeEnabled());
+  expect(Number(screen.getByLabelText('Exakter Mieterbetrag · Zeile 1').getAttribute('maxlength'))).toBeGreaterThanOrEqual('-999.999.999.999,99'.length);
+});
+
+it.each(['abc', '1.234', '12,345', '1,234.56', '1234,56 €'])('refuses the tenant amount %s with a message that names the field and sends nothing', async typed => {
+  const requests: RequestInit[] = []; await review('full', typed, requests);
+  expect(await screen.findByRole('alert')).toHaveTextContent(bad); expect(screen.getByLabelText('Exakter Mieterbetrag · Zeile 1')).toHaveValue(typed); expect(requests).toHaveLength(0);
+});
+
+it('keeps the general message for an empty tenant amount and for a sum that does not match', async () => {
+  const requests: RequestInit[] = []; await review('full', '', requests);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Bitte jede Behandlungsart/); expect(requests).toHaveLength(0);
+  choice('Exakter Mieterbetrag', '1.234,55'); fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Behandlungsprüfung speichern' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Bitte jede Behandlungsart/); expect(requests).toHaveLength(0);
+});
+
 it('records deliberate unresolved values and MIET not-applicable without invented zero', async () => {
   const requests: RequestInit[] = []; const miet = { ...preview, snapshot: { ...preview.snapshot, scope_type: 'MIET' } };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(url.includes('treatment-preview') ? miet : empty); }));
