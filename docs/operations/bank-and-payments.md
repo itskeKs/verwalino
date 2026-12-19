@@ -403,7 +403,14 @@ the same interest) on every day of the year, also across New Year.
   issue). Receipts without a year (a refund the other way) settle the oldest of these claims first; the sum of the items is
   what the merged position was. The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
   per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
-  already lists such bookings by their value date.
+  groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
+  period holds and those it does not are two more) and the dunning splits each of these positions per value date.
+- **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
+  open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
+  open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not
+  count it. The letter's arrears table and the draft's „Rückstandsaufstellung“ name such an item „Fällig am DD.MM.YYYY“ in the
+  period column, and the sentences of the refusals „Hausgeldvorschuss (fällig am DD.MM.YYYY)“, so two refunds of one type
+  are told apart where a user reads them.
 - **No value date, no due date.** A booking that has neither a year nor a value date cannot be dated, and nothing guesses
   it: the notice is refused for it with 422 `dunning_value_date_missing` and the sentence „Die Fälligkeit ist nicht bekannt
   für: Hausgeldvorschuss 50,00 €. Die Buchung hat weder einen Zeitraum noch ein Wertstellungsdatum. Bitte korrigieren Sie

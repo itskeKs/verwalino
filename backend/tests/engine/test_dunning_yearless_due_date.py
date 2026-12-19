@@ -222,6 +222,11 @@ def test_money_paid_before_the_refund_is_taken_off_it_whatever_the_order_of_the_
     [("IN", "20.00", 5), ("OUT", "50.00", 10), ("OUT", "30.00", 15), ("IN", "25.00", 16)],
     [("OUT", "50.00", 10), ("OUT", "30.00", 10), ("IN", "80.00", 11)],
     [("OUT", "50.00", 10), ("IN", "70.00", 11), ("OUT", "30.00", 15)],
+    [("OUT", "50.00", 10), ("IN", "50.00", 12)],                                         # paid back in full
+    [("IN", "50.00", 5), ("OUT", "50.00", 10)],                                          # paid back before the refund
+    [("OUT", "50.00", 10), ("OUT", "30.00", 15), ("IN", "50.00", 18)],                   # the older of two is settled
+    [("OUT", "50.00", 10), ("IN", "50.00", 10)],                                         # the same day
+    [("OUT", "50.00", 10), ("IN", "20.00", 10)],                                         # the same day, in part
 ])
 @STATEMENTS
 def test_the_items_of_a_position_add_up_to_what_the_position_holds_open(statement, events):
@@ -232,6 +237,66 @@ def test_the_items_of_a_position_add_up_to_what_the_position_holds_open(statemen
     claim = sum((item.open_amount for item in dated_positions(result.open_items[0])), D("0.00"))
     assert claim == max(position, D("0.00"))
     assert total(find_overdue_items(list(result.open_items), date(2026, 12, 31))) == claim
+
+
+# --- a refund that was paid back after a draft demanded it ---------------------------------------------------------------------
+#
+# The draft holds an item per value date. Issuing it reads the ledger again and finds each item by its key (type, year, month and
+# value date); a refund that is paid back by then is a position that owes 0.00 and stays listed, so the refusal names the 0.00
+# the account holds open (`dunning_principal_changed`) and not "no unique position" (`dunning_item_missing`). Sign is the risk:
+# the same key must read 50.00 when nothing was paid, 30.00 after 20.00 were paid, 0.00 after all of it was, never negative.
+
+def drafted(statement):
+    """The item a draft holds for a refund of 10 March: what the engine makes of the account on the day the draft is made (its
+    key is the value date, whatever the amount)."""
+    [item] = overdue_of(statement([booked("50.00", date(2026, 3, 10))], charges=[]))
+    return item
+
+
+@pytest.mark.parametrize("events,owes", [
+    ([("OUT", "50.00", 10)], "50.00"),
+    ([("OUT", "50.00", 10), ("IN", "20.00", 12)], "30.00"),                  # part paid: the figure of the draft minus 20.00
+    ([("OUT", "50.00", 10), ("IN", "50.00", 12)], "0.00"),                   # paid back after the refund
+    ([("IN", "50.00", 5), ("OUT", "50.00", 10)], "0.00"),                    # paid back before the refund
+    ([("OUT", "50.00", 10), ("IN", "70.00", 12)], "0.00"),                   # paid back with 20.00 more: a credit is no negative item
+    ([("OUT", "50.00", 10), ("IN", "50.00", 10)], "0.00"),                   # the same day, net nothing
+    ([("OUT", "50.00", 10), ("IN", "20.00", 10)], "30.00"),                  # the same day, net 30.00
+    ([("OUT", "50.00", 10), ("OUT", "30.00", 10), ("IN", "80.00", 11)], "0.00"),  # the refunds of the day, paid back
+])
+@STATEMENTS
+def test_the_item_of_a_draft_stays_listed_with_what_it_owes_now_even_when_it_is_paid_back(statement, events, owes):
+    item = drafted(statement)
+    now = statement([booked(amount, date(2026, 3, day), direction=direction) for direction, amount, day in events], charges=[])
+    assert open_principal_by_item(now.open_items)[item_identity(item)] == D(owes)
+    # Never an item that a notice demands unless something is owed on it.
+    assert [i.open_amount for i in overdue_of(now)] == ([D(owes)] if D(owes) else [])
+
+
+@STATEMENTS
+def test_of_two_refunds_the_one_that_is_paid_back_stays_listed_at_zero_and_only_the_other_is_overdue(statement):
+    """Refunds of 50.00 (10 March) and 30.00 (15 March), 50.00 paid back on 18 March: the oldest is settled (money pays the
+    oldest claim first), the second is 30.00 open. Both draft items are found; 0.00 + 30.00 is what the position holds."""
+    draft = overdue_of(statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 15))], charges=[]))
+    now = statement([booked("50.00", date(2026, 3, 10)), booked("30.00", date(2026, 3, 15)),
+                     booked("50.00", date(2026, 3, 18), direction="IN")], charges=[])
+    owed = open_principal_by_item(now.open_items)
+    assert [owed[item_identity(item)] for item in draft] == [D("0.00"), D("30.00")]
+    assert shown(overdue_of(now)) == [(0, None, HAUSGELD, D("30.00"), date(2026, 3, 15))]
+    assert sum((value for value in owed.values()), D("0.00")) == now.open_items[0].open_amount == D("30.00")
+
+
+def test_a_settled_refund_is_listed_with_nothing_open_and_no_payment_to_count():
+    """The settled position of a refund carries no Soll, no Ist and no open amount; it is the due date alone that identifies it."""
+    [settled] = dated_positions(unit_statement([booked("50.00", date(2026, 3, 10)), booked("50.00", date(2026, 3, 12), direction="IN")],
+                                               charges=[]).open_items[0])
+    assert (settled.due_date, settled.soll, settled.ist, settled.open_amount) == (date(2026, 3, 10), D("0.00"), D("0.00"), D("0.00"))
+    assert not str(settled.ist).startswith("-")
+
+
+@STATEMENTS
+def test_a_credit_without_a_refund_is_listed_as_it_is(statement):
+    credit = statement([booked("50.00", date(2026, 3, 10), direction="IN")], charges=[]).open_items[0]
+    assert dated_positions(credit) == [credit]
 
 
 # --- interest runs from each item's own date ------------------------------------------------------------------------------

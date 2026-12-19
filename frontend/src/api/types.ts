@@ -1509,6 +1509,8 @@ export interface DunningIncludedItem {
   soll: string;
   ist: string;
   open_amount: string;
+  /** Stored with the item when it has one; an item without a year (a refund or payout) is due on its value date, one item per date. */
+  due_date?: string;
 }
 
 export interface DunningCreateTenant {

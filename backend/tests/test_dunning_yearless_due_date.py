@@ -12,6 +12,7 @@ The clock is the `datetime` the service reads, set to one instant; the reference
 clock moves.
 """
 import uuid
+from datetime import date
 from decimal import Decimal
 
 import psycopg2
@@ -25,9 +26,10 @@ from tests.conftest import MIGRATOR_SYNC_URL
 from tests.test_dunning_booking_day import dunning_clock as dunning_clock
 from tests.test_dunning_level_across_scopes import issue
 from tests.test_dunning_owner_principal_recheck import (
-    refund_without_a_year, unscoped as unscoped, unscoped_draft, unscoped_since_2025 as unscoped_since_2025,
+    HAUSGELD, moved_sentence, owner_payment, refund_without_a_year, unscoped as unscoped, unscoped_draft,
+    unscoped_since_2025 as unscoped_since_2025,
 )
-from tests.test_dunning_principal_recheck import MISSING, refusal_of
+from tests.test_dunning_principal_recheck import MISSING, MOVED, refusal_of
 from tests.test_m7_dunning import isolated_batch_seed as isolated_batch_seed, m7_seed as m7_seed
 from tests.test_ownership_change import ownership_client, ownership_world as ownership_world
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world
@@ -87,6 +89,24 @@ async def test_two_refunds_of_one_day_are_one_item(unscoped):
         draft = await unscoped_draft(api, w)
         assert shown(draft) == [(0, "2026-03-10", "80.00"), (2026, "2026-03-06", "400.00")]
         assert (await issue(api, draft))["principal_amount"] == "480.00"
+
+
+@pytest.mark.asyncio
+async def test_of_two_refunds_one_paid_back_after_the_draft_refuses_the_issue_for_its_amount_and_names_its_day(unscoped):
+    """Refunds of 50.00 (10.03.) and 30.00 (15.03.) are drafted. 50.00 are then paid back on 18.03.: the money pays the oldest
+    refund, so the account holds 0.00 open for the refund of 10.03. and 30.00 for that of 15.03. The issue is refused as the
+    amount of the first item moved (409 `dunning_principal_changed`, the sentence names its value date), not as a position the
+    account does not hold. A new draft demands the second refund alone."""
+    w = unscoped
+    refund_without_a_year(w, "50.00", "2026-03-10")
+    refund_without_a_year(w, "30.00", "2026-03-15")
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        assert shown(draft) == [(0, "2026-03-10", "50.00"), (0, "2026-03-15", "30.00"), (2026, "2026-03-06", "400.00")]
+        owner_payment(w, "IN", "50.00", "2026-03-18", year=None, month=None)
+        assert await refusal_of(api, draft, MOVED) == moved_sentence(f"{HAUSGELD} (fällig am 10.03.2026)", "50,00", "0,00")
+        fresh = await unscoped_draft(api, w)
+        assert shown(fresh) == [(0, "2026-03-15", "30.00"), (2026, "2026-03-06", "400.00")]
 
 
 @pytest.mark.asyncio
@@ -211,3 +231,54 @@ def test_the_refusal_names_every_claim_that_nothing_dates():
     refusal = DunningService._engine_refusal(UnknownDueDate(claims))
     assert refusal.detail["code"] == "dunning_value_date_missing"
     assert "Kaltmiete 50,00 €; Hausgeldvorschuss 1.234,50 €" in refusal.detail["message"]
+
+
+@pytest.mark.no_db
+def test_a_409_names_a_refund_without_a_year_by_its_value_date_so_that_two_refunds_read_differently():
+    """Two refunds of one type without a year (50.00 valued 10.03.2026, 30.00 valued 25.03.2026) are two items; the sentence of a
+    refusal names each by its due date, the value date, and names an item with a year as before (a levy by its due date only)."""
+    def name(year, month, payment_type, due):
+        row = {"period_year": year, "period_month": month, "payment_type": payment_type}
+        return DunningService._item_name(row, OverdueItem(
+            year, month, payment_type, Decimal("0.00"), Decimal("0.00"), Decimal("50.00"), due_date=due))
+
+    assert name(0, None, "HAUSGELD_VORSCHUSS", date(2026, 3, 10)) == "Hausgeldvorschuss (fällig am 10.03.2026)"
+    assert name(0, None, "HAUSGELD_VORSCHUSS", date(2026, 3, 25)) == "Hausgeldvorschuss (fällig am 25.03.2026)"
+    assert name(0, None, "KALTMIETE", None) == "Kaltmiete"
+    assert name(2026, 3, "HAUSGELD_VORSCHUSS", date(2026, 3, 6)) == "Hausgeldvorschuss 03/2026"
+    assert name(2026, None, "SONDERZAHLUNG", date(2026, 5, 4)) == "Sonderzahlung 2026 (fällig am 04.05.2026)"
+
+
+def refund_row(amount, due):
+    """The item row a notice freezes for a refund without a year, as `assemble_dunning` stores it."""
+    return {"period_year": 0, "period_month": None, "payment_type": "HAUSGELD_VORSCHUSS", "soll": "0.00", "ist": f"-{amount}",
+            "open_amount": amount, "due_date": due}
+
+
+def arrears_rows(html):
+    """The cells of every row of the arrears table (the one that has the column 'Rückstand'), as text."""
+    import re
+
+    table = re.search(r"<table[^>]*>(?:(?!</table>).)*?Rückstand.*?</table>", html, re.S).group(0)
+    return [re.findall(r"<td[^>]*>(.*?)</td>", row, re.S) for row in re.findall(r"<tr>.*?</tr>", table, re.S)]
+
+
+@pytest.mark.no_db
+def test_the_letter_names_the_value_date_of_every_refund_without_a_year_so_that_two_rows_read_differently():
+    """Refunds of 50.00 (valued 10.03.2026) and 30.00 (25.03.2026), the notice as of 02.04.2026: the arrears table says which
+    refund is which. Before, both rows read the period "0" and nothing else. A row with a year keeps its cells as before."""
+    from types import SimpleNamespace
+
+    from app.services.dunning_pdf import build_dunning_html
+
+    monthly = {"period_year": 2026, "period_month": 3, "payment_type": "HAUSGELD_VORSCHUSS", "soll": "400.00", "ist": "0.00",
+               "open_amount": "400.00", "due_date": "2026-03-06"}
+    notice = SimpleNamespace(level=1, principal_amount=Decimal("480.00"), fee_amount=Decimal("0.00"), interest_amount=Decimal("0.00"),
+                             interest_snapshot=None, total_amount=Decimal("480.00"), issue_date=date(2026, 4, 2),
+                             due_date=date(2026, 4, 16), status="issued",
+                             included_items=[monthly, refund_row("50.00", "2026-03-10"), refund_row("30.00", "2026-03-25")])
+    rows = arrears_rows(build_dunning_html(notice))
+    first_cells = [cells[0] for cells in rows if cells]
+    assert first_cells[-2:] == ["Fällig am 10.03.2026", "Fällig am 25.03.2026"]
+    assert "0" not in first_cells
+    assert first_cells[0] == "März 2026<br/><span class=\"note\">Fällig am 06.03.2026</span>"

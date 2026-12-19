@@ -819,12 +819,17 @@ class DunningService:
 
     @staticmethod
     def _item_name(row: dict, item: OverdueItem) -> str:
-        """The item as the refusals name it: its label, its month or year and, for a levy, its due date."""
+        """The item as the refusals name it: its label, its month or year and, for a levy or an item without a year, its due date.
+
+        An item without a year is a booking without a period (a refund or payout) and is one item per value date, so the date is
+        what tells two of them apart (#1187).
+        """
         from app.services.dunning_pdf import _payment_label
 
         year, month = row.get("period_year"), row.get("period_month")
         when = f" {month:02d}/{year}" if year and month else f" {year}" if year else ""
-        due = f" (fällig am {item.due_date:%d.%m.%Y})" if item.payment_type in DUE_DATE_KEYED_TYPES and item.due_date else ""
+        dated = item.payment_type in DUE_DATE_KEYED_TYPES or not year
+        due = f" (fällig am {item.due_date:%d.%m.%Y})" if dated and item.due_date else ""
         return f"{_payment_label(row)}{when}{due}"
 
     def _principal_moved(self, row: dict, item: OverdueItem, now: Decimal, way_out: str, account: str) -> HTTPException:

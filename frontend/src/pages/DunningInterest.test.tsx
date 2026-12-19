@@ -90,6 +90,24 @@ it("puts complete principal, interest and open amounts before descriptive column
   for (const table of tables) expect(within(table).getAllByRole("row")).toHaveLength(13);
 });
 
+it("names an item without a year by its due date, so that two refunds of one type read differently", async () => {
+  const refund = (open: string, due_date?: string) => ({ payment_type: "HAUSGELD_VORSCHUSS", period_year: 0, period_month: null, soll: "0.00", ist: `-${open}`, open_amount: open, ...(due_date ? { due_date } : {}) });
+  vi.mocked(api.get).mockImplementation(async url => url === "/api/dunning/notice" ? { ...notice, interest_snapshot: null, included_items: [
+    { payment_type: "HAUSGELD_VORSCHUSS", period_year: 2026, period_month: 3, soll: "400.00", ist: "0.00", open_amount: "400.00", due_date: "2026-03-06" },
+    refund("50.00", "2026-03-10"), refund("30.00", "2026-03-25"), refund("20.00"),
+  ] } : []);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByText("Rückstandsaufstellung");
+  const table = screen.getAllByRole("table").find(candidate => within(candidate).queryByRole("columnheader", { name: "Periode" }))!;
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map(row => within(row).getAllByRole("cell").map(cell => cell.textContent))).toEqual([
+    ["400,00 €", "400,00 €", "0,00 €", "2026/03", "Hausgeld-Vorschuss"],
+    ["50,00 €", "0,00 €", "-50,00 €", "Fällig am 10.03.2026", "Hausgeld-Vorschuss"],
+    ["30,00 €", "0,00 €", "-30,00 €", "Fällig am 25.03.2026", "Hausgeld-Vorschuss"],
+    ["20,00 €", "0,00 €", "-20,00 €", "—", "Hausgeld-Vorschuss"],
+  ]);
+});
+
 const segmented = (premium: 5 | 9, extra: object = {}) => ({
   ...notice, interest_amount: premium === 9 ? "5.91" : "3.64",
   interest_snapshot: { premium, reference_date: "2026-10-31", ...extra, items: [{

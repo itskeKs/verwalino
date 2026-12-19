@@ -631,7 +631,16 @@ async def test_a_draft_for_a_past_year_with_a_refund_without_a_year_is_issued_as
 #   a payment of March of the year before (value date inside the period): another year, not read.
 AFTER_THE_DRAFT = [
     pytest.param(('IN', '100.00', '2026-04-15', 2026, 3), (f'{HAUSGELD} 03/2026', '400,00', '300,00'), True, id='march-paid-in-april'),
-    pytest.param(('OUT', '30.00', '2026-03-10', None, None), (HAUSGELD, '50,00', '80,00'), True, id='refund-on-the-day-of-the-refund'),
+    pytest.param(('OUT', '30.00', '2026-03-10', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '80,00'), True,
+                 id='refund-on-the-day-of-the-refund'),
+    # Paid back after the draft: the refund's item is still listed and owes what it owes now, so the refusal names the amount
+    # (and not "no unique position"); 20.00 paid back leave 30.00, valued before the refund the same.
+    pytest.param(('IN', '50.00', '2026-03-12', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '0,00'), True,
+                 id='refund-paid-back-in-full'),
+    pytest.param(('IN', '50.00', '2026-03-05', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '0,00'), True,
+                 id='refund-paid-back-before-it-was-booked'),
+    pytest.param(('IN', '20.00', '2026-03-12', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '30,00'), True,
+                 id='refund-paid-back-in-part'),
     pytest.param(('OUT', '30.00', '2026-03-25', None, None), None, True, id='refund-inside-the-period'),
     pytest.param(('OUT', '30.00', '2026-06-10', None, None), None, False, id='refund-after-the-period'),
     # The period is inclusive of both ends: a refund without a year valued on its last day (31 March) is read, one valued

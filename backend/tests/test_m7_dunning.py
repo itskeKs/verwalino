@@ -1011,7 +1011,7 @@ class TestDunningAPI:
             # Fingerprint of the pre-date-rendering template, including an old dated levy; spelled with umlauts since #637.
             assert sha256(html.encode()).hexdigest() == '4522f79c7af80f12fb4a4d4a5ea9e92e5f8484ca4236a0483586584bd325d7ab'
 
-    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_prints_no_due_line_for_it(self):
+    def test_owner_notice_dates_a_payment_without_a_period_by_its_value_date_and_names_it_in_the_letter(self):
         from types import SimpleNamespace
         from app.engine.dunning import assemble_dunning, find_overdue_items
         from app.engine.mietkonto import PaymentInput, account_statement
@@ -1024,13 +1024,13 @@ class TestDunningAPI:
         overdue = find_overdue_items(list(statement.open_items), issue_date)
         draft = assemble_dunning(overdue, 0, issue_date)
         items = draft.items_snapshot()
-        # Due on its value date (#1187), the day nobody can read from the clock; the letter prints no due line for such a row.
+        # Due on its value date (#1187), the day nobody can read from the clock; the letter names it in the period cell of the row.
         assert items == [{'period_year': 0, 'period_month': None, 'payment_type': 'HAUSGELD_VORSCHUSS',
             'soll': '0.00', 'ist': '-600.00', 'open_amount': '600.00', 'due_date': '2026-06-15',
             '_dunning_format': 2}]
 
         issued = SimpleNamespace(**vars(draft), included_items=items, status='issued')
-        assert 'Fällig am 15.06.2026' not in build_dunning_html(issued)
+        assert '<td>Fällig am 15.06.2026</td>' in build_dunning_html(issued)
 
     @pytest.mark.parametrize("issued_at", [None, datetime(2026, 11, 1, 12, 26, 4, 611054, tzinfo=_tz.utc)])
     def test_issue_time_serializes_as_iso_with_timezone(self, issued_at):

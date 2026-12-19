@@ -278,21 +278,31 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
     the position of the ledger merges the bookings of several days. Each day's net refund is a claim of its own with that
     day as its due date and Soll 0,00 (its Ist the refund, negative); an incoming booking without a year is no claim and
     pays the oldest claims first, whatever its day (the rule of the allocation of a month's money, oldest due first), so
-    the claims add up to the open amount of the position. Money booked without a value date comes first: as a claim it
-    is a position without a due date (`find_overdue_items` refuses it), as a credit it pays first. The days are the
-    position's `payment_changes`, which the caller reads with the payment dates (`include_payment_dates`). A position with
-    a year, one that is dated already and one that holds no claim are returned as they are.
+    the claims add up to the open amount of the position. A claim that is paid back stays listed with 0,00 open, and so does
+    a day whose bookings net to nothing (a refund paid back on its own day; the ledger keeps such a day with the change 0):
+    the item of a draft is found again and owes nothing, so issuing the draft is refused for the amount and not for a missing
+    position (`find_overdue_items` skips what owes nothing). The claims of a position in credit add up to nothing; the
+    credit itself is no claim and no item. Money booked without a value
+    date comes first: as a claim it is a position without a due date (`find_overdue_items` refuses it), as a credit it pays
+    first. The days are the position's `payment_changes`, which the caller reads with the payment dates
+    (`include_payment_dates`). A position with a year, one that is dated already and one that has no refund and no claim
+    are returned as they are.
     """
-    if item.period_year or item.due_date is not None or item.open_amount <= 0:
+    if item.period_year or item.due_date is not None:
         return [item]
     by_day: dict[date, Decimal] = {}
+    refunded: set[date] = set()
     for day, change in item.payment_changes:
         by_day[day] = by_day.get(day, Decimal("0.00")) + change
-    refunds = [[day, -net] for day, net in sorted(by_day.items()) if net < 0]
+        if change <= 0:
+            refunded.add(day)
+    refunds = [[day, max(-net, Decimal("0.00"))] for day, net in sorted(by_day.items()) if day in refunded]
     receipts = [[day, net] for day, net in sorted(by_day.items()) if net > 0]
     undated = item.open_amount - sum((amount for _, amount in refunds), Decimal("0.00")) + sum(
         (amount for _, amount in receipts), Decimal("0.00"))
     claims = ([[None, undated]] if undated > 0 else []) + refunds
+    if not claims:
+        return [item]
     money = ([[None, -undated]] if undated < 0 else []) + receipts
     paid_with: list[list[tuple[date, Decimal]]] = [[] for _ in claims]
     claim = 0
@@ -301,14 +311,14 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
             take = min(amount, claims[claim][1])
             claims[claim][1] -= take
             amount -= take
-            if day is not None:
+            if day is not None and take > 0:
                 paid_with[claim].append((day, take))
             if not claims[claim][1]:
                 claim += 1
     return [
-        replace(item, soll=Decimal("0.00"), ist=-left, open_amount=left, due_date=day,
+        replace(item, soll=Decimal("0.00"), ist=Decimal("0.00") - left, open_amount=left, due_date=day,
                 payment_changes=tuple(paid_with[index]))
-        for index, (day, left) in enumerate(claims) if left > 0
+        for index, (day, left) in enumerate(claims)
     ]
 
 

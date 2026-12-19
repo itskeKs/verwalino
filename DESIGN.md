@@ -1212,6 +1212,12 @@ erstellen Sie die Mahnung neu.“ The Soll of an owner draft is frozen, so its s
 sentence. No screen changes for it: the banner, its position above the buttons and its wrapping at 360 px are the ones
 above.
 
+A refund or payout booked without a year (#1187) is one item per value date, and its due date is what tells two of them
+apart: the „Rückstandsaufstellung“ of a draft or an issued notice reads „Fällig am 10.03.2026“ in the „Periode“ column
+where a dated row reads its month („2026/03“), and the arrears table of the letter reads it in the „Zeitraum“ column;
+an item without a stored date keeps „—“ on the page. The sentence of a refusal names it „Hausgeldvorschuss (fällig am
+10.03.2026)“, as it names a special levy.
+
 Synthetic January rent of 700,00 EUR with a draft made without an Abrechnungskreis and 300,00 EUR paid after it, and a
 second lease whose February draft (also without an Abrechnungskreis) was made before the lease ended, from the shared
 test database, taken before #1070 stored the period of such a draft (the draft was then read over whole

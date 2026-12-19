@@ -70,6 +70,19 @@ async def test_the_owner_count_is_one_per_value_date_of_a_refund_without_a_year(
     assert len(find_overdue_items(statement.open_items, cutoff, grace_days=0)) == expected
 
 
+async def test_a_refund_that_was_paid_back_is_not_counted_though_the_position_keeps_its_item(monkeypatch):
+    """The refund of 10.03. (50.00) was paid back on 12.03.: the position lists its item with 0.00 open (an issued draft finds it
+    again), and the monitor counts what is owed, so only the Hausgeld, due on the 3rd. A second, unpaid refund counts."""
+    payback = PaymentInput(payment_id=None, payment_type=HAUSGELD, direction="IN", amount=D("50.00"), period_year=None,
+                           period_month=None, owner_profile_id=OWNER, value_date=date(2026, 3, 12))
+    cutoff = date(2026, 3, 20)
+    for payments, expected in (([refund("50.00", date(2026, 3, 10)), payback], 1),
+                               ([refund("50.00", date(2026, 3, 10)), payback, refund("30.00", date(2026, 3, 15))], 2)):
+        statement = account_statement([hausgeld()], payments, as_of=cutoff)
+        assert await owner_service(monkeypatch, statement)._owner_overdue_count(cutoff) == expected
+        assert len(find_overdue_items(statement.open_items, cutoff, grace_days=0)) == expected
+
+
 async def test_a_booking_without_a_year_and_without_a_value_date_is_counted_and_never_a_409(monkeypatch):
     """No due date to read: the notice refuses it (`dunning_value_date_missing`), the monitor counts it and the Hausgeld next to
     it. The answer is 2, not an HTTP error for the organization."""
