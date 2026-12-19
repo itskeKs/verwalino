@@ -25,6 +25,7 @@ from app.engine.distribution import (
     ApportionableAmountExceedsCostError,
     DirectAmountsExceedCostError,
     direct_amounts_cap,
+    effective_total,
     require_direct_sum_within_cost,
 )
 from app.engine.rounding import DistributionError
@@ -32,8 +33,10 @@ from app.engine.settlement import compute_bk_settlement
 from app.engine.types import (
     APPORTIONABLE_AMOUNT_REQUIRED,
     DIRECT_KEYS,
+    WEIGHTED_KEYS,
     CostPositionInput,
     ExternalAmountInput,
+    HouseholdInput,
     LeasePeriodInput,
     ManualAmountInput,
     OwnerPeriodInput,
@@ -350,14 +353,107 @@ class TestTenantShareBeyondTheCost:
                         flats, _id(2000, 1)) == D("600.00")
 
 
+def _keyed_flats(count: int):
+    """`_flats` whose units carry the base of every weighted key: area, heated area, MEA, consumption and persons."""
+    units, leases, owners = _flats(count)
+    return tuple(replace(u, heated_area=u.area, consumption=u.area, household=(HouseholdInput(YEAR_START, 2),))
+                 for u in units), leases, owners
+
+
+class TestExternalReviewShareOnWeightedKeys:
+    """UMLAGEFAEHIG_EXTERN_PRUEFEN with a determined tenant share: the share is the pool of a weighted key (#1367).
+
+    Hand figures: two equal flats let for the whole of 2025 bear half of the pool each; the pool is the share.
+    """
+
+    @pytest.mark.parametrize("key", sorted(WEIGHTED_KEYS))
+    @pytest.mark.parametrize("gross,share,each", [
+        ("100.00", "60.00", "30.00"),      # the case of the issue: 60,00 of 100,00 are the tenant share
+        ("100.00", "100.00", "50.00"),     # a share equal to the cost is the whole cost
+        ("100.00", "0.00", "0.00"),        # a determined zero is not an unknown share: nothing is charged
+        ("100.00", "0.01", None),          # one cent: it goes to one unit; the pool is still 0,01
+        ("-100.00", "-60.00", "-30.00"),   # a credit note: the credit share is the pool
+        ("-100.00", "-100.00", "-50.00"),
+        ("-100.00", "0.00", "0.00"),
+    ])
+    def test_the_determined_share_is_the_pool_and_not_the_gross_amount(self, key, gross, share, each):
+        position = _position(key, gross, apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN", apportionable_amount=share)
+        flats = _keyed_flats(2)
+        charged = [_charged(position, flats, _id(2000, i)) for i in range(2)]
+        assert sum(charged, D("0.00")) == D(share)
+        if each is not None:
+            assert charged == [D(each), D(each)]
+
+    @pytest.mark.parametrize("key", sorted(WEIGHTED_KEYS))
+    def test_an_uneven_share_of_four_digits_is_distributed_to_the_cent(self, key):
+        # 3 equal flats: 1.000,00 of 1.500,00 are the share; 333,33 each and the spare cent to the first flat.
+        position = _position(key, "1500.00", apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN",
+                             apportionable_amount="1000.00")
+        flats = _keyed_flats(3)
+        charged = [_charged(position, flats, _id(2000, i)) for i in range(3)]
+        assert sorted(charged) == [D("333.33"), D("333.33"), D("333.34")]
+        assert sum(charged, D("0.00")) == D("1000.00")
+
+    @pytest.mark.parametrize("key", sorted(WEIGHTED_KEYS))
+    @pytest.mark.parametrize("class_", ["UMLAGEFAEHIG_EXTERN_PRUEFEN", "UMLAGEFAEHIG", "MANUELL_PRUEFEN"])
+    def test_a_cost_without_a_determined_share_is_charged_as_before(self, key, class_):
+        # Unknown is not zero: the gross amount is the pool (m3 section 6.2), as before the share was read.
+        position = _position(key, "100.00", apportionable=class_)
+        flats = _keyed_flats(2)
+        assert [_charged(position, flats, _id(2000, i)) for i in range(2)] == [D("50.00"), D("50.00")]
+
+    @pytest.mark.parametrize("key", sorted(WEIGHTED_KEYS))
+    @pytest.mark.parametrize("class_", ["UMLAGEFAEHIG", "MANUELL_PRUEFEN"])
+    def test_a_saved_share_on_a_fully_apportionable_cost_does_not_limit_it(self, key, class_):
+        # A surplus share saved while the class was another one: these classes pass on the gross amount (m3 section 6.2).
+        position = _position(key, "100.00", apportionable=class_, apportionable_amount="60.00")
+        flats = _keyed_flats(2)
+        assert [_charged(position, flats, _id(2000, i)) for i in range(2)] == [D("50.00"), D("50.00")]
+
+    @pytest.mark.parametrize("key", sorted(WEIGHTED_KEYS))
+    @pytest.mark.parametrize("gross,share", [
+        ("100.00", "110.00"), ("100.00", "100.01"), ("100.00", "-10.00"),
+        ("-100.00", "-110.00"), ("-100.00", "-100.01"), ("-100.00", "10.00"), ("0.00", "0.01"),
+    ])
+    def test_a_share_beyond_the_cost_is_refused(self, key, gross, share):
+        position = _position(key, gross, apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN", apportionable_amount=share)
+        error = _refused(position, _keyed_flats(2))
+        assert isinstance(error, ApportionableAmountExceedsCostError)
+        assert (error.apportionable_amount, error.cost_total) == (D(share), D(gross))
+
+    @pytest.mark.parametrize("apportionable,gross,share", [
+        (apportionable, gross, share)
+        for apportionable in ("GEMISCHT_PRUEFEN", "TEILWEISE_PRUEFEN", "UMLAGEFAEHIG_EXTERN_PRUEFEN", "UMLAGEFAEHIG",
+                              "MANUELL_PRUEFEN")
+        for gross, share in (("100.00", "60.00"), ("100.00", "0.00"), ("-100.00", "-60.00"), ("100.00", None))
+        if share is not None or apportionable not in APPORTIONABLE_AMOUNT_REQUIRED  # an unknown share is refused
+    ])
+    def test_a_weighted_key_and_a_direct_key_pass_on_the_same_amount_of_the_cost(self, apportionable, gross, share):
+        # One decision: what a direct key may pass on (the cap) is what a weighted key distributes (the pool).
+        weighted = _weighted(gross, apportionable=apportionable, apportionable_amount=share)
+        assert effective_total(weighted) == direct_amounts_cap(weighted)
+
+    def test_the_commercial_preallocation_is_taken_from_the_share(self):
+        # Vorwegabzug Gewerbe 50 % of the pool: the pool is the 60,00 share, so the flat bears half of the other 30,00.
+        units, leases, owners = _flats(2)
+        units = (units[0], replace(units[1], usage_type="GEWERBE"))
+        position = replace(_weighted("100.00", apportionable="UMLAGEFAEHIG_EXTERN_PRUEFEN", apportionable_amount="60.00"),
+                           commercial_share_percent=D("50.00"), commercial_reason="Measured commercial burden")
+        assert _charged(position, (units, leases, owners), _id(2000, 0)) == D("30.00")
+        assert _charged(position, (units, leases, owners), _id(2000, 1)) == D("30.00")
+
+
 class TestInternalHeatingShareBeyondTheCost:
     """The one other reader that takes the tenant share as the pool: a heating position with consumption slices."""
 
     @staticmethod
-    def statement(share, key):
+    def statement(share, key, apportionable="TEILWEISE_PRUEFEN", gross=None):
         inp = heating_example(heating=True)  # gross 10.000,00, two equal flats: the second one bears half of any pool
-        position = replace(inp.cost_positions[0], tenant_apportionable="TEILWEISE_PRUEFEN",
-                           apportionable_tenant_amount=D(share), tenant_distribution_key=key)
+        position = replace(inp.cost_positions[0], tenant_apportionable=apportionable,
+                           apportionable_tenant_amount=None if share is None else D(share),
+                           tenant_distribution_key=key)
+        if gross is not None:
+            position = replace(position, gross_amount=D(gross))
         second_flat = inp.lease_periods[2].lease_agreement_id
         return compute_bk_settlement(replace(inp, target_lease_agreement_id=second_flat, cost_positions=(position,)))
 
@@ -371,6 +467,38 @@ class TestInternalHeatingShareBeyondTheCost:
     def test_a_share_within_the_cost_is_the_pool(self, key):
         # 8.000,00 of 10.000,00 are the tenant share; the flat with half of the area and of the consumption bears 4.000,00.
         assert self.statement("8000.00", key).total_cost == D("4000.00")
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    @pytest.mark.parametrize("share,borne", [("6000.00", "3000.00"), ("10000.00", "5000.00"), ("0.00", "0.00")])
+    def test_the_determined_share_of_the_external_review_class_is_the_pool_too(self, key, share, borne):
+        assert self.statement(share, key, "UMLAGEFAEHIG_EXTERN_PRUEFEN").total_cost == D(borne)
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    def test_a_credit_share_may_not_pass_the_credit_and_a_credit_pool_stays_refused_by_the_heating_pool(self, key):
+        # The heating pool takes no negative total (calculate_heating_costs), with a credit share as with a credit gross
+        # amount before: the share beyond the credit is refused first, a valid credit share by that existing rule.
+        with pytest.raises(ApportionableAmountExceedsCostError):
+            self.statement("-12000.00", key, "UMLAGEFAEHIG_EXTERN_PRUEFEN", gross="-10000.00")
+        with pytest.raises(DistributionError, match="nonnegative"):
+            self.statement("-6000.00", key, "UMLAGEFAEHIG_EXTERN_PRUEFEN", gross="-10000.00")
+        with pytest.raises(DistributionError, match="nonnegative"):
+            self.statement(None, key, "UMLAGEFAEHIG", gross="-10000.00")
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    def test_a_share_above_the_cost_of_the_external_review_class_is_refused(self, key):
+        with pytest.raises(ApportionableAmountExceedsCostError) as raised:
+            self.statement("12000.00", key, "UMLAGEFAEHIG_EXTERN_PRUEFEN")
+        assert (raised.value.apportionable_amount, raised.value.cost_total) == (D("12000.00"), D("10000.00"))
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    @pytest.mark.parametrize("apportionable", ["UMLAGEFAEHIG_EXTERN_PRUEFEN", "UMLAGEFAEHIG", "MANUELL_PRUEFEN"])
+    def test_a_cost_without_a_determined_share_is_the_whole_pool_as_before(self, key, apportionable):
+        assert self.statement(None, key, apportionable).total_cost == D("5000.00")
+
+    @pytest.mark.parametrize("key", ["WOHNFLAECHE", "EXTERNE_ABRECHNUNG"])
+    @pytest.mark.parametrize("apportionable", ["UMLAGEFAEHIG", "MANUELL_PRUEFEN"])
+    def test_a_saved_share_on_a_fully_apportionable_cost_does_not_limit_the_pool(self, key, apportionable):
+        assert self.statement("6000.00", key, apportionable).total_cost == D("5000.00")
 
 
 class TestTheRefusalNamesTheExactFigures:
