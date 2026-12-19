@@ -163,6 +163,7 @@ function DashboardContent() {
       userId={session?.user_id}
       deadlines={actionItems}
       deadlinesReady={financeAvailable}
+      deadlinesLoading={loading}
       scopeId={scopeId}
       scopeType={scopeType}
       scopePropertyId={scopePropertyId}

@@ -586,6 +586,7 @@ and overdue or due entries from the deadline monitor. A property filter and “M
 Aufgaben” use the existing task API filters. “Fristen” restricts the list to deadlines.
 Search checks titles, properties, units, assignees and available context. Each search
 batch reads up to five task pages of 50, with a continuation when more are available.
+While the deadline monitor loads, an empty list says “Fristen werden geladen…”, never “nicht verfügbar”.
 Missing deadline results and failed task requests keep their own messages.
 
 The right-hand dossier shows the selected record’s available date and context.

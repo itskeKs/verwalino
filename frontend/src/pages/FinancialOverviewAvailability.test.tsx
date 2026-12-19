@@ -67,7 +67,7 @@ it("does not invent missing financial counts or failed master counts", async () 
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("—")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();
-  expect(screen.getByText("Keine fälligen Vorgänge.")).toBeInTheDocument();
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeInTheDocument();
 });
 
 it("shows no clear or empty result when the deadline monitor fails", async () => {

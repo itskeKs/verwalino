@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
 import { DashboardPage } from "./DashboardPage";
-import type { EconomicPlan, Property, Task } from "../api/types";
+import type { DeadlineItem, EconomicPlan, Property, Task } from "../api/types";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 vi.mock("../auth/useDeploymentMode");
 vi.mock("../components/AccountingScopeSelector", () => ({
@@ -264,4 +264,105 @@ it("keeps matches from completed pages if a later page fails and retries the sam
   fireEvent.click(screen.getByRole("button", { name: "Aufgaben erneut laden" }));
   expect(await screen.findByRole("button", { name: "Akte öffnen: Schlüssel prüfen" })).toBeVisible();
   expect(search).toHaveValue("schlüssel");
+});
+
+function phone() {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+}
+const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+const overdueDeadline: DeadlineItem = {
+  kind: "BK_ABRECHNUNG", reference: "Abrechnung 2025", due_date: iso(yesterday), status: "OVERDUE",
+  detail: "Die Frist ist abgelaufen.", property_id: "weg", is_statutory: true, is_provisional: false,
+};
+
+it("says that deadlines are loading, not unavailable, while the monitor request is pending", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
+  let resolve!: (rows: DeadlineItem[]) => void;
+  vi.mocked(endpoints.listFristen).mockReturnValue(new Promise(r => { resolve = r; }));
+  show();
+  expect(await screen.findByText("Fristen werden geladen…")).toBeVisible();
+  expect(screen.queryByText("Finanzielle Fristen sind derzeit nicht verfügbar.")).toBeNull();
+  expect(screen.queryByText("Keine fälligen Vorgänge.")).toBeNull();
+  await act(async () => resolve([]));
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+});
+
+it("opens a deadline as a record whose only next step is the deadline monitor", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listFristen).mockResolvedValue([overdueDeadline]);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Betriebskostenabrechnung/ }));
+  const dossier = within(screen.getByRole("region", { name: "Vorgangsakte" }));
+  expect(dossier.getByText("Abrechnung 2025")).toBeVisible();
+  expect(dossier.getByText("Die Frist ist abgelaufen.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Fristenmonitor öffnen" })).toHaveAttribute("href", "/fristen");
+  expect(screen.queryByRole("button", { name: "Erledigen" })).toBeNull();
+  expect(endpoints.unitStatement).not.toHaveBeenCalled();
+});
+
+it("narrows the queue by property and to deadlines, and sends the property to the task API", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listFristen).mockResolvedValue([
+    overdueDeadline, { ...overdueDeadline, kind: "WIRTSCHAFTSPLAN", reference: "Plan Fremdobjekt", property_id: "other" },
+  ]);
+  show();
+  await screen.findByRole("button", { name: /Akte öffnen: Wirtschaftsplan/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Objekt" }), { target: { value: "weg" } });
+  await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledWith(expect.objectContaining({ property_id: "weg" })));
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  expect(queue.queryByRole("button", { name: /Akte öffnen: Wirtschaftsplan/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
+  expect(queue.getByRole("button", { name: /Akte öffnen: Betriebskostenabrechnung/ })).toBeVisible();
+  expect(queue.queryByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ })).toBeNull();
+});
+
+it.each<[string, string[], string]>([
+  ["no finalized plan applies", [], "Kein gültiger finalisierter Wirtschaftsplan verfügbar."],
+  ["two finalized plans apply", ["plan", "second"], "Mehrere finalisierte Wirtschaftspläne gelten für diesen Zeitraum."],
+])("explains why Hausgeld is unavailable when %s, without inventing amounts", async (_case, planIds, message) => {
+  const statement = withHausgeld();
+  const plan = { property_id: "weg", status: "finalized", superseded_by_id: null, period_start: `${currentYear}-01-01`, period_end: `${currentYear}-12-31` };
+  vi.mocked(endpoints.listEconomicPlans).mockResolvedValue(planIds.map(id => ({ ...plan, id }) as EconomicPlan));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const dossier = within(screen.getByRole("region", { name: "Vorgangsakte" }));
+  expect(await dossier.findByText(`Hausgeld nicht verfügbar. ${message}`)).toBeVisible();
+  expect(dossier.queryByRole("table")).toBeNull();
+  expect(dossier.queryByText(/€/)).toBeNull();
+  expect(statement).not.toHaveBeenCalled();
+});
+
+it("reports a statement without Hausgeld rows instead of a zero, and retries a failed read", async () => {
+  const statement = withHausgeld();
+  statement.mockResolvedValueOnce({ open_items: [], owners: [], soll_total: "0.00", ist_total: "0.00", balance: "0.00", due_balance: "0.00", not_yet_due_balance: "0.00" });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const dossier = within(screen.getByRole("region", { name: "Vorgangsakte" }));
+  expect(await dossier.findByText("Kein Hausgeld im ausgewerteten Zeitraum ausgewiesen.")).toBeVisible();
+  expect(dossier.queryByText(/€/)).toBeNull();
+  cleanup();
+  statement.mockRejectedValueOnce(new Error("offline"));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const failed = within(screen.getByRole("region", { name: "Vorgangsakte" }));
+  expect(await failed.findByRole("alert")).toHaveTextContent("Hausgeld nicht verfügbar");
+  fireEvent.click(failed.getByRole("button", { name: "Hausgeld erneut laden" }));
+  expect(await failed.findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+  expect(failed.queryByRole("alert")).toBeNull();
+});
+
+it("returns a phone to the queue when the opened record is completed", async () => {
+  phone();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }));
+  expect(screen.queryByRole("region", { name: "Fällige Aufgaben und Fristen" })).toBeNull();
+  vi.mocked(endpoints.updateTask).mockImplementation(async () => {
+    vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
+    return { ...task, completed: true };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  const queue = await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" });
+  expect(screen.queryByRole("region", { name: "Vorgangsakte" })).toBeNull();
+  expect(within(queue).queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull();
+  expect(await within(queue).findByText("Keine fälligen Vorgänge.")).toBeVisible();
 });

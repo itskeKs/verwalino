@@ -52,6 +52,7 @@ interface Props {
   canWrite: boolean;
   deadlines: DeadlineItem[];
   deadlinesReady: boolean;
+  deadlinesLoading: boolean;
   scopeId: string | null;
   scopeType: string | null;
   scopePropertyId: string | null;
@@ -87,7 +88,7 @@ function tasksLink(task: Task) {
 }
 
 export function WorkOverview({
-  today, organizationName, properties, userId, canWrite, deadlines, deadlinesReady,
+  today, organizationName, properties, userId, canWrite, deadlines, deadlinesReady, deadlinesLoading,
   scopeId, scopeType, scopePropertyId, hausgeldReadReady, summary, financialContext, notices, children,
 }: Props) {
   const mobile = useSyncExternalStore(subscribeToLayout, isMobile);
@@ -333,7 +334,9 @@ export function WorkOverview({
             {filtered.length === 0 && noRows && (
               <p className="today-list-message" role="status">{partial ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge."}</p>
             )}
-            {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>}
+            {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
+              ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
+              : <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>)}
             {filter !== "deadline" && (
               <div className="today-pagination">
                 {query && partial && <p>Weitere Aufgaben können durchsucht werden.</p>}
