@@ -4,6 +4,7 @@ import { AllocationAdoptionPanel } from './AllocationAdoptionPanel';
 import { ApiError } from '../../api/client';
 import { centsFromDecimal, formatMoney } from '../../lib/format';
 import { exactCents } from '../../api/allocationProposals';
+import { amountReader, type AmountReader } from '../../lib/germanAmount';
 import { allocationTreatmentsApi, distributionKeys, type TreatmentCommand, type TreatmentHistory, type TreatmentLine, type TreatmentPreview } from '../../api/allocationTreatments';
 
 type Line = { allocation_line_id: string; expense_intent: string; tax_intent: string; tenant_treatment: string; tenant_amount: string; tenant_distribution_key: string; owner_distribution_key: string; documentary_basis: string };
@@ -22,12 +23,16 @@ function fresh(preview: TreatmentPreview, history: TreatmentHistory): Draft {
   return { preview, expected: history.items[0]?.id ?? null, reason: '', acknowledged: false, lines: preview.snapshot.lines.map(line => ({ allocation_line_id: line.allocation_line_id,
     expense_intent: '', tax_intent: '', tenant_treatment: '', tenant_amount: '', tenant_distribution_key: '', owner_distribution_key: '', documentary_basis: '' })) };
 }
-function reviewed(draft: Draft): TreatmentCommand | null {
+// The tenant amount is a field of the line only while its treatment shows the input (full, partial, none).
+const hasAmount = (line: Line) => ['full', 'partial', 'none'].includes(line.tenant_treatment);
+function reviewed(draft: Draft, amounts: AmountReader): TreatmentCommand | null {
+  // Every typed amount is read before any other check, so a text that is no amount is named whichever line fails first.
+  const typed = draft.lines.map((line, index) => hasAmount(line) ? amounts.optional(`Exakter Mieterbetrag · Zeile ${index + 1}`, line.tenant_amount, '') : '');
   if (!draft.acknowledged || !draft.reason.trim()) return null;
   const lines: TreatmentLine[] = [];
-  for (const line of draft.lines) {
+  for (const [index, line] of draft.lines.entries()) {
     const basis = draft.preview.snapshot.lines.find(item => item.allocation_line_id === line.allocation_line_id);
-    const amount = exactCents(line.tenant_amount); const gross = basis ? exactCents(basis.gross_amount) : null;
+    const amount = exactCents(typed[index]); const gross = basis ? exactCents(basis.gross_amount) : null;
     if (!basis || !basis.category.is_active || gross === null || !(line.expense_intent in expenses) || !(line.tax_intent in taxes) || !(line.tenant_treatment in tenants) || !line.documentary_basis.trim()) return null;
     const key = distributionKeys.find(value => value === line.tenant_distribution_key) ?? null;
     if ((line.tenant_treatment === 'none' && amount !== 0n) || (line.tenant_treatment === 'full' && amount !== gross)
@@ -35,7 +40,7 @@ function reviewed(draft: Draft): TreatmentCommand | null {
       || (['full', 'partial'].includes(line.tenant_treatment) && !key)
       || (draft.preview.snapshot.scope_type === 'WEG' ? line.owner_distribution_key !== 'unresolved' && !distributionKeys.some(value => value === line.owner_distribution_key) : line.owner_distribution_key !== 'not_applicable')) return null;
     lines.push({ allocation_line_id: line.allocation_line_id, expense_intent: line.expense_intent as TreatmentLine['expense_intent'], tax_intent: line.tax_intent as TreatmentLine['tax_intent'],
-      tenant_treatment: line.tenant_treatment as TreatmentLine['tenant_treatment'], tenant_amount: line.tenant_treatment === 'unresolved' ? null : line.tenant_amount.trim().replace(',', '.'),
+      tenant_treatment: line.tenant_treatment as TreatmentLine['tenant_treatment'], tenant_amount: line.tenant_treatment === 'unresolved' ? null : typed[index],
       tenant_distribution_key: ['none', 'unresolved'].includes(line.tenant_treatment) ? null : key, owner_distribution_key: line.owner_distribution_key as TreatmentLine['owner_distribution_key'], documentary_basis: line.documentary_basis.trim() });
   }
   return { allocation_proposal_id: draft.preview.snapshot.allocation_proposal_id, preview_digest: draft.preview.snapshot_digest, reason: draft.reason.trim(), treatment_reviewed: true, lines };
@@ -86,7 +91,8 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
   async function save() {
     if (blocked || !draft || !authorized || (!pending.current && (!canReview || stale))) return;
     if (!pending.current) {
-      const body = reviewed(draft); if (!body) { setError('Bitte jede Behandlungsart, den exakten Mieterbetrag, Verteilungsschlüssel und Belegbezug ausdrücklich prüfen.'); return; }
+      const amounts = amountReader(); const body = reviewed(draft, amounts);
+      if (amounts.refusal || !body) { setError(amounts.refusal?.message ?? 'Bitte jede Behandlungsart, den exakten Mieterbetrag, Verteilungsschlüssel und Belegbezug ausdrücklich prüfen.'); return; }
       pending.current = { body, expected: draft.expected, key: crypto.randomUUID() };
     }
     const request = pending.current; setSending(true); setSubmitted(true); setError(null);
@@ -131,7 +137,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
             <details className="break-words"><summary>Kostenart zur Prüfung</summary><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {basis.category.cost_group} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>
               <p>Hinterlegte Vorgaben, nicht vorausgewählt: Mieter {basis.category.tenant_apportionability_default}; Eigentümerabrechnung {basis.category.owner_billing_relevant_default ? 'relevant' : 'nicht relevant'}; Schlüssel Eigentümer {basis.category.owner_distribution_key_default ?? 'keiner'}, Mieter {basis.category.tenant_distribution_key_default ?? 'keiner'}.</p></details>
             {select(index, 'expense_intent', 'Aufwandsart', expenses)}{select(index, 'tax_intent', 'Steuerbehandlung', taxes)}{select(index, 'tenant_treatment', 'Mieteranteil', tenants)}
-            {line.tenant_treatment && line.tenant_treatment !== 'unresolved' && <div><label htmlFor={`treatment-amount-${line.allocation_line_id}`}>Exakter Mieterbetrag · Zeile {index + 1}</label><input id={`treatment-amount-${line.allocation_line_id}`} className={inputClass} maxLength={16} value={line.tenant_amount} onChange={event => edit(index, 'tenant_amount', event.target.value)} /><p>{line.tenant_treatment === 'none' ? 'Kein Mieteranteil: ausdrücklich 0,00 eingeben.' : line.tenant_treatment === 'full' ? `Vollständiger Anteil: exakt ${formatMoney(centsFromDecimal(basis.gross_amount))} eingeben.` : 'Teilbetrag mit gleichem Vorzeichen, kleiner als der volle Betrag.'}</p></div>}
+            {line.tenant_treatment && line.tenant_treatment !== 'unresolved' && <div><label htmlFor={`treatment-amount-${line.allocation_line_id}`}>Exakter Mieterbetrag · Zeile {index + 1}</label><input id={`treatment-amount-${line.allocation_line_id}`} className={inputClass} maxLength={19} value={line.tenant_amount} onChange={event => edit(index, 'tenant_amount', event.target.value)} /><p>{line.tenant_treatment === 'none' ? 'Kein Mieteranteil: ausdrücklich 0,00 eingeben.' : line.tenant_treatment === 'full' ? `Vollständiger Anteil: exakt ${formatMoney(centsFromDecimal(basis.gross_amount))} eingeben.` : 'Teilbetrag mit gleichem Vorzeichen, kleiner als der volle Betrag.'}</p></div>}
             {['full', 'partial'].includes(line.tenant_treatment) && select(index, 'tenant_distribution_key', 'Mieterverteilung', Object.fromEntries(distributionKeys.map(key => [key, key])))}
             {select(index, 'owner_distribution_key', 'Eigentümerverteilung', draft.preview.snapshot.scope_type === 'WEG' ? { ...Object.fromEntries(distributionKeys.map(key => [key, key])), unresolved: 'Noch ungeklärt' } : { not_applicable: 'Für diesen Miet-Abrechnungskreis nicht anwendbar' })}
             <label className="block" htmlFor={`treatment-basis-${line.allocation_line_id}`}>Belegbezug der Behandlung · Zeile {index + 1}</label><textarea id={`treatment-basis-${line.allocation_line_id}`} className={inputClass} maxLength={2000} value={line.documentary_basis} onChange={event => edit(index, 'documentary_basis', event.target.value)} />
