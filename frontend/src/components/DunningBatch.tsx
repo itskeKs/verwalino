@@ -7,6 +7,7 @@ import type { DunningNotice } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
+import { amountMessage, parseGermanAmount } from "../lib/germanAmount";
 
 interface Props {
   periodStart: string;
@@ -17,11 +18,6 @@ interface Props {
 function validDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00Z`);
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
-function amount(value: string): string | null {
-  const normalized = value.trim().replace(",", ".");
-  return /^\d+(?:\.\d{1,2})?$/.test(normalized) ? sumBatchAmounts([normalized]) : null;
 }
 
 export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
@@ -82,7 +78,9 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
     setError(null);
   }
 
-  const normalizedThreshold = amount(threshold);
+  const parsedThreshold = parseGermanAmount(threshold);
+  const normalizedThreshold = parsedThreshold !== null && !parsedThreshold.startsWith("-") ? parsedThreshold : null;
+  const thresholdRefused = threshold.trim() !== "" && normalizedThreshold === null;
   const inputValid = validDate(periodStart) && validDate(periodEnd) && periodStart <= periodEnd
     && validDate(referenceDate) && normalizedThreshold !== null
     && /^\d+$/.test(grace) && Number.isSafeInteger(Number(grace))
@@ -163,12 +161,14 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
       <fieldset disabled={!!pending} className="form-grid min-w-0 border-0 p-0 mb-3">
         <label>Stichtag *<input type="date" value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
-        <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
+        <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
+          onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>
         <label className="min-w-0">Immobilie für Abrechnungskreis<select className="w-full" value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setScopeId(null); setScopeValid(!e.target.value); }}><option value="">Ohne expliziten Abrechnungskreis</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} kind="MIET" capability="prepare" value={scopeId}
           onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} />}
       </fieldset>
+      {thresholdRefused && <p id="dunning-threshold-error" role="alert" className="error-text">{amountMessage("Mindestrückstand (EUR)", true)}</p>}
       <button type="button" disabled={!inputValid || busy || !!pending} onClick={() => void loadPreview()}>Mahnlauf prüfen</button>
       {error && <p role="alert" className="error-text">{error}</p>}
       {pending && <div>

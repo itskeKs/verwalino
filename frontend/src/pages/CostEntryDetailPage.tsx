@@ -8,6 +8,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader, type AmountRefusal } from "../lib/germanAmount";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getCostEntry,
@@ -53,6 +54,27 @@ const STATUS_CSS: Record<string, string> = {
   superseded: "badge--superseded",
 };
 
+// The four amounts of the edit and correction forms. A form holds what the user types (`1.250,50`, opened from the stored
+// decimal); the request carries the API decimal read by the one German parser.
+const AMOUNT_FIELDS = [
+  ["gross_amount", "Bruttobetrag"], ["vat_amount", "USt-Betrag"], ["vat_rate", "USt-Satz (%)"], ["apportionable_tenant_amount", "Umlagef. Betrag (Mieter)"],
+] as const;
+
+function amountTexts(item: CostEntry): CostEntryUpdate {
+  return {
+    gross_amount: amountInputValue(item.gross_amount), vat_amount: amountInputValue(item.vat_amount) || null,
+    vat_rate: amountInputValue(item.vat_rate) || null, apportionable_tenant_amount: amountInputValue(item.apportionable_tenant_amount) || null,
+  };
+}
+
+/** The form as a request: empty amounts stay null, typed ones are decimals; `refusal` names the first one that is no amount. */
+function readAmounts(form: CostEntryUpdate): { body: CostEntryUpdate; refusal: AmountRefusal | null } {
+  const amounts = amountReader();
+  const body = { ...form };
+  for (const [field, label] of AMOUNT_FIELDS) body[field] = amounts.optional(label, form[field] ?? "", null);
+  return { body, refusal: amounts.refusal };
+}
+
 // The notices about the correction chain (a card of the page's superseded colours).
 const chainNoticeStyle = { marginBottom: "1rem", background: "#f3e5f5", borderColor: "#ce93d8" } as const;
 
@@ -94,6 +116,13 @@ export function CostEntryDetailPage() {
   // Correction mode
   const [correcting, setCorrecting] = useState(false);
   const [correctionForm, setCorrectionForm] = useState<CostEntryUpdate>({});
+
+  // The refusal of an amount of the open form, shown above its buttons and marked at its field.
+  const [amountError, setAmountError] = useState<AmountRefusal | null>(null);
+  const amountField = (label: string) => ({
+    "aria-invalid": amountError?.field === label ? true : undefined,
+    "aria-describedby": amountError?.field === label ? "cost-amount-error" : undefined,
+  });
 
   // The counted version is read for the amount the notice names; without it the notice still names and links the version.
   const countedFor = useRef<string | null>(null);
@@ -154,9 +183,7 @@ export function CostEntryDetailPage() {
   function startEdit() {
     if (!entry) return;
     setEditForm({
-      gross_amount: entry.gross_amount,
-      vat_amount: entry.vat_amount,
-      vat_rate: entry.vat_rate,
+      ...amountTexts(entry),
       invoice_date: entry.invoice_date,
       service_period_from: entry.service_period_from,
       service_period_to: entry.service_period_to,
@@ -166,19 +193,22 @@ export function CostEntryDetailPage() {
       owner_distribution_key: entry.owner_distribution_key,
       tenant_distribution_key: entry.tenant_distribution_key,
       tenant_apportionable: entry.tenant_apportionable,
-      apportionable_tenant_amount: entry.apportionable_tenant_amount,
     });
     setEditing(true);
     setActionError(null);
+    setAmountError(null);
   }
 
   async function handleEditSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!entryId) return;
+    const { body, refusal } = readAmounts(editForm);
+    setAmountError(refusal);
+    if (refusal) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const updated = await updateCostEntry(entryId, editForm);
+      const updated = await updateCostEntry(entryId, body);
       setEntry(updated);
       setEditing(false);
     } catch (err) {
@@ -223,9 +253,7 @@ export function CostEntryDetailPage() {
     // A rejected correction is corrected from the confirmed content, not from what was rejected.
     const from = entry.status === "rejected" && counted ? counted : entry;
     setCorrectionForm({
-      gross_amount: from.gross_amount,
-      vat_amount: from.vat_amount,
-      vat_rate: from.vat_rate,
+      ...amountTexts(from),
       invoice_date: from.invoice_date,
       service_period_from: from.service_period_from,
       service_period_to: from.service_period_to,
@@ -235,22 +263,22 @@ export function CostEntryDetailPage() {
       owner_distribution_key: from.owner_distribution_key,
       tenant_distribution_key: from.tenant_distribution_key,
       tenant_apportionable: from.tenant_apportionable,
-      apportionable_tenant_amount: from.apportionable_tenant_amount,
     });
     setCorrecting(true);
     setActionError(null);
+    setAmountError(null);
   }
 
   async function handleCorrectionSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!entryId) return;
+    const { body, refusal } = readAmounts(correctionForm);
+    setAmountError(refusal);
+    if (refusal) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const newVersion = await createCostEntryCorrection(
-        entryId,
-        correctionForm,
-      );
+      const newVersion = await createCostEntryCorrection(entryId, body);
       // Navigate to the new correction version
       navigate(`/kosten/${newVersion.id}`);
     } catch (err) {
@@ -568,6 +596,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("Bruttobetrag")}
                 value={editForm.gross_amount ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -582,6 +611,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("USt-Betrag")}
                 value={editForm.vat_amount ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -596,6 +626,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("USt-Satz (%)")}
                 value={editForm.vat_rate ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -680,6 +711,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("Umlagef. Betrag (Mieter)")}
                 value={editForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -689,6 +721,7 @@ export function CostEntryDetailPage() {
                 }
               />
             </label>
+            {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -700,7 +733,7 @@ export function CostEntryDetailPage() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setEditing(false)}
+                onClick={() => { setEditing(false); setAmountError(null); }}
               >
                 Abbrechen
               </button>
@@ -783,6 +816,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("Bruttobetrag")}
                 value={correctionForm.gross_amount ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -797,6 +831,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("USt-Betrag")}
                 value={correctionForm.vat_amount ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -811,6 +846,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("USt-Satz (%)")}
                 value={correctionForm.vat_rate ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -895,6 +931,7 @@ export function CostEntryDetailPage() {
               <input
                 type="text"
                 inputMode="decimal"
+                {...amountField("Umlagef. Betrag (Mieter)")}
                 value={correctionForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -904,6 +941,7 @@ export function CostEntryDetailPage() {
                 }
               />
             </label>
+            {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -915,7 +953,7 @@ export function CostEntryDetailPage() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setCorrecting(false)}
+                onClick={() => { setCorrecting(false); setAmountError(null); }}
               >
                 Abbrechen
               </button>

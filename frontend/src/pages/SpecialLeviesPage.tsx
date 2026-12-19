@@ -5,14 +5,9 @@ import { createSpecialLevy, listSpecialLevies, listProperties, listUnits, listOw
 import type { SpecialLevy, Property, Unit, OwnerProfile, Person } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountReader } from "../lib/germanAmount";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 
-function moneyInput(value: string): string | null {
-  const normalized = value.trim().replace(",", ".");
-  if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(normalized) || !/[1-9]/.test(normalized)) return null;
-  const [whole, fraction = ""] = normalized.split(".");
-  return `${whole}.${fraction.padEnd(2, "0")}`;
-}
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -135,8 +130,10 @@ export default function SpecialLeviesPage() {
     event.preventDefault();
     if (saving.current || !canWrite || !propertyId || !prepareValid) return;
     if (!prepareScope) { setError(null); setScopeMissing(true); return; }
-    const normalized = moneyInput(amount);
-    if (!normalized) { setError({ message: "Betrag muss positiv sein, mit höchstens 12 Vorkomma- und 2 Nachkommastellen." }); return; }
+    const amounts = amountReader();
+    const normalized = amounts.required("Betrag (EUR)", amount, { nonNegative: true });
+    if (amounts.refusal) { setError({ message: amounts.refusal.message }); return; }
+    if (!/[1-9]/.test(normalized)) { setError({ message: "Betrag (EUR): Der Betrag muss größer als 0,00 sein." }); return; }
     if (!validDate(dueDate)) { setError({ message: "Bitte ein gültiges Fälligkeitsdatum angeben." }); return; }
     if (!resolutionId) { setError({ message: missingResolutionMessage }); return; }
     saving.current = true; setPending(true); setError(null); setSaved(false);

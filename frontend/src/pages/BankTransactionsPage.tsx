@@ -349,10 +349,10 @@ const PAYMENT_TYPES: Record<BankAssignmentLine["payment_type"], string> = {
 const TENANT_TYPES = new Set(["KALTMIETE", "NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG", "KAUTION"]);
 const OWNER_TYPES = new Set(["HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"]);
 
-// No Number/parseFloat conversion: bank and user decimal strings stay exact.
+// API decimal strings only (typed text goes through splitInput); no Number/parseFloat conversion: amounts stay exact.
 function cents(value: string): bigint | null {
   if (typeof value !== "string") return null;
-  const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(value.trim());
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) return null;
   const amount = BigInt(match[2]) * 100n + BigInt((match[3] ?? "").padEnd(2, "0"));
   return match[1] ? -amount : amount;
@@ -365,9 +365,9 @@ function positiveAmount(value: string): string | null {
   const amount = cents(value);
   return amount !== null && amount > 0n && amount <= 99999999999999n ? decimal(amount) : null;
 }
-// A bare dot remains the API decimal separator, so "850.001" stays invalid.
+// A typed split amount is read by the one German parser only; text that is no amount stays "" and is refused.
 function splitInput(value: string): string {
-  return value.includes(",") ? parseGermanAmount(value) ?? "" : value;
+  return parseGermanAmount(value) ?? "";
 }
 function validLine(line: BankAssignmentLine): boolean {
   const lease = Boolean(line.lease_agreement_id);

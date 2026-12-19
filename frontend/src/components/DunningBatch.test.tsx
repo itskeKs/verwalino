@@ -53,6 +53,29 @@ it("loads nothing while closed, requires explicit input and creates only the sel
   });
   expect(screen.getByText(/nicht ausgestellt/)).toBeInTheDocument();
 });
+it.each([["1.200,00", "1200.00"], ["1200,5", "1200.50"], ["1200.00", "1200.00"], ["0,00", "0.00"]])("sends the typed Mindestrückstand %s as %s", async (typed, sent) => {
+  show(); fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
+  fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
+  fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: typed } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));
+  await screen.findByRole("checkbox", { name: /Person 1/ });
+  expect(api.post).toHaveBeenLastCalledWith("/api/dunning/batch/preview", expect.objectContaining({ threshold: sent }));
+});
+it.each(["1.200", "abc", "-1,00", "1,234.56"])("refuses the typed Mindestrückstand %s with a message that names the field", async typed => {
+  show(); fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
+  fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
+  fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: typed } });
+  expect(screen.getByRole("alert")).toHaveTextContent("Mindestrückstand (EUR): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("Mindestrückstand (EUR) *")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByLabelText("Mindestrückstand (EUR) *")).toHaveValue(typed);
+  expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
+  expect(api.post).not.toHaveBeenCalled();
+});
+it("shows no refusal while the Mindestrückstand is still empty", () => {
+  show(); fireEvent.click(screen.getByRole("button", { name: "Mahnlauf öffnen" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 it.each([[1, "1 geeigneter Rückstand oberhalb des Mindestbetrags."], [4, "4 geeignete Rückstände oberhalb des Mindestbetrags."]])(
   "counts %i suitable arrears in the right number", async (count, line) => {
     vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? { candidates: candidates.slice(0, count), source_digest: "digest" } : []);
