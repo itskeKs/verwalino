@@ -59,7 +59,7 @@ it("explains mismatching passwords without submitting and preserves failed form 
   open(); await fill("Different-password-123");
   await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Passwörter stimmen nicht überein");
-  expect(screen.getByRole("alert")).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
   expect(screen.getByLabelText("Passwort", { exact: true })).toHaveAccessibleDescription("Verwenden Sie 12 bis 128 Zeichen.");
   expect(vi.mocked(fetch).mock.calls.every(([url]) => url === "/api/meta")).toBe(true);
   fireEvent.change(screen.getByLabelText("Passwort wiederholen"), { target: { value: password } });
@@ -150,7 +150,7 @@ it("retries a mistyped password with the same confirmation token", async () => {
   fireEvent.change(field, { target: { value: "Mistyped-password-123" } });
   await userEvent.click(screen.getByRole("button", { name: "E-Mail bestätigen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Passwort nicht korrekt");
-  expect(screen.getByRole("alert")).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
   expect(field).toHaveValue("Mistyped-password-123");
   expect(sessionStorage.getItem(tokenKey)).toBe("private-token");
   fireEvent.change(field, { target: { value: password } });
