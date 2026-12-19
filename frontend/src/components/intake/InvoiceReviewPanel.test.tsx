@@ -46,6 +46,49 @@ it('requires explicit credit signs and transmits exact decimal strings with unkn
   expect(JSON.parse(String(requests[0].body))).toMatchObject({ gross_amount: '-119.00', vat_amount: null, vat_rate: null, document_kind: 'credit_note', fields_reviewed: true });
 });
 
+// An edit that keeps the text leaves the acknowledgement as it is, so tick it only when an edit has reset it.
+const acknowledge = () => { const box = screen.getByRole('checkbox') as HTMLInputElement; if (!box.checked) fireEvent.click(box); };
+const bad = (label: string) => `${label}: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.`;
+async function submit(gross: string, vat: string, requests: RequestInit[]) {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(empty); }));
+  render(<InvoiceReviewPanel {...props} />); await fill();
+  fireEvent.change(screen.getByLabelText('Bruttobetrag geprüft'), { target: { value: gross } }); fireEvent.change(screen.getByLabelText('Umsatzsteuerbetrag (optional)'), { target: { value: vat } });
+  acknowledge(); fireEvent.click(screen.getByRole('button', { name: 'Feldprüfung speichern' }));
+}
+
+it.each([['1234,56', '234,56'], ['1.234,56', '234,56'], ['1234.56', '234.56'], ['1.234,56', '']])('sends the typed amounts %s and %s as decimals', async (gross, vat) => {
+  const requests: RequestInit[] = []; await submit(gross, vat, requests);
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(JSON.parse(String(requests[0].body))).toMatchObject({ gross_amount: '1234.56', vat_amount: vat ? '234.56' : null });
+});
+
+it('sends a credit note typed with the thousands dot as a negative decimal', async () => {
+  const requests: RequestInit[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(empty); }));
+  render(<InvoiceReviewPanel {...props} />); await fill();
+  fireEvent.change(screen.getByLabelText('Belegart geprüft'), { target: { value: 'credit_note' } });
+  fireEvent.change(screen.getByLabelText('Bruttobetrag geprüft'), { target: { value: '-1.234,56' } }); fireEvent.change(screen.getByLabelText('Umsatzsteuerbetrag (optional)'), { target: { value: '-197,12' } });
+  acknowledge(); fireEvent.click(screen.getByRole('button', { name: 'Feldprüfung speichern' }));
+  await waitFor(() => expect(requests).toHaveLength(1)); expect(JSON.parse(String(requests[0].body))).toMatchObject({ gross_amount: '-1234.56', vat_amount: '-197.12', document_kind: 'credit_note' });
+});
+
+it.each([['Bruttobetrag geprüft', 'abc', ''], ['Bruttobetrag geprüft', '1.234', ''], ['Bruttobetrag geprüft', '12,345', ''], ['Umsatzsteuerbetrag', '1,234.56', 'vat']])(
+  'refuses %s typed as %s with a message that names the field and sends nothing', async (name, typed, which) => {
+    const requests: RequestInit[] = []; const label = which ? 'Umsatzsteuerbetrag (optional)' : 'Bruttobetrag geprüft';
+    await submit(which ? '119,00' : typed, which ? typed : '', requests);
+    expect(await screen.findByRole('alert')).toHaveTextContent(bad(name)); expect(screen.getByLabelText(label)).toHaveValue(typed); expect(requests).toHaveLength(0);
+  });
+
+it('opens the extracted and the reviewed amounts in German notation', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json(empty)));
+  const rendered = render(<InvoiceReviewPanel {...props} extraction={{ ...extraction, payload: { ...extraction.payload, gross_amount: '1250.50', vat_amount: '200.00', vat_rate: '19.00' } }} />);
+  expect(await screen.findByLabelText('Bruttobetrag geprüft')).toHaveValue('1.250,50'); expect(screen.getByLabelText('Umsatzsteuerbetrag (optional)')).toHaveValue('200,00');
+  expect(screen.getByLabelText('Umsatzsteuersatz (optional)')).toHaveValue('19.00');
+  rendered.unmount(); vi.stubGlobal('fetch', vi.fn(async () => json({ ...empty, items: [{ ...review, gross_amount: '2250.50', vat_amount: '359.31', assignment_state: 'ready', assignment_blockers: [] }] })));
+  render(<InvoiceReviewPanel {...props} />);
+  expect(await screen.findByLabelText('Bruttobetrag geprüft')).toHaveValue('2.250,50'); expect(screen.getByLabelText('Umsatzsteuerbetrag (optional)')).toHaveValue('359,31');
+});
+
 it('keeps an uncertain review frozen across missing parent context and failed read then replays its original basis', async () => {
   let offline = false; const requests: RequestInit[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return offline ? json({}, 503) : json(empty); }));

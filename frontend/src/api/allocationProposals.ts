@@ -1,4 +1,5 @@
 import { api } from './client';
+import { parseGermanAmount } from '../lib/germanAmount';
 
 export interface AllocationPreview {
   context_decision_id: string; logical_document_id: string; assignment_proposal_id: string; invoice_review_id: string;
@@ -22,9 +23,8 @@ export const allocationProposalsApi = {
     `/api/logical-documents/${logical}/allocation-proposals`, body, { headers: { 'Idempotency-Key': key, 'If-Match': `"${expected ?? 'none'}"` } }),
 };
 
+/** Exact cents of a typed or stored amount (`1234,56`, `1.234,56`, `1234.56`), read by the one parser; null when it is no amount. */
 export function exactCents(input: string): bigint | null {
-  const value = input.trim().replace(',', '.');
-  if (!/^-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/.test(value)) return null;
-  const [whole, fraction = ''] = value.replace(/^-/, '').split('.');
-  return (value.startsWith('-') ? -1n : 1n) * (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0')));
+  const amount = parseGermanAmount(input);
+  return amount === null ? null : BigInt(amount.replace('.', ''));
 }

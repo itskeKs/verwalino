@@ -1882,16 +1882,22 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   amounts and its two advance totals (“Vorauszahlungssummen ändern”), a new payment, a special levy (“Betrag
   (EUR)”), the split of a bank transaction (“Betrag (EUR)”), the dunning forms (“Mindestrückstand (EUR)” of the
   Mahnlauf, “Mahngebühr Stufe 1–3 (EUR)” of the Mahneinstellungen) and the tenancy forms, which `rentAmount` serves
-  through the same parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount
-  is invalid. A field that cannot be sent while its text is invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the
-  amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
+  through the same parser, and the amount fields of the intake panels: „Brutto · Zeile n“ and „Umsatzsteuer · Zeile n“
+  of „Kostenaufteilung vorschlagen“ (they open with the reviewed invoice's amounts, `1.250,50`), „Exakter Mieterbetrag · Zeile n“ of
+  „Behandlung der Kosten prüfen“ and „Bruttobetrag geprüft“ and „Umsatzsteuerbetrag (optional)“ of „Rechnungsfelder prüfen“
+  (they open with the extracted or last reviewed amounts). These fields stay plain text inputs without `inputMode`, because
+  a credit note's minus sign is not on the decimal keypad; they hold up to `-999.999.999.999,99`. An empty field keeps the
+  general message of its panel, a text that is no amount names the field („Exakter Mieterbetrag · Zeile 1: Bitte eine Zahl wie
+  1.234,56 …“) and sends nothing; the VAT rate is a percentage and keeps its own check. The “Datengrundlage bestätigen”
+  card saves the same decimals and refuses while an amount is invalid. A field that cannot be sent while its text is
+  invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
   saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
-  `replace(",", ".")` of the application: converted (`parsed`), no amount (`other`) or a place of issue #635 that
-  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`. Every
-  decimal input is converted; the places still open are the amount fields of the intake panels („Brutto · Zeile n“
-  and „Umsatzsteuer · Zeile n“ of the Kostenaufteilung, „Exakter Mieterbetrag · Zeile n“ of the Behandlungsprüfung and the
-  amounts of „Rechnungsfelder prüfen“), which have no `inputMode` and are found by their comma replacement. `lib/germanAmount.test.ts` holds the accepted and refused formats.
+  `replace(",", ".")` of the application: converted (`parsed`) or no amount (`other`, with its reason). A new one fails the
+  test until it is listed; a text input without `inputMode` that sends its raw text is not seen by it. The amount fields of the
+  intake panels carry no `inputMode`; the test lists their four files (`api/allocationProposals.ts`, `AllocationProposalPanel`,
+  `AllocationTreatmentPanel`, `InvoiceReviewPanel`) and fails when one drops the parser import, calls `Number(` or `parseFloat(`,
+  or no longer opens a stored amount with `amountInputValue`. `lib/germanAmount.test.ts` holds the accepted and refused formats.
 
 Synthetic records on the test database, captured by the browser scenarios that reach each form
 (`VERWALINO_CAPTURE_DESIGN=1`; `VERWALINO_CAPTURE_STATE=before` on the previous frontend, `after` otherwise), at 1280 and
