@@ -2,8 +2,11 @@
 
 Announces a new sub-processor (Art. 28 GDPR) to every organization's
 administrators: at least 30 days before it becomes effective, with a
-21-day objection period from receipt. One audit event per notified
-recipient records the notice; a re-run sends only what is missing.
+21-day objection period from receipt. Both periods count from the Berlin
+day (#749) on which that recipient's notice is handed to the mail
+transport, read per recipient, so a run that crosses midnight never sends a
+shortened period. One audit event per notified recipient records the
+notice; a re-run sends only what is missing.
 """
 import argparse
 import asyncio
@@ -50,8 +53,13 @@ def validate(notice_id: str, subprocessor: str, effective_date: date) -> None:
         raise RuntimeError("Notice id must be 4-64 lowercase letters, digits and dashes")
     if not subprocessor or len(subprocessor) > 200:
         raise RuntimeError("Sub-processor name is required (at most 200 characters)")
-    if effective_date < booking_date(datetime.now(timezone.utc)) + timedelta(days=NOTICE_ADVANCE_DAYS):
+    if not enough_lead_time(effective_date, booking_date(datetime.now(timezone.utc))):
         raise RuntimeError(f"Effective date must be at least {NOTICE_ADVANCE_DAYS} days after sending")
+
+
+def enough_lead_time(effective_date: date, sent_on: date) -> bool:
+    """Whether a notice handed over on the Berlin day `sent_on` still gives the full advance period."""
+    return effective_date >= sent_on + timedelta(days=NOTICE_ADVANCE_DAYS)
 
 
 def german_day(day: date) -> str:
@@ -85,7 +93,6 @@ def notice_mail(*, subprocessor: str, effective_date: date, objection_deadline: 
 async def run(*, notice_id: str, subprocessor: str, effective_date: date,
               dry_run: bool = False, organization_ids=None) -> NoticeResult:
     validate(notice_id, subprocessor, effective_date)
-    objection_deadline = booking_date(datetime.now(timezone.utc)) + timedelta(days=OBJECTION_DAYS)
     engine = create_async_engine(settings.database_url_migrator)
     result = NoticeResult(notice_id=notice_id, dry_run=dry_run)
     try:
@@ -115,6 +122,16 @@ async def run(*, notice_id: str, subprocessor: str, effective_date: date,
                         continue
                     if dry_run:
                         continue
+                    sent_on = booking_date(datetime.now(timezone.utc))
+                    if not enough_lead_time(effective_date, sent_on):
+                        # Midnight passed during the run: no notice with a shortened period, and no audit
+                        # event; a re-run with a later effective date sends it.
+                        result.failed.append((org, email))
+                        logger.warning('Sub-processor notice %s to %s (%s) not sent: effective date %s is less than '
+                                       '%d days after %s', notice_id, email, org, effective_date.isoformat(),
+                                       NOTICE_ADVANCE_DAYS, sent_on.isoformat())
+                        continue
+                    objection_deadline = sent_on + timedelta(days=OBJECTION_DAYS)
                     message = notice_mail(subprocessor=subprocessor, effective_date=effective_date,
                                           objection_deadline=objection_deadline)
                     message["To"] = mail_service.validate_address(email)
@@ -147,7 +164,7 @@ def main():
     parser.add_argument('--notice-id', required=True)
     parser.add_argument('--subprocessor', required=True)
     parser.add_argument('--effective-date', required=True, type=date.fromisoformat,
-                        help='ISO date; must be at least 30 days after sending')
+                        help='ISO date; must be at least 30 days after the Berlin day each notice is sent')
     parser.add_argument('--dry-run', action='store_true', help='list recipients without sending')
     args = parser.parse_args()
     result = asyncio.run(run(notice_id=args.notice_id, subprocessor=args.subprocessor,
@@ -161,7 +178,8 @@ def main():
     else:
         print(f'Notices sent: {result.sent}; already notified (nothing sent): {result.skipped}')
     for _, email in result.failed:
-        print(f'Delivery failed (no notice recorded, retry on the next run): {email}', file=sys.stderr)
+        print(f'Not delivered (no notice recorded; a re-run sends it, with a later --effective-date when it is '
+              f'now less than {NOTICE_ADVANCE_DAYS} days away): {email}', file=sys.stderr)
     if result.failed:
         raise SystemExit(1)
 
