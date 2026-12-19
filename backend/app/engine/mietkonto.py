@@ -539,6 +539,8 @@ class OpenItem:
     open_amount: Decimal  # soll - ist
     due_date: date | None = None
     is_due: bool | None = None
+    # The dated changes of Ist of the position (the value date and the signed amount of each payment), kept with
+    # `include_payment_dates` and always for a booking without a year, whose value dates are its due dates (#1187).
     payment_changes: tuple[tuple[date, Decimal], ...] = ()
     combined_advance: bool = False
     reconciled_advance: bool = False
@@ -850,13 +852,14 @@ def account_statement(
 
     # Dunning can retain the dates of the same allocations for interest.
     # Neither the allocation order nor the resulting open balances change.
-    # The set-off needs them too: it places a payment without a year by its value date.
+    # The set-off needs them too: it places a payment without a year by its value date, and a dunning notice dates
+    # such a booking by it, so a booking without a year always keeps them (#1187).
     dated_ist: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
     # Aggregate Ist per key (booked, not reversed, not a reversal-of -> net).
     ist_by_key: dict[tuple[int | None, int | None, str], Decimal] = {}
     for p in payments:
         key = _ist_key(p)
-        if (include_payment_dates or set_off_surplus) and p.value_date is not None:
+        if (include_payment_dates or set_off_surplus or p.period_year is None) and p.value_date is not None:
             daily = dated_ist.setdefault(key, {})
             daily[p.value_date] = daily.get(p.value_date, Decimal("0")) + p.signed_amount
         ist_by_key[key] = ist_by_key.get(key, Decimal("0.00")) + p.signed_amount
@@ -921,7 +924,8 @@ def account_statement(
     if set_off_surplus:
         items = _set_off_surplus(items, as_of)
         if not include_payment_dates:
-            items = [replace(item, payment_changes=()) for item in items]
+            # A booking without a year keeps its dates: they are its due dates in a dunning (`dated_positions`, #1187).
+            items = [item if item.period_year is None else replace(item, payment_changes=()) for item in items]
     if period is not None:
         # A position of money outside the period is no row of it; one that holds nothing any more (its money settled
         # other positions) changes no figure and stays listed, as it always was.

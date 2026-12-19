@@ -71,9 +71,9 @@ def test_april_rent_and_advances_share_dunning_and_default_interest_dates(operat
     charges = tenant_expected_charges(lease, date(2026, 4, 1), date(2026, 4, 30))
     account = account_statement(charges, [])
     assert account.soll_total == Decimal("990")
-    assert find_overdue_items(account.open_items, date(2026, 4, 6), grace_days=0, current_year=2026) == []
+    assert find_overdue_items(account.open_items, date(2026, 4, 6), grace_days=0) == []
     reference = date(2026, 4, 8)
-    overdue = find_overdue_items(account.open_items, reference, grace_days=0, current_year=2026)
+    overdue = find_overdue_items(account.open_items, reference, grace_days=0)
     assert len(overdue) == (2 if heating == "0" else 3)
     notice = assemble_dunning(overdue, 0, reference, rate_periods=((date(2026, 1, 1), Decimal("1.27")),))
     assert notice.principal_amount == Decimal("990")
@@ -93,7 +93,7 @@ def _unpaid_notice(months, payments=(), reference=date(2026, 3, 1)):
     charges = [c for c in tenant_expected_charges(lease, date(2026, 1, 1), date(2026, 12, 31))
                if c.period_month in months]
     account = account_statement(charges, list(payments), as_of=reference, include_payment_dates=True)
-    overdue = find_overdue_items(account.open_items, reference, grace_days=0, current_year=2026)
+    overdue = find_overdue_items(account.open_items, reference, grace_days=0)
     return assemble_dunning(overdue, 0, reference, rate_periods=RATES_2026)
 
 
@@ -1188,8 +1188,8 @@ def test_owner_due_split_keeps_full_balances_signed_credit_and_levy_dates():
     assert before.not_yet_due_balance == Decimal('2000.01')
     assert after.due_balance == Decimal('2100.01')
     assert after.not_yet_due_balance == Decimal('-100.00')
-    assert find_overdue_items(list(before.open_items), date(2026, 7, 2), current_year=2026) == []
-    overdue = find_overdue_items(list(after.open_items), date(2026, 7, 4), current_year=2026)
+    assert find_overdue_items(list(before.open_items), date(2026, 7, 2)) == []
+    overdue = find_overdue_items(list(after.open_items), date(2026, 7, 4))
     assert len(overdue) == 1
     notice = assemble_dunning(overdue, 0, date(2026, 7, 4))
     assert notice.items_snapshot()[0]['due_date'] == '2026-07-03'

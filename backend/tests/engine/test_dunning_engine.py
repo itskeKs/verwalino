@@ -10,6 +10,7 @@ hand-computed expected values. Covers:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -23,6 +24,8 @@ from app.engine.dunning import (
     assemble_dunning,
     dunning_fee,
     find_overdue_items,
+    is_dated_yearless,
+    item_identity,
     item_key,
     next_dunning_level,
 )
@@ -56,7 +59,7 @@ class TestFindOverdueItems:
             self._make_item(2025, 1, "KALTMIETE", "500.00", "500.00", "0.00"),    # balanced
             self._make_item(2025, 2, "KALTMIETE", "500.00", "600.00", "-100.00"), # credit
         ]
-        overdue = find_overdue_items(items, date(2025, 7, 1), current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 7, 1))
         assert len(overdue) == 2
         assert all(it.open_amount > 0 for it in overdue)
 
@@ -66,9 +69,9 @@ class TestFindOverdueItems:
             self._make_item(2025, 6, "KALTMIETE", "500.00", "0.00", "500.00"),
         ]
         # Due June 1; grace 30 days -> deadline July 1; ref June 15 -> not overdue
-        assert len(find_overdue_items(items, date(2025, 6, 15), grace_days=30, current_year=2026)) == 0
+        assert len(find_overdue_items(items, date(2025, 6, 15), grace_days=30)) == 0
         # ref July 2 -> past deadline -> overdue
-        assert len(find_overdue_items(items, date(2025, 7, 2), grace_days=30, current_year=2026)) == 1
+        assert len(find_overdue_items(items, date(2025, 7, 2), grace_days=30)) == 1
 
     def test_sorted_output(self):
         """Output is sorted by (year, month, type)."""
@@ -77,12 +80,12 @@ class TestFindOverdueItems:
             self._make_item(2025, 3, "KALTMIETE", "500.00", "0.00", "500.00"),
             self._make_item(2025, 4, "KALTMIETE", "500.00", "0.00", "500.00"),
         ]
-        overdue = find_overdue_items(items, date(2025, 7, 1), current_year=2026)
+        overdue = find_overdue_items(items, date(2025, 7, 1))
         keys = [(it.period_year, it.period_month, it.payment_type) for it in overdue]
         assert keys == sorted(keys)
 
     def test_empty_input(self):
-        assert find_overdue_items([], date(2025, 7, 1), current_year=2026) == []
+        assert find_overdue_items([], date(2025, 7, 1)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +304,7 @@ def test_t35_is_independent_of_callers_decimal_precision_and_rounding():
 
 def test_t35_grace_only_filters_and_does_not_subtract_interest_days():
     item = OpenItem(2026, 1, 'KALTMIETE', Decimal('700.00'), Decimal('0.00'), Decimal('700.00'), due_date=date(2026, 1, 1))
-    overdue = find_overdue_items([item], date(2026, 3, 2), grace_days=30, current_year=2026)
+    overdue = find_overdue_items([item], date(2026, 3, 2), grace_days=30)
     result = assemble_dunning(overdue, 0, date(2026, 3, 2), rate_periods=_rates("2.50"))
     assert result.interest_snapshot['items'][0]['days'] == 60
     assert result.interest_amount == Decimal('8.63')
@@ -315,8 +318,8 @@ def test_april_rent_due_date_drives_overdue_detection_and_interest():
     rent = charges[0]
     assert rent.due_date == date(2026, 4, 7)
     items = list(account_statement(charges, []).open_items)
-    assert find_overdue_items(items, date(2026, 4, 7), current_year=2026) == []
-    overdue = find_overdue_items(items, date(2026, 4, 8), current_year=2026)
+    assert find_overdue_items(items, date(2026, 4, 7)) == []
+    overdue = find_overdue_items(items, date(2026, 4, 8))
     assert len(overdue) == 1 and overdue[0].due_date == date(2026, 4, 7)
 
 
@@ -337,10 +340,10 @@ def test_saturday_move_in_rent_is_not_dunned_until_after_wednesdays_deadline():
     assert charges[0].amount == Decimal('600.00')
     items = list(account_statement(charges, []).open_items)
     for reference_date in (date(2026, 4, 12), date(2026, 4, 15)):
-        assert assemble_dunning(find_overdue_items(items, reference_date, current_year=2026), 0, reference_date,
+        assert assemble_dunning(find_overdue_items(items, reference_date), 0, reference_date,
             override_fee=Decimal('0'), rate_periods=_rates("2.50")) is None
     reference_date = date(2026, 4, 16)
-    notice = assemble_dunning(find_overdue_items(items, reference_date, current_year=2026), 0, reference_date,
+    notice = assemble_dunning(find_overdue_items(items, reference_date), 0, reference_date,
         override_fee=Decimal('0'), rate_periods=_rates("2.50"))
     assert notice is not None
     assert notice.principal_amount == Decimal('600.00')
@@ -401,7 +404,7 @@ def test_partial_payment_reduces_the_principal_on_its_value_date():
     payments = [PaymentInput(uuid4(), "KALTMIETE", "IN", Decimal("234.56"), 2026, 4, value_date=date(2026, 4, 21))]
     account = account_statement(charges, payments)
     dated = account_statement(charges, payments, include_payment_dates=True)
-    items = find_overdue_items(list(dated.open_items), cutoff, current_year=2026)
+    items = find_overdue_items(list(dated.open_items), cutoff)
     assert dated.balance == account.balance == Decimal("1000.00")
     assert items[0].open_amount == account.open_items[0].open_amount
 
@@ -438,7 +441,7 @@ def _two_june_levies(paid: str = "0.00"):
 
 
 def test_two_levies_of_one_month_are_two_items_with_their_own_keys():
-    overdue = find_overdue_items(list(_two_june_levies().open_items), date(2026, 6, 28), current_year=2026)
+    overdue = find_overdue_items(list(_two_june_levies().open_items), date(2026, 6, 28))
     assert [(it.due_date, it.open_amount) for it in overdue] == [
         (LEVY_A_DUE, Decimal("3000.00")), (LEVY_B_DUE, Decimal("3000.00"))]
     assert [item_key(it) for it in overdue] == [LEVY_A, LEVY_B]
@@ -448,30 +451,55 @@ def test_paying_the_first_levy_leaves_the_second_one_with_its_own_key():
     statement = _two_june_levies(paid="3000.00")
     assert [(it.due_date, it.open_amount) for it in statement.open_items] == [
         (LEVY_A_DUE, Decimal("0.00")), (LEVY_B_DUE, Decimal("3000.00"))]
-    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 28), current_year=2026)
+    overdue = find_overdue_items(list(statement.open_items), date(2026, 6, 28))
     assert [item_key(it) for it in overdue] == [LEVY_B]
 
 
 def test_a_part_payment_does_not_change_the_key_of_the_item_it_reduces():
     for paid in ("1000.00", "4000.00"):
-        overdue = find_overdue_items(list(_two_june_levies(paid).open_items), date(2026, 6, 28), current_year=2026)
+        overdue = find_overdue_items(list(_two_june_levies(paid).open_items), date(2026, 6, 28))
         assert [item_key(it) for it in overdue] == ([LEVY_A, LEVY_B] if paid == "1000.00" else [LEVY_B])
 
 
 def test_the_key_a_notice_stores_is_the_key_the_next_notice_counts_with():
-    overdue = find_overdue_items(list(_two_june_levies().open_items), date(2026, 6, 28), current_year=2026)
+    overdue = find_overdue_items(list(_two_june_levies().open_items), date(2026, 6, 28))
     rows = assemble_dunning(overdue, 0, date(2026, 6, 28)).items_snapshot()
     assert [{name: row[name] for name in LEVY_A} for row in rows] == [LEVY_A, LEVY_B]
 
 
-def test_an_undated_or_yearless_item_has_no_due_date_in_its_key():
+def test_an_item_with_a_year_and_no_due_date_has_none_in_its_key_and_an_item_without_a_year_has_its_value_date():
     undated = OverdueItem(2025, 3, "KALTMIETE", Decimal("500.00"), Decimal("0.00"), Decimal("500.00"))
     assert item_key(undated) == {"payment_type": "KALTMIETE", "period_year": 2025, "period_month": 3}
-    # A yearless item carries the first day of the current calendar year as a due date; that
-    # date moves with the year and must not make it a different item next year.
-    yearless = OverdueItem(0, None, "SONDERZAHLUNG", Decimal("10.00"), Decimal("0.00"), Decimal("10.00"),
-                           due_date=date(2026, 1, 1))
-    assert item_key(yearless) == {"payment_type": "SONDERZAHLUNG", "period_year": 0, "period_month": None}
+    # A booking without a year (a refund) is one item per value date (#1187): its due date is its value date, and it
+    # tells two refunds of one type apart, whatever year a notice is made in.
+    yearless = OverdueItem(None, None, "SONDERZAHLUNG", Decimal("10.00"), Decimal("0.00"), Decimal("10.00"),
+                           due_date=date(2026, 3, 10))
+    assert item_key(yearless) == {"payment_type": "SONDERZAHLUNG", "period_year": None, "period_month": None,
+                                  "due_date": "2026-03-10"}
+    assert item_key(replace(yearless, due_date=None)) == {"payment_type": "SONDERZAHLUNG", "period_year": None,
+                                                          "period_month": None}
+
+
+def test_an_item_stored_under_the_old_rule_keeps_the_key_it_had_and_is_never_the_key_of_a_dated_item():
+    """A notice issued before #1187 stored a refund without a year as the year 0 and, as its due date, the first of January of
+    the year it was made in. That row is read as it was (the key of an item with the year 0 has no due date), and a refund of
+    the new rule that is valued exactly on that first of January has another key: no year at all, and the value date."""
+    old = OverdueItem(0, None, "HAUSGELD_VORSCHUSS", Decimal("0.00"), Decimal("-50.00"), Decimal("50.00"),
+                      due_date=date(2026, 1, 1))
+    new = replace(old, period_year=None)
+    assert item_key(old) == {"payment_type": "HAUSGELD_VORSCHUSS", "period_year": 0, "period_month": None}
+    assert item_key(new) == {"payment_type": "HAUSGELD_VORSCHUSS", "period_year": None, "period_month": None,
+                             "due_date": "2026-01-01"}
+    assert item_identity(old) != item_identity(new)
+
+
+def test_one_function_tells_a_dated_item_without_a_year_from_what_the_old_rule_stored():
+    """No year at all and a due date: a booking without a period, dated by its value date. The year 0 is what the old rule
+    stored for it (with the first of January of the clock year as its date), a year is a period, and no date dates nothing."""
+    assert is_dated_yearless(None, date(2026, 3, 10)) and is_dated_yearless(None, "2026-03-10")
+    assert not is_dated_yearless(0, "2026-01-01") and not is_dated_yearless(0, date(2026, 1, 1))
+    assert not is_dated_yearless(None, None)
+    assert not is_dated_yearless(2026, "2026-03-06") and not is_dated_yearless(2026, None)
 
 
 @pytest.mark.parametrize("payment_type", [
@@ -495,7 +523,7 @@ def test_a_reversed_joint_receipt_reopens_the_heating_advance_as_its_own_item():
     receipt = PaymentInput(UUID(int=2), "NK_VORAUSZAHLUNG", "IN", Decimal("100.00"), 2026, 4, owner_profile_id=None,
                            combined_advance=True)
     joint = find_overdue_items(
-        list(account_statement(_joint_advance_charges(), [receipt]).open_items), date(2026, 4, 20), current_year=2026)
+        list(account_statement(_joint_advance_charges(), [receipt]).open_items), date(2026, 4, 20))
     assert [(it.payment_type, it.combined_advance, it.soll, it.open_amount) for it in joint] == [
         ("NK_VORAUSZAHLUNG", True, Decimal("240.00"), Decimal("140.00"))]
     stored, = assemble_dunning(joint, 0, date(2026, 4, 20)).items_snapshot()
@@ -506,7 +534,7 @@ def test_a_reversed_joint_receipt_reopens_the_heating_advance_as_its_own_item():
                                     combined_advance=True, is_reversed=True)
     split = find_overdue_items(
         list(account_statement(_joint_advance_charges(), [reversed_receipt]).open_items),
-        date(2026, 4, 25), current_year=2026)
+        date(2026, 4, 25))
     assert [item_key(it) for it in split] == [
         {"payment_type": "HK_VORAUSZAHLUNG", "period_year": 2026, "period_month": 4},
         {"payment_type": "NK_VORAUSZAHLUNG", "period_year": 2026, "period_month": 4}]
