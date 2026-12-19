@@ -144,12 +144,16 @@ async def resize_window(page, width, height):
 
     The frame swaps the desktop sidebar and the drawer in script, a task after the media queries of the stylesheet
     apply. A measurement taken right after ``set_viewport_size`` can still see the sidebar beside a phone-wide page.
+    The frame says which of the two it shows in ``data-navigation``; its breakpoint depends on the personal design
+    (768 px for Klar, 1024 px for Warm), so only the widths below the smaller and from the larger one are waited for.
+    A page without the frame (sign-in, setup) has nothing to follow.
     """
     await page.set_viewport_size({"width": width, "height": height})
     await page.wait_for_function(
-        "(phone) => { const aside = document.querySelector('aside'); return phone"
-        " ? !aside || aside.getBoundingClientRect().right <= 1 : !!aside && aside.getBoundingClientRect().width > 0; }",
-        arg=width < 768)
+        "(width) => { const frame = document.querySelector('[data-navigation]'); if (!frame) return true;"
+        " const shown = frame.getAttribute('data-navigation');"
+        " return width < 768 ? shown === 'mobile' : width >= 1024 ? shown === 'desktop' : true; }",
+        arg=width)
 
 
 async def capture_amount_form(page, form, width, card=None):
