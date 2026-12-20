@@ -595,12 +595,15 @@ Source Sans 3, forest green `#234535`, a light canvas `#f9fbf8` and dossier surf
 `#eff2ed`. At 900 px and wider the desktop navigation is horizontal. The list and
 file share a top edge and divide the workspace about 72:28. Below 900 px, choosing
 a row opens the file in place of the list with “Vorgangsakte” as its page heading.
+It uses the compact dossier heading style on both layouts. The property or record
+heading is an `h3` on desktop and an `h2` on the phone.
 The browser’s Back button and “Zurück zur Arbeitsübersicht” return to the list
 with the same filters, search text and row focus. Long labels can wrap. The Hausgeld
 table scrolls within the file if its formatted amounts need extra room.
 
-The shell and list use `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`
-to select the layout for both the controls and their CSS.
+The shell and list use the same mobile media query `not all and (min-width: 900px)`,
+derived from `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`, to select the
+layout for both the controls and their CSS.
 Both designs use a dark focus ring on the light Heute navigation links,
 “Weitere Bereiche” and topbar buttons. Below the desktop breakpoint the menu
 button opens the shared drawer and the shortcut row stays hidden. The brand is
@@ -613,7 +616,8 @@ Aufgaben” use the existing task API filters. “Fristen” shows only deadline
 The property filter keeps the organization-wide “Überfällige offene Posten” row
 in the list and the metric strip. The monitor reports a positive count as one
 “Fällig” entry. Only entries with status `OVERDUE` count as “Überfällig”.
-Search checks titles, properties, units, assignees and available context. Each search
+Search checks titles, properties, units, assignees and available context, including
+lease dates in the displayed German date format. Each search
 batch reads up to five task pages of 50, with a continuation when more are available.
 While the deadline monitor loads, an empty list says “Fristen werden geladen…”, never “nicht verfügbar”.
 When deadline rows are pending or unavailable, the heading and group counts
@@ -632,18 +636,25 @@ an overdue task on a later page appears once that page is loaded.
 
 On desktop the first row opens automatically, including its statement when applicable.
 The dossier and `/aufgaben` show lease dates as “Vertrag ab 01.01.2025” and name the
-unit once. For a mixed property the dossier shows Hausgeld only for a task
-without a lease when the selected WEG scope covers the whole property or explicitly
-includes the unit.
+unit once. For a mixed property, a task linked to a lease has no Hausgeld section.
+For other unit tasks, a selected matching WEG scope must cover the whole property or
+explicitly include the unit before the statement can be read. Pending membership
+shows “Hausgeld wird geladen…”. A failed membership request shows “Hausgeld derzeit
+nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht
+geprüft werden. Laden Sie die Seite erneut.” A known nonmember has no Hausgeld section.
+In an organization that requires no accounting scope, the unscoped statement can be read
+without a selected scope.
 For WEG units the statement for the current finalized plan supplies monthly Hausgeld
-advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit” shows the statement’s
-`balance` for the period, including Sonderzahlungen. Scoped reads require the
+advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
+statement’s `balance` for the period. Positive balances are amounts owed by the unit,
+and negative balances carry “(Guthaben)” as on the unit account page. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
 failed context request shows “Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht
-geladen werden.” with “Hausgeld erneut laden”. Only a known context without a matching WEG
-scope shows “Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis …”.
+geladen werden.” with “Hausgeld erneut laden”. Once the context is known, pure WEG and
+mixed-property unit tasks show “Hausgeld derzeit nicht verfügbar. Prüfen Sie den
+WEG-Abrechnungskreis …” if a required scope is missing or the selected scope does not match.
 When the property list failed, a unit task’s file says “Ob für diese Einheit Hausgeld
 gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.” Without a record the
 file says “Kein Vorgang zum Anzeigen.”, or “Kein Vorgang zum Anzeigen: Die Aufgaben

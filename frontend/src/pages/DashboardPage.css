@@ -142,7 +142,7 @@
   align-items: end;
   margin-block: 12px;
 }
-.app-layout[data-page="today"] .today h1, .today h1 {
+.app-layout[data-page="today"] .today-heading h1, .today-heading h1 {
   margin-block: 1px;
   font-size: 2.3rem;
   font-weight: 600;
@@ -254,15 +254,18 @@
   border-top: 2px solid var(--today-forest);
   background: var(--today-panel);
 }
-.today-dossier :is(h1, h2) {
-  margin-bottom: 7px;
+.app-layout[data-page="today"] .today-dossier > h1, .today-dossier > :is(h1, h2) {
+  margin: 0 0 7px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--today-line);
   color: var(--today-forest);
+  font-size: 1.05rem;
   font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.25;
 }
 .today-property-link:hover { text-decoration: underline; }
-.today-dossier-heading h3 { font-size: 1.45rem; line-height: 1.15; font-weight: 600; }
+.today-dossier-heading :is(h2, h3) { margin: 0; font-size: 1.45rem; line-height: 1.15; font-weight: 600; }
 .today-dossier-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-block: 10px; }
 .today-dossier-fields > div { min-width: 0; }
 .today-dossier-fields dt { color: var(--today-muted-ink); }
@@ -285,6 +288,7 @@
 .today-amounts th:first-child { padding-left: 0; text-align: left; }
 .today-amounts :is(th, td):last-child { padding-right: 0; }
 .today-amounts tfoot :is(th, td) { font-weight: 600; }
+.today-amounts tfoot th { white-space: normal; }
 
 .today-action {
   position: sticky;
@@ -319,7 +323,7 @@
 .today[data-layout="mobile"] .today-property select { min-height: 44px; max-width: 34vw; }
 .today[data-layout="mobile"] .today-long-date, .today[data-layout="mobile"] .today-subtitle { display: none; }
 .today[data-layout="mobile"] .today-heading { grid-template-columns: minmax(0, 1fr); margin-block: 10px; gap: 9px; }
-.app-layout[data-page="today"][data-navigation="mobile"] .today h1, .today[data-layout="mobile"] h1 { font-size: 1.85rem; }
+.app-layout[data-page="today"][data-navigation="mobile"] .today-heading h1, .today[data-layout="mobile"] .today-heading h1 { font-size: 1.85rem; }
 .today[data-layout="mobile"] .today-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .today[data-layout="mobile"] .today-totals > div:nth-child(odd) { border-inline-start: 0; }
 .today[data-layout="mobile"] .today-totals > div:nth-child(n + 3) { border-top: 1px solid var(--today-line); }

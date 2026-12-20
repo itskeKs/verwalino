@@ -7,6 +7,7 @@ import { api } from "../api/client";
 import { DashboardPage } from "./DashboardPage";
 import type { DeadlineItem, EconomicPlan, Property, Task } from "../api/types";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
+import { TODAY_BAR_MIN_WIDTH } from "../components/navigation";
 vi.mock("../auth/useDeploymentMode");
 vi.mock("../components/AccountingScopeSelector", () => ({
   AccountingScopeSelector: ({ onChange }: { onChange: (id: string | null, kind?: string, propertyId?: string) => void }) => (
@@ -193,7 +194,7 @@ function withHausgeld() {
 
 it("finds a long property name, narrows the queue and shows the selected unit's authorized Hausgeld", async () => {
   const statement = withHausgeld();
-  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  phone();
   show();
   const search = await screen.findByRole("searchbox", { name: "Vorgänge suchen" });
   fireEvent.change(search, { target: { value: "gartenflügel" } });
@@ -205,11 +206,24 @@ it("finds a long property name, narrows the queue and shows the selected unit's 
   expect(dossier.getByText("Wohnung 04")).toBeVisible();
   const amounts = await dossier.findByRole("table", { name: /Hausgeld/ });
   expect(within(amounts).getAllByText("1.234,56 €")).toHaveLength(1);
-  expect(within(amounts).getByRole("row", { name: "Saldo der Einheit 1.734,56 €" })).toBeVisible();
+  expect(within(amounts).getByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) 1.734,56 €" })).toBeVisible();
+  expect(within(amounts).queryByText(/Guthaben/)).toBeNull();
   expect(statement).toHaveBeenCalledWith("unit", `${currentYear}-01-01`, expect.any(String), "plan", undefined, expect.any(String));
   fireEvent.click(dossier.getByRole("button", { name: "Zurück zur Arbeitsübersicht" }));
   expect(screen.getByRole("searchbox", { name: "Vorgänge suchen" })).toHaveValue("gartenflügel");
   expect(screen.getByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ })).toHaveFocus();
+});
+
+it("labels a negative unit balance as a credit, including special payments", async () => {
+  withHausgeld().mockResolvedValue({
+    open_items: [
+      { period_year: currentYear, period_month: 1, payment_type: "HAUSGELD_VORSCHUSS", soll: "1500.00", ist: "1700.00", open_amount: "-200.00", is_due: true, due_date: `${currentYear}-01-03` },
+      { period_year: currentYear, period_month: 1, payment_type: "SONDERZAHLUNG", soll: "500.00", ist: "800.00", open_amount: "-300.00", is_due: true, due_date: `${currentYear}-01-03` },
+    ], owners: [], soll_total: "2000.00", ist_total: "2500.00", balance: "-500.00", due_balance: "-500.00", not_yet_due_balance: "0.00",
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) -500,00 € (Guthaben)" })).toBeVisible();
 });
 
 it("keeps unavailable Hausgeld separate from a real zero and preserves a read-only next step", async () => {
@@ -272,7 +286,7 @@ it("keeps matches from completed pages if a later page fails and retries the sam
 });
 
 function phone() {
-  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 }
 const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
 const overdueDeadline: DeadlineItem = {
@@ -586,22 +600,65 @@ it("populates the first displayed desktop dossier, including Hausgeld, on load",
 
 it("keeps rental tasks of mixed properties free of Hausgeld and formats the lease date", async () => {
   withHausgeld();
+  vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...wegTask, lease_agreement_id: "lease", lease_label: "Vertrag ab 2025-01-01 · Einheit Wohnung 04" }], next_offset: null });
   show();
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
   expect(dossierOf().getByText("Vertrag ab 01.01.2025")).toBeVisible();
   expect(dossierOf().getAllByText("Wohnung 04")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
+  await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "weg-read"));
   expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
   expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
 });
 
-it("does not infer Hausgeld from a mixed property alone for a task on its unit", async () => {
+it("searches the displayed lease date instead of the API's ISO label", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...wegTask, lease_agreement_id: "lease", lease_label: "Vertrag ab 2025-01-01 · Einheit Wohnung 04" }], next_offset: null });
+  show();
+  const search = await screen.findByRole("searchbox", { name: "Vorgänge suchen" });
+  fireEvent.change(search, { target: { value: "01.01.2025" } });
+  expect(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: "2025-01-01" } });
+  expect(await screen.findByText("Keine passenden Vorgänge.")).toBeVisible();
+});
+
+it("explains why a scoped mixed property needs its matching WEG scope", async () => {
   withHausgeld();
+  vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  const scope = vi.spyOn(api, "get");
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  const hint = "Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.";
+  expect(await dossierOf().findByText(hint)).toBeVisible();
+  for (const value of ["rental", "other"]) {
+    fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value } });
+    expect(await dossierOf().findByText(hint)).toBeVisible();
+  }
+  expect(scope.mock.calls.some(([url]) => url.startsWith("/api/accounting-scopes/"))).toBe(false);
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+});
+
+it("reads Hausgeld without a selected scope for a mixed unit in a legacy unscoped organization", async () => {
+  const statement = withHausgeld();
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
   show();
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
-  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  expect(await dossierOf().findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+  expect(statement).toHaveBeenCalledWith("unit", expect.any(String), expect.any(String), "plan", undefined, expect.any(String));
+});
+
+it("shows a mixed unit's context loading and failed outcomes before checking membership", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  const context = deferred<{ requires_accounting_scope: boolean }>();
+  vi.mocked(endpoints.getFristenContext).mockReturnValue(context.promise);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  expect(dossierOf().getByText("Hausgeld wird geladen…")).toBeVisible();
+  await act(async () => context.reject(new Error("Kontext offline")));
+  expect(await dossierOf().findByRole("alert")).toHaveTextContent("Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.");
   expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
 });
 
@@ -613,6 +670,7 @@ it.each([
   { name: "covers the whole property", whole_property: true, units: [], included: true },
 ])("checks a mixed-property unit before reading Hausgeld when the WEG scope $name", async ({ whole_property, units, included }) => {
   const statement = withHausgeld();
+  vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
   const membership = deferred<typeof mixedScope & { whole_property: boolean; units: { unit_id: string }[] }>();
   const scope = vi.spyOn(api, "get").mockReturnValue(membership.promise);
@@ -621,7 +679,7 @@ it.each([
   fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
   await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "weg-read"));
   expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
-  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  expect(dossierOf().getByText("Hausgeld wird geladen…")).toBeVisible();
   expect(scope).toHaveBeenCalledWith("/api/accounting-scopes/weg-read?capability=read");
   await act(async () => membership.resolve({ ...mixedScope, whole_property, units }));
   if (included) {
@@ -635,8 +693,9 @@ it.each([
   }
 });
 
-it("does not infer Hausgeld when the mixed unit's WEG membership request fails", async () => {
-  withHausgeld();
+it("reports failed mixed-unit membership with a next step and does not read Hausgeld", async () => {
+  const statement = withHausgeld();
+  vi.mocked(endpoints.getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
   vi.spyOn(api, "get").mockRejectedValue(new Error("Scope offline"));
   show();
@@ -644,7 +703,10 @@ it("does not infer Hausgeld when the mixed unit's WEG membership request fails",
   fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
   await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "weg-read"));
   expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
-  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  const dossier = dossierOf();
+  expect(await dossier.findByRole("alert")).toHaveTextContent("Hausgeld derzeit nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht geprüft werden. Laden Sie die Seite erneut.");
+  expect(dossier.queryByText("Hausgeld wird geladen…")).toBeNull();
+  expect(statement).not.toHaveBeenCalled();
 });
 
 it.each(["pending", "failed"])("labels both counts as incomplete with the deadline monitor %s", async status => {
@@ -691,10 +753,13 @@ it("puts the phone dossier in router history with its own h1 and restores the fi
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <MemoryRouter><BrowserBack /><DashboardPage /></MemoryRouter>
   </AuthCtx.Provider>);
+  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
   fireEvent.click(screen.getByRole("button", { name: "Meine Aufgaben" }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Morgen" } });
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Morgen erledigen/ }));
   expect(screen.getByRole("heading", { level: 1, name: "Vorgangsakte" })).toHaveFocus();
+  expect(dossierOf().getByRole("heading", { level: 2, name: task.title })).toBeVisible();
+  expect(dossierOf().queryByRole("heading", { level: 3 })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
   expect(screen.getByRole("button", { name: "Meine Aufgaben" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("searchbox")).toHaveValue("Morgen");

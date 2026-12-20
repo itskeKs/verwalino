@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { listTasks, updateTask } from "../../api/endpoints";
 import type { DeadlineItem, Property, Task } from "../../api/types";
 import { formatDate, formatTaskLeaseLabel } from "../../lib/format";
-import { TODAY_BAR_MIN_WIDTH } from "../navigation";
+import { TODAY_MOBILE_QUERY } from "../navigation";
 import { HausgeldSummary } from "./HausgeldSummary";
 
 const DEADLINE_LABELS: Record<string, string> = {
@@ -43,7 +43,8 @@ function matchesWords(parts: (string | null | undefined)[], terms: string[]) {
 }
 
 function matchingTask(task: Task, terms: string[]) {
-  return matchesWords([task.title, task.property_name, task.assigned_user_name, task.unit_number, task.lease_label, task.note], terms);
+  const leaseLabel = task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null;
+  return matchesWords([task.title, task.property_name, task.assigned_user_name, task.unit_number, leaseLabel, task.note], terms);
 }
 
 /** What is known about the financial context that a Hausgeld read depends on. */
@@ -70,14 +71,13 @@ interface Props {
   children: ReactNode;
 }
 
-const MOBILE = `(width < ${TODAY_BAR_MIN_WIDTH}px)`;
 function subscribeToLayout(callback: () => void) {
-  const media = window.matchMedia?.(MOBILE);
+  const media = window.matchMedia?.(TODAY_MOBILE_QUERY);
   media?.addEventListener("change", callback);
   return () => media?.removeEventListener("change", callback);
 }
 function isMobile() {
-  return window.matchMedia?.(MOBILE).matches ?? false;
+  return window.matchMedia?.(TODAY_MOBILE_QUERY).matches ?? false;
 }
 
 function endOfWindow(today: string) {
@@ -106,17 +106,21 @@ interface HausgeldScope {
 function HausgeldScopeGate({ scopeId, propertyId, unitId, children }: {
   scopeId: string | null; propertyId: string; unitId: string; children: ReactNode;
 }) {
-  const [scope, setScope] = useState<HausgeldScope | null>(null);
+  const [scope, setScope] = useState<HausgeldScope | "failed" | null>(null);
   useEffect(() => {
     if (!scopeId) return;
     let current = true;
     api.get<HausgeldScope>(`/api/accounting-scopes/${encodeURIComponent(scopeId)}?capability=read`)
       .then(detail => { if (current) setScope(detail); })
-      .catch(() => { if (current) setScope(null); });
+      .catch(() => { if (current) setScope("failed"); });
     return () => { current = false; };
   }, [scopeId]);
   if (!scopeId) return children;
-  const included = scope?.id === scopeId && scope.property_id === propertyId && scope.scope_type === "WEG"
+  if (!scope) return <p className="today-muted" role="status">Hausgeld wird geladen…</p>;
+  if (scope === "failed") return (
+    <p className="today-error" role="alert">Hausgeld derzeit nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht geprüft werden. Laden Sie die Seite erneut.</p>
+  );
+  const included = scope.id === scopeId && scope.property_id === propertyId && scope.scope_type === "WEG"
     && (scope.whole_property === true || scope.units?.some(unit => unit.unit_id === unitId));
   return included ? children : null;
 }
@@ -222,8 +226,9 @@ export function WorkOverview({
   const unitId = selected?.task?.unit_id;
   const matchingWegScope = scopeId !== null && scopeType === "WEG" && scopePropertyId === selectedProperty?.id;
   const hausgeldProperty = selectedProperty?.management_type === "WEG"
-    || (selectedProperty?.management_type === "MISCH" && matchingWegScope && !selected?.task?.lease_agreement_id);
+    || (selectedProperty?.management_type === "MISCH" && !selected?.task?.lease_agreement_id);
   const canReadHausgeld = hausgeldContext === "ready" && (scopeId === null || matchingWegScope);
+  const membershipScopeId = selectedProperty?.management_type === "MISCH" && canReadHausgeld ? scopeId : null;
   const waiting = filter !== "deadline" && loading;
   const visibleTaskError = filter === "deadline" ? null : taskError;
   const partial = filter !== "deadline" && taskPage?.next != null;
@@ -288,6 +293,7 @@ export function WorkOverview({
   }
 
   const DossierHeading = showingDossier ? "h1" : "h2";
+  const RecordHeading = showingDossier ? "h2" : "h3";
 
   return (
     <div className="today" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
@@ -416,9 +422,9 @@ export function WorkOverview({
             {selected ? (
               <>
                 <header className="today-dossier-heading">
-                  <h3>{selectedProperty ? (
+                  <RecordHeading>{selectedProperty ? (
                     <Link to={`/objekte/${selectedProperty.id}`} className="today-property-link">{selected.propertyName ?? selectedProperty.name}</Link>
-                  ) : selected.propertyName ?? selected.title}</h3>
+                  ) : selected.propertyName ?? selected.title}</RecordHeading>
                   {selected.task?.unit_number && <p className="today-muted">{selected.task.unit_number}</p>}
                 </header>
                 <dl className="today-dossier-fields">
@@ -433,7 +439,7 @@ export function WorkOverview({
                   <p className="today-muted">Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.</p>
                 )}
                 {unitId && hausgeldProperty && selectedProperty && (
-                  <HausgeldScopeGate key={scopeId} scopeId={selectedProperty.management_type === "MISCH" ? scopeId : null}
+                  <HausgeldScopeGate key={membershipScopeId} scopeId={membershipScopeId}
                     propertyId={selectedProperty.id} unitId={unitId}>
                     {hausgeldContext === "loading" ? (
                       <p className="today-muted" role="status">Hausgeld wird geladen…</p>

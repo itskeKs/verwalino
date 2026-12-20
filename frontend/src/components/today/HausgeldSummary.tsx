@@ -71,7 +71,7 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit</th><td>{formatMoney(account.balance)}</td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatMoney(account.balance)}{account.balance < 0n && " (Guthaben)"}</td></tr></tfoot>
       </table>
     </div>
   );

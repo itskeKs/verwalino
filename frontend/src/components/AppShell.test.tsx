@@ -25,20 +25,21 @@ afterEach(() => {
 
 function shell(desktop = false, path = "/", theme: DesignTheme = "klar") {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  let query = "";
   const media = {
-    matches: desktop,
+    get matches() { return query.startsWith("not all and") ? !desktop : desktop; },
     addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
     removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
   };
-  vi.stubGlobal("matchMedia", vi.fn(() => media));
+  vi.stubGlobal("matchMedia", vi.fn((value: string) => { query = value; return media; }));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <DesignThemeCtx.Provider value={{ theme, loading: false, loaded: true, saving: false, error: null, reload: () => {}, save: async () => false }}>
       <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
     </DesignThemeCtx.Provider>
   </AuthCtx.Provider>);
-  return (desktop: boolean) => act(() => {
-    media.matches = desktop;
-    listeners.forEach(listener => listener({ matches: desktop } as MediaQueryListEvent));
+  return (nextDesktop: boolean) => act(() => {
+    desktop = nextDesktop;
+    listeners.forEach(listener => listener({ matches: media.matches } as MediaQueryListEvent));
   });
 }
 
@@ -92,7 +93,7 @@ it("shows the bar from the width where its seven links fit: Warm from its consta
   for (const [theme, path, query] of [
     ["warm", "/objekte", `(min-width: ${WARM_BAR_MIN_WIDTH}px)`],
     ["klar", "/objekte", "(min-width: 768px)"],
-    ["warm", "/", `(min-width: ${TODAY_BAR_MIN_WIDTH}px)`],
+    ["warm", "/", `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`],
   ] as const) {
     shell(false, path, theme);
     const asked = vi.mocked(window.matchMedia).mock.calls.map(([media]) => media);
@@ -167,6 +168,13 @@ it("uses the shell layout state for Heute's responsive styles", () => {
   expect(todayCss).not.toContain("899px");
   expect(todayCss).toContain('[data-navigation="mobile"]');
   expect(todayCss).toContain('[data-layout="mobile"]');
+});
+
+it("keeps the work overview's large title styles scoped to its heading", () => {
+  expect(todayCss).toContain('.app-layout[data-page="today"] .today-heading h1');
+  expect(todayCss).toContain('.today[data-layout="mobile"] .today-heading h1');
+  expect(todayCss).not.toContain('.today h1');
+  expect(todayCss).toMatch(/\.app-layout\[data-page="today"\] \.today-dossier > h1[^{}]*\{[^{}]*font-size:\s*1\.05rem/);
 });
 
 it("limits Warm's light focus token and dark topbar palette to pages other than Heute", () => {

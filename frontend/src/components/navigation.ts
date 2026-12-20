@@ -137,6 +137,7 @@ export const WARM_BAR_MIN_WIDTH = 1100;
 
 /** Heute shares this boundary for the navigation bar and the side-by-side file. */
 export const TODAY_BAR_MIN_WIDTH = 900;
+export const TODAY_MOBILE_QUERY = `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`;
 
 /** The phone shortcut row: the entries with a `shortcutIcon`, in the order of `GROUPS`. */
 export const SHORTCUTS = GROUPS.flatMap(group => group.items)

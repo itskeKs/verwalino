@@ -10,11 +10,15 @@ import { useDesignTheme } from "../design/useDesignTheme";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 import { Topbar } from "./Topbar";
-import { SHORTCUTS, TODAY_BAR_MIN_WIDTH, WARM_BAR_MIN_WIDTH } from "./navigation";
+import { SHORTCUTS, TODAY_MOBILE_QUERY, WARM_BAR_MIN_WIDTH } from "./navigation";
 import { Sidebar } from "./Sidebar";
 
 interface Props {
   children: ReactNode;
+}
+
+function isDesktop(media: MediaQueryList, today: boolean) {
+  return today ? !media.matches : media.matches;
 }
 
 /** The frame every signed-in page sits in; the entry for the Meldungen and the list page read one answer of the server. */
@@ -26,15 +30,16 @@ function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { theme } = useDesignTheme();
   const today = useLocation().pathname === "/";
-  const desktopQuery = today ? `(min-width: ${TODAY_BAR_MIN_WIDTH}px)` : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
-  const [desktop, setDesktop] = useState(() => window.matchMedia(desktopQuery).matches);
+  // Heute shares its mobile query with the dossier; the other pages query their desktop layout.
+  const layoutQuery = today ? TODAY_MOBILE_QUERY : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
+  const [desktop, setDesktop] = useState(() => isDesktop(window.matchMedia(layoutQuery), today));
   const toggleRef = useRef<HTMLButtonElement>(null);
   const desktopNavRef = useRef<HTMLDivElement>(null);
   const navigationHadFocus = useRef(false);
   const restoreAfterResize = useRef(false);
 
   const restoreNavigationFocus = useCallback(() => {
-    if (window.matchMedia(desktopQuery).matches) {
+    if (isDesktop(window.matchMedia(layoutQuery), today)) {
       const navigation = desktopNavRef.current;
       const link = navigation?.querySelector<HTMLAnchorElement>('a[aria-current="page"]')
         ?? navigation?.querySelector<HTMLAnchorElement>("a");
@@ -45,20 +50,20 @@ function AppFrame({ children }: Props) {
     } else {
       toggleRef.current?.focus();
     }
-  }, [desktopQuery]);
+  }, [layoutQuery, today]);
 
   useEffect(() => {
-    const media = window.matchMedia(desktopQuery);
+    const media = window.matchMedia(layoutQuery);
     const resize = () => {
       // Remember navigation focus before the old layout is removed.
       restoreAfterResize.current = navigationHadFocus.current;
-      setDesktop(media.matches);
+      setDesktop(isDesktop(media, today));
       setSidebarOpen(false);
     };
-    if (media.matches !== desktop) resize();
+    if (isDesktop(media, today) !== desktop) resize();
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
-  }, [desktopQuery, desktop]);
+  }, [layoutQuery, today, desktop]);
 
   useLayoutEffect(() => {
     if (restoreAfterResize.current) {
