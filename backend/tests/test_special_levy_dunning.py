@@ -839,3 +839,15 @@ async def test_a_draft_is_issued_when_only_a_levy_it_does_not_contain_moved(levy
         assert issued.status_code == 200, issued.text
         assert (issued.json()['status'], issued.json()['principal_amount']) == ('issued', '3000.00')
 
+
+@pytest.mark.asyncio
+async def test_a_credited_yearless_levy_payment_after_the_reference_date_settles_the_claim(levy_fixture):
+    ids = levy_fixture
+    async with client(ids) as api:
+        await create(api, ids, due_date='2026-06-15', amount='1000.00')
+        # With no July levy, the credit names the only open levy month (June).
+        await book_payment(api, ids, '300.00', period_year=None, period_month=None, value_date='2026-07-20')
+        settled = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date='2026-06-18'))
+        assert settled.status_code == 422, settled.text
+        assert settled.json()['detail'] == (
+            'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')

@@ -907,3 +907,19 @@ async def test_a_plan_notice_and_monitor_count_repayment_after_its_year_within_t
         else:
             assert await refusal_of(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 20.12.2026)', '50,00', expected.replace('.', ','))
         assert (await issue(api, fresh))['principal_amount'] == fresh['principal_amount']
+
+async def test_a_yearless_owner_refund_repaid_after_the_reference_date_refuses_a_stale_draft(unscoped):
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2026-12-20')
+    body = dict(unit_id=w['unit'], economic_plan_id=None, period_start='2026-12-01',
+                period_end='2026-12-31', reference_date='2027-01-10')
+    async with ownership_client(w) as api:
+        draft = await api.post('/api/dunning/owner', json=body)
+        assert draft.status_code == 201 and draft.json()['principal_amount'] == '50.00', draft.text
+        owner_payment(w, 'IN', '50.00', '2027-01-12', year=None, month=None)
+        fresh = await api.post('/api/dunning/owner', json=body)
+        stale = await api.post(f"/api/dunning/{draft.json()['id']}/issue")
+        assert (stale.status_code, fresh.status_code) == (409, 422), (stale.text, fresh.text)
+        assert fresh.json()['detail'] == (
+            'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
+        assert stale.json()['detail']['code'] == 'dunning_principal_changed'

@@ -342,7 +342,7 @@ async def test_a_yearless_refund_repaid_next_year_leaves_only_the_unpaid_amount_
     ('2026-02-01', '50.00', '0.00'),
     ('2026-02-01', '40.00', '0.00'),
     ('2026-02-01', '20.00', '10.00'),
-    ('2026-09-16', '50.00', '30.00'),
+    ('2026-09-16', '50.00', '0.00'),
 ])
 async def test_a_notice_period_selects_refund_dates_after_all_yearless_receipts_are_applied(rent_world, received, amount, expected):
     w = rent_world
@@ -364,11 +364,8 @@ async def test_a_notice_period_selects_refund_dates_after_all_yearless_receipts_
             assert response.status_code == 201, response.text
             assert [(row['due_date'], row['open_amount']) for row in response.json()['included_items']] == [('2026-05-15', expected)]
         stale = await api.post(f"/api/dunning/{before.json()['id']}/issue")
-        if expected == '30.00':
-            assert stale.status_code == 200, stale.text
-        else:
-            assert stale.status_code == 409 and stale.json()['detail']['code'] == 'dunning_principal_changed', stale.text
-        if response.status_code == 201 and expected != '30.00':
+        assert stale.status_code == 409 and stale.json()['detail']['code'] == 'dunning_principal_changed', stale.text
+        if response.status_code == 201:
             issued = await api.post(f"/api/dunning/{response.json()['id']}/issue")
             assert issued.status_code == 200, issued.text
 
@@ -426,3 +423,42 @@ async def test_the_monitor_and_half_year_notices_count_the_same_settled_refund_a
         assert whole.json()['included_items'] == second.json()['included_items']
         assert [(row['period_month'], row['open_amount']) for row in whole.json()['included_items']] == [(9, '50.00')]
         assert await overdue_count(api, reference) == baseline + 1
+
+
+@pytest.mark.parametrize('refund', [False, True], ids=['rent', 'refund'])
+async def test_a_yearless_payment_valued_after_the_reference_date_refuses_a_stale_draft(rent_world, refund):
+    w = rent_world
+    async with api_client(w) as api:
+        first, last, reference = '2026-06-01', '2026-06-30', '2026-06-15'
+        lease, account = await new_lease(api, w, valid_from=first, rent='500.00', number='Late valued payment')
+        amount = '50.00' if refund else '500.00'
+        if refund:
+            await pay(api, w, lease, account, '500.00', 2026, 6, first)
+            await pay(api, w, lease, account, amount, None, None, first, direction='OUT')
+        draft = await notice(api, w, lease, first, last, reference)
+        assert draft.status_code == 201 and draft.json()['principal_amount'] == amount, draft.text
+        await pay(api, w, lease, account, amount, None, None, '2026-06-20')
+        fresh = await notice(api, w, lease, first, last, reference)
+        stale = await api.post(f"/api/dunning/{draft.json()['id']}/issue")
+        assert (stale.status_code, fresh.status_code) == (409, 422), (stale.text, fresh.text)
+        assert (fresh.status_code, fresh.json()['detail']) == NOTHING_OVERDUE
+        assert stale.json()['detail']['code'] == 'dunning_principal_changed'
+
+
+async def test_a_january_receipt_pays_the_december_refund_before_the_january_rent(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        first, last, reference = '2026-01-01', '2027-01-31', '2027-01-10'
+        baseline = await overdue_count(api, reference)
+        lease, account = await new_lease(api, w, valid_from=first, rent='500.00', number='Refund before rent')
+        for month in range(1, 13):
+            await pay(api, w, lease, account, '500.00', 2026, month, f'2026-{month:02d}-02')
+        await pay(api, w, lease, account, '50.00', None, None, '2026-12-20', direction='OUT')
+        await pay(api, w, lease, account, '50.00', None, None, '2027-01-05')
+        whole = await notice(api, w, lease, first, last, reference)
+        december = await notice(api, w, lease, '2026-12-01', '2026-12-31', reference)
+        assert whole.status_code == 201, whole.text
+        assert ([(row['period_year'], row['period_month'], row['open_amount'])
+                 for row in whole.json()['included_items']], december.status_code,
+                await overdue_count(api, reference) - baseline) == ([(2027, 1, '500.00')], 422, 1)
+        assert (december.status_code, december.json()['detail']) == NOTHING_OVERDUE

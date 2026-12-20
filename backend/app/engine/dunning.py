@@ -40,7 +40,10 @@ from decimal import Decimal, localcontext
 
 from app.engine.rounding import round_money
 
-from app.engine.mietkonto import PT_SONDERZAHLUNG, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput, account_statement
+from app.engine.mietkonto import (
+    PT_SONDERZAHLUNG, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput,
+    _set_off_surplus, _unassigned_groups, account_statement,
+)
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional defaults -- must be validated by legal.
@@ -324,7 +327,14 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
     if not claims:
         return [item]
     money = ([[None, -undated]] if undated < 0 else []) + receipts
+    settled, _ = _settle_refunds(item, claims, money)
+    return settled
+
+
+def _settle_refunds(item: OpenItem, claims: list[list], money: list[list]) -> tuple[list[OpenItem], list[tuple]]:
+    """Apply receipts in value-date order to the oldest refunds, returning both claims and unused receipts."""
     paid_with: list[list[tuple[date, Decimal]]] = [[] for _ in claims]
+    surplus = []
     claim = 0
     for day, amount in money:
         while amount > 0 and claim < len(claims):
@@ -335,11 +345,13 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
                 paid_with[claim].append((day, take))
             if not claims[claim][1]:
                 claim += 1
+        if amount > 0:
+            surplus.append((day, amount))
     return [
         replace(item, soll=Decimal("0.00"), ist=Decimal("0.00") - left, open_amount=left, due_date=day,
                 payment_changes=tuple(paid_with[index]))
         for index, (day, left) in enumerate(claims)
-    ]
+    ], surplus
 
 
 def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
@@ -370,22 +382,75 @@ def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
                 yield from dated_positions(fragment)
 
 
+def _yearless_before_setoff(
+    items: Iterable[OpenItem], payments: list[PaymentInput], *, set_off_surplus: bool, as_of: date,
+) -> list[OpenItem]:
+    """Net gross yearless receipts and refunds before the annual set-off, preserving their value dates.
+
+    Read gross amounts so a receipt on the day of a newer refund can still settle an older refund.
+    An undated booking in a lease keeps its separate, unassignable position as in the statement.
+    Only unused receipts return to the annual credit pools, under their original dates.
+    """
+    groups: dict[tuple[int | None, str], dict[str, dict[date | None, Decimal]]] = {}
+    for payment in payments:
+        if payment.period_year is not None or not payment.is_booked or payment.is_reversed or payment.is_reversal:
+            continue
+        by_direction = groups.setdefault((payment.period_month, payment.payment_type), {"IN": {}, "OUT": {}})
+        by_day = by_direction[payment.direction]
+        by_day[payment.value_date] = by_day.get(payment.value_date, Decimal("0.00")) + payment.amount
+
+    result = []
+    for item in items:
+        group = groups.get((item.period_month, item.payment_type)) if item.period_year is None else None
+        if group is None:
+            result.append(item)
+            continue
+        receipts, refunds = group["IN"], group["OUT"]
+        # The statement's undated tenant bucket cannot participate in a dated allocation.
+        if set_off_surplus:
+            undated = receipts.pop(None, Decimal("0.00")) - refunds.pop(None, Decimal("0.00"))
+            if undated:
+                result.append(replace(item, ist=undated, open_amount=-undated, payment_changes=()))
+        claims = [[day, amount] for day, amount in sorted(refunds.items(), key=lambda entry: entry[0] or date.min)]
+        money = [[day, amount] for day, amount in sorted(receipts.items(), key=lambda entry: entry[0] or date.min)]
+        settled, surplus = _settle_refunds(item, claims, money)
+        result.extend(replace(refund, is_due=refund.due_date is None or refund.due_date <= as_of) for refund in settled)
+        if surplus:
+            ist = sum((amount for _, amount in surplus), Decimal("0.00"))
+            dated = [(day, amount) for day, amount in surplus if day is not None]
+            credits = _unassigned_groups(ist, dated, None) if set_off_surplus else [(ist, dated, False)]
+            result.extend(replace(item, ist=held, open_amount=-held, payment_changes=tuple(changes))
+                          for held, changes, _ in credits)
+    return result
+
+
 def dunning_account(
     charges: list[ExpectedCharge], payments: list[PaymentInput], *, as_of: date,
     set_off_surplus: bool = False, include_payment_dates: bool = False,
 ) -> MietkontoResult:
     """Allocate one debtor's account independently of any notice period (#1439).
 
-    Keep assigned payments on their booked keys (also at draft recheck), and read yearless money through
-    the reference date. For a lease, #806 uses the net yearless credit of each year for that year's assigned
-    dues first. Only the remaining yearless money settles refunds across years. All payments of the lease
-    count, including other accounting scopes (#803). Unit callers supply one scope and one debtor group.
+    Every booked payment counts, including those valued after the reference date. Yearless receipts settle
+    yearless refunds of their type and month key, oldest first across years, before the #806 annual set-off
+    uses any remaining receipts of that year for its assigned dues. All payments of the lease count,
+    including other accounting scopes (#803). Unit callers supply one scope and one debtor group.
     """
-    payments = [payment for payment in payments if payment.period_year is not None
-                or payment.value_date is None or payment.value_date <= as_of]
-    result = account_statement(charges, payments, as_of=as_of, set_off_surplus=set_off_surplus,
-                               include_payment_dates=include_payment_dates)
-    return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
+    if not any(p.period_year is None and p.direction == "OUT" and p.is_booked
+               and not p.is_reversed and not p.is_reversal for p in payments):
+        result = account_statement(charges, payments, as_of=as_of, set_off_surplus=set_off_surplus,
+                                   include_payment_dates=include_payment_dates)
+        return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
+
+    result = account_statement(charges, payments, as_of=as_of,
+                               include_payment_dates=include_payment_dates or set_off_surplus)
+    items = _yearless_before_setoff(result.open_items, payments, set_off_surplus=set_off_surplus, as_of=as_of)
+    if set_off_surplus:
+        items = _set_off_surplus(items, as_of)
+        if not include_payment_dates:
+            items = [item if item.period_year is None else replace(item, payment_changes=()) for item in items]
+    due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
+    return replace(result, open_items=tuple(items), due_balance=due_balance,
+                   not_yet_due_balance=result.balance - due_balance)
 
 
 def select_dunning_period(result: MietkontoResult, period: tuple[date, date]) -> MietkontoResult:

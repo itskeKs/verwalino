@@ -378,11 +378,13 @@ letters/PDFs are not changed and nothing is sent.
 ### Escalation levels (M7)
 
 For notices, draft checks and the deadline monitor, one allocation reads the whole account independently of
-any notice period (#1439). For a lease, the annual set-off (#806) first applies each year's net yearless credit
-and other surplus to assigned dues of that year and type. Yearless receipts through the reference date that
-remain settle yearless refunds of their type and month key, oldest first across calendar years. Assigned payments
-keep their booked month key, including a payment booked after a draft's reference date for one of its claims.
-All booked payments of the lease count whichever scope's account received them (#803). Unit accounts remain
+any notice period (#1439). Yearless receipts settle yearless refunds of their type and month key first,
+oldest refund first across calendar years. For a lease, only the remaining receipts and other surplus take
+part in the annual set-off (#806) against assigned dues of that year and type. Assigned payments keep their
+booked month key. Every booked payment counts, including one valued after a draft's reference date.
+The reference date determines which claims are due and limits interest; interest ends at the earlier of
+repayment and the reference date. All booked payments of the lease count whichever scope's account received
+them (#803). Unit accounts remain
 separate by accounting scope and debtor group. The selected period or plan then selects the allocated claims by
 their due dates (a refund uses its value date), including the result of repayments outside the notice period.
 A month the notice period intersects has its full claim if its due date is in the period; the lease's own partial

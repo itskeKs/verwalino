@@ -175,16 +175,17 @@ async def test_the_monitor_counts_levy_refunds_before_and_after_the_first_levy_o
     assert await service._owner_overdue_count(end, sphere) == 3
 
 
-@pytest.mark.parametrize('cutoff,expected', [(date(2026, 3, 20), D('100.00')), (date(2026, 3, 22), D('0.00'))])
-async def test_a_yearless_levy_receipt_must_be_valued_by_the_reference_date_even_if_credited_to_a_month(cutoff, expected):
+@pytest.mark.parametrize('cutoff', [date(2026, 6, 18), date(2026, 6, 22)])
+async def test_a_yearless_receipt_credited_to_a_levy_counts_on_either_side_of_its_value_date(cutoff):
     unit, payment_id, levy = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     payment = SimpleNamespace(id=payment_id, period_year=None, period_month=None, payment_type='SONDERZAHLUNG',
-                              value_date=date(2026, 3, 21), owner_profile_id=OWNER, reversed_by_id=None, reverses_id=None)
-    basis = PropertyCredits({payment_id: payment}, {payment_id: (UnitCredit(unit, D('100.00'), (2026, 3)),)},
+                              value_date=date(2026, 6, 20), owner_profile_id=OWNER, reversed_by_id=None, reverses_id=None)
+    basis = PropertyCredits({payment_id: payment}, {payment_id: (UnitCredit(unit, D('300.00'), (2026, 6)),)},
                             [OwnerPeriodInput(unit, OWNER, date(2026, 1, 1), None)],
-                            [(SimpleNamespace(unit_id=unit, special_levy_id=levy, amount=D('100.00')), date(2026, 3, 15))])
+                            [(SimpleNamespace(unit_id=unit, special_levy_id=levy, amount=D('300.00')), date(2026, 6, 15))])
     service = PaymentService(None, uuid.uuid4(), uuid.uuid4())
-    result, _ = service._unit_account_of(SimpleNamespace(id=unit), basis, [], date(2026, 3, 1), date(2026, 3, 31),
+    result, _ = service._unit_account_of(SimpleNamespace(id=unit), basis, [], date(2026, 6, 1), date(2026, 6, 30),
                                          cutoff, False, for_dunning=True)
     [item] = result.open_items
-    assert item.open_amount == expected
+    assert item.open_amount == D('0.00')
+    assert find_overdue_items(result.open_items, cutoff) == []

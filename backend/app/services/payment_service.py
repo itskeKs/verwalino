@@ -1187,10 +1187,6 @@ class PaymentService:
             p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
         credits = []
         for p, amount, share in credited:
-            # A yearless levy payment can acquire an assigned key from credit_to_units. Check the
-            # original value date before conversion, so it cannot settle a claim before that date.
-            if for_dunning and p.period_year is None and p.value_date > as_of:
-                continue
             # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
             year, month = credit_key(share, p.period_year, p.period_month)
             if p.id in counted:

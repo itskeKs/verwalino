@@ -407,15 +407,20 @@ the same interest) on every day of the year, also across New Year.
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
 - **Repayment across years (#1439).** Notices, draft checks and the deadline monitor allocate the whole account
-  independently of the notice period. The tenant's annual set-off uses each year's net yearless credit and other
-  surplus to settle assigned dues of that year and type first. Remaining yearless receipts through the reference
-  date settle the oldest outstanding refund of the same type and month key, including across New Year and when
-  valued before the refund. A lease counts its booked payments whichever scope's account received them (#803).
-  Unit accounts keep repayment within the accounting scope, unit and debtor group. The selected period or plan
-  then chooses which allocated claims are shown by their due dates. A December-only notice counts a January
-  repayment through its reference date, just as the monitor does.
+  independently of the notice period. Yearless receipts settle the oldest outstanding refund of the same type and
+  month key first, including across New Year and when valued before the refund. Only the remaining receipts and
+  other surplus take part in the tenant's annual set-off against assigned dues of that year and type. Every booked
+  payment counts, including one valued after the reference date. That date determines which claims are due and
+  limits interest, which stops at the repayment date at the latest. A lease counts its booked payments whichever
+  scope's account received them (#803). Unit accounts keep repayment within the accounting scope, unit and debtor
+  group. The selected period or plan then chooses which allocated claims are shown by their due dates.
+  A December-only notice counts a January repayment, just as the monitor does.
   Of 50,00 EUR refunded on 20.12.2026 and 20,00 EUR returned on 05.01.2027,
-  30,00 EUR remains due on 20.12.2026. A further 30,00 EUR clears it. Annual statement figures stay unchanged.
+  30,00 EUR remains due on 20.12.2026. A further 30,00 EUR clears it. With outstanding January rent of
+  500,00 EUR, a full repayment of the refund leaves January rent at 500,00 EUR. Likewise a receipt of
+  50,00 EUR on 16.09.2026 settles a 30,00 EUR refund due 15.05.2026 even for a notice referenced to
+  15.09.2026; if the next refund is 50,00 EUR due 10.08.2026, 30,00 EUR remains on that August refund.
+  Annual statement figures stay unchanged.
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
   open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
   open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not
@@ -503,8 +508,8 @@ notice is frozen):
    says „0,00 € offen“, an overpaid one names the negative amount („-50,00 €“). The draft stays a draft; the new draft
    demands what is open, and when nothing is overdue any more, there is none (422). A draft that nothing moved, a payment
    booked and reversed before the issue, and a payment that is not part of the account of the item leave the draft as
-   it was. The recheck includes yearless bookings through the draft's reference date, including repayments
-   outside its period. Only after allocation does the period select claims by due date, including both endpoints.
+   it was. The recheck includes every booked payment, including yearless repayments valued after the draft's
+   reference date or outside its period. Only after allocation does the period select claims by due date, including both endpoints.
    A draft in an accounting scope reads the period of its
    scope context; a draft without one stores its period in `period_start` and `period_end` of the notice, the columns of
    a tenant draft without a scope (read by this check alone, shown neither by the API nor in the notice's letter; the

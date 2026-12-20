@@ -753,8 +753,8 @@ async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(ren
 
 async def test_a_scoped_tenant_refund_is_repaid_in_another_scope_after_its_period(two_scopes):
     ids = two_scopes
-    # 2025 rent and advances hold 6200.00 open before the refund. January's 2026 rent is fully paid,
-    # so the yearless repayment in January is still available after the annual set-off (#806).
+    # 2025 rent and advances hold 6200.00 open before the refund. January's 2026 rent is fully paid.
+    # The yearless repayment in January settles the December refund before annual set-off (#806).
     await add_payments(ids, {'amount': '500.00', 'year': 2026, 'month': 1, 'value_date': date(2026, 1, 2)},
                        {'amount': '50.00', 'direction': 'OUT', 'year': None, 'month': None,
                         'scope': ids['scope'], 'bank': ids['bank'], 'value_date': date(2025, 12, 20)})
