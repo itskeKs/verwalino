@@ -37,7 +37,7 @@ async def test_rental_monitor_limits_type_units_and_obligation_period(migrator_s
         # each rental scope's account, and the lease's debt counts both) and less January's rent, which the 500.00 over
         # June's rent settle (the oldest due open rent of 2025, #806): 24 - 2 = 22. (The lease runs since 1 January 2024;
         # a surplus is set off within its calendar year, so 2024 takes none of it.)
-        assert overdue['detail'].startswith('22 '), overdue
+        assert overdue['status'] == 'OVERDUE' and overdue['detail'].startswith('22 '), overdue
         assert (await api.get('/api/fristen', params={'reference_date': '2026-12-31'})).status_code == 409
 
 
@@ -77,19 +77,19 @@ async def test_unit_monitor_and_ledger_share_due_dates_without_other_scope_debt(
     ids['plan'] = await add_monitor_plan(ids, 'scope')
     await add_monitor_plan(ids, 'second_scope', day=1, amount='1800.00')
     async with client(ids) as api:
-        for cutoff, expected in [('2025-07-02', 'OK'), ('2025-07-04', 'DUE')]:
+        for cutoff, expected in [('2025-07-02', 'OK'), ('2025-07-04', 'OVERDUE')]:
             response = await api.get('/api/fristen', params={'reference_date': cutoff, 'accounting_scope_id': str(ids['scope'])})
             assert response.status_code == 200, response.text
             overdue = next(row for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
             assert overdue['status'] == expected
-            if expected == 'DUE':
+            if expected == 'OVERDUE':
                 assert overdue['detail'].startswith('1 ')
             ledger = await api.get(f"/api/payments/mietkonto/unit/{ids['unit']}", params={
                 'period_start': '2025-07-01', 'period_end': '2025-07-31',
                 'accounting_scope_id': str(ids['scope']), 'economic_plan_id': str(ids['plan']), 'as_of': cutoff})
             assert ledger.status_code == 200, ledger.text
             assert ledger.json()['open_items'][0]['due_date'] == '2025-07-03'
-            assert ledger.json()['due_balance'] == ('600.00' if expected == 'DUE' else '0.00')
+            assert ledger.json()['due_balance'] == ('600.00' if expected == 'OVERDUE' else '0.00')
 
 
 async def test_a_co_owned_units_overdue_month_counts_once(migrator_session, scope_seed):
@@ -105,7 +105,7 @@ async def test_a_co_owned_units_overdue_month_counts_once(migrator_session, scop
         response = await api.get('/api/fristen', params={'reference_date': '2025-07-04', 'accounting_scope_id': str(ids['scope'])})
         assert response.status_code == 200, response.text
         overdue = next(row for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
-        assert overdue['status'] == 'DUE' and overdue['detail'].startswith('1 '), overdue
+        assert overdue['status'] == 'OVERDUE' and overdue['detail'].startswith('1 '), overdue
 
 
 @pytest.mark.parametrize('second_end', ['2025-07-31', '2025-07-15'])
