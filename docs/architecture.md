@@ -2071,6 +2071,27 @@ least as long. The ends of the link, its owners and the receipt do not depend
 on the day the plan is read; a statement, resolution or meeting still does when
 an undated retained row (an allocation correction, a scope payment
 reconciliation, a special levy allocation) depends on it.
+Since revision 0246 (#1293) each dependency pass propagates five deadlines. Bank evidence follows the confirmed cost,
+asset report addressees follow the finalized report (the plan reads their IDs once before the loop), and frozen unit
+notice addressees follow the issued notice. Frozen Abrechnungsspitze recipients follow their statement independently.
+A buyer on the resolution date may have no statement line.
+
+The fifth edge preserves the 0147 baseline for every ownership row of the property. Only finalized WEG annual statements
+and economic plans that need live names raise that baseline. A frozen `snapshot_payload.display_names` block has
+`schema_version` equal to 1 and an object in `values`, even if empty. Otherwise the loop matches
+`settlement_line.addressee_owner_profile_id` or the `owner_profile_id` of an `OWNER_ADVANCE` plan line to ownership
+history on any unit of the same property and organization. The name lookup includes corrected rows and ignores dates.
+For a legacy Jahresabrechnung 2024 made on 15.03.2025, named owners' rows follow the statement from 31.12.2032 to
+31.12.2033. An unnamed seller of 2015 keeps 31.12.2028 when the 2020 statement rises to 31.12.2034.
+
+The person end of a row is the person end of the record that reads it: an edge copies
+it, and the loop raises it only through the rows that reference a statement or plan and carry a person end of their own (the lines of
+a statement or plan, the payments that reference a statement), so the persons of the ownership rows named on legacy lines and of the
+recipients rise with a statement raised by a line, and the persons of the addressees of an asset report or a unit notice keep the
+person end of the report or notice. The loop is the one of revision 0147 and still ends with the first pass that changes no row:
+every change inserts a row once or raises a stored end to an end the plan already holds.
+`backend/tests/test_retention_edges_follow_reader.py` fails when a new edge is planned outside the loop without a reviewed reason, or
+an edge has no case that raises its reader after the edge was planned.
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.

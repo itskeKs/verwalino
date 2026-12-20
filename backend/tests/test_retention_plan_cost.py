@@ -15,7 +15,8 @@ and the years 2021 to 2024: 1020 WEG lines plus 4 Betriebskosten lines, 840 book
 Hand figures: a record is kept to the end of the eighth year after the year of its relevant date (period end, value date,
 invoice date or, without one, the day it was made; ADR-0012). A Jahresabrechnung line of 2024 was made on 15.03.2025 and is kept
 to 31.12.2033; a Hausgeld payment of 2024, a cost of 2024 and the Wirtschaftsplan of 2024 to 31.12.2032; a statement is kept as
-long as its latest line (31.12.2033), and so is the owner its lines are addressed to.
+long as its latest line (31.12.2033), and so are the owner its lines are addressed to and the ownership rows its legacy rendering
+reads (31.12.2032 up to revision 0245, #1293).
 """
 from __future__ import annotations
 
@@ -251,7 +252,7 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
         "cost_entry": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "bank_transaction": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "owner_profile": (17, 2, date(2033, 12, 31)),
-        "ownership_history": (17, 2, date(2032, 12, 31)),
+        "ownership_history": (17, 2, date(2033, 12, 31)),
     }
     assert {entity: large[entity] for entity in expected} == {
         entity: (rows, until) for entity, (rows, _, until) in expected.items()}
@@ -301,9 +302,10 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
 # Equivalence: the equality join plans exactly what the containment join planned
 # ---------------------------------------------------------------------------
 def test_the_equality_join_plans_exactly_what_the_containment_join_planned():
-    """The text of 0232 is made again from the function of the head by the revision's own reverse patch and created under a
-    temporary name in a transaction that is rolled back; both plan the same organizations, and every row (entity, identity,
-    end, legal basis) is the same. Two shapes: two owners over two years, and three owners and one tenant over one year."""
+    """The head's function with the containment join of 0232 put back by the revision's own reverse patch (the edges of 0246 stay in
+    it, so both plan the same rows) is created under a temporary name in a transaction that is rolled back; both plan the same
+    organizations, and every row (entity, identity, end, legal basis) is the same. Two shapes: two owners over two years, and
+    three owners and one tenant over one year."""
     migration = importlib.import_module(MODULE)
     with migrator() as connection:
         connection.execute(text(renamed(migration.patched(definition(connection), reverse=True), PARENT)))
@@ -344,6 +346,41 @@ def test_every_identity_is_the_primary_key_of_its_table_so_equality_is_containme
         assert {(entity, tuple(sorted(identity))) for entity, identity, _, _ in rows} == {
             (entity, tuple(keys[entity])) for entity, _, _, _ in rows}
         assert {entity for entity, *_ in rows if len(keys[entity]) == 3} == {"property_creation_receipt", "master_import_batch"}
+
+
+# ---------------------------------------------------------------------------
+# The addressees of the asset reports are read once, not in every pass of the loop (#1293)
+# ---------------------------------------------------------------------------
+def test_the_addressees_of_the_asset_reports_are_read_once_not_in_every_pass_of_the_loop():
+    """`report_retention_recipients(to_jsonb(t))` serializes the whole row of a statement, snapshot included, so the plan calls it
+    once per statement kept before the loop, into a table that the loop reads, however many passes the loop takes. The call is
+    counted by a stand-in that records each call and answers as the function does, the passes by a mark at the head of each pass.
+    Two Jahresabrechnungen (2023, 2024) and a Betriebskostenabrechnung are three statements; the loop needs a pass that raises the
+    statements by their lines, a pass in which the ownership rows read the raised statements and a pass that changes nothing."""
+    with migrator() as connection:
+        org = organization(connection, units=SMALL, years=(2023, 2024), tenants=1)
+        head = definition(connection)
+        call, mark = "public.report_retention_recipients(", "        changes:=0;\n"
+        assert head.count(call) == 1 and head.count(mark) == 1
+        connection.execute(text("CREATE TEMP TABLE report_recipient_calls(n integer)"))
+        connection.execute(text("CREATE TEMP TABLE plan_passes(n integer)"))
+        connection.execute(text("""CREATE FUNCTION pg_temp.counted_report_recipients(item jsonb)
+            RETURNS TABLE(owner_profile_id uuid,unit_id uuid) LANGUAGE plpgsql AS $$
+            #variable_conflict use_column
+            BEGIN INSERT INTO pg_temp.report_recipient_calls VALUES (1);
+              RETURN QUERY SELECT a.owner_profile_id,a.unit_id FROM public.report_retention_recipients(item) a; END $$"""))
+        counted = head.replace(call, "pg_temp.counted_report_recipients(", 1).replace(
+            mark, mark.replace("changes:=0;", "changes:=0; INSERT INTO pg_temp.plan_passes VALUES (1);"), 1)
+        connection.execute(text(renamed(counted, "pg_temp.organization_retention_plan_counted")))
+        rows = plan(connection, org, "pg_temp.organization_retention_plan_counted")
+        assert rows == plan(connection, org)
+        statements = sum(1 for row in rows if row[0] == "settlement_run")
+        assert statements == 2 + 1
+        assert {row[2] for row in rows if row[0] == "ownership_history"} == {date(2033, 12, 31)}
+        passes = connection.scalar(text("SELECT count(*) FROM pg_temp.plan_passes"))
+        calls = connection.scalar(text("SELECT count(*) FROM pg_temp.report_recipient_calls"))
+        assert passes >= 3
+        assert calls == statements
 
 
 # ---------------------------------------------------------------------------
