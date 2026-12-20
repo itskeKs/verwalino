@@ -691,8 +691,11 @@ the file says that the transaction can remain open. A booked or otherwise assign
 transaction instead shows “Zuordnung gespeichert” and a link to the account's
 payments, or identifies the assignment to an existing cost. Ignored transactions have no booking
 actions. The writer's action area names the consequence of accepting a proposal,
-opening the split editor or ignoring a transaction. A refused direct action
-shows its error next to the file's actions. Readers can inspect the file;
+opening the split editor or ignoring a transaction. A direct action in flight
+shows “Bitte warten…” in the file. A refused direct action shows its error next to
+the file's actions while that transaction's file is open, and otherwise in a page
+alert that names the transaction by date, amount and purpose; selecting the
+transaction again clears it. Readers can inspect the file;
 missing account context disables the actions and shows the load or error state.
 
 The split dialog retains the account, booking date, sign and counterparty.
