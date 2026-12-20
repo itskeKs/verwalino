@@ -200,7 +200,7 @@ async function login(state, who, secret, status = 200) {
   await field(state.page, 'E-Mail').fill(who); await field(state.page, 'Passwort').fill(secret);
   const value = await uiWrite(state, 'POST', '/api/auth/login', { email: who, password: secret },
     () => button(state.page, 'Anmelden').click(), status);
-  if (status === 200) await state.page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  if (status === 200) await state.page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   else {
     assert.equal(typeof value.detail, 'string'); assert.ok(value.detail.length > 0);
     await eventually(async () => assert.equal(await state.page.getByRole('alert').innerText(), value.detail));

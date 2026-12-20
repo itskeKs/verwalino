@@ -1,0 +1,79 @@
+import { useEffect, useState } from "react";
+import { listEconomicPlans, unitStatement } from "../../api/endpoints";
+import { centsFromDecimal, formatDate, formatMoney } from "../../lib/format";
+
+interface AmountRow {
+  month: string;
+  expected: bigint;
+  paid: bigint;
+  open: bigint;
+}
+
+type Account =
+  | { kind: "unavailable"; message: string }
+  | { kind: "error" }
+  | { kind: "account"; rows: AmountRow[]; from: string; through: string };
+
+export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
+  unitId: string; propertyId: string; today: string; scopeId: string | null;
+}) {
+  const [account, setAccount] = useState<Account | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    async function readAccount(): Promise<Account> {
+      // Only a unique, current, finalized plan can supply the unit's booked Hausgeld figures.
+      const plans = await listEconomicPlans(propertyId);
+      const currentPlans = plans.filter(plan => plan.property_id === propertyId && plan.status === "finalized"
+        && !plan.superseded_by_id && plan.period_start <= today && today <= plan.period_end);
+      if (currentPlans.length !== 1) return {
+        kind: "unavailable",
+        message: currentPlans.length === 0
+          ? "Kein gültiger finalisierter Wirtschaftsplan verfügbar."
+          : "Mehrere finalisierte Wirtschaftspläne gelten für diesen Zeitraum.",
+      };
+      const plan = currentPlans[0];
+      // The server checks the read grant, unit, plan, scope and report period together.
+      const statement = await unitStatement(unitId, plan.period_start, today, plan.id, scopeId ?? undefined, today);
+      const rows = statement.open_items.filter(item => item.payment_type === "HAUSGELD_VORSCHUSS").map(item => ({
+        month: item.period_month && item.period_year ? `${String(item.period_month).padStart(2, "0")}.${item.period_year}` : "—",
+        expected: centsFromDecimal(item.soll),
+        paid: centsFromDecimal(item.ist),
+        open: centsFromDecimal(item.open_amount),
+      }));
+      return { kind: "account", rows, from: plan.period_start, through: today };
+    }
+    void readAccount().then(result => { if (current) setAccount(result); })
+      .catch(() => { if (current) setAccount({ kind: "error" }); });
+    return () => { current = false; };
+  }, [unitId, propertyId, scopeId, today, revision]);
+
+  if (!account) return <p className="today-muted" role="status">Hausgeld wird geladen…</p>;
+  if (account.kind === "error") return (
+    <div className="today-error" role="alert">
+      <p>Hausgeld nicht verfügbar. Prüfen Sie den Abrechnungskreis oder Ihre Berechtigung.</p>
+      <button type="button" className="btn" onClick={() => { setAccount(null); setRevision(n => n + 1); }}>Hausgeld erneut laden</button>
+    </div>
+  );
+  if (account.kind === "unavailable") return <p className="today-muted">Hausgeld nicht verfügbar. {account.message}</p>;
+  if (account.rows.length === 0) return <p className="today-muted">Kein Hausgeld im ausgewerteten Zeitraum ausgewiesen.</p>;
+
+  const balance = account.rows.reduce((total, row) => total + row.open, 0n);
+  return (
+    <div className="today-amounts" role="region" aria-label="Hausgeldbeträge" tabIndex={0}>
+      <table>
+        <caption>Hausgeld <small>{formatDate(account.from)}–{formatDate(account.through)}</small></caption>
+        <thead><tr><th scope="col">Monat</th><th scope="col">Soll</th><th scope="col">Gezahlt</th><th scope="col">Offen</th></tr></thead>
+        <tbody>
+          {account.rows.map((row, index) => (
+            <tr key={`${row.month}:${index}`}>
+              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td>{formatMoney(row.open)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo Hausgeld</th><td>{formatMoney(balance)}</td></tr></tfoot>
+      </table>
+    </div>
+  );
+}

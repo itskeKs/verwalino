@@ -390,7 +390,7 @@ call is required to review or activate protection.
    assessment and absence of blocking/active work under the existing lock. A conflict
    requires reloading and reviewing fresh evidence, never weakening a gate.
 9. Confirm the current display is **Zugriffsregeln aktiv** after its separate status
-   read. Return to **Übersicht** and refresh. In the staff session, verify that an
+   read. Return to **Heute** and refresh. In the staff session, verify that an
    ungranted property's sources and financial account are not found; with explicit
    matching grants verify the intended data and original bytes. Check representative
    normal work, exports and background jobs for the intended team capabilities.

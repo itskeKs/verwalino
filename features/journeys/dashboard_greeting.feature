@@ -1,11 +1,11 @@
 @journey @browser
-Feature: Dashboard greeting and organization context
-  The dashboard greets the signed-in manager without treating the organization as their name.
+Feature: Work overview and organization context
+  The work overview identifies the signed-in manager’s organization in a separate line.
 
-  Scenario Outline: Organization context remains separate from the greeting
+  Scenario Outline: Organization context remains separate from the work overview heading
     Given a fresh organization named "Sabine Muster Hausverwaltung"
     When the manager opens the dashboard at <width> pixels
-    Then the dashboard shows the exact greeting and the organization above the heading
+    Then the dashboard shows the work overview and the organization above the heading
 
     Examples:
       | width |

@@ -227,7 +227,7 @@ let browser;
   });
   assert.equal(principal.role, 'OWNER_ADMIN'); assert.match(principal.user_id, UUID);
   authenticated = true;
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await page.getByRole('heading', { name: 'Objekte', exact: true }).waitFor();
   const opener = button(page, 'CSV-Stammdaten importieren');

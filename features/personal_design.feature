@@ -37,3 +37,5 @@ Feature: Personal design
     Given a synthetic property for the design table
     When the main screens are captured in both designs at 1280 and 360 pixels
     Then every captured screen fits its viewport
+    When the Warm navigation bar is measured at its narrowest width on a page other than Heute
+    Then the bar is one line and nothing grows sideways

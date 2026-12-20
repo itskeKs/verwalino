@@ -1,0 +1,434 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Search } from "lucide-react";
+import { Link } from "react-router-dom";
+import { listTasks, updateTask } from "../../api/endpoints";
+import type { DeadlineItem, Property, Task } from "../../api/types";
+import { formatDate } from "../../lib/format";
+import { HausgeldSummary } from "./HausgeldSummary";
+
+const DEADLINE_LABELS: Record<string, string> = {
+  BK_ABRECHNUNG: "Betriebskostenabrechnung",
+  WEG_JAHRESABRECHNUNG: "WEG-Jahresabrechnung",
+  WEG_VERMOEGENSBERICHT: "Vermögensbericht",
+  WIRTSCHAFTSPLAN: "Wirtschaftsplan",
+  OFFENE_POSTEN: "Überfällige offene Posten",
+  BELEG_AUFBEWAHRUNG: "Beleg-Aufbewahrung",
+};
+const PAGE_SIZE = 50;
+const SEARCH_PAGES = 5;
+const SEARCH_DELAY_MS = 220;
+const FILTERS = [
+  { id: "all", text: "Alle" },
+  { id: "mine", text: "Meine Aufgaben" },
+  { id: "deadline", text: "Fristen" },
+] as const;
+type Filter = (typeof FILTERS)[number]["id"];
+
+interface WorkItem {
+  id: string;
+  title: string;
+  propertyName: string | null;
+  propertyId: string | null;
+  dueDate: string | null;
+  overdue: boolean;
+  task?: Task;
+  deadline?: DeadlineItem;
+}
+
+function matchesWords(parts: (string | null | undefined)[], terms: string[]) {
+  const searchable = parts.join(" ").toLocaleLowerCase("de-DE");
+  return terms.every(term => searchable.includes(term));
+}
+
+function matchingTask(task: Task, terms: string[]) {
+  return matchesWords([task.title, task.property_name, task.assigned_user_name, task.unit_number, task.lease_label, task.note], terms);
+}
+
+/** What is known about the financial context that a Hausgeld read depends on. */
+export type HausgeldContext = "loading" | "failed" | "scope-needed" | "ready";
+
+interface Props {
+  today: string;
+  organizationName?: string;
+  properties: Property[] | null;
+  userId?: string;
+  canWrite: boolean;
+  deadlines: DeadlineItem[];
+  deadlinesReady: boolean;
+  deadlinesLoading: boolean;
+  scopeId: string | null;
+  scopeType: string | null;
+  scopePropertyId: string | null;
+  hausgeldContext: HausgeldContext;
+  onRetryHausgeldContext: () => void;
+  propertiesFailed: boolean;
+  summary: ReactNode;
+  financialContext: ReactNode;
+  notices: ReactNode;
+  children: ReactNode;
+}
+
+const MOBILE = "(max-width: 899px)";
+function subscribeToLayout(callback: () => void) {
+  const media = window.matchMedia?.(MOBILE);
+  media?.addEventListener("change", callback);
+  return () => media?.removeEventListener("change", callback);
+}
+function isMobile() {
+  return window.matchMedia?.(MOBILE).matches ?? false;
+}
+
+function endOfWindow(today: string) {
+  const end = new Date(`${today}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 7);
+  return end.toISOString().slice(0, 10);
+}
+
+function tasksLink(task: Task) {
+  const filters = new URLSearchParams();
+  if (task.lease_agreement_id) filters.set("lease_agreement_id", task.lease_agreement_id);
+  else if (task.unit_id) filters.set("unit_id", task.unit_id);
+  else if (task.property_id) filters.set("property_id", task.property_id);
+  return filters.size ? `/aufgaben?${filters}` : "/aufgaben";
+}
+
+export function WorkOverview({
+  today, organizationName, properties, userId, canWrite, deadlines, deadlinesReady, deadlinesLoading,
+  scopeId, scopeType, scopePropertyId, hausgeldContext, onRetryHausgeldContext, propertiesFailed,
+  summary, financialContext, notices, children,
+}: Props) {
+  const mobile = useSyncExternalStore(subscribeToLayout, isMobile);
+  const [propertyId, setPropertyId] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [page, setPage] = useState<{ key: string; tasks: Task[]; next: number | null } | null>(null);
+  const [listError, setListError] = useState<{ key: string; message: string } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const actionLocked = useRef(false);
+  const returnTo = useRef<string | null>(null);
+  const queueHeading = useRef<HTMLHeadingElement>(null);
+  const dossierHeading = useRef<HTMLHeadingElement>(null);
+  const rowButtons = useRef(new Map<string, HTMLButtonElement>());
+  const dueUntil = endOfWindow(today);
+  const assignee = filter === "mine" ? userId : undefined;
+  const query = search.trim().toLocaleLowerCase("de-DE");
+  const batchSize = query ? SEARCH_PAGES : 1;
+  const pageKey = JSON.stringify([propertyId, assignee, dueUntil, offset, revision, query]);
+  const taskPage = page?.key === pageKey ? page : null;
+  const taskError = listError?.key === pageKey ? listError.message : null;
+  const loading = taskPage === null && taskError === null;
+  const tasks = taskPage?.tasks ?? [];
+
+  useEffect(() => {
+    let current = true;
+    async function readTasks() {
+      const tasks: Task[] = [];
+      const terms = query.split(/\s+/).filter(Boolean);
+      let next: number | null = offset;
+      try {
+        for (let count = 0; count < batchSize && next !== null; count++) {
+          const result = await listTasks({
+            completed: false, due_until: dueUntil, offset: next, limit: PAGE_SIZE,
+            property_id: propertyId || undefined, assigned_user_id: assignee,
+          });
+          if (!current) return;
+          tasks.push(...result.items.filter(task => !task.completed && task.due_date
+            && task.due_date <= dueUntil && matchingTask(task, terms)));
+          next = result.next_offset;
+        }
+        setPage({ key: pageKey, tasks, next });
+        setListError(null);
+      } catch (reason) {
+        if (!current) return;
+        setPage({ key: pageKey, tasks, next: null });
+        setListError({ key: pageKey, message: String(reason) });
+      }
+    }
+    const timer = window.setTimeout(() => { void readTasks(); }, query ? SEARCH_DELAY_MS : 0);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [pageKey, dueUntil, propertyId, assignee, offset, batchSize, query]);
+
+  const names = new Map(properties?.map(property => [property.id, property.name]));
+  // Deadlines are not paged: they are listed once, with the first task page, and counted once.
+  const deadlinesListed = filter === "deadline" || (filter === "all" && offset === 0);
+  const matchingDeadlines = deadlinesListed ? deadlines.filter(row => !propertyId || row.property_id === propertyId) : [];
+  const rows: WorkItem[] = [
+    ...(filter === "deadline" ? [] : tasks.map(task => ({
+      id: `task:${task.id}`,
+      title: task.title,
+      propertyName: task.property_name,
+      propertyId: task.property_id,
+      dueDate: task.due_date,
+      overdue: task.due_date !== null && task.due_date < today,
+      task,
+    }))),
+    ...matchingDeadlines.map((deadline, index) => ({
+      id: JSON.stringify(["deadline", deadline.kind, deadline.property_id, deadline.reference, deadline.due_date, index]),
+      title: DEADLINE_LABELS[deadline.kind] ?? deadline.kind,
+      propertyName: deadline.property_id ? names.get(deadline.property_id) ?? deadline.reference : null,
+      propertyId: deadline.property_id,
+      dueDate: deadline.due_date,
+      overdue: deadline.status === "OVERDUE" || deadline.kind === "OFFENE_POSTEN",
+      deadline,
+    })),
+  ];
+  const terms = query.split(/\s+/).filter(Boolean);
+  const filtered = rows.filter(row => row.task || matchesWords(
+    [row.title, row.propertyName, row.deadline?.reference, row.deadline?.detail], terms,
+  )).sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
+  const active = filtered.find(row => row.id === selectedId);
+  const selected = active ?? (!mobile ? filtered[0] : undefined);
+  const showingDossier = mobile && open && active !== undefined;
+  const selectedProperty = properties?.find(property => property.id === selected?.propertyId);
+  const unitId = selected?.task?.unit_id;
+  const hausgeldProperty = selectedProperty?.management_type === "WEG" || selectedProperty?.management_type === "MISCH";
+  const canReadHausgeld = hausgeldContext === "ready" && (scopeId === null || (scopeType === "WEG" && scopePropertyId === selectedProperty?.id));
+  const waiting = filter !== "deadline" && loading;
+  const visibleTaskError = filter === "deadline" ? null : taskError;
+  const partial = filter !== "deadline" && taskPage?.next != null;
+  // The task API gives no total and orders by creation: a count is a page's count unless this is the only page.
+  const paged = filter !== "deadline" && taskPage !== null && (partial || offset > 0);
+  const countNote = visibleTaskError ? " geladen" : paged ? " auf dieser Seite" : "";
+  // While the task page loads the rows are the deadlines alone: no count then, it would read as the total.
+  const noRows = !waiting && !visibleTaskError && (!deadlinesListed || deadlinesReady);
+  const next = taskPage?.next;
+  const dateLabel = new Intl.DateTimeFormat("de-DE", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin",
+  }).format(new Date(`${today}T12:00:00Z`));
+
+  useLayoutEffect(() => {
+    if (showingDossier) dossierHeading.current?.focus();
+    else if (returnTo.current !== null) {
+      (rowButtons.current.get(returnTo.current) ?? queueHeading.current)?.focus();
+      returnTo.current = null;
+    }
+  }, [showingDossier, active?.id]);
+
+  function openItem(id: string) {
+    setSelectedId(id);
+    setActionError(null);
+    if (mobile) setOpen(true);
+  }
+
+  function closeDossier() {
+    returnTo.current = selectedId;
+    setOpen(false);
+  }
+
+  function changePage(next: number) {
+    setOffset(next);
+    setSelectedId(null);
+    setActionError(null);
+  }
+
+  async function complete(task: Task) {
+    if (!canWrite || actionLocked.current) return;
+    actionLocked.current = true;
+    setPending(true);
+    setActionError(null);
+    try {
+      await updateTask(task.id, { completed: true });
+      setPage(current => current && ({ ...current, tasks: current.tasks.filter(row => row.id !== task.id) }));
+      setSelectedId(null);
+      if (showingDossier) {
+        returnTo.current = `task:${task.id}`;
+        setOpen(false);
+      }
+      // Removing an item shifts the next offset. Refresh before allowing pagination.
+      setRevision(n => n + 1);
+    } catch (reason) {
+      setActionError(String(reason));
+    } finally {
+      actionLocked.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="today" data-dossier={showingDossier || undefined}>
+      {!showingDossier && <>
+        <div className="today-context">
+          {organizationName && <span className="today-org">{organizationName}</span>}
+          <label className="today-property">
+            Objekt
+            <select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
+              setPropertyId(event.target.value);
+              changePage(0);
+            }}>
+              <option value="">Alle Objekte</option>
+              {properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
+            </select>
+          </label>
+          <span className="today-muted">Aufgaben bis {formatDate(dueUntil)}</span>
+        </div>
+        <div className="today-heading">
+          <div>
+            <time className="today-muted today-long-date" dateTime={today}>{dateLabel}</time>
+            <h1>Arbeitsübersicht</h1>
+            <p className="today-muted today-subtitle">Fällige Aufgaben und finanzielle Fristen</p>
+          </div>
+          {summary}
+        </div>
+        {notices}
+        <div className="today-financial">{financialContext}</div>
+      </>}
+      <div className="today-workspace">
+        {!showingDossier && (
+          <section className="today-queue" aria-label="Fällige Aufgaben und Fristen">
+            <header className="today-list-heading">
+              <h2 tabIndex={-1} ref={queueHeading}>Fällig</h2>
+              {!waiting && (filtered.length > 0 || noRows) && (
+                <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}`}</span>
+              )}
+            </header>
+            <div className="today-controls">
+              <div className="today-filters" role="group" aria-label="Vorgänge filtern">
+                {FILTERS.filter(item => item.id !== "mine" || userId).map(item => (
+                  <button type="button" className="today-filter" key={item.id} aria-pressed={filter === item.id} disabled={pending} onClick={() => {
+                    setFilter(item.id);
+                    changePage(0);
+                  }}>{item.text}</button>
+                ))}
+              </div>
+              <label className="today-search">
+                <Search size={17} aria-hidden="true" />
+                <span className="sr-only">Vorgänge suchen</span>
+                <input type="search" placeholder="Vorgänge suchen" value={search} disabled={pending} onChange={event => {
+                  setSearch(event.target.value);
+                  changePage(0);
+                }} />
+              </label>
+            </div>
+            {waiting && <p className="today-list-message" role="status">Aufgaben werden geladen…</p>}
+            {visibleTaskError && <p className="today-error" role="alert">Aufgaben konnten nicht geladen werden. {visibleTaskError}</p>}
+            {filtered.length > 0 && <>
+              <div className="today-columns" aria-hidden="true">
+                <span>Frist</span><span>Objekt</span><span>Vorgang</span><span>Zuständig</span><span>Akte</span>
+              </div>
+              {[true, false].map(overdue => {
+                const group = filtered.filter(row => row.overdue === overdue);
+                if (group.length === 0) return null;
+                return (
+                  <div key={String(overdue)}>
+                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}</span></>}</h3>
+                    <ul>
+                      {group.map(row => (
+                        <li key={row.id}>
+                          <button
+                            type="button"
+                            className="today-row"
+                            aria-label={`Akte öffnen: ${row.title}${row.propertyName ? ` · ${row.propertyName}` : ""}${row.task?.unit_number ? ` · ${row.task.unit_number}` : ""}`}
+                            aria-description={[
+                              row.overdue ? "Überfällig" : "Fällig",
+                              row.dueDate ? `Frist: ${formatDate(row.dueDate)}` : null,
+                              row.task?.assigned_user_name ? `Zuständig: ${row.task.assigned_user_name}` : null,
+                            ].filter(Boolean).join(" · ")}
+                            aria-current={(selected?.id === row.id || active?.id === row.id) || undefined}
+                            ref={node => { if (node) rowButtons.current.set(row.id, node); else rowButtons.current.delete(row.id); }}
+                            onClick={() => openItem(row.id)}
+                            disabled={pending}
+                          >
+                            <span className={row.overdue ? "today-overdue" : undefined}>{row.dueDate ? <time dateTime={row.dueDate}>{formatDate(row.dueDate)}</time> : "—"}</span>
+                            <strong>{row.propertyName ?? "—"}</strong>
+                            <span><strong>{row.title}</strong>{row.task?.unit_number && <small>{row.task.unit_number}</small>}</span>
+                            <span className="today-row-assignee">{row.task?.assigned_user_name ? <><span>Zuständig: </span>{row.task.assigned_user_name}</> : "—"}</span>
+                            <span className="today-row-arrow"><ArrowRight size={17} aria-hidden="true" /></span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </>}
+            {filtered.length === 0 && noRows && (
+              <p className="today-list-message" role="status">{paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge."}</p>
+            )}
+            {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
+              ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
+              : <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>)}
+            {filter !== "deadline" && (
+              <div className="today-pagination">
+                {query && partial && <p>Weitere Aufgaben können durchsucht werden.</p>}
+                <button className="btn" type="button" onClick={() => setRevision(n => n + 1)} disabled={pending || waiting}>Aufgaben erneut laden</button>
+                {offset > 0 && <button className="btn" type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE * batchSize))} disabled={pending || waiting}>Vorherige Aufgaben</button>}
+                {next != null && (
+                  <button className="btn" type="button" onClick={() => changePage(next)} disabled={pending}>{query ? "Weitere Aufgaben durchsuchen" : "Weitere Aufgaben"}</button>
+                )}
+                <Link to="/aufgaben" className="link">Alle Aufgaben</Link>
+              </div>
+            )}
+          </section>
+        )}
+        {(!mobile || showingDossier) && (
+          <section className="today-dossier" aria-label="Vorgangsakte">
+            {showingDossier && (
+              <button type="button" className="today-back" onClick={closeDossier} disabled={pending}>
+                <ArrowLeft size={18} aria-hidden="true" /> Zurück zur Arbeitsübersicht
+              </button>
+            )}
+            <h2 tabIndex={-1} ref={dossierHeading}>Vorgangsakte</h2>
+            {selected ? (
+              <>
+                <header className="today-dossier-heading">
+                  <h3>{selectedProperty ? (
+                    <Link to={`/objekte/${selectedProperty.id}`} className="today-property-link">{selected.propertyName ?? selectedProperty.name}</Link>
+                  ) : selected.propertyName ?? selected.title}</h3>
+                  {selected.task?.unit_number && <p className="today-muted">{selected.task.unit_number}</p>}
+                </header>
+                <dl className="today-dossier-fields">
+                  {selected.propertyName && <div><dt>Vorgang</dt><dd>{selected.title}</dd></div>}
+                  {selected.dueDate && <div><dt>Frist</dt><dd className={selected.overdue ? "today-overdue" : undefined}><time dateTime={selected.dueDate}>{formatDate(selected.dueDate)}</time></dd></div>}
+                  {selected.task?.assigned_user_name && <div><dt>Zuständig</dt><dd>{selected.task.assigned_user_name}</dd></div>}
+                  {selected.task?.lease_label && <div><dt>Mietvertrag</dt><dd>{selected.task.lease_label}</dd></div>}
+                  {selected.task?.note && <div className="today-dossier-note"><dt>Notiz</dt><dd>{selected.task.note}</dd></div>}
+                  {selected.deadline && <div className="today-dossier-note"><dt>{selected.deadline.reference}</dt><dd>{selected.deadline.detail}</dd></div>}
+                </dl>
+                {unitId && propertiesFailed && (
+                  <p className="today-muted">Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.</p>
+                )}
+                {unitId && hausgeldProperty && selectedProperty && (
+                  hausgeldContext === "loading" ? (
+                    <p className="today-muted" role="status">Hausgeld wird geladen…</p>
+                  ) : hausgeldContext === "failed" ? (
+                    <div className="today-error" role="alert">
+                      <p>Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.</p>
+                      <button type="button" className="btn" onClick={onRetryHausgeldContext}>Hausgeld erneut laden</button>
+                    </div>
+                  ) : canReadHausgeld ? (
+                    <HausgeldSummary key={JSON.stringify([selectedProperty.id, unitId, scopeId, today])}
+                      unitId={unitId} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />
+                  ) : (
+                    <p className="today-muted">Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.</p>
+                  )
+                )}
+                {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
+              </>
+            ) : <p className="today-muted">{waiting ? "Vorgänge werden geladen…" : visibleTaskError ? "Kein Vorgang zum Anzeigen: Die Aufgaben konnten nicht geladen werden." : "Kein Vorgang zum Anzeigen."}</p>}
+          </section>
+        )}
+      </div>
+      {selected && (!mobile || showingDossier) && (
+        <footer className="today-action">
+          <div>
+            <strong>Nächster Schritt</strong>
+            <p>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>
+          </div>
+          {selected.task ? canWrite ? (
+            <button type="button" className="btn btn--primary" aria-label={pending ? undefined : `Erledigen: ${selected.task.title}`} disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : "Erledigen"}</button>
+          ) : (
+            <Link to={tasksLink(selected.task)} className="btn btn--primary">Aufgaben ansehen</Link>
+          ) : (
+            <Link to="/fristen" className="btn btn--primary">Fristenmonitor öffnen</Link>
+          )}
+        </footer>
+      )}
+      {!showingDossier && children}
+    </div>
+  );
+}

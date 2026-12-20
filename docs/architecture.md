@@ -1710,8 +1710,11 @@ and commit before the success response. Global tasks are not a financial-scope c
 existing tasks remain editable if the assignee is later deactivated.
 
 The task UI adopts property/unit contexts without automatic
-saving; the dashboard reads open tasks with a local, inclusive
-seven-day limit. Due-task text and pagination wrap within the dashboard card on
+saving. The work overview at `/` (“Heute”) reads open tasks due through the Berlin
+calendar day seven days ahead, inclusive, overdue ones included, 50 per request. The task
+API returns no total and orders by creation, so the page pages (a search batch reads up
+to five pages) and labels its counts as counts of the loaded page; deadline-monitor
+entries are listed once, with the first page. Due-task text and the action bar wrap on
 phones, and reload, completion and pagination use the shared button style.
 The dashboard rent KPI form keeps long property choices inside the card at 360 px.
 Property details keep wide unit rows in their own horizontal scroll container;

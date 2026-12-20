@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import expect
 from pytest_bdd import given, then, when
 
-from tests.bdd.steps.browser_common import browser_step, list_until_visible
+from tests.bdd.steps.browser_common import browser_step, list_until_visible, warm_bar_width
 from tests.bdd.steps.records import create_property
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -40,13 +40,13 @@ async def warm_persists(browser_world):
     page = browser_world.page
     await expect(page.get_by_role('radio', name='Warm', exact=False)).to_be_checked()
     await expect(page.locator('.app-layout')).to_have_attribute('data-design-theme', 'warm')
-    await page.get_by_role('link', name='Objekte', exact=True).click()
+    await page.get_by_role('link', name='Bestand', exact=True).click()
     await expect(page.get_by_role('heading', name='Objekte', exact=True)).to_be_visible()
 
     nav = page.get_by_role('navigation', name='Hauptnavigation')
     more = nav.get_by_text('Weitere Bereiche', exact=True)
     panel = nav.locator('.navigation-groups')
-    for width in (1024, 1280):
+    for width in (warm_bar_width(), 1280):
         await page.set_viewport_size({'width': width, 'height': 900})
         await more.click()
         await expect(panel).to_be_in_viewport(ratio=1)
@@ -227,7 +227,7 @@ async def capture_design_table(browser_world, world, tmp_path):
     directory = ROOT / 'docs/assets/design' if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1' else tmp_path
     overflows = world.data['design_table_overflows'] = []
     screens = (
-        ('dashboard', '/', page.get_by_role('region', name='Ihr Bestand', exact=True), False),
+        ('dashboard', '/', page.get_by_role('region', name='Fällige Aufgaben und Fristen', exact=True), False),
         ('properties', '/objekte', page.get_by_role('heading', name='Objekte', exact=True), False),
         ('settings', '/einstellungen', page.get_by_role('radio', name='Klar', exact=False), True),
     )
@@ -243,7 +243,7 @@ async def capture_design_table(browser_world, world, tmp_path):
                     await expect(page.locator('.app-layout')).to_have_attribute('data-design-theme', theme)
                     if name == 'dashboard':
                         await expect(page.get_by_text('Aufgaben werden geladen…', exact=True)).to_be_hidden()
-                        await expect(page.locator('.dashboard-portfolio-count')).not_to_contain_text('…')
+                        await expect(page.get_by_text('Fristen werden geladen…', exact=True)).to_be_hidden()
                     if name == 'properties':
                         await list_until_visible(page, page.get_by_role('link', name='Musterhaus an der Musterstraße 12', exact=True))
                         await expect(page.get_by_role('link', name='Musterhaus an der Musterstraße 12', exact=True)).to_be_visible()
@@ -262,6 +262,59 @@ async def capture_design_table(browser_world, world, tmp_path):
 def design_table_fits(world):
     overflows = world.data.get('design_table_overflows')
     assert overflows == [], f'Horizontal overflow: {overflows}'
+
+
+BAR_GEOMETRY = """() => {
+  const bar = document.querySelector('.app-desktop-nav .app-sidebar');
+  const links = [...bar.querySelectorAll('.primary-navigation .app-nav-link')];
+  const items = [...links, bar.querySelector('.navigation-more > summary')];
+  const boxes = items.map(item => item.getBoundingClientRect());
+  return {
+    links: links.length,
+    tops: boxes.map(box => Math.round(box.top)),
+    heights: boxes.map(box => Math.round(box.height)),
+    right: Math.max(...boxes.map(box => box.right)),
+    viewport: innerWidth,
+    barOverflow: bar.scrollWidth - bar.clientWidth,
+    brokenLabels: links.filter(link => link.scrollWidth > link.clientWidth + 1).map(link => link.textContent),
+  };
+}"""
+
+
+@when('the Warm navigation bar is measured at its narrowest width on a page other than Heute')
+@browser_step
+async def measure_warm_bar(browser_world, world):
+    """A page of the bar's own design, not the dashboard (its row is checked with the screens above): at the first
+    width where Warm shows the bar, all seven links and „Weitere Bereiche“ sit on one line inside the viewport."""
+    page = browser_world.page
+    api = browser_world.context.request
+    before = await api.get('/api/auth/preferences')
+    assert before.ok, f'GET /api/auth/preferences answered {before.status}'
+    original = await before.json()
+    width = warm_bar_width()
+    try:
+        answer = await api.patch('/api/auth/preferences', data={'design_theme': 'warm'})
+        assert answer.ok, f'PATCH /api/auth/preferences answered {answer.status}'
+        await page.set_viewport_size({'width': width, 'height': 900})
+        await browser_world.visit('/objekte')
+        await expect(page.get_by_role('heading', name='Objekte', exact=True)).to_be_visible()
+        await expect(page.locator('.app-layout')).to_have_attribute('data-design-theme', 'warm')
+        await expect(page.locator('.app-layout')).to_have_attribute('data-navigation', 'desktop')
+        world.data['warm_bar'] = await page.evaluate(BAR_GEOMETRY)
+        world.data['warm_bar_width'] = width
+    finally:
+        await api.patch('/api/auth/preferences', data=original)
+
+
+@then('the bar is one line and nothing grows sideways')
+def warm_bar_is_one_line(world):
+    bar, width = world.data['warm_bar'], world.data['warm_bar_width']
+    assert bar['links'] == 7, f'{bar["links"]} primary links at {width} px'
+    assert max(bar['tops']) - min(bar['tops']) <= 1, f'The bar is not one line at {width} px: tops {bar["tops"]}'
+    assert max(bar['heights']) <= 48, f'A label wraps at {width} px: heights {bar["heights"]}'
+    assert bar['brokenLabels'] == [], f'Labels cut at {width} px: {bar["brokenLabels"]}'
+    assert bar['barOverflow'] <= 1, f'The bar is {bar["barOverflow"]} px wider than itself at {width} px'
+    assert bar['right'] <= bar['viewport'], f'The bar reaches {bar["right"]} px at {width} px'
 
 
 async def password_targets(page):
