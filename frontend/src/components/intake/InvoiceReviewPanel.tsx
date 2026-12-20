@@ -5,6 +5,7 @@ import { DuplicateComparisonPanel } from './DuplicateComparisonPanel';
 import { ApiError } from '../../api/client';
 import type { AssignmentProposal, ExtractionRevision } from '../../api/intake';
 import { invoiceReviewsApi, type InvoiceReviewCommand, type InvoiceReviewHistory } from '../../api/invoiceReviews';
+import { amountInputValue, amountReader, type AmountReader } from '../../lib/germanAmount';
 
 type Form = { seller_name: string; document_number: string; document_kind: '' | 'invoice' | 'credit_note'; currency: '' | 'EUR';
   invoice_date: string; service_period_from: string; service_period_to: string; gross_amount: string; vat_amount: string; vat_rate: string };
@@ -23,17 +24,17 @@ function fresh(history: InvoiceReviewHistory, proposal: AssignmentProposal, extr
     origin: reuse ? 'Startwerte aus dem letzten menschlichen Prüfstand.' : 'Startwerte aus ungeprüfter Extraktion. Fehlende Werte bitte am Original prüfen.',
     form: reuse ? { seller_name: prior.seller_name, document_number: prior.document_number, document_kind: prior.document_kind, currency: prior.currency,
       invoice_date: prior.invoice_date, service_period_from: prior.service_period_from, service_period_to: prior.service_period_to,
-      gross_amount: prior.gross_amount, vat_amount: prior.vat_amount ?? '', vat_rate: prior.vat_rate ?? '' }
+      gross_amount: amountInputValue(prior.gross_amount), vat_amount: amountInputValue(prior.vat_amount), vat_rate: prior.vat_rate ?? '' }
       : { seller_name: value('vendor_name'), document_number: value('document_number'), document_kind: '', currency: '', invoice_date: value('invoice_date'),
-        service_period_from: value('service_period_from'), service_period_to: value('service_period_to'), gross_amount: value('gross_amount'), vat_amount: value('vat_amount'), vat_rate: value('vat_rate') } };
+        service_period_from: value('service_period_from'), service_period_to: value('service_period_to'), gross_amount: amountInputValue(value('gross_amount')), vat_amount: amountInputValue(value('vat_amount')), vat_rate: value('vat_rate') } };
 }
-function reviewed(draft: Draft): InvoiceReviewCommand | null {
-  const f = draft.form; const amount = f.gross_amount.trim().replace(',', '.'); const vat = f.vat_amount.trim().replace(',', '.') || null; const rate = f.vat_rate.trim().replace(',', '.') || null;
-  const money = /^-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
+function reviewed(draft: Draft, amounts: AmountReader): InvoiceReviewCommand | null {
+  // The two amounts go through the one parser; the rate is a percentage and keeps its own check.
+  const f = draft.form; const amount = amounts.optional('Bruttobetrag geprüft', f.gross_amount, ''); const vat = amounts.optional('Umsatzsteuerbetrag', f.vat_amount, null); const rate = f.vat_rate.trim().replace(',', '.') || null;
   if (!f.seller_name.trim() || !f.document_number.trim() || !f.document_kind || f.currency !== 'EUR' || !draft.acknowledged || !draft.reason.trim()
     || ![f.invoice_date, f.service_period_from, f.service_period_to].every(value => /^\d{4}-\d{2}-\d{2}$/.test(value)) || f.service_period_from > f.service_period_to
-    || !money.test(amount) || /^-?0(?:\.0{1,2})?$/.test(amount) || (f.document_kind === 'credit_note') !== amount.startsWith('-')
-    || (vat !== null && !money.test(vat)) || (rate !== null && !/^(?:(?:0|[1-9][0-9]?)(?:\.[0-9]{1,2})?|100(?:\.0{1,2})?)$/.test(rate))) return null;
+    || amounts.refusal || !amount || amount === '0.00' || (f.document_kind === 'credit_note') !== amount.startsWith('-')
+    || (rate !== null && !/^(?:(?:0|[1-9][0-9]?)(?:\.[0-9]{1,2})?|100(?:\.0{1,2})?)$/.test(rate))) return null;
   return { ...f, seller_name: f.seller_name.trim(), document_number: f.document_number.trim(), document_kind: f.document_kind, currency: f.currency,
     gross_amount: amount, vat_amount: vat, vat_rate: rate, assignment_proposal_id: draft.proposal, fields_reviewed: true, reason: draft.reason.trim() };
 }
@@ -63,7 +64,8 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
   async function save() {
     if (blocked || !history || !canReview || !draft || (!pending.current && (stale || !ready))) return;
     if (!pending.current) {
-      const body = reviewed(draft); if (!body) { setError('Bitte Belegart, Währung, Pflichtfelder und Zeitraum prüfen. Rechnungen benötigen positive, Gutschriften negative Beträge mit höchstens zwei Nachkommastellen.'); return; }
+      const amounts = amountReader(); const body = reviewed(draft, amounts);
+      if (amounts.refusal || !body) { setError(amounts.refusal?.message ?? 'Bitte Belegart, Währung, Pflichtfelder und Zeitraum prüfen. Rechnungen benötigen positive, Gutschriften negative Beträge mit höchstens zwei Nachkommastellen.'); return; }
       pending.current = { expected: draft.expected, key: crypto.randomUUID(), body };
     }
     const request = pending.current; setSending(true); setSubmitted(true); setError(null);
@@ -103,7 +105,7 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
       {canReview && draft && <>
         {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
           <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
-        <p>{draft.origin}</p><p>Beträge ohne Tausendertrennzeichen eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
+        <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
         <fieldset disabled={blocked || submitted || !ready} className="min-w-0 space-y-3">
           <div className="grid min-w-0 gap-3 md:grid-cols-2">
             <div><label htmlFor="review-kind">Belegart geprüft</label><select id="review-kind" className={inputClass} value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></select></div>

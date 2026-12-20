@@ -19,6 +19,7 @@ import {
   listPersons,
 } from "../api/endpoints";
 import type {
+  DunningIncludedItem,
   DunningNotice,
   TenantProfile,
   OwnerProfile,
@@ -28,6 +29,13 @@ import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../li
 import { ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+
+/**
+ * An item without a year at all (null) that has a due date is a refund or payout dated by its value date (#1187). The year 0 is
+ * what a notice issued before stored for it, with the first of January of that year as its date; it reads as it was issued.
+ * The twin of `is_dated_yearless` in `backend/app/engine/dunning.py`.
+ */
+const datedWithoutYear = (item: DunningIncludedItem) => item.period_year === null && Boolean(item.due_date);
 
 const STATUS_LABELS: Record<string, string> = {
   draft: "Entwurf",
@@ -525,7 +533,7 @@ export function DunningNoticeDetailPage() {
                       <td>
                         {item.period_year
                           ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "—"}
+                          : datedWithoutYear(item) ? `Fällig am ${formatDate(item.due_date!)}` : "—"}
                       </td>
                       <td>
                         {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}

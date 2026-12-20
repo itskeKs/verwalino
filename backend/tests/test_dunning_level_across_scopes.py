@@ -246,6 +246,7 @@ async def test_the_function_matches_an_item_like_the_repository_count_of_the_uns
         [_stored('SONDERZAHLUNG', 6, '2026-06-25'), _stored('HAUSGELD_VORSCHUSS', 6, '2026-06-03')],
         [_stored('SONDERZAHLUNG', 7)],
         [_stored('SONDERZAHLUNG', None, '2026-01-01', year=0)],
+        [_stored('SONDERZAHLUNG', None, '2026-03-10', year=None)],
         [_stored('KALTMIETE', 1, '2026-01-06')],
         [_stored('NK_VORAUSZAHLUNG', 4, '2026-04-07', combined_advance=True, soll='240.00')],
         [_stored('NK_VORAUSZAHLUNG', 5, '2026-05-07')],
@@ -265,6 +266,11 @@ async def test_the_function_matches_an_item_like_the_repository_count_of_the_uns
     assert await count(_key('SONDERZAHLUNG', 7, '2026-07-20')) == 1
     assert await count(_key('SONDERZAHLUNG', None, year=0)) == 1
     assert await count(_key('SONDERZAHLUNG', None, year=0), _key('SONDERZAHLUNG', 7, '2026-07-10')) == 1
+    # A refund without a year of the new rule (#1187: no year at all, due on its value date) matches only the row of its own day,
+    # never the row of the old rule (the year 0 with the first of the year it was made in), not even one valued on that day.
+    assert await count(_key('SONDERZAHLUNG', None, '2026-01-01', year=None)) == 0
+    assert await count(_key('SONDERZAHLUNG', None, '2026-03-10', year=None)) == 1
+    assert await count(_key('SONDERZAHLUNG', None, '2026-03-11', year=None)) == 0
     assert await count(_key('HAUSGELD_VORSCHUSS', 6, '2026-06-03')) == 1
     assert await count(_key('HAUSGELD_VORSCHUSS', 6, '2026-06-04')) == 1
     assert await count(_key('KALTMIETE', 1, '2026-01-07')) == 1

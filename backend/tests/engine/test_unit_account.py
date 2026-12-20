@@ -639,7 +639,7 @@ def late(owner, amount, day, *, out=False, reverses=None):
 
 def overdue_levies(account, day=AFTER):
     return [(item.period_year, item.period_month) for item in find_overdue_items(
-        account.open_items, day, grace_days=0, current_year=2026) if item.payment_type == 'SONDERZAHLUNG']
+        account.open_items, day, grace_days=0) if item.payment_type == 'SONDERZAHLUNG']
 
 
 def settled_rows(rows_of_unit, claim_amount):

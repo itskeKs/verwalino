@@ -383,7 +383,9 @@ accounting scope made them (below) -- whose frozen `included_items` contain that
 `payment_type + period_year + period_month` (the engine's `item_key`, which a notice stores in
 its items and the next notice counts with), plus the due date for a special levy
 (`SONDERZAHLUNG`), because one month can hold several levies and only their due dates tell
-them apart. A corrected or reversed payment, a part payment, and a moved due date of rent, an
+them apart, and for an item without a year (a refund or payout booked without a period, #1187, stored
+with no year at all), whose due date is its value date: refunds of two days are two items and are counted
+apart, and none of them is the item that a notice of the old rule stored with the year 0. A corrected or reversed payment, a part payment, and a moved due date of rent, an
 advance or Hausgeld (it follows the property's federal state and holidays) do not make a new
 item. The level of the new notice is one more than the highest of these counts, capped at the
 highest level (3).

@@ -53,7 +53,7 @@ def positions(result):
 
 
 def notice_principal(result, reference=AFTER_2025):
-    overdue = find_overdue_items(list(result.open_items), reference, current_year=reference.year)
+    overdue = find_overdue_items(list(result.open_items), reference)
     return sum((item.open_amount for item in overdue), Decimal('0.00'))
 
 
@@ -296,7 +296,7 @@ def test_a_surplus_larger_than_the_whole_debt_offers_no_notice_and_the_rest_stay
     result = statement([owes(1, '600'), owes(2, '600')], [paid(2, '2000.00')])
     assert positions(result) == {(1, PT_KALTMIETE): Decimal('0.00'), (2, PT_KALTMIETE): Decimal('-800.00')}
     assert result.balance == Decimal('-800.00')  # 1200 owed - 2000 paid
-    assert find_overdue_items(list(result.open_items), AFTER_2025, current_year=2026) == []
+    assert find_overdue_items(list(result.open_items), AFTER_2025) == []
     assert assemble_dunning([], 0, AFTER_2025) is None
 
 
@@ -306,7 +306,7 @@ def interest_notice(payments, charges=None):
     charges = charges or [owes(3, '600'), owes(4, '600')]
     reference = date(2025, 5, 1)
     result = statement(charges, payments, as_of=reference, include_payment_dates=True)
-    overdue = find_overdue_items(list(result.open_items), reference, current_year=2025)
+    overdue = find_overdue_items(list(result.open_items), reference)
     return assemble_dunning(overdue, 0, reference, rate_periods=RATES)
 
 

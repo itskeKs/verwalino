@@ -17,14 +17,13 @@ marked provisional (WEG).
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 
 from fastapi import HTTPException
 from app.services.financial_scope_service import FinancialScopeService, ScopeRequired
 from app.core.temporal import db_exclusive_to_engine_inclusive
-from app.engine.booking_day import booking_year
 from app.engine.periods import period_for_date, period_label
-from app.engine.dunning import find_overdue_items
+from app.engine.dunning import UnknownDueDate, find_overdue_items
 from app.engine.fristen import (
     DeadlineItem,
     FiscalYearObligationInput,
@@ -50,6 +49,20 @@ def _lease_overlaps(lease, period_start: date, period_end: date) -> bool:
 
 def _run_overlaps(run, period_start: date, period_end: date) -> bool:
     return run.period_start <= period_end and run.period_end >= period_start
+
+
+def _overdue_in(items, reference_date: date) -> int:
+    """How many items a dunning notice would demand as of `reference_date`, by the engine's one rule (`find_overdue_items`).
+
+    A refund without a year is one item per value date, as in the notice. Money booked without a year and without a
+    value date has no due date, so no notice can demand it (the notice is refused with `dunning_value_date_missing`); it is
+    still money someone owes, and the monitor is a reminder that counts rather than misses, so it counts it too. The answer is
+    never a 409 for the whole organization because one booking lacks a date.
+    """
+    try:
+        return len(find_overdue_items(list(items), reference_date, grace_days=0))
+    except UnknownDueDate as unknown:
+        return len(unknown.overdue) + len(unknown.undated)
 
 
 class FristenService:
@@ -222,10 +235,7 @@ class FristenService:
                     continue
                 result = await self._payments.tenant_statement_in_current_scope(
                     lease, period_start, period_end, as_of=reference_date)
-                overdue = find_overdue_items(
-                    list(result.open_items), reference_date, grace_days=0, current_year=booking_year(datetime.now(timezone.utc))
-                )
-                total += len(overdue)
+                total += _overdue_in(result.open_items, reference_date)
             except HTTPException:
                 # Missing access is unknown, never a zero overdue count.
                 raise
@@ -253,7 +263,6 @@ class FristenService:
         # together per unit so a monthly payment is applied oldest due first.
         # A unit is one account whoever owes it (#1125): a co-owned unit's overdue
         # month counts once, not once per co-owner.
-        current_year = booking_year(datetime.now(timezone.utc))
         levy_months = {}
         if sphere is not None:
             end = min(reference_date, sphere.valid_to) if sphere.valid_to else reference_date
@@ -264,7 +273,7 @@ class FristenService:
                 items = [item for item in result.open_items
                          if item.payment_type == PT_SONDERZAHLUNG and item.due_date is not None]
                 levy_months[unit] = {(item.period_year, item.period_month) for item in items}
-                total += len(find_overdue_items(items, reference_date, grace_days=0, current_year=current_year))
+                total += _overdue_in(items, reference_date)
 
         for plan in plans:
             for unit in await payments.plan_unit_ids(plan):
@@ -277,5 +286,5 @@ class FristenService:
                 items = [item for item in result.open_items
                          if item.payment_type != PT_SONDERZAHLUNG
                          or (item.period_year, item.period_month) not in counted_months]
-                total += len(find_overdue_items(items, reference_date, grace_days=0, current_year=current_year))
+                total += _overdue_in(items, reference_date)
         return total
