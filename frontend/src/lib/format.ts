@@ -67,6 +67,12 @@ export function formatDate(iso: string): string {
   return `${parts.day}.${parts.month}.${parts.year}`;
 }
 
+/** The task API's lease label repeats the separately displayed unit. */
+export function formatTaskLeaseLabel(label: string): string {
+  const match = /^Vertrag ab (\d{4}-\d{2}-\d{2}) · Einheit [\s\S]+$/.exec(label);
+  return match ? `Vertrag ab ${formatDate(match[1])}` : label;
+}
+
 /** Date and time contract `TT.MM.JJJJ, HH:MM Uhr` on the Europe/Berlin calendar, without seconds. */
 export function formatDateTime(iso: string): string {
   const instant = parseInstant(iso);
