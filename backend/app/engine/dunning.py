@@ -40,7 +40,7 @@ from decimal import Decimal, localcontext
 
 from app.engine.rounding import round_money
 
-from app.engine.mietkonto import PT_SONDERZAHLUNG, ExpectedCharge, OpenItem
+from app.engine.mietkonto import PT_SONDERZAHLUNG, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput, account_statement
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional defaults -- must be validated by legal.
@@ -370,17 +370,37 @@ def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
                 yield from dated_positions(fragment)
 
 
-def dunning_period_positions(open_items: Iterable[OpenItem], period: tuple[date, date]) -> list[OpenItem]:
-    """Settle yearless refunds before selecting the dates the notice can demand (#1439).
+def dunning_account(
+    charges: list[ExpectedCharge], payments: list[PaymentInput], *, as_of: date,
+    set_off_surplus: bool = False, include_payment_dates: bool = False,
+) -> MietkontoResult:
+    """Allocate one debtor's account independently of any notice period (#1439).
 
-    Call with all yearless money of one debtor group up to the reference date, after any annual set-off.
-    Assigned positions keep their existing period selection. Zero-principal dated claims remain available to
-    recheck a draft; a claim without a value date remains visible for the structured refusal.
+    Keep assigned payments on their booked keys (also at draft recheck), and read yearless money through
+    the reference date. For a lease, #806 uses the net yearless credit of each year for that year's assigned
+    dues first. Only the remaining yearless money settles refunds across years. All payments of the lease
+    count, including other accounting scopes (#803). Unit callers supply one scope and one debtor group.
     """
-    return [item for item in _dunning_positions(open_items)
-            if item.period_year is not None
-            or (item.due_date is not None and period[0] <= item.due_date <= period[1])
-            or (item.due_date is None and item.open_amount > 0)]
+    payments = [payment for payment in payments if payment.period_year is not None
+                or payment.value_date is None or payment.value_date <= as_of]
+    result = account_statement(charges, payments, as_of=as_of, set_off_surplus=set_off_surplus,
+                               include_payment_dates=include_payment_dates)
+    return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
+
+
+def select_dunning_period(result: MietkontoResult, period: tuple[date, date]) -> MietkontoResult:
+    """Select already allocated positions by due date; never change a position's principal.
+
+    Keep settled dated claims for draft rechecks and undated claims for the structured refusal. Totals
+    describe the selected rows of the dunning account, which need not equal the ordinary statement.
+    """
+    items = tuple(item for item in result.open_items if (
+        period[0] <= day <= period[1] if (day := due_day(item)) is not None else item.open_amount > 0))
+    soll = sum((item.soll for item in items), Decimal("0.00"))
+    ist = sum((item.ist for item in items), Decimal("0.00"))
+    due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
+    return replace(result, open_items=items, soll_total=soll, ist_total=ist, balance=soll - ist,
+                   due_balance=due_balance, not_yet_due_balance=soll - ist - due_balance)
 
 
 def find_overdue_items(

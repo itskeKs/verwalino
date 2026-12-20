@@ -406,3 +406,23 @@ async def test_a_batch_and_single_notice_read_repayments_across_years_outside_th
             assert batch_draft['principal_amount'] == expected
             issued = await api.post(f"/api/dunning/{batch_draft['id']}/issue")
             assert issued.status_code == 200, issued.text
+
+
+async def test_the_monitor_and_half_year_notices_count_the_same_settled_refund_and_assigned_rent(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        reference = '2026-09-15'
+        baseline = await overdue_count(api, reference)
+        lease, account = await new_lease(api, w, valid_from='2026-01-01', rent='500.00', number='Half-year refunds')
+        for month in range(1, 10):
+            await pay(api, w, lease, account, '450.00' if month == 9 else '500.00', 2026, month, f'2026-{month:02d}-02')
+        await pay(api, w, lease, account, '50.00', None, None, '2026-02-01', direction='OUT')
+        await pay(api, w, lease, account, '50.00', None, None, '2026-08-10')
+        whole = await notice(api, w, lease, '2026-01-01', '2026-12-31', reference)
+        first = await notice(api, w, lease, '2026-01-01', '2026-06-30', reference)
+        second = await notice(api, w, lease, '2026-07-01', '2026-12-31', reference)
+        assert (first.status_code, first.json().get('detail')) == NOTHING_OVERDUE
+        assert whole.status_code == second.status_code == 201
+        assert whole.json()['included_items'] == second.json()['included_items']
+        assert [(row['period_month'], row['open_amount']) for row in whole.json()['included_items']] == [(9, '50.00')]
+        assert await overdue_count(api, reference) == baseline + 1

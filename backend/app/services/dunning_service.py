@@ -719,10 +719,8 @@ class DunningService:
 
         The statement is the one the draft was made with: the same call over the same period, scope and date. A scoped
         draft reads the period of its scope context, an unscoped one the period it stored (`period_start`, `period_end`,
-        #1070), so a month the period cut is the day-accurate Soll the draft froze. A draft made before the period was
-        stored reads the complete calendar years of its items (a surplus is set off within a calendar year, so the years
-        are what decides the Ist of a month; an edge month such a draft cut shows whole, which is why it is told to choose
-        whole months). Always as of the draft's issue date, which is the reference date the draft was made with. A
+        #1070). The whole lease account is allocated first and the period selects claims by due date (#1439). A draft
+        made before the period was stored selects dates in the complete calendar years of its items. Always as of the draft's issue date, which is the reference date the draft was made with. A
         refusal of the read is told by its structure, never by its sentence:
         a code that names unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be
         undone by an assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts
@@ -952,7 +950,7 @@ class DunningService:
             return
         counting = {(charge.period_year, charge.period_month): charge.amount
                     for charge in await PaymentService(self._session, self._org_id, self._user_id).unit_plan_charges(
-                        plan, unit.id, scope_context.period_start, scope_context.period_end)}
+                        plan, unit.id, plan.period_start, plan.period_end)}
         for (year, month), item in sorted(demanded.items()):
             soll, now = Decimal(item["soll"]), counting.get((year, month), Decimal("0.00"))
             if now != soll:

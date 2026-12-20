@@ -751,7 +751,6 @@ def account_statement(
     payments: list[PaymentInput],
     *, as_of: date | None = None, include_payment_dates: bool = False, set_off_surplus: bool = False,
     period: tuple[date, date] | None = None, period_charges: list[ExpectedCharge] | None = None,
-    dunning_period: tuple[date, date] | None = None,
 ) -> MietkontoResult:
     """Soll vs Ist per (period, type) -> offene Posten + Saldo (m6 section 3.1).
 
@@ -785,15 +784,9 @@ def account_statement(
     as every statement shows them, day-accurate in a month the period starts or ends in. The listed positions show
     this Soll; the Ist they hold is the one the set-off over the complete years left on them.
     """
-    # Dunning uses every yearless booking through the reference date, then selects the claims of its period.
-    # The annual set-off must run with its existing grouping before the remaining yearless money is settled (#1439).
-    if dunning_period is not None and as_of is None:
-        raise ValueError("Dunning positions need the reference date (as_of)")
     if set_off_surplus and as_of is None:
         raise ValueError("The set-off of a surplus needs the reference date (as_of)")
     payments = [p for p in payments if p.is_booked and not p.is_reversed and not p.is_reversal]
-    if dunning_period is not None:
-        payments = [p for p in payments if p.period_year is not None or p.value_date is None or p.value_date <= as_of]
     elsewhere = [p.signed_amount for p in payments
                  if p.other_scope and _in_period(p.period_year, p.period_month, period, p.value_date)]
     heating_periods = {(c.period_year, c.period_month) for c in expected_charges if c.payment_type == PT_HK_VORAUSZAHLUNG}
@@ -864,19 +857,12 @@ def account_statement(
     dated_ist: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
     # Aggregate Ist per key (booked, not reversed, not a reversal-of -> net).
     ist_by_key: dict[tuple[int | None, int | None, str], Decimal] = {}
-    hidden_yearless_ist: dict[tuple[int | None, int | None, str], Decimal] = {}
-    hidden_yearless_dates: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
     for p in payments:
         key = _ist_key(p)
-        # Other scopes' yearless money can settle assigned dues under #803/#806, but a notice's yearless
-        # claims are settled only within its own scope (#1439). Keep the hidden rows separate for set-off.
-        hidden = dunning_period is not None and p.period_year is None and p.other_scope
-        nets = hidden_yearless_ist if hidden else ist_by_key
-        dates_by_key = hidden_yearless_dates if hidden else dated_ist
         if (include_payment_dates or set_off_surplus or p.period_year is None) and p.value_date is not None:
-            daily = dates_by_key.setdefault(key, {})
+            daily = dated_ist.setdefault(key, {})
             daily[p.value_date] = daily.get(p.value_date, Decimal("0")) + p.signed_amount
-        nets[key] = nets.get(key, Decimal("0.00")) + p.signed_amount
+        ist_by_key[key] = ist_by_key.get(key, Decimal("0.00")) + p.signed_amount
 
     all_keys = set(soll_by_key) | set(ist_by_key)
     items: list[OpenItem] = []
@@ -936,22 +922,10 @@ def account_statement(
                 items.append(OpenItem(period_year=key[0], period_month=key[1], payment_type=key[2],
                     soll=soll, ist=held, open_amount=_money(soll - held), payment_changes=tuple(dated)))
     if set_off_surplus:
-        visible_count = len(items)
-        for key, ist in hidden_yearless_ist.items():
-            groups = _unassigned_groups(ist, sorted(hidden_yearless_dates.get(key, {}).items()), period)
-            items += [OpenItem(period_year=None, period_month=key[1], payment_type=key[2], soll=Decimal("0.00"),
-                               ist=held, open_amount=-held, payment_changes=tuple(dated)) for held, dated, _ in groups]
-        items = _set_off_surplus(items, as_of)[:visible_count]
+        items = _set_off_surplus(items, as_of)
         if not include_payment_dates:
             # A booking without a year keeps its dates: they are its due dates in a dunning (`dated_positions`, #1187).
             items = [item if item.period_year is None else replace(item, payment_changes=()) for item in items]
-    if dunning_period is not None:
-        # dunning imports OpenItem from this module; import its allocation only when the caller asks for it.
-        from app.engine.dunning import dunning_period_positions
-
-        items = dunning_period_positions(items, dunning_period)
-        # The allocation selected claims by their dates; the original row indices no longer apply.
-        outside_period.clear()
     if period is not None:
         # A position of money outside the period is no row of it; one that holds nothing any more (its money settled
         # other positions) changes no figure and stays listed, as it always was.
@@ -959,7 +933,6 @@ def account_statement(
                  and (index not in outside_period or not (item.ist or item.open_amount))]
         if period_charges is not None:
             items = _show_period_soll(items, period_charges)
-    if period is not None or dunning_period is not None:
         soll_total = sum((item.soll for item in items), Decimal("0.00"))
         ist_total = sum((item.ist for item in items), Decimal("0.00"))
     due_balance = None

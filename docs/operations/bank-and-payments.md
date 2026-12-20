@@ -406,12 +406,14 @@ the same interest) on every day of the year, also across New Year.
   per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
-- **Repayment across years (#1439).** Notices, draft checks and the deadline monitor use all yearless receipts
-  through the reference date, left after the tenant's annual set-off. A receipt without a year settles the oldest
-  outstanding refund of the same type and month key, including across New Year and when valued before the refund.
-  The selected period or plan chooses which remaining claims are shown by their due dates. Refund repayment stays
-  within the accounting scope, and for Hausgeld within the unit and debtor group, including repayment after the plan ends.
-  A December-only notice counts a January repayment through its reference date, just as the monitor does.
+- **Repayment across years (#1439).** Notices, draft checks and the deadline monitor allocate the whole account
+  independently of the notice period. The tenant's annual set-off uses each year's net yearless credit and other
+  surplus to settle assigned dues of that year and type first. Remaining yearless receipts through the reference
+  date settle the oldest outstanding refund of the same type and month key, including across New Year and when
+  valued before the refund. A lease counts its booked payments whichever scope's account received them (#803).
+  Unit accounts keep repayment within the accounting scope, unit and debtor group. The selected period or plan
+  then chooses which allocated claims are shown by their due dates. A December-only notice counts a January
+  repayment through its reference date, just as the monitor does.
   Of 50,00 EUR refunded on 20.12.2026 and 20,00 EUR returned on 05.01.2027,
   30,00 EUR remains due on 20.12.2026. A further 30,00 EUR clears it. Annual statement figures stay unchanged.
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
@@ -458,24 +460,21 @@ notice is frozen):
    made, because that is not always true (see the part month below). Only
    the open principal is compared: a Soll and an Ist that both moved by the same amount leave the open amount as it
    was, so the draft is issued; a payment that was booked and reversed (Storno) before the issue changes nothing, nor
-   does a payment of another lease, another month or another item. A payment of the same lease counts whichever
+   does a payment of another lease. A surplus from another month can change the principal under #806. A payment of the same lease counts whichever
    accounting scope's account received it (#803). An item whose due date moved without its open amount changing
-   does not refuse the issue, and fees and interest are not read again. A draft made for part of a month
-   keeps that part month's Soll because it is read the way it was made (#1070): a draft in an accounting scope stores its
-   period in its scope context, a draft without one stores it in `dunning_notice.period_start` and `period_end`
-   (both or neither, start not after end, frozen with the notice when it is issued), and the issue reads the lease's
-   account over that period, the same call with the same period, scope and date as the draft was made with. The
-   statement lists the Soll of a month the period cut day by day (largest remainder, ADR-0005) and holds the Ist of
-   the whole month, so the open amount of that item is the day-accurate Soll less what was paid: with a Kaltmiete of
-   700,00 € from 01.01.2026, a draft from 15.01. to 28.02.2026 demands 383,87 € (17 of 31 days) for January and
-   700,00 € for February; 200,00 € paid on January after the draft leave 183,87 € open, and the issue is refused with
-   that figure. The period is read by this check and by nothing else: the API does not show it and no letter prints it.
+   does not refuse the issue when the claim remains in the period, and fees and interest are not read again.
+   A draft in an accounting scope stores its period in its scope context; a draft without one stores it in
+   `dunning_notice.period_start` and `period_end` (both or neither, start not after end, frozen with the notice
+   when it is issued). Creation and issue allocate the whole lease account, then select the claims by due date
+   inside that period (#1439). A rent of 700,00 € due on 06.01.2026 is selected by a notice from 01.01. to
+   15.01.2026 at 700,00 € and excluded by a notice starting 15.01.2026. A payment of 200,00 € assigned to
+   January after the draft leaves 500,00 € open, and the issue is refused with that figure. Assigned payments
+   retain their booked keys even when their value dates lie after the draft's reference date. The ordinary
+   statement continues to show the day-accurate Soll of a period that cuts a month. A legacy draft that froze
+   that part-month amount is refused if the allocated claim now owes a different amount or is outside its period.
    **Only a draft made before the period was stored** (both columns null; nothing is backfilled, because the
-   period cannot be derived from the stored rows) is read over the complete calendar years of its items, where a
-   month is whole; if its period cut a month it cannot be issued although nothing moved: the refusal names the part it
-   demanded and the whole month the account holds, asks to delete the draft and ends with „Wählen Sie dabei als
-   Zeitraum ganze Monate.“ That is the one sentence the hint is left for: a draft that stores its period, or has a scope
-   context, never gets it, and a new draft over the same cut period issues.
+   period cannot be derived from the stored rows) selects claims over the complete calendar years of its items.
+   When refused, its sentence asks to delete the draft and ends with „Wählen Sie dabei als Zeitraum ganze Monate.“
 
    Where the read cannot be made, the notice is not issued either, and the refusal says what to do (unknown is
    never zero and never unchanged), told by the structure of the refusal, never by its sentence:
@@ -492,8 +491,9 @@ notice is frozen):
    item. The Soll of an item stays the one the draft froze: an owner draft stores no plan (a draft in an
    accounting scope stores it, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
    paid is read again, from the owner's booked payments of that property (a Storno or a reversed booking counts
-   nothing, a refund counts negative, and a payment of another owner, another property, another month, another type or,
-   in an accounting scope, of a sibling scope's account is no payment of the item). The Soll of a special levy is the
+   nothing and a refund counts negative). Only credits for the same unit, debtor group, scope and payment type
+   can settle the claim. A credit weighed by an open levy counts against that levy even when its booking
+   names another month. The Soll of a special levy is the
    exception: it is read from the owner's live allocations, so that a month with several levies still gives what was
    paid to the levy due first, as the notice was made. Any difference, in either direction (a payment, a part payment,
    an overpayment, a refund or a Storno after the draft), refuses the issue with 409 `dunning_principal_changed` and a
@@ -503,10 +503,9 @@ notice is frozen):
    says „0,00 € offen“, an overpaid one names the negative amount („-50,00 €“). The draft stays a draft; the new draft
    demands what is open, and when nothing is overdue any more, there is none (422). A draft that nothing moved, a payment
    booked and reversed before the issue, and a payment that is not part of the account of the item leave the draft as
-   it was. The payments are read through the selection the draft was made with and for the period it was made for: a
-   payment with a year counts by that year, one without a year only when its value date lies in the period, so a
-   refund booked after the draft whose value date lies outside the period (and which has no year) changes nothing,
-   and one inside it does; the period is inclusive of both days. A draft in an accounting scope reads the period of its
+   it was. The recheck includes yearless bookings through the draft's reference date, including repayments
+   outside its period. Only after allocation does the period select claims by due date, including both endpoints.
+   A draft in an accounting scope reads the period of its
    scope context; a draft without one stores its period in `period_start` and `period_end` of the notice, the columns of
    a tenant draft without a scope (read by this check alone, shown neither by the API nor in the notice's letter; the
    organization export carries them with the rest of the row) and reads that period. Revision 0228 moved the internal

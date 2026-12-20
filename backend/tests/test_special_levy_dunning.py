@@ -310,7 +310,6 @@ async def test_multiple_levies_and_actual_payment_matching(levy_db, levy_fixture
         await book_payment(api, ids, '8000.00', owner=ids['owners'][1])
         await book_payment(api, ids, '9000.00', payment_type='HAUSGELD_VORSCHUSS')
         await book_payment(api, ids, '7000.00', payment_type='RUECKLAGENANTEIL')
-        await book_payment(api, ids, '6000.00', period_month=5)
         draft_payment = await api.post('/api/payments', json={'bank_account_id': str(ids['bank']), 'amount': '5000.00', 'direction': 'IN', 'value_date': '2026-06-15', 'payment_type': 'SONDERZAHLUNG', 'owner_profile_id': str(ids['owners'][0]), 'period_year': 2026, 'period_month': 6})
         assert draft_payment.status_code == 201, draft_payment.text
         early = await api.post('/api/dunning/owner', json=dunning_body(ids))
@@ -320,6 +319,17 @@ async def test_multiple_levies_and_actual_payment_matching(levy_db, levy_fixture
         assert late.status_code == 201, late.text
         assert late.json()['principal_amount'] == '2600.00'
         assert {item['due_date'] for item in late.json()['included_items']} == {'2026-06-15', '2026-06-25'}
+        # No levy is due in May. The unit credit therefore names the only open levy month
+        # on the value date (June). Both windows see that credit against the June claims.
+        await book_payment(api, ids, '6000.00', period_month=5)
+        for start in ('2026-05-01', '2026-06-01'):
+            settled = await api.post('/api/dunning/owner', json=dunning_body(
+                ids, period_start=start, reference_date='2026-06-26'))
+            assert settled.status_code == 422, settled.text
+            assert settled.json()['detail'] == (
+                'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum '
+                'zum Stichtag keine überfälligen Beträge.'
+            )
 
 
 @pytest.mark.asyncio

@@ -25,12 +25,13 @@ from __future__ import annotations
 
 import ast
 import inspect
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from app.engine.dunning import assemble_dunning, find_overdue_items
+from app.engine.dunning import assemble_dunning, dunning_account, find_overdue_items
 
 pytestmark = pytest.mark.no_db
 
@@ -128,8 +129,9 @@ def test_every_reader_of_yearless_positions_has_cross_year_coverage():
         "dated_positions": {"engine/dunning.py:_dunning_positions", "services/dunning_service.py:_require_unit_group_unchanged",
                             "services/dunning_service.py:_require_principal_unchanged"},
         "_dunning_positions": {"engine/dunning.py:find_overdue_items", "engine/dunning.py:open_principal_by_item",
-                               "engine/dunning.py:dunning_period_positions"},
-        "dunning_period_positions": {"engine/mietkonto.py:account_statement"},
+                               "engine/dunning.py:dunning_account"},
+        "dunning_account": {"services/payment_service.py:tenant_statement_in_current_scope", "engine/unit_account.py:unit_account"},
+        "select_dunning_period": {"services/payment_service.py:tenant_statement_in_current_scope", "engine/unit_account.py:unit_account"},
         "find_overdue_items": {"services/dunning_service.py:tenant_basis", "services/dunning_service.py:create_dunning_for_unit",
                                "services/fristen_service.py:_overdue_in"},
         "open_principal_by_item": {"services/dunning_service.py:_open_principals_now",
@@ -149,22 +151,33 @@ def test_every_reader_of_yearless_positions_has_cross_year_coverage():
 
 def test_yearless_dunning_readers_select_the_dunning_account():
     """The period and cross-year receipt tests exercise every notice reader, including the batch via tenant_basis."""
-    expected = {
-        'services/dunning_service.py:tenant_basis': 'account_statement_for_lease',
-        'services/dunning_service.py:_open_principals_now': 'account_statement_for_lease',
-        'services/dunning_service.py:create_dunning_for_unit': 'unit_account',
-        'services/dunning_service.py:_unit_account_now': 'unit_account',
-        'services/fristen_service.py:_overdue_count': 'tenant_statement_in_current_scope',
-        'services/fristen_service.py:_owner_overdue_count': 'unit_account',
-    }
-    found = {}
+    expected = Counter({
+        ('services/dunning_service.py:tenant_basis', 'account_statement_for_lease', True): 1,
+        ('services/dunning_service.py:_open_principals_now', 'account_statement_for_lease', True): 1,
+        ('services/dunning_service.py:create_dunning_for_unit', 'unit_account', True): 1,
+        ('services/dunning_service.py:_unit_account_now', 'unit_account', True): 1,
+        ('services/fristen_service.py:_overdue_count', 'tenant_statement_in_current_scope', True): 1,
+        ('services/fristen_service.py:_owner_overdue_count', 'unit_account', True): 2,
+    })
+    reader_functions = {function for function, _, _ in expected}
+    target_names = {target for _, target, _ in expected}
+    found = Counter()
     for module, tree in _modules():
         for function in ast.walk(tree):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
+            name = f'{module}:{function.name}'
             for call in ast.walk(function):
-                if not isinstance(call, ast.Call) or not any(keyword.arg == 'for_dunning'
-                    and isinstance(keyword.value, ast.Constant) and keyword.value.value is True for keyword in call.keywords):
+                target = _called(call, target_names) if isinstance(call, ast.Call) else None
+                if target is None:
                     continue
-                found[f'{module}:{function.name}'] = _called(call, set(expected.values()))
+                enabled = any(keyword.arg == 'for_dunning' and isinstance(keyword.value, ast.Constant)
+                              and keyword.value.value is True for keyword in call.keywords)
+                if enabled or name in reader_functions:
+                    found[(name, target, enabled)] += 1
     assert found == expected
+
+
+def test_dunning_allocation_cannot_receive_a_notice_period():
+    assert list(inspect.signature(dunning_account).parameters) == [
+        'charges', 'payments', 'as_of', 'set_off_surplus', 'include_payment_dates']

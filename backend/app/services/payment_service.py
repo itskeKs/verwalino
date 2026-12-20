@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.booking_day import booking_date
+from app.engine.dunning import dunning_account, select_dunning_period
 from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
     HAUSGELD, RESERVE, net_received_in_period as transition_net_received, own_cash_credited,
@@ -58,7 +59,6 @@ from app.engine.mietkonto import (
     MietkontoResult,
     OwnerAdvanceChargeInput,
     PaymentInput,
-    TENANT_SOLL_TYPES,
     account_statement,
     derive_advance_total,
     derive_advance_credits_for_period,
@@ -900,35 +900,25 @@ class PaymentService:
         # cannot read come as amounts only and are shown as one summed amount.
         payments = await self._repo.list_for_lease(lease.id)
         elsewhere = await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in payments])
-        extra_years = set()
         if for_dunning:
-            # Include complete years with yearless money, so #806 consumes any surplus on the ordinary charges
-            # of its own year before the remaining money repays refunds. Only distinct booking years are needed.
-            extra_years = {p.value_date.year for p in (*payments, *elsewhere)
-                           if p.period_year is None and p.payment_type in TENANT_SOLL_TYPES
-                           and p.status == 'booked' and p.reversed_by_id is None and p.reverses_id is None
-                           and p.value_date is not None and p.value_date <= as_of
-                           and not years[0].year <= p.value_date.year <= years[1].year}
+            # Read the lease through the reference date independently of the notice period. Use full
+            # months (and the lease's own day-accurate edges) for the annual set-off, and all booked keys.
+            years = (lease.valid_from.replace(month=1, day=1), as_of.replace(month=12, day=31))
         charges = tenant_expected_charges(lc, *years, federal_state=prop.federal_state)
-        for year in sorted(extra_years):
-            charges += tenant_expected_charges(lc, date(year, 1, 1), date(year, 12, 31), federal_state=prop.federal_state)
-        period_charges = tenant_expected_charges(lc, period_start, period_end, federal_state=prop.federal_state)
 
         def counted(rows):
-            if for_dunning:
-                return [p for p in rows if p.payment_type != "KAUTION" and (
-                    (p.period_year is None and (p.value_date is None or p.value_date <= as_of))
-                    or (p.period_year is not None and (years[0].year <= p.period_year <= years[1].year
-                                                     or p.period_year in extra_years)))]
-            return [p for p in self._scope_payments_to_period(rows, *years) if p.payment_type != "KAUTION"]
+            selected = rows if for_dunning else self._scope_payments_to_period(rows, *years)
+            return [p for p in selected if p.payment_type != "KAUTION"]
 
         inputs = await self._tenant_payment_inputs(lease, rent_changes, counted(payments))
         inputs += [replace(row, other_scope=True) for row in await self._tenant_payment_inputs(lease, rent_changes, counted(elsewhere))]
-        # Annual set-off (#806) and the period's day-accurate Soll are shared with the statement; dunning settles
-        # the remaining yearless money across years before selecting claims by their due date (#1439).
+        if for_dunning:
+            allocated = dunning_account(charges, inputs, as_of=as_of, set_off_surplus=True,
+                                        include_payment_dates=include_payment_dates)
+            return select_dunning_period(allocated, (period_start, period_end))
+        period_charges = tenant_expected_charges(lc, period_start, period_end, federal_state=prop.federal_state)
         return account_statement(charges, inputs, as_of=as_of, include_payment_dates=include_payment_dates,
-                                 set_off_surplus=True, period=(period_start, period_end), period_charges=period_charges,
-                                 dunning_period=(period_start, period_end) if for_dunning else None)
+                                 set_off_surplus=True, period=(period_start, period_end), period_charges=period_charges)
 
     async def _owner_plan_inputs(self, plan: EconomicPlan):
         """Frozen owner advances, dated ownership and the property of a plan's Hausgeld Soll."""
@@ -1104,14 +1094,21 @@ class PaymentService:
             if sphere is not None and (period_start < plan.period_start or period_end > plan.period_end):
                 raise HTTPException(422, 'Report period is outside economic plan')
             if plan.status == "finalized" and frozen_charges is None:
-                charges = await self.unit_plan_charges(plan, unit.id, period_start, period_end)
+                charges = await self.unit_plan_charges(plan, unit.id, plan.period_start if for_dunning else period_start,
+                                                       plan.period_end if for_dunning else period_end)
 
         basis = await self._property_credits(unit.property_id, sphere, plan)
         account, credits = self._unit_account_of(
             unit, basis, charges, period_start, period_end, as_of or booking_date(datetime.now(timezone.utc)),
             include_payment_dates, for_dunning=for_dunning)
-        await self._require_owner_profiles_readable(
-            {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
+        # Dunning may allocate other debtor groups outside the notice period. Only the groups
+        # it shows (including settled claims for draft checks) and the ownership it names need access.
+        owners = {h.owner_profile_id for h in account.owners}
+        if for_dunning:
+            owners.update(owner for entry in account.items for owner in entry.debtors or ())
+        else:
+            owners.update(c.owner_profile_id for c in credits)
+        await self._require_owner_profiles_readable(owners)
         return account
 
     async def unit_accounts(
@@ -1174,7 +1171,7 @@ class PaymentService:
         """The account of one unit from the credits its property's accounts share, and the credits it counts (#1125)."""
         levies: dict[uuid.UUID, list] = {}
         for allocation, due in basis.levies:
-            if allocation.unit_id == unit.id and period_start <= due <= period_end:
+            if allocation.unit_id == unit.id and (for_dunning or period_start <= due <= period_end):
                 levies.setdefault(allocation.special_levy_id, [due, Decimal('0.00')])[1] += allocation.amount
         charges = [*charges, *(ExpectedCharge(period_year=due.year, period_month=due.month, payment_type="SONDERZAHLUNG",
                                               amount=amount, due_date=due) for due, amount in sorted(levies.values()))]
@@ -1186,12 +1183,17 @@ class PaymentService:
             amount = sum((share.amount for share in mine), Decimal('0.00'))
             if amount and payment.reversed_by_id is None and payment.reverses_id is None:
                 credited.append((payment, amount, mine[0]))
-        counted = {p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
+        counted = {p.id for p, _, _ in credited} if for_dunning else {
+            p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
         credits = []
         for p, amount, share in credited:
+            # A yearless levy payment can acquire an assigned key from credit_to_units. Check the
+            # original value date before conversion, so it cannot settle a claim before that date.
+            if for_dunning and p.period_year is None and p.value_date > as_of:
+                continue
             # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
             year, month = credit_key(share, p.period_year, p.period_month)
-            if p.id in counted or (for_dunning and year is None and p.value_date <= as_of):
+            if p.id in counted:
                 credits.append(PaymentInput(
                     payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
                     period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))

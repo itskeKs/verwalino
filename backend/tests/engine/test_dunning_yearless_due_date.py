@@ -14,16 +14,19 @@ is pure, and the reference date is the only date a notice is judged on.
 from __future__ import annotations
 
 import inspect
+import random
 import uuid
-from datetime import date
+from collections import Counter
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
 
 from app.engine import dunning
 from app.engine.dunning import (
-    OverdueItem, UnknownDueDate, assemble_dunning, dated_positions, find_overdue_items, item_identity, item_key,
-    open_item_identity, open_principal_by_item,
+    OverdueItem, UnknownDueDate, assemble_dunning, dated_positions, dunning_account, find_overdue_items, item_identity, item_key,
+    open_item_identity, open_principal_by_item, select_dunning_period,
 )
 from app.engine.mietkonto import ExpectedCharge, OpenItem, PaymentInput, account_statement
 
@@ -514,7 +517,120 @@ def test_yearless_dunning_keeps_assigned_rent_set_off_and_settles_only_the_remai
     rent = ExpectedCharge(2026, 4, 'KALTMIETE', D('100.00'), due_date=date(2026, 4, 3))
     payments = [booked('100.00', date(2026, 2, 1), direction='IN', payment_type='KALTMIETE'),
                 booked('100.00', date(2026, 5, 15), payment_type='KALTMIETE')]
-    result = account_statement([rent], payments, as_of=reference, set_off_surplus=True, period=period,
-                               dunning_period=period)
-    assert shown(overdue_of(result, reference)) == [(None, None, 'KALTMIETE', D('100.00'), date(2026, 5, 15))]
-    assert next(item for item in result.open_items if item.period_year == 2026).open_amount == D('0.00')
+    result = select_dunning_period(dunning_account([rent], payments, as_of=reference, set_off_surplus=True), period)
+    assert shown(overdue_of(result, reference)) == [(2026, 4, 'KALTMIETE', D('100.00'), date(2026, 4, 3))]
+
+
+# --- selection after allocation (#1439, round 2) ----------------------------------------------------------------------
+
+
+def rent_ledger(months, rent, shortfalls, payment_type="KALTMIETE"):
+    charges = []
+    payments = []
+    for year, month in months:
+        due = date(year, month, 3)
+        charges.append(ExpectedCharge(year, month, payment_type, D(rent), due_date=due))
+        paid = D(rent) - D(shortfalls.get((year, month), 0))
+        if paid:
+            payments.append(booked(paid, due, direction="IN", year=year, month=month, payment_type=payment_type))
+    return charges, payments
+
+
+def lease_notice(charges, payments, reference, period):
+    result = select_dunning_period(dunning_account(charges, payments, as_of=reference, set_off_surplus=True), period)
+    return overdue_of(result, reference)
+
+
+def claim(amount, due, *, assigned=False, payment_type="KALTMIETE"):
+    return (due.year if assigned else None, due.month if assigned else None, payment_type, D(amount), due)
+
+
+def test_a_cross_year_notice_and_its_three_periods_demand_the_same_claims():
+    charges, payments = rent_ledger([(y, m) for y in (2025, 2026) for m in range(1, 13)],
+                                    500, {(2026, 6): 500})
+    payments += [booked("20", date(2025, 7, 31), payment_type="KALTMIETE"),
+                 booked("50", date(2026, 5, 25), payment_type="KALTMIETE"),
+                 booked("20", date(2026, 12, 12), direction="IN", payment_type="KALTMIETE")]
+    reference = date(2027, 1, 15)
+    periods = [(date(2025, 1, 1), date(2026, 12, 31)), (date(2025, 1, 1), date(2025, 12, 31)),
+               (date(2026, 1, 1), date(2026, 6, 30)), (date(2026, 7, 1), date(2026, 12, 31))]
+    expected = [claim("50", date(2026, 5, 25)), claim("500", date(2026, 6, 3), assigned=True)]
+    assert [shown(lease_notice(charges, payments, reference, period)) for period in periods] == [expected, [], expected, []]
+
+
+def test_a_refund_repaid_in_the_second_half_is_already_settled_in_the_first_half_notice():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 10)], 500, {(2026, 9): 50})
+    payments += [booked("50", date(2026, 2, 1), payment_type="KALTMIETE"),
+                 booked("50", date(2026, 8, 10), direction="IN", payment_type="KALTMIETE")]
+    reference = date(2026, 9, 15)
+    periods = [(date(2026, 1, 1), date(2026, 12, 31)), (date(2026, 1, 1), date(2026, 6, 30)),
+               (date(2026, 7, 1), date(2026, 12, 31))]
+    expected = [claim("50", date(2026, 9, 3), assigned=True)]
+    assert [shown(lease_notice(charges, payments, reference, period)) for period in periods] == [expected, [], expected]
+
+
+def test_annual_setoff_uses_only_the_net_yearless_credit_before_the_period_selects_claims():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 10)], 40, {(2026, 4): 40})
+    payments += [booked("50", date(2026, 2, 1), direction="IN", payment_type="KALTMIETE"),
+                 booked("30", date(2026, 5, 15), payment_type="KALTMIETE")]
+    reference = date(2026, 9, 15)
+    periods = [(date(2026, 4, 1), date(2026, 4, 30)), (date(2026, 5, 1), date(2026, 5, 31)),
+               (date(2026, 4, 1), date(2026, 12, 31)), (date(2026, 1, 1), date(2026, 12, 31))]
+    expected = [claim("20", date(2026, 4, 3), assigned=True)]
+    assert [shown(lease_notice(charges, payments, reference, period)) for period in periods] == [expected, [], expected, expected]
+
+
+def test_a_lease_refund_is_repaid_whichever_scopes_account_received_the_money():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 5)], 500, {})
+    refund = booked("50", date(2026, 3, 10), payment_type="KALTMIETE")
+    receipt = booked("50", date(2026, 3, 20), direction="IN", payment_type="KALTMIETE")
+    reference, period = date(2026, 4, 15), (date(2026, 1, 1), date(2026, 4, 15))
+    assert [shown(lease_notice(charges, payments + pair, reference, period)) for pair in (
+        [refund, replace(receipt, other_scope=True)], [replace(refund, other_scope=True), receipt])] == [[], []]
+
+
+@pytest.mark.parametrize("seed", range(1439, 2039))
+def test_notice_partitions_preserve_every_claim_and_the_ledger_debt(seed):
+    rng = random.Random(seed)
+    first, last = date(2024, 1, 1), date(2026, 12, 31)
+    reference = date(2027, 1, 15)
+    months = [(year, month) for year in range(2024, 2027) for month in range(1, 13)]
+    charges, payments = [], []
+    expected_principal = D(0)
+    for payment_type in ("KALTMIETE", "NK_VORAUSZAHLUNG"):
+        rent = rng.randint(40, 100)
+        shortfalls = {key: rng.randint(0, rent) for key in months}
+        dues, assigned = rent_ledger(months, rent, shortfalls, payment_type)
+        charges += dues
+        payments += [replace(p, other_scope=rng.choice([True, False])) for p in assigned]
+        # Independent annual balances: only net yearless credit can pay the assigned shortfall of
+        # that year. The remaining yearless money settles refunds across years, within its type.
+        residual_yearless = D(0)
+        for year in range(2024, 2027):
+            debt = sum((D(shortfalls[(year, month)]) for month in range(1, 13)), D(0))
+            net = D(0)
+            for _ in range(rng.randint(2, 12)):
+                amount = D(rng.randint(1, 250))
+                direction = rng.choice(["IN", "OUT"])
+                day = date(year, 1, 1) + timedelta(days=rng.randrange(365))
+                payments.append(replace(booked(amount, day, direction=direction, payment_type=payment_type),
+                                        other_scope=rng.choice([True, False])))
+                net += amount if direction == "IN" else -amount
+            setoff = min(debt, max(D(0), net))
+            expected_principal += debt - setoff
+            residual_yearless += net - setoff
+        expected_principal += max(D(0), -residual_yearless)
+
+    whole = lease_notice(charges, payments, reference, (first, last))
+    cuts = [first, *sorted(first + timedelta(days=offset) for offset in rng.sample(range(1, (last-first).days), 8)),
+            last + timedelta(days=1)]
+    partitions = []
+    for start, next_start in zip(cuts, cuts[1:]):
+        items = lease_notice(charges, payments, reference, (start, next_start - timedelta(days=1)))
+        assert all(start <= item.due_date < next_start for item in items)
+        partitions.extend(items)
+
+    def signature(items):
+        return Counter((item_identity(item), item.due_date, item.open_amount) for item in items)
+
+    assert (signature(partitions), total(whole)) == (signature(whole), expected_principal)

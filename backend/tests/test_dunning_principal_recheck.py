@@ -11,12 +11,13 @@ sentence says that the open assignments have to be done first (owner decision of
 unchanged. Fees and interest are not looked at again.
 
 A draft without an Abrechnungskreis stores the period it was made for (`dunning_notice.period_start`, `period_end`, #1070), and
-the issue reads the lease's statement over that period, the same call as the creation, so a month the period cuts (it
-starts or ends inside the month) is the day-accurate Soll the draft froze. Only a draft made before the period was stored
-(both columns null) is read over the complete calendar years of its items and is told to choose whole months.
+the issue allocates the whole lease account using the same call as creation, and the period selects the claims by due date
+(#1439). A draft made before the period was stored (both columns null) selects the complete calendar years of its items
+and is told to choose whole months when it cannot be issued.
 
 Tenant drafts only; the owner drafts of the same rule are `test_dunning_owner_principal_recheck.py` (#1065).
 """
+import json
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -33,13 +34,13 @@ from app.services.authorization_service import AuthorizationService
 from app.services.financial_scope_service import ScopeRequired
 from app.services.payment_service import PaymentService
 from tests.conftest import MIGRATOR_URL
-from tests.test_dunning_level_across_scopes import issue, prepare, two_scopes as two_scopes
+from tests.test_dunning_level_across_scopes import PREPARE_AND_ISSUE, give, issue, prepare, two_scopes as two_scopes
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_m7_dunning import (
     JANUARY, _escalation_account, _escalation_lease, _issue_notice, _pay_rent, _tenant_notice,
 )
 from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
-from tests.test_scoped_account_statements import add_payments, client, mutate
+from tests.test_scoped_account_statements import add_payments, client, mutate, statement_fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -250,31 +251,24 @@ async def test_a_draft_is_issued_only_while_the_paid_amounts_it_was_made_with_st
         assert (await issue(api, again))['principal_amount'] == case['again']
 
 
-async def test_a_part_month_draft_demands_its_own_soll_and_still_issues_when_nothing_was_paid(two_scopes):
+async def test_a_part_month_draft_selects_the_whole_claim_by_due_date(two_scopes):
     ids = two_scopes
     async with client(ids) as api:
-        # 10 February to 20 March 2025: 19 of 28 days of February and 20 of 31 days of March, each month's rent
-        # (500.00) and advance (100.00) shared by its days and rounded half up to the cent: 339.29 + 67.86 for February
-        # and 322.58 + 64.52 for March, 794.25 in all. The Soll is the draft's; the ledger of the whole month holds none
-        # of it paid.
+        # February's due day is outside 10 February to 20 March. March's rent and advance are both due in it.
         draft = await prepare(api, ids, 'scope', period=('2025-02-10', '2025-03-20'))
         assert [(row['period_month'], row['payment_type'], row['soll']) for row in draft['included_items']] == [
-            (2, 'KALTMIETE', '339.29'), (2, 'NK_VORAUSZAHLUNG', '67.86'),
-            (3, 'KALTMIETE', '322.58'), (3, 'NK_VORAUSZAHLUNG', '64.52')]
-        assert draft['principal_amount'] == '794.25'
+            (3, 'KALTMIETE', '500.00'), (3, 'NK_VORAUSZAHLUNG', '100.00')]
+        assert draft['principal_amount'] == '600.00'
         issued = await issue(api, draft)
-        assert (issued['principal_amount'], issued['included_items']) == ('794.25', draft['included_items'])
+        assert (issued['principal_amount'], issued['included_items']) == ('600.00', draft['included_items'])
 
 
-async def test_a_part_month_draft_names_the_open_amount_of_its_own_soll_after_a_payment(two_scopes):
+async def test_a_part_month_draft_names_the_open_amount_of_the_selected_claim_after_a_payment(two_scopes):
     ids = two_scopes
     async with client(ids) as api:
         draft = await prepare(api, ids, 'scope', period=('2025-02-10', '2025-03-20'))
-        await book(ids, [pay('100.00')], {}, AFTER)
-        # 339.29 owed for the days of February less 100.00 paid; not the 400.00 that the whole month would leave.
-        assert await refused(api, draft, MOVED) == (
-            'Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2025 339,29 €, '
-            'im Mietkonto sind dafür 239,29 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.')
+        await book(ids, [pay('100.00', month=3)], {}, AFTER)
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 03/2025', '500,00', '400,00')
 
 
 # --- the paid amounts cannot be read safely: unknown --------------------------------------------------------------
@@ -370,22 +364,17 @@ async def test_a_tenant_draft_without_a_scope_issues_as_drafted_when_nothing_was
 
 # --- a draft without a scope over a period that cuts a month (#1070) ----------------------------------------------------
 #
-# The lease owes 700.00 rent from 1 January 2026 and nothing else. A month the period starts or ends in is shared by its
-# days, largest remainder (ADR-0005), written by hand: January has 31 days, 17 of them from the 15th (700.00 x 17 / 31 =
-# 383.8709, so 383.87), February 28 days, 14 of them to the 14th (700.00 x 14 / 28 = 350.00), March 31 days, 14 of them to
-# the 14th (700.00 x 14 / 31 = 316.1290, so 316.13). A whole month holds the whole 700.00.
-#   period: what the draft is made over; soll: the Soll of its items (month, amount); drafted: its principal; paid_month:
-#   the month a payment of 200.00 after the draft is assigned to; open_now: what that month holds open then
+# The lease owes 700.00 rent each month. The period names the due dates it includes; its boundaries do not prorate rent.
 PART_MONTH_DRAFTS = {
     'the period starts inside a month': dict(
-        period=('2026-01-15', '2026-02-28', '2026-03-05'), soll=[(1, '383.87'), (2, '700.00')], drafted='1083.87',
-        paid_month=1, open_now='183,87', demanded='383,87'),
+        period=('2026-01-15', '2026-02-28', '2026-03-05'), soll=[(2, '700.00')], drafted='700.00',
+        paid_month=2, open_now='500,00', demanded='700,00'),
     'the period ends inside a month': dict(
-        period=('2026-01-01', '2026-02-14', '2026-03-05'), soll=[(1, '700.00'), (2, '350.00')], drafted='1050.00',
-        paid_month=2, open_now='150,00', demanded='350,00'),
+        period=('2026-01-01', '2026-02-14', '2026-03-05'), soll=[(1, '700.00'), (2, '700.00')], drafted='1400.00',
+        paid_month=2, open_now='500,00', demanded='700,00'),
     'the period starts and ends inside a month': dict(
-        period=('2026-01-15', '2026-03-14', '2026-04-20'), soll=[(1, '383.87'), (2, '700.00'), (3, '316.13')],
-        drafted='1400.00', paid_month=3, open_now='116,13', demanded='316,13'),
+        period=('2026-01-15', '2026-03-14', '2026-04-20'), soll=[(2, '700.00'), (3, '700.00')],
+        drafted='1400.00', paid_month=3, open_now='500,00', demanded='700,00'),
 }
 
 
@@ -430,7 +419,7 @@ async def test_a_payment_after_a_part_month_draft_refuses_it_with_the_figures_of
         lease, account = await unscoped_lease(api, w)
         draft = await _tenant_notice(api, w, lease, *case['period'])
         await _pay_rent(api, w, lease, account, case['paid_month'], '2026-04-25', '200.00')
-        # The day-accurate Soll less the 200.00 paid, and no hint to choose whole months: the draft stored its period.
+        # The complete selected claim less the 200.00 paid: the period cannot alter its principal.
         assert await refused(api, draft, MOVED) == moved_sentence(
             f"Kaltmiete {case['paid_month']:02d}/2026", case['demanded'], case['open_now'])
         again = await _tenant_notice(api, w, lease, *case['period'])
@@ -438,47 +427,43 @@ async def test_a_payment_after_a_part_month_draft_refuses_it_with_the_figures_of
         await _issue_notice(api, again['id'])
 
 
-@pytest.mark.parametrize('paid,open_now', [('100.00', '283.87'), ('383.87', None)])
-async def test_a_part_payment_before_the_draft_leaves_the_open_amount_of_the_part_month(rent_world, paid, open_now):
-    """January from the 15th owes 383.87: 100.00 paid leave 283.87 open (383.87 - 100.00), paid in full it is no item."""
+@pytest.mark.parametrize('paid,open_now', [('100.00', '600.00'), ('700.00', None)])
+async def test_a_part_payment_before_the_draft_leaves_the_open_amount_of_the_selected_month(rent_world, paid, open_now):
     w = rent_world
     async with api_client(w) as api:
         lease, account = await unscoped_lease(api, w)
-        await _pay_rent(api, w, lease, account, 1, '2026-02-10', paid)
-        draft = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts inside a month']['period'])
-        if open_now is None:
-            assert [row['period_month'] for row in draft['included_items']] == [2]
-            assert draft['principal_amount'] == '700.00'
-        else:
-            assert [(row['period_month'], row['soll'], row['ist'], row['open_amount']) for row in draft['included_items']] == [
-                (1, '383.87', paid, open_now), (2, '700.00', '0.00', '700.00')]
-            assert draft['principal_amount'] == '983.87'
-        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert issued.status_code == 200, issued.text
-        assert issued.json()['included_items'] == draft['included_items']
+        await _pay_rent(api, w, lease, account, 2, '2026-02-10', paid)
+        draft = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts and ends inside a month']['period'])
+        expected = [(3, '700.00', '0.00', '700.00')]
+        if open_now is not None:
+            expected.insert(0, (2, '700.00', paid, open_now))
+        assert [(row['period_month'], row['soll'], row['ist'], row['open_amount']) for row in draft['included_items']] == expected
+        assert Decimal(draft['principal_amount']) == Decimal('700.00') + Decimal(open_now or '0.00')
+        issued = await issue(api, draft)
+        assert issued['included_items'] == draft['included_items']
 
 
-async def test_a_part_month_overpaid_after_the_draft_is_refused_with_the_credit_it_holds(rent_world):
-    """400.00 paid on January from the 15th (383.87): the month is read in full for the set-off (700.00, so 400.00 is no
-    surplus there) and shown with the Soll of the period, so the position holds 383.87 - 400.00 = -16.13 open."""
+async def test_a_selected_month_overpaid_after_the_draft_is_refused_with_the_remaining_amount(rent_world):
     w = rent_world
     async with api_client(w) as api:
         lease, account = await unscoped_lease(api, w)
-        draft = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts inside a month']['period'])
-        await _pay_rent(api, w, lease, account, 1, '2026-04-25', '400.00')
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '383,87', '-16,13')
-        again = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts inside a month']['period'])
-        assert (again['principal_amount'], [row['period_month'] for row in again['included_items']]) == ('700.00', [2])
+        period = PART_MONTH_DRAFTS['the period starts and ends inside a month']['period']
+        draft = await _tenant_notice(api, w, lease, *period)
+        await _pay_rent(api, w, lease, account, 2, '2026-04-25', '800.00')
+        # The surplus of 100.00 settles January first; the draft for February and March must be refused.
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 02/2026', '700,00', '0,00')
+        again = await _tenant_notice(api, w, lease, *period)
+        assert (again['principal_amount'], [row['period_month'] for row in again['included_items']]) == ('700.00', [3])
         await _issue_notice(api, again['id'])
 
 
-async def test_a_part_month_overpaid_before_the_draft_is_no_item_and_the_draft_issues(rent_world):
+async def test_a_selected_month_overpaid_before_the_draft_is_no_item_and_the_draft_issues(rent_world):
     w = rent_world
     async with api_client(w) as api:
         lease, account = await unscoped_lease(api, w)
-        await _pay_rent(api, w, lease, account, 1, '2026-02-10', '400.00')
-        draft = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts inside a month']['period'])
-        assert (draft['principal_amount'], [row['period_month'] for row in draft['included_items']]) == ('700.00', [2])
+        await _pay_rent(api, w, lease, account, 2, '2026-02-10', '800.00')
+        draft = await _tenant_notice(api, w, lease, *PART_MONTH_DRAFTS['the period starts and ends inside a month']['period'])
+        assert (draft['principal_amount'], [row['period_month'] for row in draft['included_items']]) == ('700.00', [3])
         assert (await api.post(f"/api/dunning/{draft['id']}/issue")).status_code == 200
 
 
@@ -492,11 +477,11 @@ async def test_a_storno_decides_a_part_month_draft_by_when_it_was_booked(rent_wo
         payment = await _pay_rent(api, w, lease, account, 2, '2026-02-10', '383.87')
         assert (await api.post(f'/api/payments/{payment}/reverse')).status_code == 201
         before = await _tenant_notice(api, w, lease, *period)
-        assert before['principal_amount'] == '1083.87'
+        assert before['principal_amount'] == '700.00'
         await _issue_notice(api, before['id'])
         payment = await _pay_rent(api, w, lease, account, 2, '2026-02-11', '383.87')
         draft = await _tenant_notice(api, w, lease, *period)
-        assert [(row['period_month'], row['open_amount']) for row in draft['included_items']] == [(1, '383.87'), (2, '316.13')]
+        assert [(row['period_month'], row['open_amount']) for row in draft['included_items']] == [(2, '316.13')]
         assert (await api.post(f'/api/payments/{payment}/reverse')).status_code == 201
         assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 02/2026', '316,13', '700,00')
 
@@ -519,9 +504,9 @@ async def test_another_lease_or_a_successor_lease_of_the_tenant_does_not_change_
             'unit_id': unit.json()['id'], 'tenant_profile_id': str(w['tenant']), 'valid_from': '2026-02-01', 'base_rent': '800.00',
             'advance_payment': '0.00'})
         assert successor.status_code == 201, successor.text
-        # The first lease ends on 31 January: from the 15th that is 17 of 31 days, 383.87, and nothing for February.
-        draft = await _tenant_notice(api, w, lease, '2026-01-15', '2026-02-28', '2026-03-05')
-        assert [(row['period_month'], row['soll']) for row in draft['included_items']] == [(1, '383.87')]
+        # The first lease ends on 31 January: the period ending on 15 January selects January's whole claim.
+        draft = await _tenant_notice(api, w, lease, '2026-01-01', '2026-01-15', '2026-03-05')
+        assert [(row['period_month'], row['soll']) for row in draft['included_items']] == [(1, '700.00')]
         for target, month in ((successor.json()['id'], 2), (other, 1)):
             await _pay_rent(api, w, target, account, month, '2026-03-06', '700.00' if target == other else '800.00')
         issued = await api.post(f"/api/dunning/{draft['id']}/issue")
@@ -530,7 +515,7 @@ async def test_another_lease_or_a_successor_lease_of_the_tenant_does_not_change_
 
 
 async def test_a_draft_of_december_is_read_as_of_its_own_date_and_a_booking_of_january_for_december_counts(rent_world):
-    """A lease from 1 June 2025, a draft over 15 to 31 December 2025 made on 20 December (17 of 31 days: 383.87). The issue
+    """A lease from 1 June 2025, a draft selecting the December 2025 rent made on 20 December (700.00). The issue
     reads the statement the draft was made with, over that period and as of the 20th, however late it is issued; a payment
     booked in January 2026 for December counts, since it is the position's payment."""
     w = rent_world
@@ -542,8 +527,8 @@ async def test_a_draft_of_december_is_read_as_of_its_own_date_and_a_booking_of_j
             'base_rent': '700.00', 'advance_payment': '0.00'})
         assert lease.status_code == 201, lease.text
         account = await _escalation_account(api, w, 'hidden_property')
-        draft = await _tenant_notice(api, w, lease.json()['id'], '2025-12-15', '2025-12-31', '2025-12-20')
-        assert [(row['period_year'], row['period_month'], row['soll']) for row in draft['included_items']] == [(2025, 12, '383.87')]
+        draft = await _tenant_notice(api, w, lease.json()['id'], '2025-12-01', '2025-12-15', '2025-12-20')
+        assert [(row['period_year'], row['period_month'], row['soll']) for row in draft['included_items']] == [(2025, 12, '700.00')]
         calls = []
         original = PaymentService.account_statement_for_lease
 
@@ -558,9 +543,9 @@ async def test_a_draft_of_december_is_read_as_of_its_own_date_and_a_booking_of_j
         assert payment.status_code == 201, payment.text
         assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
         with mock.patch.object(PaymentService, 'account_statement_for_lease', spy):
-            assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 12/2025', '383,87', '183,87')
+            assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 12/2025', '700,00', '500,00')
         # The same call and the same inputs as the creation: the lease, the period the draft stored, no scope, its own date.
-        assert calls == [(lease.json()['id'], date(2025, 12, 15), date(2025, 12, 31), None, date(2025, 12, 20))]
+        assert calls == [(lease.json()['id'], date(2025, 12, 1), date(2025, 12, 15), None, date(2025, 12, 20))]
 
 
 async def test_a_part_month_draft_whose_payments_cannot_be_read_is_never_issued_as_unchanged(rent_world, monkeypatch):
@@ -574,34 +559,43 @@ async def test_a_part_month_draft_whose_payments_cannot_be_read_is_never_issued_
         await untouched(api, draft)
 
 
-# A draft made before the period was stored (both columns null) is read as before: over the complete calendar years of
-# its items, so the month it cut shows whole there, and it is told to choose whole months on top of the new draft.
+async def old_part_month_draft(api, w, lease, amounts, *, period=None):
+    """Recreate a draft made under the old day-prorated rule, before or after period storage."""
+    from app.models.dunning_notice import LEASE_SOURCE_KEY
+
+    draft = await _tenant_notice(api, w, lease, '2026-01-01', '2026-02-28', '2026-03-05')
+    rows = [dict(row, soll=amounts[row['period_month']], open_amount=amounts[row['period_month']])
+            for row in draft['included_items'] if row['period_month'] in amounts]
+    # The API omits the private lease link that an unscoped draft needs at issue.
+    rows[0][LEASE_SOURCE_KEY] = str(lease)
+    principal = str(sum((Decimal(row['open_amount']) for row in rows), Decimal('0.00')))
+    start, end = (date.fromisoformat(day) for day in period) if period else (None, None)
+    await mutate(text("""UPDATE dunning_notice SET included_items=CAST(:rows AS jsonb),
+        principal_amount=:principal,total_amount=:principal,period_start=:start,period_end=:end WHERE id=:id"""),
+        {'rows': json.dumps(rows), 'principal': Decimal(principal), 'id': uuid.UUID(draft['id']), 'start': start, 'end': end})
+    return (await api.get(f"/api/dunning/{draft['id']}")).json()
+
+
 @pytest.mark.parametrize('paid,now', [(None, '700,00'), ('100.00', '600,00')])
 async def test_a_part_month_draft_made_before_the_period_was_stored_is_refused_with_the_whole_months_hint(rent_world, paid, now):
-    """Accepted for such a draft: nothing moved, and it is refused all the same, naming the day-accurate part it demanded
-    (383,87) and the whole month the account holds. The sentence claims no change since the draft was made."""
     w = rent_world
     async with api_client(w) as api:
         lease, account = await unscoped_lease(api, w)
-        draft = await _tenant_notice(api, w, lease, '2026-01-15', '2026-02-10', '2026-03-05')
+        draft = await old_part_month_draft(api, w, lease, {1: '383.87', 2: '250.00'})
         assert (draft['principal_amount'], [row['soll'] for row in draft['included_items']]) == ('633.87', ['383.87', '250.00'])
-        await made_before_the_period_was_stored(draft['id'])
         if paid is not None:
             await _pay_rent(api, w, lease, account, 1, '2026-03-01', paid)
         assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '383,87', now, old_draft=True)
 
 
-async def test_a_draft_made_before_the_period_was_stored_that_cut_only_its_last_month_is_refused_and_whole_months_issue(rent_world):
+@pytest.mark.parametrize('period', [None, ('2026-01-01', '2026-01-20')])
+async def test_an_old_part_month_draft_is_refused_and_the_whole_claim_issues(rent_world, period):
     w = rent_world
     async with api_client(w) as api:
         lease, _ = await unscoped_lease(api, w)
-        # 1 to 20 January: 20 of 31 days of 700.00 = 451.61 (half up); the account holds the whole 700.00 of January.
-        draft = await _tenant_notice(api, w, lease, '2026-01-01', '2026-01-20', '2026-02-20')
-        assert draft['principal_amount'] == '451.61'
-        assert await stored_period(draft['id']) == ('2026-01-01', '2026-01-20')
-        await made_before_the_period_was_stored(draft['id'])
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '451,61', '700,00', old_draft=True)
-        # The draft over the whole month demands what the account holds and is issued.
+        # The old rule demanded 20 of 31 days, 451.61. The whole monthly claim holds 700.00 open.
+        draft = await old_part_month_draft(api, w, lease, {1: '451.61'}, period=period)
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '451,61', '700,00', old_draft=period is None)
         whole = await _tenant_notice(api, w, lease, *JANUARY)
         assert whole['principal_amount'] == '700.00'
         await _issue_notice(api, whole['id'])
@@ -757,7 +751,7 @@ async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(ren
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
 
 
-async def test_a_scoped_tenant_refund_is_not_repaid_in_another_scope_after_its_period(two_scopes):
+async def test_a_scoped_tenant_refund_is_repaid_in_another_scope_after_its_period(two_scopes):
     ids = two_scopes
     # 2025 rent and advances hold 6200.00 open before the refund. January's 2026 rent is fully paid,
     # so the yearless repayment in January is still available after the annual set-off (#806).
@@ -769,5 +763,37 @@ async def test_a_scoped_tenant_refund_is_not_repaid_in_another_scope_after_its_p
         assert draft['principal_amount'] == '6250.00'
         await add_payments(ids, {'amount': '50.00', 'year': None, 'month': None, 'value_date': date(2026, 1, 5)})
         fresh = await prepare(api, ids, reference='2026-01-15')
-        assert fresh['principal_amount'] == '6250.00'
-        assert (await issue(api, draft))['principal_amount'] == '6250.00'
+        assert fresh['principal_amount'] == '6200.00'
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete (fällig am 20.12.2025)', '50,00', '0,00')
+
+
+async def test_both_rental_scopes_notices_and_monitors_count_a_repaid_refund_as_settled(migrator_session, scope_seed):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease', scope_end=date(2026, 12, 31))
+    for scope in ('scope', 'second_scope'):
+        await give(ids, 'clerk', scope, PREPARE_AND_ISSUE)
+    # June 2025 is overpaid by 500.00 and settles January. Pay the rest of the 2025 rent and all advances,
+    # plus the first four months of 2026. Other leases in the second scope contribute a fixed baseline.
+    await add_payments(ids, *[
+        {'year': year, 'month': month, 'type': kind, 'amount': amount, 'value_date': date(year, month, 2)}
+        for year, months in ((2025, range(1, 13)), (2026, range(1, 5))) for month in months
+        for kind, amount in (('KALTMIETE', '500.00'), ('NK_VORAUSZAHLUNG', '100.00'))
+        if not (year == 2025 and kind == 'KALTMIETE' and month in (1, 6))])
+    reference = '2026-04-15'
+    async with client(ids) as api:
+        async def monitor(scope):
+            response = await api.get('/api/fristen', params={'reference_date': reference, 'accounting_scope_id': str(ids[scope])})
+            assert response.status_code == 200, response.text
+            return next(row['detail'] for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
+
+        scopes = ('scope', 'second_scope')
+        baseline = [await monitor(scope) for scope in scopes]
+        await add_payments(ids, {'amount': '50.00', 'direction': 'OUT', 'year': None, 'month': None,
+                                 'scope': ids['scope'], 'bank': ids['bank'], 'value_date': date(2026, 3, 10)},
+                           {'amount': '50.00', 'year': None, 'month': None, 'value_date': date(2026, 3, 20)})
+        for scope in scopes:
+            notice = await api.post('/api/dunning/tenant', json={
+                'tenant_profile_id': str(ids['profile']), 'lease_agreement_id': str(ids['lease']),
+                'accounting_scope_id': str(ids[scope]), 'period_start': '2026-01-01', 'period_end': reference,
+                'reference_date': reference})
+            assert (notice.status_code, notice.json().get('detail')) == (422, 'No overdue items found for this tenant in the given period')
+        assert [await monitor(scope) for scope in scopes] == baseline

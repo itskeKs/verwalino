@@ -1,13 +1,8 @@
-"""The Soll of a month that a dunning period cuts, and what it leaves open (#1070).
+"""The Soll of a month that an ordinary tenant statement cuts (#1070).
 
-A draft over a period that starts or ends inside a month demands the day-accurate part of that month. Issuing the draft
-reads the lease's statement over the same period again, so the cut month must come out the same, to the cent: the parts
-of a split month add up to the monthly amount (largest remainder, ADR-0005), the cut month is listed with the Soll of the
-period and the Ist the whole month holds, and its open principal is `open_principal`, Soll less Ist half up, negative for
-a credit. Every figure is written by hand from the rule: a lease of 700.00 rent from 1 January 2026, nothing else.
-January and March have 31 days, February 28 (2026 is no leap year); the day count of a part is inclusive of both ends.
-
-Pure-function tests, no database: the call is the one `PaymentService.tenant_statement_in_current_scope` makes.
+An ordinary statement still shows the day-accurate part of a monthly charge, with the Ist left on the whole month
+by #806. These tests protect that arithmetic separately from dunning, whose period selects whole claims by due date
+(#1439). Every figure is written by hand for 700.00 monthly rent from 1 January 2026; the dates are inclusive.
 """
 import uuid
 from datetime import date

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from app.engine.dunning import dunning_account, select_dunning_period
 from app.engine.fristen import FederalState, owner_installment_due_date
 from app.engine.mietkonto import (
     ExpectedCharge, OpenItem, OwnerAdvanceChargeInput, PT_HAUSGELD_VORSCHUSS, PT_SONDERZAHLUNG, PaymentInput,
@@ -389,8 +390,12 @@ def unit_account(
     entries: list[UnitItem] = []
     soll = ist = due_balance = not_yet_due = ZERO
     for group in sorted(groups, key=lambda g: (g is None, sorted(map(str, g or ())))):
-        result = account_statement(groups[group][0], groups[group][1], as_of=as_of, include_payment_dates=include_payment_dates,
-                                   dunning_period=period if for_dunning else None)
+        charges, payments = groups[group]
+        if for_dunning:
+            allocated = dunning_account(charges, payments, as_of=as_of, include_payment_dates=include_payment_dates)
+            result = select_dunning_period(allocated, period)
+        else:
+            result = account_statement(charges, payments, as_of=as_of, include_payment_dates=include_payment_dates)
         entries += [UnitItem(item, group) for item in result.open_items]
         soll += result.soll_total
         ist += result.ist_total
