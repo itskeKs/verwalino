@@ -187,3 +187,9 @@ it("anchors the Warm navigation panel to the trigger and aligns it below the sum
   expect(shellCss).toMatch(/\.navigation-more\s*\{\s*position:\s*relative/);
   expect(shellCss).toMatch(/\.navigation-more > \.navigation-groups\s*\{[^{}]*top:\s*100%;[^{}]*inset-inline:\s*auto 0/);
 });
+
+it("uses the work layout on the bank transactions route with a trailing slash", () => {
+  shell(true, "/bankkonten/a/umsaetze/", "warm");
+  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
+  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith("not all and (min-width: 900px)");
+});

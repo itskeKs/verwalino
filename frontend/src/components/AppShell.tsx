@@ -30,7 +30,7 @@ function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { theme } = useDesignTheme();
   const { pathname } = useLocation();
-  const today = pathname === "/" || /^\/bankkonten\/[^/]+\/umsaetze$/.test(pathname);
+  const today = pathname === "/" || /^\/bankkonten\/[^/]+\/umsaetze\/?$/.test(pathname);
   // Work-list pages share the Heute shell and dossier layout boundary.
   const layoutQuery = today ? TODAY_MOBILE_QUERY : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
   const [desktop, setDesktop] = useState(() => isDesktop(window.matchMedia(layoutQuery), today));

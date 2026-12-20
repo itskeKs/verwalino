@@ -1,6 +1,8 @@
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate, type Location, type MemoryRouterProps } from "react-router-dom";
+import type { BankAssignmentLine } from "../api/types";
 import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
 import { BankTransactionsPage } from "./BankTransactionsPage";
 
@@ -1010,4 +1012,134 @@ it("keeps a stable focus target when a mobile booking removes the selected row",
   await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(screen.getByLabelText("Status")).toHaveFocus();
   expect(posts(fetchMock)).toHaveLength(1);
+});
+
+it("uses German receipt labels for every API bank payment type", async () => {
+  const expected: Record<BankAssignmentLine["payment_type"], string> = {
+    KALTMIETE: "Kaltmiete",
+    NK_VORAUSZAHLUNG: "Betriebskosten-Vorauszahlung",
+    HK_VORAUSZAHLUNG: "Heizkosten-Vorauszahlung",
+    KAUTION: "Kaution",
+    HAUSGELD_VORSCHUSS: "Hausgeld-Vorschuss",
+    RUECKLAGENANTEIL: "Rücklagenanteil",
+    RUECKLAGENENTNAHME: "Rücklagenentnahme",
+    SONDERZAHLUNG: "Sonder-/Nachzahlung",
+    NACHZAHLUNG: "Nachzahlung",
+  };
+  assignmentSetup(warm, "OWNER_ADMIN", async () => json({ id: "tx", status: "ZUGEORDNET", payments:
+    Object.keys(expected).map(payment_type => ({ id: payment_type, payment_type, status: "booked", amount: "10.00" }))
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
+  const receipt = await screen.findByRole("status");
+  for (const [type, label] of Object.entries(expected)) {
+    expect(within(receipt).getByRole("link", { name: `${label} · 10,00 €` })).toHaveAttribute("href", `/zahlungen/${type}`);
+  }
+});
+
+it.each(["Vorschlag übernehmen", "Ignorieren", "Aufteilen"])("focuses the desktop receipt after %s", async action => {
+  assignmentSetup();
+  const button = await screen.findByRole("button", { name: action });
+  button.focus();
+  fireEvent.click(button);
+  if (action === "Aufteilen") {
+    await screen.findAllByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
+    const submit = screen.getByRole("button", { name: "Zuordnung buchen" });
+    submit.focus();
+    fireEvent.click(submit);
+  }
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  const receipt = screen.getByRole("status");
+  expect(receipt).toHaveTextContent(action === "Ignorieren" ? "Umsatz ignoriert." : "Umsatz zugeordnet.");
+  await waitFor(() => expect(receipt).toHaveFocus());
+});
+
+it.each([
+  [false, "Vorschlag übernehmen"], [false, "Ignorieren"],
+  [true, "Vorschlag übernehmen"], [true, "Ignorieren"],
+] as const)("shows a refused booking in the dossier (mobile: %s, action: %s)", async (mobile, action) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = assignmentSetup(warm, "OWNER_ADMIN", async () => json({ detail: "Umsatz konnte nicht verarbeitet werden" }, 409));
+  const row = (await screen.findByText("Heizung")).closest("tr")!;
+  if (mobile) fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  fireEvent.click(within(dossier).getByRole("button", { name: action }));
+  const actions = dossier.querySelector(".bank-review-actions") as HTMLElement;
+  expect(await within(actions).findByRole("alert")).toHaveTextContent("Umsatz konnte nicht verarbeitet werden");
+  expect(within(row).getByText("Neu")).toBeInTheDocument();
+  expect(within(dossier).getByRole("button", { name: action })).toBeEnabled();
+  expect(posts(fetchMock)).toHaveLength(1);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("explains that competing suggestions may stay open even when unit names cannot load", async () => {
+  const fetchMock = setup(async url => {
+    if (isTransactionList(url)) return json({ items: [{ ...warm, suggestions: [ownerSuggestion, { ...ownerSuggestion, target_name: "Andere Zuordnung" }] }], next_offset: null });
+    if (url.startsWith("/api/units")) return json({ detail: "Einheiten nicht erreichbar" }, 503);
+    return json({ id: "a", property_id: "property", label: "Hauskonto" });
+  }, "READ_ONLY", "/bankkonten/a/umsaetze");
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  expect(await within(dossier).findByText("Einheiten konnten nicht geladen werden.")).toBeVisible();
+  expect(within(dossier).getByText("Sie können den Umsatz ansehen.")).toBeVisible();
+  expect(within(dossier).getByText("Der Umsatz kann offen bleiben.")).toBeVisible();
+  expect(within(dossier).queryByRole("button", { name: "Vorschlag übernehmen" })).not.toBeInTheDocument();
+  expect(posts(fetchMock)).toHaveLength(0);
+});
+
+function historyControls(readLocation: (location: Location) => void) {
+  return function HistoryControls() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    readLocation(location);
+    return <><button onClick={() => navigate(-1)}>Browser Back</button><button onClick={() => navigate(1)}>Browser Forward</button></>;
+  };
+}
+
+function historySetup(entries: MemoryRouterProps["initialEntries"], readLocation: (location: Location) => void) {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (isTransactionList(url)) return json({ items: url.includes("status=ALL") ? [warm, { ...warm, id: "booked", status: "ZUGEORDNET", purpose: "Gebuchter Umsatz" }] : [warm], next_offset: null });
+    return fallback(url);
+  }));
+  const HistoryControls = historyControls(readLocation);
+  return render(<StrictMode><AuthCtx.Provider value={auth()}><MemoryRouter initialEntries={entries}>
+    <HistoryControls /><Routes><Route path="/bankkonten/:id/umsaetze" element={<BankTransactionsPage />} /><Route path="/bankkonten" element={<h1>Kontenübersicht</h1>} /></Routes>
+  </MemoryRouter></AuthCtx.Provider></StrictMode>);
+}
+
+it("discards a stale dossier state on reload and returns Back to the preceding page", async () => {
+  let location!: Location;
+  const listPath = "/bankkonten/a/umsaetze";
+  const first = historySetup(["/bankkonten", listPath], current => { location = current; });
+  const listLocation = location;
+  fireEvent.click(await screen.findByRole("button", { name: /Umsatz prüfen/ }));
+  expect(screen.getByRole("region", { name: "Umsatzakte" })).toBeVisible();
+  const fileLocation = location;
+  first.unmount();
+
+  // Recreate the actual list and file history entries with a new page instance (reload).
+  historySetup(["/bankkonten", listLocation, fileLocation], current => { location = current; });
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  expect(location.state?.bankDossier).toBeUndefined();
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Gebuchter Umsatz");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  expect(screen.getByRole("heading", { name: "Kontenübersicht" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Forward" }));
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Forward" }));
+  expect(location.state?.bankDossier).toBeUndefined();
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+});
+
+it("clears an invalid direct-entry dossier even when a later filter includes that transaction", async () => {
+  let location!: Location;
+  historySetup([{ pathname: "/bankkonten/a/umsaetze", state: { bankDossier: "booked" } }], current => { location = current; });
+  await screen.findByText("Heizung");
+  expect(location.state?.bankDossier).toBeUndefined();
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Gebuchter Umsatz");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
 });

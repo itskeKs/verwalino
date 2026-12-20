@@ -18,7 +18,7 @@ import { isWorkLayoutMobile, subscribeToWorkLayout } from "../components/navigat
 import "./DashboardPage.css";
 import "./BankTransactionsPage.css";
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
-import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { BANK_PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
@@ -59,7 +59,10 @@ function AccountTransactions({ id }: { id: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const dossierId = typeof location.state?.bankDossier === "string" ? location.state.bankDossier : null;
+  const historyDossierId = typeof location.state?.bankDossier === "string" ? location.state.bankDossier : null;
+  const initialLocationKey = useRef(location.key);
+  const handledStaleDossier = useRef<string | null>(null);
+  const receipt = useRef<HTMLDivElement>(null);
   const dossierHeading = useRef<HTMLHeadingElement>(null);
   const dossierPanel = useRef<HTMLElement>(null);
   const splitTrigger = useRef<HTMLButtonElement | null>(null);
@@ -89,7 +92,7 @@ function AccountTransactions({ id }: { id: string }) {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<BankTransactionWithSuggestions | null>(null);
-  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<{ id: string; message: string } | null>(null);
   const [mutating, setMutating] = useState(false);
   const mutationLock = useRef(false);
   const importLock = useRef(false);
@@ -168,9 +171,29 @@ function AccountTransactions({ id }: { id: string }) {
     return () => { cancelled = true; };
   }, [id, status, offset, revision, loseAccess]);
 
+  const dossierId = historyDossierId === selectedId && items.some(item => item.id === historyDossierId) ? historyDossierId : null;
   const selected = items.find(item => item.id === (mobile ? dossierId : selectedId ?? dossierId)) ?? (mobile ? undefined : items[0]);
   const activeId = selected?.id;
   const showingDossier = mobile && Boolean(selected);
+
+  useEffect(() => {
+    if (!historyDossierId || dossierId || handledStaleDossier.current === location.key) return;
+    handledStaleDossier.current = location.key;
+    // A file opened from this list has a preceding list entry. On reload, return to that entry
+    // so the user's next Back leaves the list. A stale entry reached otherwise is cleared in place.
+    if (location.key === initialLocationKey.current && typeof location.state.bankDossierFrom === "string") {
+      navigate(-1);
+    } else {
+      const state = { ...location.state };
+      delete state.bankDossier;
+      delete state.bankDossierFrom;
+      navigate(location, { replace: true, state });
+    }
+  }, [historyDossierId, dossierId, location, navigate]);
+
+  useLayoutEffect(() => {
+    if (!mobile && success?.transactionLabel) receipt.current?.focus();
+  }, [mobile, success]);
 
   useLayoutEffect(() => {
     openDossier.current = dossierId;
@@ -205,7 +228,7 @@ function AccountTransactions({ id }: { id: string }) {
     setSuccess(null);
     if (mobile) {
       listScroll.current = statusSelect.current?.closest("main")?.scrollTop ?? 0;
-      navigate(location, { state: { ...location.state, bankDossier: item.id } });
+      navigate(location, { state: { ...location.state, bankDossier: item.id, bankDossierFrom: location.key } });
     } else {
       dossierHeading.current?.focus({ preventScroll: true });
     }
@@ -299,7 +322,7 @@ function AccountTransactions({ id }: { id: string }) {
       setLoading(true);
       setRevision(value => value + 1);
     } catch (error) {
-      if (mounted.current && access === accessVersion.current) setMutationError(errorMessage(error));
+      if (mounted.current && access === accessVersion.current) setMutationError({ id: item.id, message: errorMessage(error) });
     } finally {
       mutationLock.current = false;
       if (mounted.current && access === accessVersion.current) setMutating(false);
@@ -361,16 +384,15 @@ function AccountTransactions({ id }: { id: string }) {
       </section>}
 
       </div>
-      {!editing && mutationError && <p role="alert" className="error-text">{mutationError}</p>}
       {success && (
-        <div role="status" className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
+        <div role="status" ref={receipt} tabIndex={!mobile && success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
           <p>{success.message}</p>
           {success.transactionLabel && <p>{success.transactionLabel}</p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}
           {success.payments.map(payment => payment.amount && (
             <div key={payment.id}>
               <Link className="link" to={`/zahlungen/${payment.id}`}>
-                {PAYMENT_TYPE_LABELS[payment.payment_type] ?? payment.payment_type} · {money(payment.amount)}
+                {BANK_PAYMENT_TYPE_LABELS[payment.payment_type] ?? payment.payment_type} · {money(payment.amount)}
               </Link>
               <p>{payment.status === "draft" ? "Entwurf" : payment.status === "booked" ? "Gebucht" : "Storniert"}</p>
               {payment.account_type_warning && <PaymentAccountWarning code={payment.account_type_warning} />}
@@ -378,10 +400,11 @@ function AccountTransactions({ id }: { id: string }) {
           ))}
         </div>
       )}
-      {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError}
+      {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError?.id === editing.id ? mutationError.message : null}
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
         onReturnFocus={() => {
-          if (splitTrigger.current?.isConnected && !splitTrigger.current.disabled) splitTrigger.current.focus();
+          if (!mobile && receipt.current) receipt.current.focus();
+          else if (splitTrigger.current?.isConnected && !splitTrigger.current.disabled) splitTrigger.current.focus();
         }}
         onSubmit={lines => void mutate(editing, lines)} />}
       <div className="today-workspace">
@@ -430,7 +453,9 @@ function AccountTransactions({ id }: { id: string }) {
             {selectedSuggestions.length === 0 && <p>Kein Zuordnungsvorschlag vorhanden. Der Umsatz kann offen bleiben.</p>}
             {selectedUnitLabelsPending && <p>{unitError ? "Einheiten konnten nicht geladen werden." : "Einheiten werden geladen…"}</p>}
             {selectedSuggestions.map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers ?? {}} />)}
+            {selectedSuggestions.length > 1 && <p>Der Umsatz kann offen bleiben.</p>}
             {canWrite && <div className="bank-review-actions">
+              {!editing && mutationError?.id === selected.id && <p role="alert" className="error-text">{mutationError.message}</p>}
               {selectedSuggestions.length > 0 && <div>
                 <p>{directLines ? directLines.some(line => line.payment_type === "RUECKLAGENENTNAHME") ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen." : "Zahlungen werden gebucht und der Umsatz wird zugeordnet." : "Beträge und Ziele vor dem Buchen prüfen."}</p>
                 <button className="btn btn--primary" disabled={mutating || !account} onClick={event => {
@@ -456,12 +481,6 @@ function AccountTransactions({ id }: { id: string }) {
   );
 }
 
-const PAYMENT_TYPES: Record<BankAssignmentLine["payment_type"], string> = {
-  KALTMIETE: "Kaltmiete", NK_VORAUSZAHLUNG: "Betriebskosten-Vorauszahlung", HK_VORAUSZAHLUNG: "Heizkosten-Vorauszahlung", KAUTION: "Kaution",
-  HAUSGELD_VORSCHUSS: "Hausgeld-Vorschuss", RUECKLAGENANTEIL: "Rücklagenanteil",
-  RUECKLAGENENTNAHME: "Rücklagenentnahme",
-  SONDERZAHLUNG: "Sonder-/Nachzahlung", NACHZAHLUNG: "Nachzahlung",
-};
 const TENANT_TYPES = new Set(["KALTMIETE", "NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG", "KAUTION"]);
 const OWNER_TYPES = new Set(["HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"]);
 
@@ -488,7 +507,7 @@ function splitInput(value: string): string {
 function validLine(line: BankAssignmentLine): boolean {
   const lease = Boolean(line.lease_agreement_id);
   const owner = Boolean(line.owner_profile_id);
-  return Object.hasOwn(PAYMENT_TYPES, line.payment_type) && positiveAmount(line.amount) !== null
+  return Object.hasOwn(BANK_PAYMENT_TYPE_LABELS, line.payment_type) && positiveAmount(line.amount) !== null
     && Number.isInteger(line.period_year) && line.period_year >= 1 && line.period_year <= 9999
     && Number.isInteger(line.period_month) && line.period_month >= 1 && line.period_month <= 12
     && (line.payment_type === "RUECKLAGENENTNAHME" ? !lease && !owner && !line.tenant_profile_id : lease !== owner && !(owner && line.tenant_profile_id))
@@ -533,7 +552,7 @@ function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchS
   return <div>
     <strong>{suggestion.target_name} · {suggestion.confidence}</strong>
     <ul>{suggestion.lines.map((line, index) => <li key={index}>
-      {PAYMENT_TYPES[line.payment_type] ?? line.payment_type} · {line.period_month}/{line.period_year}{line.unit_id && unitNumbers[line.unit_id] ? ` · Einheit ${unitNumbers[line.unit_id]}` : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
+      {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? line.payment_type} · {line.period_month}/{line.period_year}{line.unit_id && unitNumbers[line.unit_id] ? ` · Einheit ${unitNumbers[line.unit_id]}` : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
     </li>)}</ul>
     <ul>{suggestion.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {(suggestion.requires_review || suggestion.confidence === "LOW") && <p>Prüfung erforderlich – Beträge und Ziele vor dem Buchen prüfen.</p>}
@@ -719,7 +738,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];
               const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : item.targetKind;
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });
-            }}>{Object.entries(PAYMENT_TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            }}>{Object.entries(BANK_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="min-w-0">Betrag (EUR)<input inputMode="decimal" placeholder="700,00" value={item.amount} onChange={event => update(item.key, { amount: event.target.value })} /></label>
             <label className="min-w-0">Periode Jahr<input type="number" min="1" max="9999" value={item.period_year} onChange={event => update(item.key, { period_year: event.target.value })} /></label>
             <label className="min-w-0">Periode Monat<input type="number" min="1" max="12" value={item.period_month} onChange={event => update(item.key, { period_month: event.target.value })} /></label>

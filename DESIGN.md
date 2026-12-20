@@ -682,15 +682,17 @@ counterparty, purpose, signed amount and status. The selected file additionally
 shows the account, direction, value date and counterparty IBAN. On the phone the
 rows stack their contents and selecting one opens the file in place of the list.
 “Zurück zu den Umsätzen” and browser Back restore the filter, page, scroll
-position and row focus. The selection uses the same breakpoint as Heute.
+position and row focus. Reloading an open phone file returns to the list. The
+selection uses the same breakpoint as Heute.
 
 An open transaction shows “Vorgeschlagene Zuordnung”, its actual suggested
-lines and any unallocated amount. An absent suggestion says that the transaction
-can remain open. A booked or otherwise assigned transaction instead shows
-“Zuordnung gespeichert” and a link to the account's payments, or identifies
-the assignment to an existing cost. Ignored transactions have no booking
+lines and any unallocated amount. With no suggestion or multiple suggestions,
+the file says that the transaction can remain open. A booked or otherwise assigned
+transaction instead shows “Zuordnung gespeichert” and a link to the account's
+payments, or identifies the assignment to an existing cost. Ignored transactions have no booking
 actions. The writer's action area names the consequence of accepting a proposal,
-opening the split editor or ignoring a transaction. Readers can inspect the file;
+opening the split editor or ignoring a transaction. A refused direct action
+shows its error next to the file's actions. Readers can inspect the file;
 missing account context disables the actions and shows the load or error state.
 
 The split dialog retains the account, booking date, sign and counterparty.
@@ -700,7 +702,8 @@ typed rows; “Abbrechen” returns to the selected open transaction without a
 write. The booking action explains whether it books payments, assigns the
 existing cost or takes a reserve withdrawal as a draft. After success the
 confirmation identifies the transaction and links the returned payment amounts
-with their recorded state. The list reloads under the same account and filter.
+with their recorded state. On desktop, focus moves to the confirmation. The
+list reloads under the same account and filter.
 
 Pending captures for the browser check use synthetic Sparkasse data at
 1440 × 900 and 360 px in `docs/assets/design/bank-transaction-review/`:
