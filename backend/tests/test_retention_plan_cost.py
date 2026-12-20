@@ -349,6 +349,41 @@ def test_every_identity_is_the_primary_key_of_its_table_so_equality_is_containme
 
 
 # ---------------------------------------------------------------------------
+# The addressees of the asset reports are read once, not in every pass of the loop (#1293)
+# ---------------------------------------------------------------------------
+def test_the_addressees_of_the_asset_reports_are_read_once_not_in_every_pass_of_the_loop():
+    """`report_retention_recipients(to_jsonb(t))` serializes the whole row of a statement, snapshot included, so the plan calls it
+    once per statement kept before the loop, into a table that the loop reads, however many passes the loop takes. The call is
+    counted by a stand-in that records each call and answers as the function does, the passes by a mark at the head of each pass.
+    Two Jahresabrechnungen (2023, 2024) and a Betriebskostenabrechnung are three statements; the loop needs a pass that raises the
+    statements by their lines, a pass in which the ownership rows read the raised statements and a pass that changes nothing."""
+    with migrator() as connection:
+        org = organization(connection, units=SMALL, years=(2023, 2024), tenants=1)
+        head = definition(connection)
+        call, mark = "public.report_retention_recipients(", "        changes:=0;\n"
+        assert head.count(call) == 1 and head.count(mark) == 1
+        connection.execute(text("CREATE TEMP TABLE report_recipient_calls(n integer)"))
+        connection.execute(text("CREATE TEMP TABLE plan_passes(n integer)"))
+        connection.execute(text("""CREATE FUNCTION pg_temp.counted_report_recipients(item jsonb)
+            RETURNS TABLE(owner_profile_id uuid,unit_id uuid) LANGUAGE plpgsql AS $$
+            #variable_conflict use_column
+            BEGIN INSERT INTO pg_temp.report_recipient_calls VALUES (1);
+              RETURN QUERY SELECT a.owner_profile_id,a.unit_id FROM public.report_retention_recipients(item) a; END $$"""))
+        counted = head.replace(call, "pg_temp.counted_report_recipients(", 1).replace(
+            mark, mark.replace("changes:=0;", "changes:=0; INSERT INTO pg_temp.plan_passes VALUES (1);"), 1)
+        connection.execute(text(renamed(counted, "pg_temp.organization_retention_plan_counted")))
+        rows = plan(connection, org, "pg_temp.organization_retention_plan_counted")
+        assert rows == plan(connection, org)
+        statements = sum(1 for row in rows if row[0] == "settlement_run")
+        assert statements == 2 + 1
+        assert {row[2] for row in rows if row[0] == "ownership_history"} == {date(2033, 12, 31)}
+        passes = connection.scalar(text("SELECT count(*) FROM pg_temp.plan_passes"))
+        calls = connection.scalar(text("SELECT count(*) FROM pg_temp.report_recipient_calls"))
+        assert passes >= 3
+        assert calls == statements
+
+
+# ---------------------------------------------------------------------------
 # The revision: one function text, round trip, nothing else
 # ---------------------------------------------------------------------------
 SIGNATURE = "public.organization_retention_plan(uuid)"
