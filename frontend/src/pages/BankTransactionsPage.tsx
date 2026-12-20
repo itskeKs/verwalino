@@ -92,8 +92,9 @@ function AccountTransactions({ id }: { id: string }) {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<BankTransactionWithSuggestions | null>(null);
-  const [mutationError, setMutationError] = useState<{ id: string; message: string } | null>(null);
-  const [mutating, setMutating] = useState(false);
+  const [mutationError, setMutationError] = useState<{ item: BankTransactionWithSuggestions; message: string } | null>(null);
+  const [mutatingId, setMutatingId] = useState<string | null>(null);
+  const mutating = mutatingId !== null;
   const mutationLock = useRef(false);
   const importLock = useRef(false);
   const fileVersion = useRef(0);
@@ -131,7 +132,7 @@ function AccountTransactions({ id }: { id: string }) {
     setPreview(null);
     setSuccess(current => current ? { message: current.message, payments: [] } : null);
     setBusy(false);
-    setMutating(false);
+    setMutatingId(null);
     setMutationError(null);
   }, []);
 
@@ -177,7 +178,12 @@ function AccountTransactions({ id }: { id: string }) {
   const showingDossier = mobile && Boolean(selected);
 
   useEffect(() => {
-    if (!historyDossierId || dossierId || handledStaleDossier.current === location.key) return;
+    // Suppress duplicate effects only during this visit. Forward can revisit the same key.
+    if (!historyDossierId || dossierId) {
+      handledStaleDossier.current = null;
+      return;
+    }
+    if (handledStaleDossier.current === location.key) return;
     handledStaleDossier.current = location.key;
     // A file opened from this list has a preceding list entry. On reload, return to that entry
     // so the user's next Back leaves the list. A stale entry reached otherwise is cleared in place.
@@ -224,7 +230,7 @@ function AccountTransactions({ id }: { id: string }) {
 
   function selectTransaction(item: BankTransactionWithSuggestions) {
     setSelectedId(item.id);
-    setMutationError(null);
+    if (mutationError?.item.id === item.id) setMutationError(null);
     setSuccess(null);
     if (mobile) {
       listScroll.current = statusSelect.current?.closest("main")?.scrollTop ?? 0;
@@ -296,7 +302,7 @@ function AccountTransactions({ id }: { id: string }) {
   async function mutate(item: BankTransactionWithSuggestions, lines?: BankAssignmentLine[] | string) {
     if (!canWrite || !account || item.status !== "NEU" || mutationLock.current) return;
     mutationLock.current = true;
-    setMutating(true);
+    setMutatingId(item.id);
     setMutationError(null);
     setSuccess(null);
     const access = accessVersion.current;
@@ -322,10 +328,10 @@ function AccountTransactions({ id }: { id: string }) {
       setLoading(true);
       setRevision(value => value + 1);
     } catch (error) {
-      if (mounted.current && access === accessVersion.current) setMutationError({ id: item.id, message: errorMessage(error) });
+      if (mounted.current && access === accessVersion.current) setMutationError({ item, message: errorMessage(error) });
     } finally {
       mutationLock.current = false;
-      if (mounted.current && access === accessVersion.current) setMutating(false);
+      if (mounted.current && access === accessVersion.current) setMutatingId(null);
     }
   }
 
@@ -343,6 +349,8 @@ function AccountTransactions({ id }: { id: string }) {
     else openSplit(item);
   }
 
+  const failedItem = mutationError?.item;
+  const errorInFile = canWrite && selected?.status === "NEU" && selected.id === failedItem?.id;
   const directLines = selected && directSuggestionLines(selected);
   const selectedSuggestions = selected?.status === "NEU" ? selected.suggestions ?? [] : [];
   const selectedUnitLabelsPending = selectedSuggestions.some(suggestion => suggestion.lines.some(line => line.unit_id)) && !!accountProperty && !unitNumbers;
@@ -384,6 +392,11 @@ function AccountTransactions({ id }: { id: string }) {
       </section>}
 
       </div>
+      {!editing && failedItem && !errorInFile && (
+        <p role="alert" className="error-text sticky top-0 z-10 bg-background py-2 [overflow-wrap:anywhere]">
+          {date(failedItem.booking_date)} · {money(failedItem.amount)} · {failedItem.purpose ?? "—"}: {mutationError.message}
+        </p>
+      )}
       {success && (
         <div role="status" ref={receipt} tabIndex={!mobile && success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
           <p>{success.message}</p>
@@ -400,7 +413,7 @@ function AccountTransactions({ id }: { id: string }) {
           ))}
         </div>
       )}
-      {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError?.id === editing.id ? mutationError.message : null}
+      {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError?.item.id === editing.id ? mutationError.message : null}
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
         onReturnFocus={() => {
           if (!mobile && receipt.current) receipt.current.focus();
@@ -455,7 +468,8 @@ function AccountTransactions({ id }: { id: string }) {
             {selectedSuggestions.map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers ?? {}} />)}
             {selectedSuggestions.length > 1 && <p>Der Umsatz kann offen bleiben.</p>}
             {canWrite && <div className="bank-review-actions">
-              {!editing && mutationError?.id === selected.id && <p role="alert" className="error-text">{mutationError.message}</p>}
+              {!editing && mutatingId === selected.id && <p role="status">Bitte warten…</p>}
+              {!editing && errorInFile && mutationError && <p role="alert" className="error-text">{mutationError.message}</p>}
               {selectedSuggestions.length > 0 && <div>
                 <p>{directLines ? directLines.some(line => line.payment_type === "RUECKLAGENENTNAHME") ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen." : "Zahlungen werden gebucht und der Umsatz wird zugeordnet." : "Beträge und Ziele vor dem Buchen prüfen."}</p>
                 <button className="btn btn--primary" disabled={mutating || !account} onClick={event => {

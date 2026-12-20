@@ -1030,7 +1030,8 @@ it("uses German receipt labels for every API bank payment type", async () => {
     Object.keys(expected).map(payment_type => ({ id: payment_type, payment_type, status: "booked", amount: "10.00" }))
   }));
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
-  const receipt = await screen.findByRole("status");
+  await screen.findByText("Umsatz zugeordnet.");
+  const receipt = screen.getByRole("status");
   for (const [type, label] of Object.entries(expected)) {
     expect(within(receipt).getByRole("link", { name: `${label} · 10,00 €` })).toHaveAttribute("href", `/zahlungen/${type}`);
   }
@@ -1142,4 +1143,78 @@ it("clears an invalid direct-entry dossier even when a later filter includes tha
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
   await screen.findByText("Gebuchter Umsatz");
   expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+});
+
+it("identifies a refused booking after phone Back during the request", async () => {
+  historySetup(["/bankkonten/a/umsaetze"], () => {});
+  fireEvent.click(await screen.findByRole("button", { name: /Umsatz prüfen/ }));
+  let finish!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
+  fireEvent.click(screen.getByText("Browser Back"));
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).toBeNull();
+  await act(async () => finish(json({ detail: "Bereits verarbeitet" }, 409)));
+  expect(screen.getByRole("alert")).toHaveTextContent("02.01.2026 · 850,00 € · Heizung: Bereits verarbeitet");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen/ }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+const otherTransaction = { ...warm, id: "other", purpose: "Wasser", amount: "75.00" };
+
+it("identifies a failed ignore after a desktop filter change during the request", async () => {
+  let finish!: (response: Response) => void;
+  setup(async (url, options) => {
+    if (options?.method === "POST") return new Promise(resolve => { finish = resolve; });
+    if (isTransactionList(url)) return json({ items: url.includes("status=ALL") ? [otherTransaction, warm] : [warm], next_offset: null });
+    return fallback(url);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Wasser");
+  await act(async () => finish(json({ detail: "Speichern fehlgeschlagen" }, 500)));
+  expect(screen.getByRole("alert")).toHaveTextContent("02.01.2026 · 850,00 € · Heizung: Speichern fehlgeschlagen");
+  expect(within(screen.getByRole("region", { name: "Umsatzakte" })).queryByRole("alert")).toBeNull();
+});
+
+it("keeps the first transaction's refusal outside the second file until reselecting the first", async () => {
+  setup(async (url, options) => {
+    if (options?.method === "POST") return json({ detail: "Bereits verarbeitet" }, 409);
+    if (isTransactionList(url)) return json({ items: [warm, otherTransaction], next_offset: null });
+    return fallback(url);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen: .*Wasser/ }));
+  const dossier = within(screen.getByRole("region", { name: "Umsatzakte" }));
+  expect(dossier.getByText("Verwendungszweck: Wasser")).toBeVisible();
+  expect(dossier.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Heizung: Bereits verarbeitet");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen: .*Heizung/ }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("leaves no dead Forward step after the stale file bounce on one mounted page", async () => {
+  const pathname = "/bankkonten/a/umsaetze";
+  historySetup(["/bankkonten", { pathname, key: "list" },
+    { pathname, key: "file", state: { bankDossier: "tx", bankDossierFrom: "list" } }], () => {});
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).toBeNull();
+  fireEvent.click(screen.getByText("Browser Forward"));
+  if (screen.queryByRole("region", { name: "Umsatzakte" })) {
+    expect(screen.getByText("Verwendungszweck: Heizung")).toBeVisible();
+    fireEvent.click(screen.getByText("Browser Back"));
+    expect(screen.getByRole("region", { name: "Umsatzliste" })).toBeVisible();
+  }
+  fireEvent.click(screen.getByText("Browser Back"));
+  expect(screen.getByRole("heading", { name: "Kontenübersicht" })).toBeVisible();
+});
+
+it.each(["Vorschlag übernehmen", "Ignorieren"])("announces a pending direct action in the file for %s", async action => {
+  let finish!: (response: Response) => void;
+  assignmentSetup(warm, "OWNER_ADMIN", () => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  const dossier = within(screen.getByRole("region", { name: "Umsatzakte" }));
+  expect(dossier.getByRole("status")).toHaveTextContent("Bitte warten…");
+  await act(async () => finish(json({ detail: "Bereits verarbeitet" }, 409)));
+  expect(dossier.queryByRole("status")).toBeNull();
 });
