@@ -70,6 +70,7 @@ from tests.test_retention_resolution_date import (
     OTHER_MEETINGS, OTHER_STATEMENTS, corpus as resolution_corpus, read_on, statement_through_the_api)
 
 MODULE = "migrations.versions.0246_retention_edges_follow_their_reader"
+CONTENT_MODULE = "migrations.versions.0247_retention_statement_content"
 HEAD = "public.organization_retention_plan"
 PREVIOUS = "pg_temp.organization_retention_plan_0245"
 END_2027, END_2028, END_2029, END_2032 = date(2027, 12, 31), date(2028, 12, 31), date(2029, 12, 31), date(2032, 12, 31)
@@ -134,16 +135,16 @@ def new_property(connection, org, name):
     return property_id
 
 
-def add_statement(connection, org, property_id, year, *, line_made=None, payload=None):
+def add_statement(connection, org, property_id, year, *, line_made=None, payload=None, economic_plan_id=None):
     """A finalized Jahresabrechnung of `year`, finalized on 15.03. of the next year (kept to 31.12. of `year` + 8), and its id. A line
     made on the day `line_made` is kept to the end of the eighth year after that year and takes the statement with it."""
     run = uuid.uuid4()
     connection.execute(text("""INSERT INTO settlement_run(id,organization_id,property_id,run_type,period_start,period_end,status,
-          engine_version,advance_payments_source,snapshot_payload,finalized_at,created_at)
+          engine_version,advance_payments_source,snapshot_payload,finalized_at,created_at,economic_plan_id)
         VALUES (:id,:org,:property,'WEG_JAHRESABRECHNUNG',make_date(:year,1,1),make_date(:year,12,31),'finalized','m4.0.0','MANUAL',
           CAST(:payload AS jsonb),make_timestamptz(:year+1,3,15,12,0,0,'Europe/Berlin'),
-          make_timestamptz(:year+1,3,15,12,0,0,'Europe/Berlin'))"""),
-                       {"id": run, "org": org, "property": property_id, "year": year,
+          make_timestamptz(:year+1,3,15,12,0,0,'Europe/Berlin'),:economic_plan_id)"""),
+                       {"economic_plan_id": economic_plan_id, "id": run, "org": org, "property": property_id, "year": year,
                         "payload": json.dumps(payload) if payload else None})
     if line_made:
         connection.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,sort_order,created_at)
@@ -170,30 +171,31 @@ def add_plan(connection, org, property_id, year, *, line_made, payload=None):
     return plan_id
 
 
-def add_receipt(connection, org, actor, run, property_id, recorded_at):
+def add_receipt(connection, org, actor, run, property_id, recorded_at, *, subject='settlement_run', revision=1):
     """The receipt of a computation of the statement or report `run` recorded at `recorded_at` (a German-time stamp), with the
     coverage declaration and the attestation it names; what the app writes for every computation."""
-    ids = {"org": org, "actor": actor, "run": run, "property": property_id, "recorded": recorded_at,
+    ids = {"org": org, "actor": actor, "run": run, "property": property_id, "recorded": recorded_at, "subject": subject, "revision": revision,
            "coverage": uuid.uuid4(), "attestation": uuid.uuid4()}
     # The declaration and the attestation are retained rows of their own and a declaration is a child of its statement: they carry
     # the stamp of the computation, not the day the test runs, so the statement is raised to the receipt's end and no further.
-    connection.execute(text("""INSERT INTO coverage_declaration(id,organization_id,settlement_run_id,property_id,period_start,period_end,
+    connection.execute(text(f"""INSERT INTO coverage_declaration(id,organization_id,{subject}_id,property_id,period_start,period_end,
           component,revision,state,"values",source_document_ids,source_revision,reason,attestor_id,created_at)
-        VALUES (:coverage,:org,:run,:property,DATE '2024-01-01',DATE '2024-12-31','VERMOEGENSBERICHT',1,'known','{}','[]',
+        VALUES (:coverage,:org,:run,:property,DATE '2024-01-01',DATE '2024-12-31','VERMOEGENSBERICHT',:revision,'known','{{}}','[]',
           repeat('0',64),'Plan edge fixture',:actor,CAST(:recorded AS timestamptz))"""), ids)
     connection.execute(text("""INSERT INTO financial_computation_attestation(id,organization_id,actor_id,backend_pid,transaction_id,
           subject_kind,subject_id,operation,state,created_at)
-        VALUES (:attestation,:org,:actor,pg_backend_pid(),pg_current_xact_id(),'settlement_run',:run,'compute','{}',
+        VALUES (:attestation,:org,:actor,pg_backend_pid(),pg_current_xact_id(),:subject,:run,'compute','{}',
           CAST(:recorded AS timestamptz))"""), ids)
-    connection.execute(text("""INSERT INTO financial_computation_receipt(organization_id,attestation_id,actor_id,settlement_run_id,
+    connection.execute(text(f"""INSERT INTO financial_computation_receipt(organization_id,attestation_id,actor_id,{subject}_id,
           coverage_id,operation,state,recorded_at)
-        VALUES (:org,:attestation,:actor,:run,:coverage,'compute','{}',CAST(:recorded AS timestamptz))"""), ids)
+        VALUES (:org,:attestation,:actor,:run,:coverage,'compute','{{}}',CAST(:recorded AS timestamptz))"""), ids)
 
 
 def previous_plan(connection):
-    """The plan function of 0245 under a name of its own: the head's text with the pieces of 0246 put back."""
+    """Restore the actual 0245 plan under a name of its own."""
     migration = importlib.import_module(MODULE)
-    connection.execute(text(renamed(migration.patched(definition(connection), reverse=True), PREVIOUS)))
+    parent = importlib.import_module(CONTENT_MODULE).patched(definition(connection), reverse=True)
+    connection.execute(text(renamed(migration.patched(parent, reverse=True), PREVIOUS)))
 
 
 def edge_before_the_loop(head, name):
@@ -209,10 +211,13 @@ def edge_before_the_loop(head, name):
 
 
 def variants(connection):
-    """The plan function of the head with one edge put back before the loop, per edge name (the ownership edge: without the
+    """The plan function of 0246 with one edge put back before the loop, per edge name (the ownership edge: without the
     statement of the loop), and the function of 0245."""
     migration = importlib.import_module(MODULE)
-    head, made = definition(connection), {}
+    # Isolate the 0246 edges. From 0247 the recipient FK can also raise the profile via the recipient row.
+    head = importlib.import_module(CONTENT_MODULE).patched(definition(connection), reverse=True)
+    made = {"0246": "pg_temp.organization_retention_plan_0246"}
+    connection.execute(text(renamed(head, made["0246"])))
     for name in ["ownership"] + [edge[0] for edge in migration.EDGES]:
         made[name] = f"pg_temp.organization_retention_plan_{name}_before"
         connection.execute(text(renamed(edge_before_the_loop(head, name), made[name])))
@@ -397,7 +402,7 @@ def check_edge(connection, case, made=None):
     made = made or variants(connection)
     entity, reader_id, reader_end = case.reader[0], case.reader[1], case.reader[2]
     head, before_loop, previous = (plan_rows(connection, case.org, made_name)
-                                   for made_name in (HEAD, made[case.name], made["0245"]))
+                                   for made_name in (made["0246"], made[case.name], made["0245"]))
     assert ends(head, entity)[reader_id] == reader_end
     for identity, end in case.ends.items():
         assert ends(head, case.entity)[identity] == end, (case.name, identity)
@@ -454,7 +459,7 @@ def test_the_profile_of_a_recipient_whose_ownership_row_does_not_touch_the_state
         case = recipient_case(connection)
         buyer, seller = case.buyer, case.seller
         made = variants(connection)
-        head, previous = plan_rows(connection, case.org), plan_rows(connection, case.org, made["0245"])
+        head, previous = plan_rows(connection, case.org, made["0246"]), plan_rows(connection, case.org, made["0245"])
         assert ends(head, "settlement_run")[case.run] == END_2034
         assert ends(head, "owner_profile")[str(buyer["owner"])] == END_2034
         assert ends(previous, "owner_profile")[str(buyer["owner"])] == END_2029
@@ -623,6 +628,8 @@ def test_every_edge_without_a_foreign_key_is_planned_inside_the_closure_loop_and
     kept by hand because a case needs the rows that raise the record the edge reads, which no text can tell."""
     with migrator() as connection:
         live = definition(connection)
+    # The content raises of 0247 have their own guard. Remove exactly that reviewed block; all other writes are checked here.
+    live = importlib.import_module(CONTENT_MODULE).patched(live, reverse=True)
     outside, inside = loop_parts(live)
     assert edges_outside_the_loop(live) == set()
     outside_bases = [match["basis"] for match in EDGE_STATEMENT.finditer(outside)]
@@ -819,6 +826,7 @@ def test_the_revision_moves_the_edges_into_the_loop_and_the_downgrade_restores_t
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(CONTENT_MODULE).downgrade()
             head, objects = function(connection), shape(connection)
             assert migration.EDGES_IN_LOOP in head[0]
             assert migration.LOOP_HEAD + migration.EDGES_IN_LOOP in head[0]
@@ -861,6 +869,7 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects_or_is_do
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(CONTENT_MODULE).downgrade()
             with pytest.raises(AssertionError):
                 migration.upgrade()
             migration.downgrade()

@@ -851,6 +851,14 @@ former-owner access path; only the operator can retrieve them during retention.
 | Other unretained mutable rows, drafts, notes | Delete in dependency order; any database guard failure rolls back the transaction |
 | Unreferenced document files and transient exports | Remove only after successful database commit; never remove retained URIs |
 
+The statement or plan deadline in this table includes extensions from later records (#1446).
+For example, the lines, resolution link and frozen recipients of a 2024 Jahresabrechnung
+made and resolved in 2025 end on 31.12.2033. A payment against it on 10.01.2026
+extends all three to 31.12.2034. Tenant statement, Vermögensbericht and Wirtschaftsplan
+lines likewise follow their own finalized parent. Computation receipts follow their statement
+or plan, including the reference to the deactivated user who performed the computation.
+These extensions leave individual person deadlines unchanged.
+
 `organization_retention_catalog()` derives coverage from every public table
 carrying `organization_id`, its primary key, runtime DELETE privileges, DELETE
 policies and enabled DELETE triggers. Missing keys are unclassified and stop the
