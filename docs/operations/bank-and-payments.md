@@ -406,21 +406,29 @@ the same interest) on every day of the year, also across New Year.
   per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
-- **Repayment across years (#1439).** Notices, draft checks and the deadline monitor allocate the whole account
-  independently of the notice period. Yearless receipts settle the oldest outstanding refund of the same type and
-  month key first, including across New Year and when valued before the refund. Only the remaining receipts and
-  other surplus take part in the tenant's annual set-off against assigned dues of that year and type. Every booked
-  payment counts, including one valued after the reference date. That date determines which claims are due and
-  limits interest, which stops at the repayment date at the latest. A lease counts its booked payments whichever
-  scope's account received them (#803). Unit accounts keep repayment within the accounting scope, unit and debtor
-  group. The selected period or plan then chooses which allocated claims are shown by their due dates.
-  A December-only notice counts a January repayment, just as the monitor does.
-  Of 50,00 EUR refunded on 20.12.2026 and 20,00 EUR returned on 05.01.2027,
-  30,00 EUR remains due on 20.12.2026. A further 30,00 EUR clears it. With outstanding January rent of
-  500,00 EUR, a full repayment of the refund leaves January rent at 500,00 EUR. Likewise a receipt of
-  50,00 EUR on 16.09.2026 settles a 30,00 EUR refund due 15.05.2026 even for a notice referenced to
-  15.09.2026; if the next refund is 50,00 EUR due 10.08.2026, 30,00 EUR remains on that August refund.
-  Annual statement figures stay unchanged.
+- **Repayment across years (#1439).** Notices, draft checks and the deadline monitor use the entire lease
+  across accounting scopes (#803), or one WEG unit within one scope and debtor group. Annual statements are unchanged.
+
+  1. Count all booked payments, even after the reference date. Leave assigned payments on their positions.
+  2. Net bookings without a year by type, month key and value date. A net payout is a refund due that day.
+     A net inflow is a receipt.
+  3. Start with the oldest refund. Use free receipts dated before it in its own year, then free receipts
+     from earlier years, newest first in each group. Next use later receipts of any year, earliest first.
+     Last, use earlier receipts in the same year, newest first, even if rent reopens. After each use, only
+     receipts left above the year's need are free. For lease rent and advances, subtract assigned overpayments
+     from open charges due through the reference date within each year and type, with a minimum need of zero.
+     Units and other types need no reserve.
+  4. Apply the usual annual lease set-off to remaining receipts on their original dates and assigned surplus.
+     Any unused amount stays credit of its year and type.
+  5. Show whole claims by due date within the selected period or plan. A December notice counts a January
+     repayment. Interest follows each item's dated payments up to the reference date.
+
+  If assigned payments cover all 2026 rent, a yearless receipt of 100,00 EUR on 28.12.2026 clears a refund
+  of 100,00 EUR on 10.01.2027. Nothing is overdue.
+
+  If 500,00 EUR falls due on 03.03.2026 and a yearless receipt covers 400,00 EUR that day, March remains
+  100,00 EUR short. A refund of 100,00 EUR on 15.05.2026 is repaid by the receipt of 100,00 EUR on 15.08.2026.
+  At 6.27% per year, March interest through 01.10.2026 is 3,64 EUR.
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
   open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
   open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not

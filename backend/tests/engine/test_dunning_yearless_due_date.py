@@ -611,13 +611,14 @@ def test_yearless_repayment_precedes_annual_setoff_of_assigned_overpayments(refu
     assert total(lease_notice(charges, payments, reference, period)) == ledger.due_balance == D(27)
 
 
-def test_same_day_receipt_settles_an_older_refund_before_the_new_one():
+def test_same_day_receipt_and_refund_net_to_zero_before_settling_older_refunds():
     new_day = date(2027, 2, 20)
     payments = [booked("50", DECEMBER_REFUND, payment_type="KALTMIETE"),
                 booked("30", new_day, payment_type="KALTMIETE"),
                 booked("30", new_day, direction="IN", payment_type="KALTMIETE")]
+    # Step 2 nets the newer day to zero, so December still owes all 50.
     assert shown(lease_notice([], payments, LAST_DAY, (date(2026, 1, 1), LAST_DAY))) == [
-        claim("20", DECEMBER_REFUND), claim("30", new_day)]
+        claim("50", DECEMBER_REFUND)]
 
 
 def test_a_partial_yearless_repayment_after_reference_does_not_extend_interest():
@@ -631,59 +632,316 @@ def test_a_partial_yearless_repayment_after_reference_does_not_extend_interest()
     assert (notice.principal_amount, notice.interest_amount) == (D("30.00"), D("0.20"))
 
 
-@pytest.mark.parametrize("seed", range(1439, 2039))
-def test_notice_partitions_preserve_every_claim_and_the_ledger_debt(seed):
-    rng = random.Random(seed)
-    first, last = date(2024, 1, 1), date(2026, 12, 31)
-    reference = date(2026, 12, 15)
-    years = range(2024, 2027)
-    months = [(year, month) for year in years for month in range(1, 13)]
-    charges, payments = [], []
-    expected_principal = D(0)
-    for payment_type in ("KALTMIETE", "NK_VORAUSZAHLUNG"):
-        rent = rng.randint(40, 100)
-        shortfalls = {key: rng.randint(-rent, rent) for key in months}
-        dues, assigned = rent_ledger(months, rent, shortfalls, payment_type)
-        type_payments = [replace(p, other_scope=rng.choice([True, False]),
-                                 value_date=rng.choice([p.value_date, last])) for p in assigned]
-        for year in years:
-            for _ in range(rng.randint(2, 12)):
-                amount = D(rng.randint(1, 250))
-                direction = rng.choice(["IN", "OUT"])
-                latest = reference - timedelta(days=1) if direction == "OUT" and year == reference.year else date(year, 12, 31)
-                day = date(year, 1, 1) + timedelta(days=rng.randrange((latest-date(year, 1, 1)).days + 1))
-                type_payments.append(replace(booked(amount, day, direction=direction, payment_type=payment_type),
-                                            other_scope=rng.choice([True, False])))
-        charges += dues
-        payments += type_payments
-        # Independent arithmetic over the raw inputs. All generated charges/refunds are overdue,
-        # all booked receipts count. Yearless receipts first repay refunds of this type.
-        refunds = sum(p.amount for p in type_payments if p.direction == "OUT")
-        receipt_total = sum(p.amount for p in type_payments if p.direction == "IN")
-        debt = sum(c.amount for c in dues if c.due_date <= reference) + refunds - receipt_total
-        # #806 does not move retained credit between years or types. Remove that credit from
-        # the signed debt total: it is not an arrear and cannot offset another year's debt.
-        for year in years:
-            received_through_year = sum(p.amount for p in type_payments
-                                        if p.direction == "IN" and p.period_year is None and p.value_date.year <= year)
-            received_before_year = sum(p.amount for p in type_payments
-                                       if p.direction == "IN" and p.period_year is None and p.value_date.year < year)
-            surplus = max(0, received_through_year - refunds) - max(0, received_before_year - refunds)
-            annual_dues = sum(c.amount for c in dues if c.period_year == year and c.due_date <= reference)
-            annual_paid = sum(p.amount for p in type_payments if p.period_year == year)
-            debt += max(0, annual_paid + surplus - annual_dues)
-        expected_principal += debt
+# --- allocation rule, review ledgers and owner decisions (#1439) ---------------------------------------
 
-    whole = lease_notice(charges, payments, reference, (first, last))
+GOLDEN_RATES = tuple((date(year, month, 1), D("1.27")) for year in range(2024, 2030) for month in (1, 7))
+RENT = "KALTMIETE"
+ADVANCE = "NK_VORAUSZAHLUNG"
+
+
+def yearless(amount, day, payment_type=RENT):
+    return booked(abs(D(amount)), day, direction="IN" if D(amount) > 0 else "OUT", payment_type=payment_type)
+
+
+def notice_rows(items, reference):
+    notice = assemble_dunning(items, 0, reference, rate_periods=GOLDEN_RATES)
+    if notice is None:
+        return Counter(), D(0), D(0)
+    rows = Counter((row["period_year"] or None, row["period_month"], row["payment_type"], D(row["principal"]),
+                    date.fromisoformat(row["due_date"]), D(row["interest"]))
+                   for row in notice.interest_snapshot["items"])
+    return rows, notice.principal_amount, notice.interest_amount
+
+
+def check_golden(charges, payments, reference, expected=(), *, period=None, set_off=True):
+    allocated = dunning_account(charges, payments, as_of=reference, set_off_surplus=set_off,
+                                include_payment_dates=True)
+    if period is not None:
+        allocated = select_dunning_period(allocated, period)
+    expected_rows = Counter((*claim(amount, due, assigned=assigned, payment_type=ptype), D(interest))
+                            for amount, interest, due, assigned, ptype in expected)
+    overdue = overdue_of(allocated, reference)
+    assert Counter(shown(overdue)) == Counter(row[:-1] for row in expected_rows)
+    assert notice_rows(overdue, reference) == (
+        expected_rows, sum(D(row[0]) for row in expected), sum(D(row[1]) for row in expected))
+
+
+@pytest.mark.parametrize("receipt,reference", [
+    (date(2027, 1, 5), date(2027, 1, 15)),
+    (date(2027, 1, 20), date(2027, 1, 22)),
+], ids=["receipt-before-refund", "receipt-after-refund"])
+def test_december_rent_stays_paid_when_the_january_refund_has_its_own_receipt(receipt, reference):
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, 1)], 500, {(2026, 12): 500})
+    payments += [yearless(500, date(2026, 12, 28)), yearless(100, receipt), yearless(-100, date(2027, 1, 10))]
+    # December's 500 is needed for rent; the January 100 settles January's refund in either date order.
+    check_golden(charges, payments, reference)
+
+
+@pytest.mark.parametrize("repaid", [True, False], ids=["repaid", "unrepaid"])
+def test_may_2024_rent_stays_paid_when_a_refund_occurs_in_december_2026(repaid):
+    charges, payments = rent_ledger([(y, m) for y in (2024, 2025, 2026) for m in range(1, 13)] + [(2027, 1)],
+                                    500, {(2024, 5): 500})
+    payments += [yearless(500, date(2024, 5, 3)), yearless(-50, DECEMBER_REFUND)]
+    if repaid:
+        payments.append(yearless(50, date(2027, 1, 5)))
+    # May's receipt is reserved. Without repayment, the remaining refund accrues 21 days at 6.27% on 50 = 0.18.
+    expected = () if repaid else [("50.00", "0.18", DECEMBER_REFUND, False, RENT)]
+    check_golden(charges, payments, date(2027, 1, 10), expected)
+
+
+def test_february_rent_stays_paid_when_a_december_refund_is_repaid_in_january():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, 1)], 500, {(2026, 2): 500})
+    payments += [yearless(500, date(2026, 2, 3)), yearless(-50, DECEMBER_REFUND), yearless(50, date(2027, 1, 5))]
+    # The receipt after the refund repays it before the earlier needed receipt can be taken.
+    check_golden(charges, payments, date(2027, 1, 10))
+
+
+def test_june_refund_reopens_january_rent_using_the_latest_receipt_first():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 8)], 500, {(2026, 1): 500})
+    payments += [yearless(400, date(2026, 1, 10)), yearless(100, date(2026, 6, 10)),
+                 yearless(-100, date(2026, 6, 20))]
+    # June's receipt is taken, leaving January's 400 paid on 10 January. Interest is 6 days on 500 and
+    # 187 days on 100 through 15 July at 6.27%, rounded to 3.73.
+    check_golden(charges, payments, date(2026, 7, 15), [("100.00", "3.73", date(2026, 1, 3), True, RENT)])
+
+
+def test_december_refund_takes_january_receipt_before_january_unpaid_rent():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, 1)], 500, {(2027, 1): 500})
+    payments += [yearless(-50, DECEMBER_REFUND), yearless(50, date(2027, 1, 5))]
+    # January's 50 repays the older refund, leaving January rent wholly unpaid: 7 days at 6.27% gives 0.60.
+    check_golden(charges, payments, date(2027, 1, 10), [("500.00", "0.60", date(2027, 1, 3), True, RENT)])
+
+
+@pytest.mark.parametrize("refund,interest", [(DECEMBER_REFUND, "1.49"), (JANUARY_REFUND, "1.38")],
+                         ids=["december-refund", "january-refund"])
+def test_assigned_july_surplus_covers_march_while_february_receipt_reduces_refund(refund, interest):
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, m) for m in range(1, 10)],
+                                    500, {(2027, 3): 60, (2027, 7): -60})
+    payments += [yearless(-50, refund), yearless(23, date(2027, 2, 20))]
+    # July's assigned surplus 60 covers March's 60. Refund interest: 50 until 19 February (61 or 48 days),
+    # then 27 for 208 days through 15 September at 6.27%.
+    check_golden(charges, payments, date(2027, 9, 15), [("27.00", interest, refund, False, RENT)])
+
+
+@pytest.mark.parametrize("refund", [False, True], ids=["june-rent", "june-refund"])
+def test_a_payment_after_reference_already_settles_june_debt(refund):
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 7)], 500, {} if refund else {(2026, 6): 500})
+    if refund:
+        payments += [yearless(-40, date(2026, 6, 1)), yearless(40, date(2026, 6, 20))]
+    else:
+        payments.append(yearless(500, date(2026, 6, 20)))
+    # All booked payments count even when dated after 15 June (second owner decision).
+    check_golden(charges, payments, date(2026, 6, 15))
+
+
+def test_june_rent_and_may_refund_remain_after_december_receipt_repaid_the_previous_year_refund():
+    charges, payments = rent_ledger([(y, m) for y in (2025, 2026) for m in range(1, 13)] + [(2027, 1)],
+                                    500, {(2026, 6): 500})
+    payments += [yearless(-20, date(2025, 7, 31)), yearless(-50, date(2026, 5, 25)), yearless(20, date(2026, 12, 12))]
+    # The 20 receipt clears July 2025; May's 50 and June's 500 accrue respectively 235 and 226 days at 6.27%.
+    expected = [("50.00", "2.02", date(2026, 5, 25), False, RENT), ("500.00", "19.41", date(2026, 6, 3), True, RENT)]
+    reference = date(2027, 1, 15)
+    check_golden(charges, payments, reference, expected)
+    check_golden(charges, payments, reference, period=(date(2025, 1, 1), date(2025, 12, 31)))
+    check_golden(charges, payments, reference, expected, period=(date(2026, 1, 1), date(2026, 6, 30)))
+    check_golden(charges, payments, reference, period=(date(2026, 7, 1), date(2026, 12, 31)))
+
+
+def test_february_refund_repaid_in_august_is_absent_from_the_first_half_notice():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 9)], 500, {})
+    payments += [yearless(-80, date(2026, 2, 1)), yearless(80, date(2026, 8, 10))]
+    # The period selects the claims after allocation, so the August receipt extinguishes February's refund.
+    check_golden(charges, payments, date(2026, 8, 20), period=(date(2026, 1, 1), date(2026, 6, 30)))
+
+
+def test_refund_repaid_in_another_scope_is_absent_from_the_lease_notice():
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 9)], 500, {})
+    payments += [yearless(-50, date(2026, 3, 10)), replace(yearless(50, date(2026, 3, 20)), other_scope=True)]
+    # Both scope accounts belong to the same lease (#803), so the refund has been repaid.
+    check_golden(charges, payments, date(2026, 8, 20))
+
+
+@pytest.mark.parametrize("amount,receipt,period", [
+    (50, date(2027, 1, 5), (date(2026, 1, 1), date(2026, 12, 31))),
+    (60, date(2027, 1, 12), None),
+], ids=["plan-period", "repayment-after-reference"])
+def test_hausgeld_refund_repaid_in_january_is_absent_from_the_unit_notice(amount, receipt, period):
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, 1)], 300, {}, HAUSGELD)
+    payments += [yearless(-amount, DECEMBER_REFUND, HAUSGELD), yearless(amount, receipt, HAUSGELD)]
+    # The unit has no set-off, and the January receipt settles December's refund even after the reference.
+    check_golden(charges, payments, date(2027, 1, 10), period=period, set_off=False)
+
+
+@pytest.mark.parametrize("january_yearless", [False, True], ids=["january-assigned", "january-yearless"])
+def test_unused_december_credit_settles_january_refund_even_when_january_rent_needs_its_receipt(january_yearless):
+    charges, payments = rent_ledger([(2026, m) for m in range(1, 13)] + [(2027, 1)], 500,
+                                    {(2027, 1): 500} if january_yearless else {})
+    payments += [yearless(100, date(2026, 12, 28)), yearless(-100, date(2027, 1, 10))]
+    if january_yearless:
+        payments.append(yearless(500, date(2027, 1, 3)))
+    # Fourth owner decision: unused December credit pays January's refund; January's needed rent stays paid.
+    check_golden(charges, payments, date(2027, 1, 15))
+
+
+def test_march_rent_accrues_interest_only_on_its_real_shortfall():
+    charges, payments = rent_ledger([(2026, 3)], 500, {(2026, 3): 500})
+    payments += [yearless(400, date(2026, 3, 3)), yearless(-100, date(2026, 5, 15)), yearless(100, date(2026, 8, 15))]
+    # Fifth owner decision: August repays May's refund, leaving the March 400 in place. Interest on 100 for
+    # 212 days (4 March through 1 October) at 6.27% is 3.64.
+    check_golden(charges, payments, date(2026, 10, 1), [("100.00", "3.64", date(2026, 3, 3), True, RENT)])
+
+
+# --- property tests: independent conservation and closed-form bounds ---------------------------------
+
+
+def random_day(rng, start, end):
+    return start + timedelta(days=rng.randint(0, (end - start).days))
+
+
+def generated_ledger(rng, *, set_off, refunds, within_year, two_types):
+    first_year = rng.choice([2024, 2025])
+    last_year = first_year + rng.choice([0, 1, 1, 2])
+    first_month = rng.choice([1, 1, 1, 3, 7]) if last_year > first_year else 1
+    due_day = rng.choice([1, 3, 3, 5])
+    reference = random_day(rng, date(last_year, 1, 15), date(last_year, 12, 28))
+    start, end = date(first_year, first_month, 1), date(last_year, 12, 31)
+    types = (RENT, ADVANCE) if two_types else (RENT,) if set_off else (HAUSGELD,)
+    charges, payments = [], []
+    for ptype in types:
+        amount = D(rng.choice([80, 120]) if ptype == ADVANCE else rng.choice([300, 450, 500, 720]))
+        for year in range(first_year, last_year + 1):
+            for month in range(first_month if year == first_year else 1, 13):
+                due = date(year, month, due_day)
+                charges.append(ExpectedCharge(year, month, ptype, amount, due_date=due))
+                sample = rng.random()
+                valued = min(max(due + timedelta(days=rng.randint(-2, 5)), start), end)
+                # Exact, unpaid, underpaid, overpaid, late or split; even future-dated bookings count.
+                if sample < 0.55:
+                    receipts = [(amount, valued)]
+                elif sample < 0.65:
+                    receipts = []
+                elif sample < 0.75:
+                    receipts = [(max(10, amount - rng.choice([10, 50, 100, int(amount) // 2])), valued)]
+                elif sample < 0.85:
+                    receipts = [(amount + rng.choice([10, 50, 100, 200]), valued)]
+                elif sample < 0.95:
+                    receipts = [(amount, min(due + timedelta(days=rng.randint(10, 60)), end))]
+                else:
+                    receipts = [(amount / 2, valued), (amount / 2, min(valued + timedelta(days=rng.randint(1, 40)), end))]
+                payments.extend(booked(paid, day, direction="IN", year=year, month=month, payment_type=ptype)
+                                for paid, day in receipts)
+        days = []
+        for _ in range(rng.choice([0, 1, 1, 2, 3, 4])):
+            day = random_day(rng, start, end)
+            days.append(day)
+            payments.append(yearless(rng.choice([50, 100, 200, 500, int(amount), rng.randint(1, 60) * 10]), day, ptype))
+        if refunds:
+            for _ in range(rng.choice([1, 1, 2, 3] if within_year else [0, 1, 1, 2, 3])):
+                paid = rng.choice([20, 50, 100, 200, rng.randint(1, 30) * 10])
+                day = rng.choice(days) if days and rng.random() < 0.25 else random_day(rng, start, end - timedelta(days=1))
+                if (day.month, day.day) == (12, 31):
+                    day -= timedelta(days=1)
+                payments.append(yearless(-paid, day, ptype))
+                if within_year:
+                    back = random_day(rng, day + timedelta(days=1), date(day.year, 12, 31))
+                    payments.append(yearless(paid + rng.choice([0, 0, 10, 100]), back, ptype))
+    return charges, payments, reference
+
+
+def debt_bounds(charges, payments, reference, set_off):
+    """Independent arithmetic over the raw inputs: net days and sums, never the order of allocation."""
+    assigned, days = Counter(), Counter()
+    for payment in payments:
+        signed = payment.amount if payment.direction == "IN" else -payment.amount
+        if payment.period_year is None:
+            days[payment.payment_type, payment.value_date] += signed
+        else:
+            assigned[payment.period_year, payment.period_month, payment.payment_type] += signed
+    deficits, surpluses = Counter(), Counter()
+    for charge in charges:
+        key = (charge.period_year, charge.payment_type)
+        net = charge.amount - assigned[charge.period_year, charge.period_month, charge.payment_type]
+        if net > 0 and charge.due_date <= reference:
+            deficits[key] += net
+        elif net < 0 and set_off:
+            surpluses[key] -= net
+    receipts, refunds = Counter(), Counter()
+    for (ptype, day), net in days.items():
+        (receipts if net > 0 else refunds)[day.year, ptype] += abs(net)
+    base = sum(deficits.values()) - sum(surpluses.values()) + sum(refunds.values()) - sum(receipts.values())
+    lower = upper = D(0)
+    for ptype in {charge.payment_type for charge in charges}:
+        keys = {key for key in deficits.keys() | surpluses.keys() | receipts.keys() | refunds.keys() if key[1] == ptype}
+        need = {key: max(0, deficits[key] - surpluses[key]) if set_off else 0 for key in keys}
+        if not set_off:
+            # Unit claims cannot be paid by money assigned to a different position or no position at all.
+            assigned_debt = sum(deficits[key] for key in keys)
+            lower += assigned_debt
+            upper += assigned_debt
+        # Main nets refunds and receipts separately each year, and only the net credit can pay rent.
+        upper += sum(max(0, refunds[key] - receipts[key]) + max(0, need[key] - max(0, receipts[key] - refunds[key]))
+                     for key in keys)
+        # Maximal coverage allows every receipt to pay refunds, and rent only its own year's receipts.
+        lower += max(sum(need[key] + refunds[key] - receipts[key] for key in keys),
+                     sum(max(0, need[key] - receipts[key]) for key in keys))
+    return base, lower, upper
+
+
+def assert_debt_conserved(items, charges, payments, reference, set_off):
+    # The conservation identity uses all refunds (including future ones) and every assigned due item,
+    # including those due today. Only the notice below filters these down to overdue items.
+    claims = [item for item in items if item.open_amount > 0 and (item.period_year is None or item.due_date <= reference)]
+    debt = sum(item.open_amount for item in claims)
+    unused = D(0)
+    for item in items:
+        if item.open_amount >= 0 or (not set_off and item.period_year is not None):
+            continue
+        unused -= item.open_amount
+        if item.period_year is None:
+            # A yearless receipt may pay a refund of any year. No eligible claim may remain beside it.
+            assert not any(c.period_year is None and c.payment_type == item.payment_type for c in claims)
+            years = {day.year for day, delta in item.payment_changes if delta > 0}
+            assert sum(delta for _, delta in item.payment_changes) == -item.open_amount
+        else:
+            years = {item.period_year}
+        if set_off:
+            assert not any(c.period_year in years and c.payment_type == item.payment_type for c in claims)
+    base, lower, upper = debt_bounds(charges, payments, reference, set_off)
+    assert debt == base + unused
+    assert lower <= debt <= upper
+
+
+@pytest.mark.parametrize("seed", range(1439, 2039))
+def test_notice_partitions_preserve_every_claim_interest_and_the_ledger_debt(seed):
+    rng = random.Random(seed)
+    set_off = seed % 5 != 0
+    refunds = seed % 3 != 0
+    charges, payments, reference = generated_ledger(rng, set_off=set_off, refunds=refunds,
+                                                     within_year=seed % 4 == 0, two_types=set_off and seed % 2 == 0)
+    allocated = dunning_account(charges, payments, as_of=reference, set_off_surplus=set_off, include_payment_dates=True)
+    assert_debt_conserved(allocated.open_items, charges, payments, reference, set_off)
+    whole = notice_rows(overdue_of(allocated, reference), reference)
+    if not any(payment.direction == "OUT" for payment in payments):
+        # The unchanged refund-free statement is the reference for main's exact item and interest results.
+        ordinary = account_statement(charges, payments, as_of=reference, set_off_surplus=set_off, include_payment_dates=True)
+        assert whole == notice_rows(overdue_of(ordinary, reference), reference)
+
+    first_year, last_year = charges[0].period_year, reference.year
+    first, last = date(first_year, 1, 1), date(last_year, 12, 31)
+    years = range(first_year, last_year + 1)
     cuts = [first, *sorted(first + timedelta(days=offset) for offset in rng.sample(range(1, (last-first).days), 8)),
             last + timedelta(days=1)]
-    partitions = []
-    for start, next_start in zip(cuts, cuts[1:]):
-        items = lease_notice(charges, payments, reference, (start, next_start - timedelta(days=1)))
-        assert all(start <= item.due_date < next_start for item in items)
-        partitions.extend(items)
-
-    def signature(items):
-        return Counter((item_identity(item), item.due_date, item.open_amount) for item in items)
-
-    assert (signature(partitions), total(whole)) == (signature(whole), expected_principal)
+    partitions = [list(zip(cuts, (day - timedelta(days=1) for day in cuts[1:]))),
+                  [(date(y, 1, 1), date(y, 12, 31)) for y in years],
+                  [(start, end) for y in years for start, end in [(date(y, 1, 1), date(y, 6, 30)),
+                                                                (date(y, 7, 1), date(y, 12, 31))]]]
+    for periods in partitions:
+        rows, principal, interest = Counter(), D(0), D(0)
+        for start, end in periods:
+            items = overdue_of(select_dunning_period(allocated, (start, end)), reference)
+            assert all(start <= item.due_date <= end for item in items)
+            part_rows, part_principal, part_interest = notice_rows(items, reference)
+            rows.update(part_rows)
+            principal += part_principal
+            interest += part_interest
+        assert (rows, principal, interest) == whole

@@ -41,7 +41,7 @@ from decimal import Decimal, localcontext
 from app.engine.rounding import round_money
 
 from app.engine.mietkonto import (
-    PT_SONDERZAHLUNG, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput,
+    PT_SONDERZAHLUNG, TENANT_SOLL_TYPES, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput,
     _set_off_surplus, _unassigned_groups, account_statement,
 )
 
@@ -382,15 +382,75 @@ def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
                 yield from dated_positions(fragment)
 
 
-def _yearless_before_setoff(
-    items: Iterable[OpenItem], payments: list[PaymentInput], *, set_off_surplus: bool, as_of: date,
+def _settle_yearless_group(
+    item: OpenItem, receipts: dict[date | None, Decimal], refunds: dict[date | None, Decimal],
+    need: dict[tuple[int, str], Decimal], as_of: date,
 ) -> list[OpenItem]:
-    """Net gross yearless receipts and refunds before the annual set-off, preserving their value dates.
+    """Settle one type and month key, keeping each refund's dated payments for interest."""
+    zero = Decimal("0.00")
+    # Keep even a fully offset refund date for draft rechecks. Only the day's net can move.
+    for day in refunds.keys() & receipts.keys():
+        offset = min(refunds[day], receipts[day])
+        refunds[day] -= offset
+        receipts[day] -= offset
 
-    Read gross amounts so a receipt on the day of a newer refund can still settle an older refund.
-    An undated booking in a lease keeps its separate, unassignable position as in the statement.
-    Only unused receipts return to the annual credit pools, under their original dates.
-    """
+    days = sorted(day for day, amount in receipts.items() if day is not None and amount)
+    remaining: dict[int, Decimal] = {}
+    for day in days:
+        remaining[day.year] = remaining.get(day.year, zero) + receipts[day]
+
+    result = []
+    for due, outstanding in sorted(refunds.items(), key=lambda entry: entry[0] or date.min):
+        paid: dict[date, Decimal] = {}
+        # Undated unit money comes first. An undated unit claim takes dated receipts oldest first.
+        if None in receipts:
+            take = min(outstanding, receipts[None])
+            receipts[None] -= take
+            outstanding -= take
+
+        def apply(pool: Iterable[date], *, free_only: bool = False) -> None:
+            nonlocal outstanding
+            if not outstanding:
+                return
+            for day in pool:
+                available = receipts[day]
+                if free_only:
+                    reserved = need.get((day.year, item.payment_type), zero)
+                    available = min(available, max(zero, remaining[day.year] - reserved))
+                take = min(outstanding, available)
+                if take:
+                    receipts[day] -= take
+                    remaining[day.year] -= take
+                    outstanding -= take
+                    paid[day] = paid.get(day, zero) + take
+                    if not outstanding:
+                        break
+
+        # In reverse date order, free receipts of this year precede those of earlier years.
+        if due is not None:
+            apply((day for day in reversed(days) if day < due), free_only=True)
+        apply(day for day in days if due is None or day > due)
+        if due is not None:
+            # Only this last step can take back money needed for earlier rent of the refund year.
+            apply(day for day in reversed(days) if day.year == due.year and day < due)
+        result.append(replace(item, soll=zero, ist=-outstanding, open_amount=outstanding, due_date=due,
+                              is_due=due is None or due <= as_of, payment_changes=tuple(sorted(paid.items()))))
+    return result
+
+
+def _yearless_before_setoff(
+    items: tuple[OpenItem, ...], payments: list[PaymentInput], *, set_off_surplus: bool, as_of: date,
+) -> list[OpenItem]:
+    """Reserve due lease charges net of assigned surplus before settling yearless refunds (#1439)."""
+    need: dict[tuple[int, str], Decimal] = {}
+    if set_off_surplus:
+        for item in items:
+            if item.period_year is not None and item.payment_type in TENANT_SOLL_TYPES and (
+                    item.is_due or item.open_amount < 0):
+                key = (item.period_year, item.payment_type)
+                need[key] = need.get(key, Decimal("0.00")) + item.open_amount
+        need = {key: max(Decimal("0.00"), amount) for key, amount in need.items()}
+
     groups: dict[tuple[int | None, str], dict[str, dict[date | None, Decimal]]] = {}
     for payment in payments:
         if payment.period_year is not None or not payment.is_booked or payment.is_reversed or payment.is_reversal:
@@ -411,10 +471,9 @@ def _yearless_before_setoff(
             undated = receipts.pop(None, Decimal("0.00")) - refunds.pop(None, Decimal("0.00"))
             if undated:
                 result.append(replace(item, ist=undated, open_amount=-undated, payment_changes=()))
-        claims = [[day, amount] for day, amount in sorted(refunds.items(), key=lambda entry: entry[0] or date.min)]
-        money = [[day, amount] for day, amount in sorted(receipts.items(), key=lambda entry: entry[0] or date.min)]
-        settled, surplus = _settle_refunds(item, claims, money)
-        result.extend(replace(refund, is_due=refund.due_date is None or refund.due_date <= as_of) for refund in settled)
+        result.extend(_settle_yearless_group(item, receipts, refunds, need, as_of))
+        surplus = sorted(((day, amount) for day, amount in receipts.items() if amount),
+                         key=lambda entry: entry[0] or date.min)
         if surplus:
             ist = sum((amount for _, amount in surplus), Decimal("0.00"))
             dated = [(day, amount) for day, amount in surplus if day is not None]
