@@ -162,3 +162,10 @@ it("keeps exact native select names independent of their option text", async () 
   for (const label of ["Zuständig", "Objekt", "Einheit", "Mietvertrag"])
     expect(within(dialog).getByLabelText(label, { selector: "select" })).toHaveAttribute("aria-label", label);
 });
+
+
+it("formats a lease task context with the date in German and the unit named once", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, property_name: "Haus", unit_number: "M1", lease_label: "Vertrag ab 2025-01-01 · Einheit M1" }], next_offset: null });
+  show();
+  expect(await screen.findByText("Haus · Einheit M1 · Vertrag ab 01.01.2025")).toBeVisible();
+});

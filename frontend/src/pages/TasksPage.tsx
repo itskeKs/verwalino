@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { formatDate } from "../lib/format";
+import { formatDate, formatTaskLeaseLabel } from "../lib/format";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { createTask, deleteTask, listLeases, listProperties, listTaskAssignees, listTasks, listUnits, updateTask } from "../api/endpoints";
 import type { LeaseRecord, Property, Task, TaskInput, TaskPage, Unit, User } from "../api/types";
@@ -146,7 +146,7 @@ function TasksContent() {
     {page && <><ul className="space-y-3">{page.items.map(task => <li key={task.id} className="card">
       <h2>{task.title}</h2><p className="whitespace-pre-wrap">{task.note}</p>
       <p>{task.completed ? "Erledigt" : "Offen"} · {task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · {task.assigned_user_name || "Zuständig zugeordnet"}</p>
-      <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
+      <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
       {canWrite && <div className="flex gap-2"><button disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
     </li>)}</ul>{!page.items.length && !loading && <p>Keine Aufgaben gefunden.</p>}</>}
     <div className="flex gap-3"><button disabled={pending || loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Zurück</button><span>Seite {Math.floor(offset / 50) + 1}</span><button disabled={pending || loading || page?.next_offset == null} onClick={() => { if (page?.next_offset != null) setOffset(page.next_offset); }}>Weiter</button></div>

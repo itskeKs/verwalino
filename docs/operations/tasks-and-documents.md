@@ -44,16 +44,20 @@ Its browser checks measure the dialog itself, including empty, long and short ch
 
 Open **Heute** for open tasks through the next seven Berlin calendar days and due
 or overdue entries from the deadline monitor. **Objekt**, **Meine Aufgaben** and
-**Fristen** narrow the list. **Vorgänge suchen** matches names, titles and available
-record context. The task list has no total, so a count reads “auf dieser Seite” as soon
+**Fristen** narrow the list. The organization-wide **Überfällige offene Posten**
+entry remains visible when you select a property. A positive count calls for action
+under **Fällig**. When deadline results are missing, the counts say so.
+**Vorgänge suchen** matches names, titles and available
+record context, including lease dates in the displayed German date format. The task list has no total, so a count reads “auf dieser Seite” as soon
 as there is more than one page, and “weitere vorhanden” while another page follows.
 Deadline entries appear once, with the first page. Overdue tasks on a later page appear
 when you open that page with **Weitere Aufgaben** (**Weitere Aufgaben durchsuchen** while
 searching); **Vorherige Aufgaben** returns. Undated and later tasks are available under
 **Aufgaben**.
 
-Select a record to open its dossier. On a phone, **Zurück zur Arbeitsübersicht**
-returns to the same search, filters and record. An owner/admin or clerk can use
+Select a record to open its dossier. On a phone, use the browser’s Back button or
+**Zurück zur Arbeitsübersicht** to return to the same search, filters and record.
+An owner/admin or clerk can use
 **Erledigen**; the sentence beside the button and its accessible name give the task’s
 title. The task leaves the list after the server saves the change. A reader
 can open the authorized task list. For deadline entries, follow **Fristenmonitor
@@ -62,8 +66,15 @@ can open the authorized task list. For deadline entries, follow **Fristenmonitor
 Select a readable WEG accounting scope for the task’s property to view a linked
 unit’s Hausgeld in scoped organizations. In a legacy unscoped context the unit
 statement uses the authorized finalized plan directly. The dossier lists monthly
-expected, paid and open amounts through the reference date. Each amount comes from
-the unit statement. The displayed balance covers Hausgeld entries for that period.
+expected, paid and open amounts through the reference date. **Saldo der Einheit (inkl. Sonderzahlungen)**
+shows the statement balance for that period. Positive balances are amounts owed by the unit,
+and negative balances carry “(Guthaben)” as on the unit account page.
+For mixed properties, choose a WEG scope that covers the unit when the organization
+requires an accounting scope. A missing or mismatched scope displays the same hint as on
+a pure WEG property. While the unit's membership is being checked, Hausgeld displays a
+loading message. When the check fails, the dossier reports that it could not verify the
+unit's membership and asks you to reload the page. A unit known to be outside the chosen WEG
+scope and tasks linked to a lease on a mixed property have no Hausgeld section.
 Loading, absent plan data, unavailable scope and failed reads have separate messages.
 
 Tasks remain usable while financial deadlines are pending or unavailable.

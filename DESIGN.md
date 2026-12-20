@@ -50,12 +50,13 @@ accent `#175d5b`, sage `#e8ece2`, white panels, 15 px panel radius. Text stays
 dark ink with clear muted contrast. Global legacy token aliases follow the same
 active palette. Product-specific shell, personal-preview and property layout classes live in `index.css`; existing domain components remain in place.
 
-The following captures use only synthetic records on the disposable test database.
-They regenerate with `make screenshots` (the design-table scenario of the personal-design
-browser feature). The older [Klar desktop](docs/assets/design/themes-klar-dashboard-1280.png),
-[Klar phone](docs/assets/design/themes-klar-dashboard-360.png),
-[Warm desktop](docs/assets/design/themes-warm-dashboard-1280.png) and
-[Warm phone](docs/assets/design/themes-warm-dashboard-360.png) captures document the earlier dashboard.
+The design-table scenario of `make screenshots` captures synthetic records on the
+test database. The dashboard images show the greeting, “Fällige Aufgaben” and
+“Ihr Bestand” in [Klar on desktop](docs/assets/design/themes-klar-dashboard-1280.png),
+[Klar on a phone](docs/assets/design/themes-klar-dashboard-360.png),
+[Warm on desktop](docs/assets/design/themes-warm-dashboard-1280.png) and
+[Warm on a phone](docs/assets/design/themes-warm-dashboard-360.png).
+For the “Arbeitsübersicht” list and dossier, see [Heute](#work-overview).
 
 | Screen | Klar desktop / phone | Warm desktop / phone |
 | --- | --- | --- |
@@ -578,14 +579,13 @@ Navigation entries are `NavItem`s in `GROUPS` in `components/navigation.ts` (lab
 their routes are in `App.tsx`. Add a new top-level screen's nav entry to `GROUPS`; detail pages keep their parent's entry.
 `FileText` is reused for document entries; the permissions area uses `KeyRound`.
 
-That one table is the only source of navigation labels. On every page, at every width, in Klar and Warm, the desktop
-bar, the drawer and the phone shortcut row read it, so a label reads the same everywhere: “Bestand” is the entry for
-`/objekte` and “Abrechnungen” the entry for `/abrechnungen` (they were “Objekte” and “Betriebskosten”). Only the
-navigation label changes: the pages keep their own titles (the page at `/objekte` is headed “Objekte”) and their
-routes. `PRIMARY_PATHS` is the one list of the seven primary links, shown outside “Weitere Bereiche” in this order:
-Heute, Posteingang, Bestand, Zahlungen, Abrechnungen, Versammlungen, Briefe. The groups below “Weitere Bereiche” hold
-the other entries; a group whose entries are all primary (“Abrechnungen”) does not appear there. Permissions do not
-change: the seven sit in groups that every role sees, and the admin-only groups stay hidden below `OWNER_ADMIN`.
+The desktop bar, drawer and phone shortcuts take their labels from `GROUPS`.
+“Bestand” links to `/objekte`, where the page heading is “Objekte”.
+“Abrechnungen” links to `/abrechnungen`. All roles see the seven links in
+`PRIMARY_PATHS` in order, starting with Heute, Posteingang and Bestand, followed by
+Zahlungen, Abrechnungen, Versammlungen and Briefe. “Weitere Bereiche” opens a panel
+below its trigger with the remaining links grouped by area. Empty groups stay hidden.
+Only `OWNER_ADMIN` sees the admin groups.
 The phone shortcut row is the entries with a `shortcutIcon` (Heute, Bestand, Posteingang), three of the seven.
 
 ### Work overview
@@ -594,27 +594,34 @@ Heute applies Figma Make version 6 to the signed-in work surface. It uses self-h
 Source Sans 3, forest green `#234535`, a light canvas `#f9fbf8` and dossier surface
 `#eff2ed`. At 900 px and wider the desktop navigation is horizontal. The list and
 file share a top edge and divide the workspace about 72:28. Below 900 px, choosing
-a row opens the file in place of the list. “Zurück zur Arbeitsübersicht” restores the
-list, active filters, search text and row focus. Long labels can wrap. The Hausgeld
+a row opens the file in place of the list with “Vorgangsakte” as its page heading.
+It uses the compact dossier heading style on both layouts. The property or record
+heading is an `h3` on desktop and an `h2` on the phone.
+The browser’s Back button and “Zurück zur Arbeitsübersicht” return to the list
+with the same filters, search text and row focus. Long labels can wrap. The Hausgeld
 table scrolls within the file if its formatted amounts need extra room.
 
-Navigation: the first entry of `GROUPS` is now “Heute” (it was “Übersicht”), and the
-navigation of the design holds on every page ([App shell](#app-shell)): the same seven
-primary links, “Bestand” for the former “Objekte” and “Abrechnungen” for the former
-“Betriebskosten”, in the drawer, the phone shortcut row and the desktop bar of every
-page. Only the layout is particular to Heute: at 900 px and wider its bar is horizontal
-in the Heute style, the other entries sit under “Weitere Bereiche”, and below 900 px
-Heute hides the shell’s shortcut row while the menu button opens the same drawer as elsewhere. The brand is smaller, the organization
-line wraps above the property filter, the four metrics form two columns, and the action
-bar stays at the bottom with a full-width button.
+The shell and list use the same mobile media query `not all and (min-width: 900px)`,
+derived from `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`, to select the
+layout for both the controls and their CSS.
+Both designs use a dark focus ring on the light Heute navigation links,
+“Weitere Bereiche” and topbar buttons. Below the desktop breakpoint the menu
+button opens the shared drawer and the shortcut row stays hidden. The brand is
+smaller, the organization line wraps above the property filter, the four metrics
+form two columns and the action bar stays at the bottom with a full-width button.
 
 The worklist combines open tasks due through the next seven Berlin calendar days
 and overdue or due entries from the deadline monitor. A property filter and “Meine
-Aufgaben” use the existing task API filters. “Fristen” restricts the list to deadlines.
-Search checks titles, properties, units, assignees and available context. Each search
+Aufgaben” use the existing task API filters. “Fristen” shows only deadlines and fetches no task pages.
+The property filter keeps the organization-wide “Überfällige offene Posten” row
+in the list and the metric strip. The monitor reports a positive count as one
+“Fällig” entry. Only entries with status `OVERDUE` count as “Überfällig”.
+Search checks titles, properties, units, assignees and available context, including
+lease dates in the displayed German date format. Each search
 batch reads up to five task pages of 50, with a continuation when more are available.
 While the deadline monitor loads, an empty list says “Fristen werden geladen…”, never “nicht verfügbar”.
-Missing deadline results and failed task requests keep their own messages.
+When deadline rows are pending or unavailable, the heading and group counts
+indicate that they exclude deadlines. Failed task requests have their own message.
 
 The task API returns no total and orders by creation, so the list is paged and a page
 never claims to be the whole list. Deadlines are listed once, with the first task page,
@@ -627,15 +634,27 @@ carry a count (“Aufgaben werden geladen…” shows), so the deadlines alone a
 total. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
 an overdue task on a later page appears once that page is loaded.
 
-The right-hand dossier shows the selected record’s available date and context.
-For a WEG unit task, the booked unit statement provides monthly Soll, Gezahlt, Offen
-and the Hausgeld balance from the one current finalized plan. Scoped reads require the
+On desktop the first row opens automatically, including its statement when applicable.
+The dossier and `/aufgaben` show lease dates as “Vertrag ab 01.01.2025” and name the
+unit once. For a mixed property, a task linked to a lease has no Hausgeld section.
+For other unit tasks, a selected matching WEG scope must cover the whole property or
+explicitly include the unit before the statement can be read. Pending membership
+shows “Hausgeld wird geladen…”. A failed membership request shows “Hausgeld derzeit
+nicht verfügbar. Die Zugehörigkeit der Einheit zum WEG-Abrechnungskreis konnte nicht
+geprüft werden. Laden Sie die Seite erneut.” A known nonmember has no Hausgeld section.
+In an organization that requires no accounting scope, the unscoped statement can be read
+without a selected scope.
+For WEG units the statement for the current finalized plan supplies monthly Hausgeld
+advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
+statement’s `balance` for the period. Positive balances are amounts owed by the unit,
+and negative balances carry “(Guthaben)” as on the unit account page. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
 failed context request shows “Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht
-geladen werden.” with “Hausgeld erneut laden”. Only a known context without a matching WEG
-scope shows “Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis …”.
+geladen werden.” with “Hausgeld erneut laden”. Once the context is known, pure WEG and
+mixed-property unit tasks show “Hausgeld derzeit nicht verfügbar. Prüfen Sie den
+WEG-Abrechnungskreis …” if a required scope is missing or the selected scope does not match.
 When the property list failed, a unit task’s file says “Ob für diese Einheit Hausgeld
 gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.” Without a record the
 file says “Kein Vorgang zum Anzeigen.”, or “Kein Vorgang zum Anzeigen: Die Aufgaben
@@ -2499,7 +2518,6 @@ of registration do not prove live mail delivery or account activation.
 The historical greeting captures for “Sabine Muster Hausverwaltung” are
 [desktop before](docs/assets/design/issue-176-before-dashboard-desktop.png) and
 [phone before](docs/assets/design/issue-176-before-dashboard-360.png).
-Heute now uses the work overview heading.
 
 The property-detail images focus on the units card at 360 and 1280 px, using twelve
 long synthetic unit rows from `features/responsive_property_dashboard.feature`.
