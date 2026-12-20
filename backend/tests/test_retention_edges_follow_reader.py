@@ -70,6 +70,7 @@ from tests.test_retention_resolution_date import (
     OTHER_MEETINGS, OTHER_STATEMENTS, corpus as resolution_corpus, read_on, statement_through_the_api)
 
 MODULE = "migrations.versions.0246_retention_edges_follow_their_reader"
+SNAPSHOT_MODULE = "migrations.versions.0248_retention_snapshot_rows"
 CONTENT_MODULE = "migrations.versions.0247_retention_statement_content"
 HEAD = "public.organization_retention_plan"
 PREVIOUS = "pg_temp.organization_retention_plan_0245"
@@ -191,10 +192,15 @@ def add_receipt(connection, org, actor, run, property_id, recorded_at, *, subjec
         VALUES (:org,:attestation,:actor,:run,:coverage,'compute','{{}}',CAST(:recorded AS timestamptz))"""), ids)
 
 
+def plan_0246(live):
+    parent = importlib.import_module(SNAPSHOT_MODULE).patched(live, reverse=True)
+    return importlib.import_module(CONTENT_MODULE).patched(parent, reverse=True)
+
+
 def previous_plan(connection):
     """Restore the actual 0245 plan under a name of its own."""
     migration = importlib.import_module(MODULE)
-    parent = importlib.import_module(CONTENT_MODULE).patched(definition(connection), reverse=True)
+    parent = plan_0246(definition(connection))
     connection.execute(text(renamed(migration.patched(parent, reverse=True), PREVIOUS)))
 
 
@@ -215,7 +221,7 @@ def variants(connection):
     statement of the loop), and the function of 0245."""
     migration = importlib.import_module(MODULE)
     # Isolate the 0246 edges. From 0247 the recipient FK can also raise the profile via the recipient row.
-    head = importlib.import_module(CONTENT_MODULE).patched(definition(connection), reverse=True)
+    head = plan_0246(definition(connection))
     made = {"0246": "pg_temp.organization_retention_plan_0246"}
     connection.execute(text(renamed(head, made["0246"])))
     for name in ["ownership"] + [edge[0] for edge in migration.EDGES]:
@@ -628,8 +634,8 @@ def test_every_edge_without_a_foreign_key_is_planned_inside_the_closure_loop_and
     kept by hand because a case needs the rows that raise the record the edge reads, which no text can tell."""
     with migrator() as connection:
         live = definition(connection)
-    # The content raises of 0247 have their own guard. Remove exactly that reviewed block; all other writes are checked here.
-    live = importlib.import_module(CONTENT_MODULE).patched(live, reverse=True)
+    # The raises of 0247 and 0248 have their own guards. Remove exactly those reviewed blocks; all other writes are checked here.
+    live = plan_0246(live)
     outside, inside = loop_parts(live)
     assert edges_outside_the_loop(live) == set()
     outside_bases = [match["basis"] for match in EDGE_STATEMENT.finditer(outside)]
@@ -826,6 +832,7 @@ def test_the_revision_moves_the_edges_into_the_loop_and_the_downgrade_restores_t
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()
             head, objects = function(connection), shape(connection)
             assert migration.EDGES_IN_LOOP in head[0]
@@ -869,6 +876,7 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects_or_is_do
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()
             with pytest.raises(AssertionError):
                 migration.upgrade()
