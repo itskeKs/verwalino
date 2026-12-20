@@ -672,6 +672,44 @@ so the target is named although the first row is selected on a desktop without a
 | Before | [Overview](docs/assets/design/work-overview/before-1440.png) | [Overview](docs/assets/design/work-overview/before-360.png) |
 | After | [Overview](docs/assets/design/work-overview/after-1440.png) | [Overview](docs/assets/design/work-overview/after-360.png) · [Dossier](docs/assets/design/work-overview/akte-360.png) |
 
+### Bank transaction review (#1402)
+
+The account-specific Umsatzliste uses the Heute shell, Source Sans 3, colors,
+spacing and selected dossier layout. At 900 px and wider the list and the
+“Umsatzakte” share the workspace; the first transaction is selected until another
+row's “Umsatz prüfen” arrow is chosen. Each row lists the booking date,
+counterparty, purpose, signed amount and status. The selected file additionally
+shows the account, direction, value date and counterparty IBAN. On the phone the
+rows stack their contents and selecting one opens the file in place of the list.
+“Zurück zu den Umsätzen” and browser Back restore the filter, page, scroll
+position and row focus. The selection uses the same breakpoint as Heute.
+
+An open transaction shows “Vorgeschlagene Zuordnung”, its actual suggested
+lines and any unallocated amount. An absent suggestion says that the transaction
+can remain open. A booked or otherwise assigned transaction instead shows
+“Zuordnung gespeichert” and a link to the account's payments, or identifies
+the assignment to an existing cost. Ignored transactions have no booking
+actions. The writer's action area names the consequence of accepting a proposal,
+opening the split editor or ignoring a transaction. Readers can inspect the file;
+missing account context disables the actions and shows the load or error state.
+
+The split dialog retains the account, booking date, sign and counterparty.
+The full selected tenancy label wraps below its native select, and the actual
+remaining amount is shown before the booking action. A rejected split keeps
+typed rows; “Abbrechen” returns to the selected open transaction without a
+write. The booking action explains whether it books payments, assigns the
+existing cost or takes a reserve withdrawal as a draft. After success the
+confirmation identifies the transaction and links the returned payment amounts
+with their recorded state. The list reloads under the same account and filter.
+
+Pending captures for the browser check use synthetic Sparkasse data at
+1440 × 900 and 360 px in `docs/assets/design/bank-transaction-review/`:
+`before-1440.png`, `before-360.png`, `after-1440.png`, `after-360.png`,
+`akte-360.png`, `split-1440.png`, `split-360.png`, `receipt-1440.png`
+and `receipt-360.png`. Also check the side-by-side layout at 1024 px and
+refresh the split-dialog capture files where the existing captures show the
+changed review context.
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.

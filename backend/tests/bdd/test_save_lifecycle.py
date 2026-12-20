@@ -8,6 +8,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
+from tests.bdd.steps.browser_bank import review_transaction
 from tests.bdd.steps.browser_common import button, field, german_date, list_until_visible
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
@@ -148,10 +149,12 @@ def save_named_pages(browser_world, width, request):
         await b.visit(f"/bankkonten/{d['account']['id']}/umsaetze")
         await field(page, 'Status').select_option('')
         row = page.get_by_role('row').filter(has=page.get_by_text('Warmmiete Januar 2026', exact=True))
-        await save(button(row, 'Vorschlag übernehmen'), '/api/bank-transactions', 'Umsatz zugeordnet.', page.get_by_role('table', include_hidden=True))
+        dossier = await review_transaction(page, row)
+        await save(button(dossier, 'Vorschlag übernehmen'), '/api/bank-transactions', 'Umsatz zugeordnet.', page.get_by_role('table', include_hidden=True))
         await expect(row).to_contain_text('Zugeordnet')
-        await expect(button(row, 'Vorschlag übernehmen')).to_have_count(0)
         await capture('assignment')
+        dossier = await review_transaction(page, row)
+        await expect(button(dossier, 'Vorschlag übernehmen')).to_have_count(0)
     b.run(run())
     d['save_receipts'] = results
 
@@ -179,13 +182,14 @@ def assign_imported_statement(browser_world, width, request):
         await expect(page.get_by_role('status').filter(has_text='60 neue Umsätze importiert.')).to_be_visible()
         rows = page.get_by_role('row').filter(has_text='Langer Auszug')
         await expect(rows.nth(35)).to_be_visible()
-        purpose = await rows.nth(35).locator('td').nth(4).inner_text()
+        purpose = await rows.nth(35).get_by_role('cell', name=re.compile('^Langer Auszug')).inner_text()
         row = page.get_by_role('row').filter(has=page.get_by_role('cell', name=purpose, exact=True))
-        action = button(row, 'Aufteilen')
+        action = row.get_by_role('button', name='Umsatz prüfen', exact=False)
         await action.scroll_into_view_if_needed()
         before = await page.locator('main').evaluate('(element) => element.scrollTop')
         assert before > 1000, 'the chosen receipt must be below the first viewport'
-        await action.click()
+        dossier = await review_transaction(page, row)
+        await button(dossier, 'Aufteilen').click()
         dialog = page.get_by_role('dialog', name='Umsatz aufteilen', exact=True)
         await expect(dialog.get_by_label('Mietvertrag', exact=True).first.locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
         while await dialog.get_by_role('button', name='Zeile entfernen', exact=True).count() > 1:
@@ -195,6 +199,8 @@ def assign_imported_statement(browser_world, width, request):
         await b.select('Mietvertrag', d['leases'][0]['id'], dialog)
         await button(dialog, 'Zuordnung buchen').click()
         await expect(dialog).to_have_count(0)
+        await expect(field(page, 'Status')).to_be_visible()
+        await expect(page.get_by_role('status').filter(has_text='Umsatz zugeordnet.')).to_be_visible()
         await expect(row).to_have_count(0)
         after = await page.locator('main').evaluate('(element) => element.scrollTop')
         assert abs(after - before) <= 2, f'statement position changed: {before} -> {after}'

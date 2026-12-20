@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
 import { centsFromDecimal, formatDate, formatIban, formatMoney } from "../lib/format";
 import { ApiError } from "../api/client";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getBankAccount, importBankTransactions, listBankMatchingTransactions,
   assignBankTransaction, ignoreBankTransaction, listUnits, listLeases,
@@ -13,6 +13,10 @@ import type {
   BankAssignmentLine, BankMatchSuggestion, BankMatchLine, LeaseRecord, PaymentMutationResult,
   OwnerProfile, TenantProfile, Person, Unit, OwnershipRecord, CostEntry,
 } from "../api/types";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { isWorkLayoutMobile, subscribeToWorkLayout } from "../components/navigation";
+import "./DashboardPage.css";
+import "./BankTransactionsPage.css";
 import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
@@ -51,6 +55,19 @@ function AccountTransactions({ id }: { id: string }) {
   const [accessDenied, setAccessDenied] = useState(false);
   const canWrite = !accessDenied && (session?.role === "OWNER_ADMIN" || session?.role === "CLERK");
   const [searchParams, setSearchParams] = useSearchParams();
+  const mobile = useSyncExternalStore(subscribeToWorkLayout, isWorkLayoutMobile);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const dossierId = typeof location.state?.bankDossier === "string" ? location.state.bankDossier : null;
+  const dossierHeading = useRef<HTMLHeadingElement>(null);
+  const dossierPanel = useRef<HTMLElement>(null);
+  const splitTrigger = useRef<HTMLButtonElement | null>(null);
+  const openDossier = useRef<string | null>(null);
+  const rowButtons = useRef(new Map<string, HTMLButtonElement>());
+  const returnTo = useRef<string | null>(null);
+  const listScroll = useRef(0);
+  const savedRowIndex = useRef<number | null>(null);
   const [account, setAccount] = useState<BankAccount | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [items, setItems] = useState<BankTransactionWithSuggestions[]>([]);
@@ -66,7 +83,9 @@ function AccountTransactions({ id }: { id: string }) {
   const [importError, setImportError] = useState<string | null>(null);
   const [success, setSuccess] = useState<{
     message: string;
-    warnedPayments: PaymentMutationResult[];
+    payments: PaymentMutationResult[];
+    transactionLabel?: string;
+    costAssignment?: boolean;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<BankTransactionWithSuggestions | null>(null);
@@ -80,15 +99,19 @@ function AccountTransactions({ id }: { id: string }) {
   const accessVersion = useRef(0);
   const showImport = canWrite && searchParams.get("import") === "1";
   // The unit numbers of the suggestions that name a unit (#1125); nothing is fetched while no suggestion names one.
-  const [unitNumbers, setUnitNumbers] = useState<Record<string, string>>({});
+  const [unitNumbers, setUnitNumbers] = useState<Record<string, string> | null>(null);
+  const [unitError, setUnitError] = useState(false);
   const suggestsUnits = items.some(item => (item.suggestions ?? []).some(suggestion => suggestion.lines.some(line => line.unit_id)));
   const accountProperty = account?.property_id;
   useEffect(() => {
     if (!suggestsUnits || !accountProperty) return;
     let cancelled = false;
     listUnits(accountProperty).then(units => {
-      if (!cancelled) setUnitNumbers(Object.fromEntries(units.map(unit => [unit.id, unit.number])));
-    }).catch(() => undefined);
+      if (!cancelled) {
+        setUnitNumbers(Object.fromEntries(units.map(unit => [unit.id, unit.number])));
+        setUnitError(false);
+      }
+    }).catch(() => { if (!cancelled) setUnitError(true); });
     return () => { cancelled = true; };
   }, [suggestsUnits, accountProperty]);
 
@@ -98,11 +121,12 @@ function AccountTransactions({ id }: { id: string }) {
     setAccessDenied(true);
     setEditing(null);
     setItems([]);
+    setSelectedId(null);
     setAccount(null);
     setNextOffset(null);
     setFile(null);
     setPreview(null);
-    setSuccess(current => current?.warnedPayments.length ? { ...current, warnedPayments: [] } : current);
+    setSuccess(current => current ? { message: current.message, payments: [] } : null);
     setBusy(false);
     setMutating(false);
     setMutationError(null);
@@ -144,7 +168,51 @@ function AccountTransactions({ id }: { id: string }) {
     return () => { cancelled = true; };
   }, [id, status, offset, revision, loseAccess]);
 
+  const selected = items.find(item => item.id === (mobile ? dossierId : selectedId ?? dossierId)) ?? (mobile ? undefined : items[0]);
+  const activeId = selected?.id;
+  const showingDossier = mobile && Boolean(selected);
+
+  useLayoutEffect(() => {
+    openDossier.current = dossierId;
+    if (dossierPanel.current) dossierPanel.current.scrollTop = 0;
+    if (showingDossier && activeId) {
+      returnTo.current = activeId;
+      dossierHeading.current?.focus();
+    } else if (returnTo.current !== null) {
+      const row = rowButtons.current.get(returnTo.current);
+      (row ?? statusSelect.current)?.focus({ preventScroll: true });
+      const main = statusSelect.current?.closest("main");
+      if (main) main.scrollTop = listScroll.current;
+      returnTo.current = null;
+    }
+  }, [showingDossier, dossierId, activeId]);
+
+  useLayoutEffect(() => {
+    if (loading || showingDossier || savedRowIndex.current === null) return;
+    const index = savedRowIndex.current;
+    savedRowIndex.current = null;
+    // The returned row can disappear when its state no longer matches the filter.
+    // Restore a nearby focus target if the refresh removed the focused element.
+    if (document.activeElement === document.body) {
+      const neighbor = items[Math.max(0, Math.min(index, items.length - 1))];
+      (neighbor ? rowButtons.current.get(neighbor.id) ?? statusSelect.current : statusSelect.current)?.focus({ preventScroll: true });
+    }
+  }, [items, loading, showingDossier]);
+
+  function selectTransaction(item: BankTransactionWithSuggestions) {
+    setSelectedId(item.id);
+    setMutationError(null);
+    setSuccess(null);
+    if (mobile) {
+      listScroll.current = statusSelect.current?.closest("main")?.scrollTop ?? 0;
+      navigate(location, { state: { ...location.state, bankDossier: item.id } });
+    } else {
+      dossierHeading.current?.focus({ preventScroll: true });
+    }
+  }
+
   function resetList() {
+    setSelectedId(null);
     setLoading(true);
     setListError(null);
     setItems([]);
@@ -188,7 +256,7 @@ function AccountTransactions({ id }: { id: string }) {
       } else {
         if (version === fileVersion.current) {
           setPreview(null);
-          setSuccess({ message: `${result.imported_count} neue Umsätze importiert.`, warnedPayments: [] });
+          setSuccess({ message: `${result.imported_count} neue Umsätze importiert.`, payments: [] });
         }
         resetList();
         setOffsets([0]);
@@ -203,7 +271,7 @@ function AccountTransactions({ id }: { id: string }) {
   }
 
   async function mutate(item: BankTransactionWithSuggestions, lines?: BankAssignmentLine[] | string) {
-    if (!canWrite || item.status !== "NEU" || mutationLock.current) return;
+    if (!canWrite || !account || item.status !== "NEU" || mutationLock.current) return;
     mutationLock.current = true;
     setMutating(true);
     setMutationError(null);
@@ -219,8 +287,14 @@ function AccountTransactions({ id }: { id: string }) {
         message: payments.some(payment => payment.status === "draft")
           ? "Rücklagenentnahme als Entwurf übernommen. Bitte ergänzen Sie in der Zahlung den bestätigten Kostenbeleg und den Beschluss vor dem Buchen."
           : lines ? "Umsatz zugeordnet." : "Umsatz ignoriert.",
-        warnedPayments: payments.filter(payment => payment.account_type_warning),
+        payments,
+        transactionLabel: `${date(item.booking_date)} · ${item.counterparty_name ?? "Unbekannte Gegenpartei"} · ${money(item.amount)}`,
+        costAssignment: typeof lines === "string",
       });
+      if (openDossier.current === item.id) {
+        savedRowIndex.current = items.findIndex(row => row.id === item.id);
+        navigate(-1);
+      }
       setListError(null);
       setLoading(true);
       setRevision(value => value + 1);
@@ -233,28 +307,31 @@ function AccountTransactions({ id }: { id: string }) {
   }
 
   function openSplit(item: BankTransactionWithSuggestions) {
-    if (!canWrite || mutationLock.current) return;
+    if (!canWrite || !account || mutationLock.current) return;
     setMutationError(null);
     setSuccess(null);
     setEditing(item);
   }
 
   function acceptSuggestion(item: BankTransactionWithSuggestions) {
-    if (!canWrite || mutationLock.current) return;
-    const candidates = item.suggestions ?? [];
-    const candidate = candidates[0];
-    const lines = candidate && suggestionLines(candidate, item.amount);
-    if (candidates.length === 1 && (candidate.confidence === "HIGH" || candidate.confidence === "MEDIUM") && candidate.requires_review === false && cents(candidate.unallocated_amount) === 0n && lines) {
-      void mutate(item, lines);
-    } else openSplit(item);
+    if (!canWrite || !account || mutationLock.current) return;
+    const lines = directSuggestionLines(item);
+    if (lines) void mutate(item, lines);
+    else openSplit(item);
   }
 
+  const directLines = selected && directSuggestionLines(selected);
+  const selectedSuggestions = selected?.status === "NEU" ? selected.suggestions ?? [] : [];
+  const selectedUnitLabelsPending = selectedSuggestions.some(suggestion => suggestion.lines.some(line => line.unit_id)) && !!accountProperty && !unitNumbers;
+
   return (
-    <div className="paged-list" style={{ overflowAnchor: "none" }}>
+    <div className="today paged-list bank-review" data-layout={mobile ? "mobile" : "desktop"} data-receipt={!!success || undefined} style={{ overflowAnchor: "none" }}>
+      <div hidden={showingDossier}>
       <Link to="/bankkonten">← Bankkonten</Link>
       <h1>Umsätze{account ? ` – ${account.label}` : ""}</h1>
       {account?.iban && <p>{formatIban(account.iban)}</p>}
-      {accountError && <p role="alert" className="error-text">{accountError}</p>}
+      {!account && !accountError && !accessDenied && <p>Bankkonto wird geladen…</p>}
+      {accountError && <p role="alert" className="error-text">Bankkonto konnte nicht geladen werden. {accountError}</p>}
       {canWrite && !showImport && <button className="btn btn--primary" onClick={() => {
         const params = new URLSearchParams(searchParams);
         params.set("import", "1");
@@ -283,23 +360,33 @@ function AccountTransactions({ id }: { id: string }) {
         </div>}
       </section>}
 
+      </div>
       {!editing && mutationError && <p role="alert" className="error-text">{mutationError}</p>}
       {success && (
         <div role="status" className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
           <p>{success.message}</p>
-          {success.warnedPayments.map(payment => payment.account_type_warning && (
+          {success.transactionLabel && <p>{success.transactionLabel}</p>}
+          {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}
+          {success.payments.map(payment => payment.amount && (
             <div key={payment.id}>
               <Link className="link" to={`/zahlungen/${payment.id}`}>
-                {PAYMENT_TYPE_LABELS[payment.payment_type]} · {money(payment.amount)}
+                {PAYMENT_TYPE_LABELS[payment.payment_type] ?? payment.payment_type} · {money(payment.amount)}
               </Link>
-              <PaymentAccountWarning code={payment.account_type_warning} />
+              <p>{payment.status === "draft" ? "Entwurf" : payment.status === "booked" ? "Gebucht" : "Storniert"}</p>
+              {payment.account_type_warning && <PaymentAccountWarning code={payment.account_type_warning} />}
             </div>
           ))}
         </div>
       )}
       {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError}
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
+        onReturnFocus={() => {
+          if (splitTrigger.current?.isConnected && !splitTrigger.current.disabled) splitTrigger.current.focus();
+        }}
         onSubmit={lines => void mutate(editing, lines)} />}
+      <div className="today-workspace">
+      <section className="today-queue" aria-label="Umsatzliste" hidden={showingDossier}>
+      <div className="today-list-heading"><h2>Umsätze</h2></div>
       <label htmlFor="bank-transaction-status">Status</label>
       <select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
         <option value="">Alle</option>
@@ -315,26 +402,55 @@ function AccountTransactions({ id }: { id: string }) {
           {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>
-      </div>) : <div className="card paged-table">
-        <table className="data-table">
-          <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th>Vorschläge / Aktionen</th></tr></thead>
-          <tbody>{items.map(item => <tr key={item.id}>
-            <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
-            <td>{(item.suggestions ?? []).map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers} />)}
-              {canWrite && item.status === "NEU" && <div className="form-actions">
-                {(item.suggestions ?? []).length > 0 && <button className="btn" disabled={mutating} onClick={() => acceptSuggestion(item)}>Vorschlag übernehmen</button>}
-                <button className="btn" disabled={mutating} onClick={() => openSplit(item)}>Aufteilen</button>
-                <button className="btn" disabled={mutating} onClick={() => void mutate(item)}>Ignorieren</button>
-              </div>}
-            </td>
+      </div>) : <table className="data-table bank-review-table">
+          <thead><tr><th>Buchung</th><th>Gegenpartei</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th><span className="sr-only">Auswahl</span></th></tr></thead>
+          <tbody>{items.map(item => <tr key={item.id} data-selected={selected?.id === item.id || undefined}>
+            <td>{date(item.booking_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td><button type="button" className="today-row-arrow" aria-current={selected?.id === item.id ? "true" : undefined}
+              aria-label={`Umsatz prüfen: ${item.counterparty_name ?? "Unbekannte Gegenpartei"}, ${date(item.booking_date)}, ${money(item.amount)}, ${item.purpose ?? ""}`}
+              ref={button => { if (button) rowButtons.current.set(item.id, button); else rowButtons.current.delete(item.id); }}
+              disabled={mutating} onClick={() => selectTransaction(item)}><ArrowRight size={17} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
-        </table>
-      </div>}
+        </table>}
       <div className="form-actions">
         <button className="btn" disabled={loading || offsets.length <= 1} onClick={() => { resetList(); setOffsets(value => value.slice(0, -1)); }}>Zurück</button>
         <button className="btn" disabled={loading || listError !== null || nextOffset === null} onClick={() => {
           if (nextOffset !== null) { resetList(); setOffsets(value => [...value, nextOffset]); }
         }}>Weiter</button>
+      </div>
+      </section>
+      {(!mobile || showingDossier) && <section className="today-dossier bank-review-dossier" aria-label="Umsatzakte" ref={dossierPanel}>
+        {showingDossier && <button className="today-back" type="button" onClick={() => navigate(-1)} disabled={mutating}><ArrowLeft size={17} aria-hidden="true" />Zurück zu den Umsätzen</button>}
+        {showingDossier ? <h1 tabIndex={-1} ref={dossierHeading}>Umsatzakte</h1> : <h2 tabIndex={-1} ref={dossierHeading}>Umsatzakte</h2>}
+        {selected ? <>
+          <TransactionContext transaction={selected} account={account} accountError={accountError} />
+          {showingDossier && accountError && <p role="alert" className="error-text">{accountError}</p>}
+          {selected.status === "NEU" ? <>
+            <h3>Vorgeschlagene Zuordnung</h3>
+            {selectedSuggestions.length === 0 && <p>Kein Zuordnungsvorschlag vorhanden. Der Umsatz kann offen bleiben.</p>}
+            {selectedUnitLabelsPending && <p>{unitError ? "Einheiten konnten nicht geladen werden." : "Einheiten werden geladen…"}</p>}
+            {selectedSuggestions.map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers ?? {}} />)}
+            {canWrite && <div className="bank-review-actions">
+              {selectedSuggestions.length > 0 && <div>
+                <p>{directLines ? directLines.some(line => line.payment_type === "RUECKLAGENENTNAHME") ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen." : "Zahlungen werden gebucht und der Umsatz wird zugeordnet." : "Beträge und Ziele vor dem Buchen prüfen."}</p>
+                <button className="btn btn--primary" disabled={mutating || !account} onClick={event => {
+                  splitTrigger.current = event.currentTarget;
+                  acceptSuggestion(selected);
+                }}>Vorschlag übernehmen</button>
+              </div>}
+              <div><p>Aufteilung prüfen und Beträge bearbeiten.</p><button className="btn" disabled={mutating || !account} onClick={event => {
+                splitTrigger.current = event.currentTarget;
+                openSplit(selected);
+              }}>Aufteilen</button></div>
+              <div><p>Der Umsatz wird ohne Zuordnung als ignoriert markiert.</p><button className="btn" disabled={mutating || !account} onClick={() => void mutate(selected)}>Ignorieren</button></div>
+            </div>}
+            {!canWrite && <p>Sie können den Umsatz ansehen.</p>}
+          </> : selected.status === "ZUGEORDNET" ? <div>
+            <h3>Zuordnung gespeichert</h3>
+            {selected.cost_entry_id ? <p>Mit einer bestehenden Kostenposition verknüpft.</p> : <Link className="link" to={`/zahlungen?bank_account_id=${id}`}>Zahlungen dieses Bankkontos anzeigen</Link>}
+          </div> : <p>Umsatz ignoriert.</p>}
+        </> : <p className="today-muted">{loading ? "Umsätze werden geladen…" : listError ? "Umsätze konnten nicht geladen werden." : "Kein Umsatz zum Anzeigen."}</p>}
+      </section>}
       </div>
     </div>
   );
@@ -394,6 +510,25 @@ function suggestionLines(suggestion: BankMatchSuggestion, amount: string): BankA
   }));
   return coversTransaction(lines, amount) ? lines : null;
 }
+function directSuggestionLines(item: BankTransactionWithSuggestions) {
+  const candidates = item.suggestions ?? [];
+  const candidate = candidates[0];
+  if (candidates.length !== 1 || (candidate.confidence !== "HIGH" && candidate.confidence !== "MEDIUM") || candidate.requires_review !== false || cents(candidate.unallocated_amount) !== 0n) return null;
+  return suggestionLines(candidate, item.amount);
+}
+
+function TransactionContext({ transaction, account, accountError }: { transaction: BankTransactionWithSuggestions; account: BankAccount | null; accountError: string | null }) {
+  return <div className="today-dossier-heading bank-transaction-context">
+    <h3>Umsatz: {money(transaction.amount)}</h3>
+    <p>{(cents(transaction.amount) ?? 0n) < 0n ? "Ausgang" : "Eingang"} · {STATUS_LABELS[transaction.status]}</p>
+    <p>Bankkonto: {account?.label ?? (accountError ? "Bankkonto konnte nicht geladen werden." : "Bankkonto wird geladen…")}</p>
+    <p>Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
+    <p>Gegenpartei: {transaction.counterparty_name ?? "Unbekannte Gegenpartei"}</p>
+    {transaction.counterparty_iban && <p>IBAN: {formatIban(transaction.counterparty_iban)}</p>}
+    <p>Verwendungszweck: {transaction.purpose ?? "—"}</p>
+  </div>;
+}
+
 function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchSuggestion; unitNumbers: Record<string, string> }) {
   return <div>
     <strong>{suggestion.target_name} · {suggestion.confidence}</strong>
@@ -428,12 +563,13 @@ interface TargetData {
   units: Unit[];
   ownership: OwnershipRecord[];
 }
-function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
+function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus, onSubmit }: {
   transaction: BankTransactionWithSuggestions;
   account: BankAccount | null;
   busy: boolean;
   error: string | null;
   onClose: () => void;
+  onReturnFocus: () => void;
   onSubmit: (lines: BankAssignmentLine[] | string) => void;
 }) {
   const outgoing = (cents(transaction.amount) ?? 0n) < 0n;
@@ -496,6 +632,9 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
     const person = targets?.persons.find(person => person.id === personId);
     return person ? person.company_name || [person.first_name, person.last_name].filter(Boolean).join(" ") : "Name nicht verfügbar";
   }
+  function leaseLabel(lease: LeaseRecord) {
+    return `${name(targets?.tenants.find(tenant => tenant.id === lease.tenant_profile_id)?.person_id)} · Einheit ${targets?.units.find(unit => unit.id === lease.unit_id)?.number} · ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
+  }
   function update(key: number, patch: Partial<SplitRow>) {
     setRows(current => current.map(item => item.key === key ? { ...item, ...patch } : item));
     setValidation(null);
@@ -532,13 +671,15 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
   const entered = rows.map(item => cents(splitInput(item.amount)));
   const remaining = total !== null && entered.every(amount => amount !== null)
     ? (total < 0n ? -total : total) - entered.reduce<bigint>((sum, amount) => sum + amount!, 0n) : null;
+  const createsDraft = rows.some(item => item.payment_type === "RUECKLAGENENTNAHME" && (!item.reserve_cost_entry_id || !item.reserve_register_entry_id));
   const selectedCost = costs?.find(cost => cost.id === costId);
   const exceedsCost = selectedCost && total !== null && -total > cents(selectedCost.bank_open_amount!)!;
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent style={{ width: 'calc(100% - 2rem)', gridTemplateColumns: 'minmax(0, 1fr)' }} className="max-w-3xl max-h-[90vh] overflow-y-auto" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
+    <DialogContent style={{ width: 'calc(100% - 2rem)', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog max-w-3xl max-h-[90vh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle>Umsatz aufteilen</DialogTitle>
       <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang (OUT)" : "Eingang (IN)"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
+      <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
       {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>
       </select></label></div>}
@@ -555,6 +696,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         {selectedCost && <p className="form-full-width">Nach Zuordnung noch offen: {money(decimal(cents(selectedCost.bank_open_amount!)! + total!))}</p>}
         {exceedsCost && <p role="alert" className="error-text form-full-width">Der Umsatz überschreitet den offenen Betrag der Kostenposition.</p>}
         {(error || costError) && <p role="alert" className="error-text form-full-width">{error || costError}</p>}
+        <p className="form-full-width">Der Umsatz wird mit der bestehenden Kostenposition verknüpft.</p>
         <div className="form-actions">
           <button type="submit" className="btn btn--primary" disabled={busy || !selectedCost || Boolean(exceedsCost)}>{busy ? "Bitte warten…" : "Kostenposition zuordnen"}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => { setCostId(""); setCostRevision(value => value + 1); }}>Kostenpositionen neu laden</button>
@@ -586,11 +728,12 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
               cost={item.reserve_cost_entry_id || ''} register={item.reserve_register_entry_id || ''} required={false}
               onChange={(cost, register) => update(item.key, { reserve_cost_entry_id: cost || null, reserve_register_entry_id: register || null })} /> : item.targetKind === "lease" ? <label className="form-full-width min-w-0">Mietvertrag<select aria-label="Mietvertrag" value={item.target} onChange={event => update(item.key, { target: event.target.value })}>
               <option value="">Mietvertrag wählen</option>
-              {targets?.leases.map(lease => <option key={lease.id} value={lease.id}>{name(targets.tenants.find(tenant => tenant.id === lease.tenant_profile_id)?.person_id)} · Einheit {targets.units.find(unit => unit.id === lease.unit_id)?.number} · ab {formatDate(lease.valid_from)}{lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}</option>)}
+              {targets?.leases.map(lease => <option key={lease.id} value={lease.id}>{leaseLabel(lease)}</option>)}
             </select></label> : <label className="form-full-width min-w-0">Eigentümer<select aria-label="Eigentümer" value={item.target} onChange={event => update(item.key, { target: event.target.value, unit: undefined })}>
               <option value="">Eigentümer wählen</option>
               {targets?.owners.map(owner => <option key={owner.id} value={owner.id}>{name(owner.person_id)} · Einheit {targets.ownership.filter(record => record.owner_profile_id === owner.id).map(record => targets.units.find(unit => unit.id === record.unit_id)?.number).join(", ")}</option>)}
             </select></label>}
+            {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted bank-selected-target">{leaseLabel(lease)}</p>)}
             {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "owner" && (() => {
               const held = unitsHeldBy(item.target, account?.property_id, targets?.units ?? [], targets?.ownership ?? []);
               return <PaymentUnitSelect className="form-full-width min-w-0" units={held} value={chosenUnit(item.unit, held)}
@@ -602,8 +745,9 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
           <button type="button" className="btn form-full-width justify-self-start" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
           <p className="form-full-width">Restbetrag: {remaining === null ? "Beträge eingeben" : money(decimal(remaining))}</p>
         </fieldset>
+        <p className="form-full-width">{createsDraft ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen; weitere Zahlungen werden gebucht." : "Die oben erfassten Zahlungen werden gebucht und der Umsatz wird zugeordnet."}</p>
         <div className="form-actions">
-          <button type="submit" className="btn btn--primary" disabled={busy || !targets}>{busy ? 'Bitte warten…' : rows.some(item => item.payment_type === 'RUECKLAGENENTNAHME' && (!item.reserve_cost_entry_id || !item.reserve_register_entry_id)) ? 'Als Entwurf übernehmen' : 'Zuordnung buchen'}</button>
+          <button type="submit" className="btn btn--primary" disabled={busy || !targets}>{busy ? 'Bitte warten…' : createsDraft ? 'Als Entwurf übernehmen' : 'Zuordnung buchen'}</button>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Abbrechen</button>
         </div>
       </form>

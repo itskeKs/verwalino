@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { listTasks, updateTask } from "../../api/endpoints";
 import type { DeadlineItem, Property, Task } from "../../api/types";
 import { formatDate, formatTaskLeaseLabel } from "../../lib/format";
-import { TODAY_MOBILE_QUERY } from "../navigation";
+import { isWorkLayoutMobile, subscribeToWorkLayout } from "../navigation";
 import { HausgeldSummary } from "./HausgeldSummary";
 
 const DEADLINE_LABELS: Record<string, string> = {
@@ -71,15 +71,6 @@ interface Props {
   children: ReactNode;
 }
 
-function subscribeToLayout(callback: () => void) {
-  const media = window.matchMedia?.(TODAY_MOBILE_QUERY);
-  media?.addEventListener("change", callback);
-  return () => media?.removeEventListener("change", callback);
-}
-function isMobile() {
-  return window.matchMedia?.(TODAY_MOBILE_QUERY).matches ?? false;
-}
-
 function endOfWindow(today: string) {
   const end = new Date(`${today}T12:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 7);
@@ -130,7 +121,7 @@ export function WorkOverview({
   scopeId, scopeType, scopePropertyId, hausgeldContext, onRetryHausgeldContext, propertiesFailed,
   summary, financialContext, notices, children,
 }: Props) {
-  const mobile = useSyncExternalStore(subscribeToLayout, isMobile);
+  const mobile = useSyncExternalStore(subscribeToWorkLayout, isWorkLayoutMobile);
   const [propertyId, setPropertyId] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");

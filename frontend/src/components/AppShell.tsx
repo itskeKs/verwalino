@@ -29,8 +29,9 @@ export function AppShell({ children }: Props) {
 function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { theme } = useDesignTheme();
-  const today = useLocation().pathname === "/";
-  // Heute shares its mobile query with the dossier; the other pages query their desktop layout.
+  const { pathname } = useLocation();
+  const today = pathname === "/" || /^\/bankkonten\/[^/]+\/umsaetze$/.test(pathname);
+  // Work-list pages share the Heute shell and dossier layout boundary.
   const layoutQuery = today ? TODAY_MOBILE_QUERY : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
   const [desktop, setDesktop] = useState(() => isDesktop(window.matchMedia(layoutQuery), today));
   const toggleRef = useRef<HTMLButtonElement>(null);
