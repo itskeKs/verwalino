@@ -7,7 +7,9 @@ import * as endpoints from "../api/endpoints";
 import { DesignThemeCtx } from "../design/useDesignTheme";
 import type { DesignTheme } from "../api/types";
 import { AppShell } from "./AppShell";
-import { WARM_BAR_MIN_WIDTH } from "./navigation";
+import { TODAY_BAR_MIN_WIDTH, WARM_BAR_MIN_WIDTH } from "./navigation";
+import shellCss from "../index.css?raw";
+import todayCss from "../pages/DashboardPage.css?raw";
 
 vi.mock("./OrganizationDeletionBanner", () => ({ OrganizationDeletionBanner: () => null }));
 
@@ -90,7 +92,7 @@ it("shows the bar from the width where its seven links fit: Warm from its consta
   for (const [theme, path, query] of [
     ["warm", "/objekte", `(min-width: ${WARM_BAR_MIN_WIDTH}px)`],
     ["klar", "/objekte", "(min-width: 768px)"],
-    ["warm", "/", "(min-width: 900px)"],
+    ["warm", "/", `(min-width: ${TODAY_BAR_MIN_WIDTH}px)`],
   ] as const) {
     shell(false, path, theme);
     const asked = vi.mocked(window.matchMedia).mock.calls.map(([media]) => media);
@@ -157,4 +159,23 @@ it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and t
   expect(within(drawer).queryByRole("link", { name: "Objekte" })).not.toBeInTheDocument();
   expect(within(drawer).queryByRole("link", { name: "Betriebskosten" })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
+});
+
+
+it("uses the shell layout state for Heute's responsive styles", () => {
+  expect(TODAY_BAR_MIN_WIDTH).toBe(900);
+  expect(todayCss).not.toContain("899px");
+  expect(todayCss).toContain('[data-navigation="mobile"]');
+  expect(todayCss).toContain('[data-layout="mobile"]');
+});
+
+it("limits Warm's light focus token and dark topbar palette to pages other than Heute", () => {
+  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-sidebar[^{}]+:focus-visible\s*\{\s*outline-color:\s*var\(--nav-ink\)/);
+  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-topbar\s*\{\s*--ring:\s*var\(--sidebar-foreground\)/);
+  expect(todayCss).toContain("--ring: 152 33% 20%");
+});
+
+it("anchors the Warm navigation panel to the trigger and aligns it below the summary", () => {
+  expect(shellCss).toMatch(/\.navigation-more\s*\{\s*position:\s*relative/);
+  expect(shellCss).toMatch(/\.navigation-more > \.navigation-groups\s*\{[^{}]*top:\s*100%;[^{}]*inset-inline:\s*auto 0/);
 });

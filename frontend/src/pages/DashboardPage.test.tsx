@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
+import { api } from "../api/client";
 import { DashboardPage } from "./DashboardPage";
 import type { DeadlineItem, EconomicPlan, Property, Task } from "../api/types";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
@@ -203,8 +204,8 @@ it("finds a long property name, narrows the queue and shows the selected unit's 
   expect(dossier.getByText(longName)).toBeVisible();
   expect(dossier.getByText("Wohnung 04")).toBeVisible();
   const amounts = await dossier.findByRole("table", { name: /Hausgeld/ });
-  expect(within(amounts).getAllByText("1.234,56 €")).toHaveLength(2);
-  expect(within(amounts).queryByText("1.734,56 €")).toBeNull();
+  expect(within(amounts).getAllByText("1.234,56 €")).toHaveLength(1);
+  expect(within(amounts).getByRole("row", { name: "Saldo der Einheit 1.734,56 €" })).toBeVisible();
   expect(statement).toHaveBeenCalledWith("unit", `${currentYear}-01-01`, expect.any(String), "plan", undefined, expect.any(String));
   fireEvent.click(dossier.getByRole("button", { name: "Zurück zur Arbeitsübersicht" }));
   expect(screen.getByRole("searchbox", { name: "Vorgänge suchen" })).toHaveValue("gartenflügel");
@@ -570,4 +571,143 @@ it("names the task that Erledigen completes, in the action and in the sentence b
   expect(screen.getByText("Die Aufgabe „Heizung ablesen“ wird als erledigt markiert.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Erledigen: Heizung ablesen" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith("other", { completed: true }));
+});
+
+
+it("populates the first displayed desktop dossier, including Hausgeld, on load", async () => {
+  const statement = withHausgeld();
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [wegTask], next_offset: null });
+  show();
+  await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ });
+  expect(dossierOf().getByText("Hausgeld prüfen")).toBeVisible();
+  expect(await dossierOf().findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+  expect(statement).toHaveBeenCalledTimes(1);
+});
+
+it("keeps rental tasks of mixed properties free of Hausgeld and formats the lease date", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...wegTask, lease_agreement_id: "lease", lease_label: "Vertrag ab 2025-01-01 · Einheit Wohnung 04" }], next_offset: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  expect(dossierOf().getByText("Vertrag ab 01.01.2025")).toBeVisible();
+  expect(dossierOf().getAllByText("Wohnung 04")).toHaveLength(1);
+  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+});
+
+it("does not infer Hausgeld from a mixed property alone for a task on its unit", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+});
+
+const mixedScope = { id: "weg-read", property_id: "weg", scope_type: "WEG" };
+
+it.each([
+  { name: "excludes the selected unit", whole_property: false, units: [{ unit_id: "other" }], included: false },
+  { name: "includes the selected unit", whole_property: false, units: [{ unit_id: "unit" }], included: true },
+  { name: "covers the whole property", whole_property: true, units: [], included: true },
+])("checks a mixed-property unit before reading Hausgeld when the WEG scope $name", async ({ whole_property, units, included }) => {
+  const statement = withHausgeld();
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  const membership = deferred<typeof mixedScope & { whole_property: boolean; units: { unit_id: string }[] }>();
+  const scope = vi.spyOn(api, "get").mockReturnValue(membership.promise);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
+  await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "weg-read"));
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+  expect(scope).toHaveBeenCalledWith("/api/accounting-scopes/weg-read?capability=read");
+  await act(async () => membership.resolve({ ...mixedScope, whole_property, units }));
+  if (included) {
+    expect(await dossierOf().findByRole("table", { name: /Hausgeld/ })).toBeVisible();
+    expect(statement).toHaveBeenCalledWith("unit", expect.any(String), expect.any(String), "plan", "weg-read", expect.any(String));
+  } else {
+    expect(dossierOf().queryByRole("table", { name: /Hausgeld/ })).toBeNull();
+    expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+    expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+    expect(statement).not.toHaveBeenCalled();
+  }
+});
+
+it("does not infer Hausgeld when the mixed unit's WEG membership request fails", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "weg", name: longName, management_type: "MISCH" } as Property]);
+  vi.spyOn(api, "get").mockRejectedValue(new Error("Scope offline"));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis"), { target: { value: "weg-read" } });
+  await waitFor(() => expect(endpoints.listFristen).toHaveBeenCalledWith(expect.any(String), "weg-read"));
+  expect(endpoints.listEconomicPlans).not.toHaveBeenCalled();
+  expect(dossierOf().queryByText(/^Hausgeld (wird|nicht|derzeit)/)).toBeNull();
+});
+
+it.each(["pending", "failed"])("labels both counts as incomplete with the deadline monitor %s", async status => {
+  const request = deferred<DeadlineItem[]>();
+  vi.mocked(endpoints.listFristen).mockReturnValue(request.promise);
+  show();
+  if (status === "failed") await act(async () => request.reject(new Error("offline")));
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  await queue.findByRole("button", { name: /Akte öffnen: Morgen erledigen/ });
+  const note = status === "pending" ? "Fristen werden geladen" : "Fristen fehlen";
+  expect(queue.getByText(`1 Vorgang · ${note}`)).toBeVisible();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(`Fällig · 1 · ${note}`);
+});
+
+it("does not fetch task pages under the deadline filter, even with a search", async () => {
+  show();
+  await screen.findByRole("button", { name: /Akte öffnen: Morgen erledigen/ });
+  vi.mocked(endpoints.listTasks).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Frist" } });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+  expect(endpoints.listTasks).not.toHaveBeenCalled();
+});
+
+it("keeps organization-wide open items in the due group and metric under a property filter", async () => {
+  withHausgeld();
+  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "DUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
+  show();
+  await screen.findByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Objekt" }), { target: { value: "weg" } });
+  fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  expect(queue.getByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Fristen überfällig 0 1 fällig" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Überfällige Posten 3/ })).toBeVisible();
+});
+
+it("puts the phone dossier in router history with its own h1 and restores the filtered queue on Back", async () => {
+  phone();
+  function BrowserBack() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(-1)}>Browser Back</button>;
+  }
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+    <MemoryRouter><BrowserBack /><DashboardPage /></MemoryRouter>
+  </AuthCtx.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "Meine Aufgaben" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Morgen" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Morgen erledigen/ }));
+  expect(screen.getByRole("heading", { level: 1, name: "Vorgangsakte" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  expect(screen.getByRole("button", { name: "Meine Aufgaben" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("searchbox")).toHaveValue("Morgen");
+  expect(screen.getByRole("button", { name: /Akte öffnen: Morgen erledigen/ })).toHaveFocus();
+});
+
+
+it("classifies the overdue-open-items row as due, just as the monitor and metric do", async () => {
+  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "DUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
+  show();
+  await screen.findByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ });
+  fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Fällig · 1$/);
+  expect(screen.getByRole("link", { name: "Fristen überfällig 0 1 fällig" })).toBeVisible();
 });

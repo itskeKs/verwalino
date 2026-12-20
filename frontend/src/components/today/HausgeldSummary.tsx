@@ -12,7 +12,7 @@ interface AmountRow {
 type Account =
   | { kind: "unavailable"; message: string }
   | { kind: "error" }
-  | { kind: "account"; rows: AmountRow[]; from: string; through: string };
+  | { kind: "account"; rows: AmountRow[]; from: string; through: string; balance: bigint };
 
 export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
   unitId: string; propertyId: string; today: string; scopeId: string | null;
@@ -42,7 +42,7 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
         paid: centsFromDecimal(item.ist),
         open: centsFromDecimal(item.open_amount),
       }));
-      return { kind: "account", rows, from: plan.period_start, through: today };
+      return { kind: "account", rows, from: plan.period_start, through: today, balance: centsFromDecimal(statement.balance) };
     }
     void readAccount().then(result => { if (current) setAccount(result); })
       .catch(() => { if (current) setAccount({ kind: "error" }); });
@@ -59,7 +59,6 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
   if (account.kind === "unavailable") return <p className="today-muted">Hausgeld nicht verfügbar. {account.message}</p>;
   if (account.rows.length === 0) return <p className="today-muted">Kein Hausgeld im ausgewerteten Zeitraum ausgewiesen.</p>;
 
-  const balance = account.rows.reduce((total, row) => total + row.open, 0n);
   return (
     <div className="today-amounts" role="region" aria-label="Hausgeldbeträge" tabIndex={0}>
       <table>
@@ -72,7 +71,7 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo Hausgeld</th><td>{formatMoney(balance)}</td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit</th><td>{formatMoney(account.balance)}</td></tr></tfoot>
       </table>
     </div>
   );

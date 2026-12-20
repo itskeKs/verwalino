@@ -10,7 +10,7 @@ import { useDesignTheme } from "../design/useDesignTheme";
 import { MeldungenProvider } from "./meldungen/MeldungenProvider";
 import { OrganizationDeletionBanner } from "./OrganizationDeletionBanner";
 import { Topbar } from "./Topbar";
-import { SHORTCUTS, WARM_BAR_MIN_WIDTH } from "./navigation";
+import { SHORTCUTS, TODAY_BAR_MIN_WIDTH, WARM_BAR_MIN_WIDTH } from "./navigation";
 import { Sidebar } from "./Sidebar";
 
 interface Props {
@@ -26,7 +26,7 @@ function AppFrame({ children }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { theme } = useDesignTheme();
   const today = useLocation().pathname === "/";
-  const desktopQuery = today ? "(min-width: 900px)" : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
+  const desktopQuery = today ? `(min-width: ${TODAY_BAR_MIN_WIDTH}px)` : theme === "warm" ? `(min-width: ${WARM_BAR_MIN_WIDTH}px)` : "(min-width: 768px)";
   const [desktop, setDesktop] = useState(() => window.matchMedia(desktopQuery).matches);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const desktopNavRef = useRef<HTMLDivElement>(null);

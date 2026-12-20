@@ -135,6 +135,9 @@ export const PRIMARY_PATHS = ["/", "/posteingang", "/objekte", "/zahlungen", "/a
  */
 export const WARM_BAR_MIN_WIDTH = 1100;
 
+/** Heute shares this boundary for the navigation bar and the side-by-side file. */
+export const TODAY_BAR_MIN_WIDTH = 900;
+
 /** The phone shortcut row: the entries with a `shortcutIcon`, in the order of `GROUPS`. */
 export const SHORTCUTS = GROUPS.flatMap(group => group.items)
   .filter((item): item is NavItem & { shortcutIcon: LucideIcon } => !!item.shortcutIcon);

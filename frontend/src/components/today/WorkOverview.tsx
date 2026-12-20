@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { api } from "../../api/client";
 import { listTasks, updateTask } from "../../api/endpoints";
 import type { DeadlineItem, Property, Task } from "../../api/types";
-import { formatDate } from "../../lib/format";
+import { formatDate, formatTaskLeaseLabel } from "../../lib/format";
+import { TODAY_BAR_MIN_WIDTH } from "../navigation";
 import { HausgeldSummary } from "./HausgeldSummary";
 
 const DEADLINE_LABELS: Record<string, string> = {
@@ -68,7 +70,7 @@ interface Props {
   children: ReactNode;
 }
 
-const MOBILE = "(max-width: 899px)";
+const MOBILE = `(width < ${TODAY_BAR_MIN_WIDTH}px)`;
 function subscribeToLayout(callback: () => void) {
   const media = window.matchMedia?.(MOBILE);
   media?.addEventListener("change", callback);
@@ -92,6 +94,33 @@ function tasksLink(task: Task) {
   return filters.size ? `/aufgaben?${filters}` : "/aufgaben";
 }
 
+interface HausgeldScope {
+  id: string;
+  property_id: string;
+  scope_type: string;
+  whole_property: boolean;
+  units: { unit_id: string }[];
+}
+
+/** A mixed property's WEG context alone does not establish membership of an individual unit. */
+function HausgeldScopeGate({ scopeId, propertyId, unitId, children }: {
+  scopeId: string | null; propertyId: string; unitId: string; children: ReactNode;
+}) {
+  const [scope, setScope] = useState<HausgeldScope | null>(null);
+  useEffect(() => {
+    if (!scopeId) return;
+    let current = true;
+    api.get<HausgeldScope>(`/api/accounting-scopes/${encodeURIComponent(scopeId)}?capability=read`)
+      .then(detail => { if (current) setScope(detail); })
+      .catch(() => { if (current) setScope(null); });
+    return () => { current = false; };
+  }, [scopeId]);
+  if (!scopeId) return children;
+  const included = scope?.id === scopeId && scope.property_id === propertyId && scope.scope_type === "WEG"
+    && (scope.whole_property === true || scope.units?.some(unit => unit.unit_id === unitId));
+  return included ? children : null;
+}
+
 export function WorkOverview({
   today, organizationName, properties, userId, canWrite, deadlines, deadlinesReady, deadlinesLoading,
   scopeId, scopeType, scopePropertyId, hausgeldContext, onRetryHausgeldContext, propertiesFailed,
@@ -102,7 +131,10 @@ export function WorkOverview({
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const dossierId = typeof location.state?.todayDossier === "string" ? location.state.todayDossier : null;
+  const openDossier = useRef<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<{ key: string; tasks: Task[]; next: number | null } | null>(null);
@@ -115,6 +147,7 @@ export function WorkOverview({
   const dossierHeading = useRef<HTMLHeadingElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   const dueUntil = endOfWindow(today);
+  const taskFilter = filter !== "deadline";
   const assignee = filter === "mine" ? userId : undefined;
   const query = search.trim().toLocaleLowerCase("de-DE");
   const batchSize = query ? SEARCH_PAGES : 1;
@@ -125,6 +158,7 @@ export function WorkOverview({
   const tasks = taskPage?.tasks ?? [];
 
   useEffect(() => {
+    if (!taskFilter) return;
     let current = true;
     async function readTasks() {
       const tasks: Task[] = [];
@@ -151,12 +185,12 @@ export function WorkOverview({
     }
     const timer = window.setTimeout(() => { void readTasks(); }, query ? SEARCH_DELAY_MS : 0);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [pageKey, dueUntil, propertyId, assignee, offset, batchSize, query]);
+  }, [pageKey, dueUntil, propertyId, assignee, offset, batchSize, query, taskFilter]);
 
   const names = new Map(properties?.map(property => [property.id, property.name]));
   // Deadlines are not paged: they are listed once, with the first task page, and counted once.
   const deadlinesListed = filter === "deadline" || (filter === "all" && offset === 0);
-  const matchingDeadlines = deadlinesListed ? deadlines.filter(row => !propertyId || row.property_id === propertyId) : [];
+  const matchingDeadlines = deadlinesListed ? deadlines.filter(row => !propertyId || row.property_id === propertyId || (row.kind === "OFFENE_POSTEN" && row.property_id === null)) : [];
   const rows: WorkItem[] = [
     ...(filter === "deadline" ? [] : tasks.map(task => ({
       id: `task:${task.id}`,
@@ -173,7 +207,7 @@ export function WorkOverview({
       propertyName: deadline.property_id ? names.get(deadline.property_id) ?? deadline.reference : null,
       propertyId: deadline.property_id,
       dueDate: deadline.due_date,
-      overdue: deadline.status === "OVERDUE" || deadline.kind === "OFFENE_POSTEN",
+      overdue: deadline.status === "OVERDUE",
       deadline,
     })),
   ];
@@ -181,18 +215,22 @@ export function WorkOverview({
   const filtered = rows.filter(row => row.task || matchesWords(
     [row.title, row.propertyName, row.deadline?.reference, row.deadline?.detail], terms,
   )).sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
-  const active = filtered.find(row => row.id === selectedId);
+  const active = filtered.find(row => row.id === (mobile ? dossierId : selectedId));
   const selected = active ?? (!mobile ? filtered[0] : undefined);
-  const showingDossier = mobile && open && active !== undefined;
+  const showingDossier = mobile && dossierId !== null && active !== undefined;
   const selectedProperty = properties?.find(property => property.id === selected?.propertyId);
   const unitId = selected?.task?.unit_id;
-  const hausgeldProperty = selectedProperty?.management_type === "WEG" || selectedProperty?.management_type === "MISCH";
-  const canReadHausgeld = hausgeldContext === "ready" && (scopeId === null || (scopeType === "WEG" && scopePropertyId === selectedProperty?.id));
+  const matchingWegScope = scopeId !== null && scopeType === "WEG" && scopePropertyId === selectedProperty?.id;
+  const hausgeldProperty = selectedProperty?.management_type === "WEG"
+    || (selectedProperty?.management_type === "MISCH" && matchingWegScope && !selected?.task?.lease_agreement_id);
+  const canReadHausgeld = hausgeldContext === "ready" && (scopeId === null || matchingWegScope);
   const waiting = filter !== "deadline" && loading;
   const visibleTaskError = filter === "deadline" ? null : taskError;
   const partial = filter !== "deadline" && taskPage?.next != null;
   // The task API gives no total and orders by creation: a count is a page's count unless this is the only page.
   const paged = filter !== "deadline" && taskPage !== null && (partial || offset > 0);
+  const missingDeadlines = deadlinesListed && !deadlinesReady;
+  const deadlineNote = missingDeadlines ? (deadlinesLoading ? " · Fristen werden geladen" : " · Fristen fehlen") : "";
   const countNote = visibleTaskError ? " geladen" : paged ? " auf dieser Seite" : "";
   // While the task page loads the rows are the deadlines alone: no count then, it would read as the total.
   const noRows = !waiting && !visibleTaskError && (!deadlinesListed || deadlinesReady);
@@ -202,22 +240,25 @@ export function WorkOverview({
   }).format(new Date(`${today}T12:00:00Z`));
 
   useLayoutEffect(() => {
-    if (showingDossier) dossierHeading.current?.focus();
+    openDossier.current = dossierId;
+    if (showingDossier) {
+      returnTo.current = dossierId;
+      dossierHeading.current?.focus();
+    }
     else if (returnTo.current !== null) {
       (rowButtons.current.get(returnTo.current) ?? queueHeading.current)?.focus();
       returnTo.current = null;
     }
-  }, [showingDossier, active?.id]);
+  }, [showingDossier, dossierId, active?.id]);
 
   function openItem(id: string) {
     setSelectedId(id);
     setActionError(null);
-    if (mobile) setOpen(true);
+    if (mobile) navigate(location, { state: { ...location.state, todayDossier: id } });
   }
 
   function closeDossier() {
-    returnTo.current = selectedId;
-    setOpen(false);
+    if (openDossier.current !== null) navigate(-1);
   }
 
   function changePage(next: number) {
@@ -235,10 +276,7 @@ export function WorkOverview({
       await updateTask(task.id, { completed: true });
       setPage(current => current && ({ ...current, tasks: current.tasks.filter(row => row.id !== task.id) }));
       setSelectedId(null);
-      if (showingDossier) {
-        returnTo.current = `task:${task.id}`;
-        setOpen(false);
-      }
+      if (showingDossier && openDossier.current === `task:${task.id}`) closeDossier();
       // Removing an item shifts the next offset. Refresh before allowing pagination.
       setRevision(n => n + 1);
     } catch (reason) {
@@ -249,8 +287,10 @@ export function WorkOverview({
     }
   }
 
+  const DossierHeading = showingDossier ? "h1" : "h2";
+
   return (
-    <div className="today" data-dossier={showingDossier || undefined}>
+    <div className="today" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
       {!showingDossier && <>
         <div className="today-context">
           {organizationName && <span className="today-org">{organizationName}</span>}
@@ -283,7 +323,7 @@ export function WorkOverview({
             <header className="today-list-heading">
               <h2 tabIndex={-1} ref={queueHeading}>Fällig</h2>
               {!waiting && (filtered.length > 0 || noRows) && (
-                <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}`}</span>
+                <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}${deadlineNote}`}</span>
               )}
             </header>
             <div className="today-controls">
@@ -315,7 +355,7 @@ export function WorkOverview({
                 if (group.length === 0) return null;
                 return (
                   <div key={String(overdue)}>
-                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}</span></>}</h3>
+                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}{deadlineNote}</span></>}</h3>
                     <ul>
                       {group.map(row => (
                         <li key={row.id}>
@@ -372,7 +412,7 @@ export function WorkOverview({
                 <ArrowLeft size={18} aria-hidden="true" /> Zurück zur Arbeitsübersicht
               </button>
             )}
-            <h2 tabIndex={-1} ref={dossierHeading}>Vorgangsakte</h2>
+            <DossierHeading tabIndex={-1} ref={dossierHeading}>Vorgangsakte</DossierHeading>
             {selected ? (
               <>
                 <header className="today-dossier-heading">
@@ -385,7 +425,7 @@ export function WorkOverview({
                   {selected.propertyName && <div><dt>Vorgang</dt><dd>{selected.title}</dd></div>}
                   {selected.dueDate && <div><dt>Frist</dt><dd className={selected.overdue ? "today-overdue" : undefined}><time dateTime={selected.dueDate}>{formatDate(selected.dueDate)}</time></dd></div>}
                   {selected.task?.assigned_user_name && <div><dt>Zuständig</dt><dd>{selected.task.assigned_user_name}</dd></div>}
-                  {selected.task?.lease_label && <div><dt>Mietvertrag</dt><dd>{selected.task.lease_label}</dd></div>}
+                  {selected.task?.lease_label && <div><dt>Mietvertrag</dt><dd>{formatTaskLeaseLabel(selected.task.lease_label)}</dd></div>}
                   {selected.task?.note && <div className="today-dossier-note"><dt>Notiz</dt><dd>{selected.task.note}</dd></div>}
                   {selected.deadline && <div className="today-dossier-note"><dt>{selected.deadline.reference}</dt><dd>{selected.deadline.detail}</dd></div>}
                 </dl>
@@ -393,19 +433,22 @@ export function WorkOverview({
                   <p className="today-muted">Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.</p>
                 )}
                 {unitId && hausgeldProperty && selectedProperty && (
-                  hausgeldContext === "loading" ? (
-                    <p className="today-muted" role="status">Hausgeld wird geladen…</p>
-                  ) : hausgeldContext === "failed" ? (
-                    <div className="today-error" role="alert">
-                      <p>Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.</p>
-                      <button type="button" className="btn" onClick={onRetryHausgeldContext}>Hausgeld erneut laden</button>
-                    </div>
-                  ) : canReadHausgeld ? (
-                    <HausgeldSummary key={JSON.stringify([selectedProperty.id, unitId, scopeId, today])}
-                      unitId={unitId} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />
-                  ) : (
-                    <p className="today-muted">Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.</p>
-                  )
+                  <HausgeldScopeGate key={scopeId} scopeId={selectedProperty.management_type === "MISCH" ? scopeId : null}
+                    propertyId={selectedProperty.id} unitId={unitId}>
+                    {hausgeldContext === "loading" ? (
+                      <p className="today-muted" role="status">Hausgeld wird geladen…</p>
+                    ) : hausgeldContext === "failed" ? (
+                      <div className="today-error" role="alert">
+                        <p>Hausgeld nicht verfügbar. Der Fristenkontext konnte nicht geladen werden.</p>
+                        <button type="button" className="btn" onClick={onRetryHausgeldContext}>Hausgeld erneut laden</button>
+                      </div>
+                    ) : canReadHausgeld ? (
+                      <HausgeldSummary key={JSON.stringify([selectedProperty.id, unitId, scopeId, today])}
+                        unitId={unitId} propertyId={selectedProperty.id} today={today} scopeId={scopeId} />
+                    ) : (
+                      <p className="today-muted">Hausgeld derzeit nicht verfügbar. Prüfen Sie den WEG-Abrechnungskreis für dieses Objekt in der Arbeitsübersicht.</p>
+                    )}
+                  </HausgeldScopeGate>
                 )}
                 {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
               </>
