@@ -10,8 +10,8 @@ interface ScopeChoice {
 /** Explicit financial context; the server filters by the required live capability. */
 export function AccountingScopeSelector({ propertyId, value, onChange, kind, capability = "prepare", onValidityChange, label = "Abrechnungskreis" }: {
   propertyId?: string; value?: string | null;
-  /** The type ("MIET", "WEG") of the scope the user picked comes second; null when the choice is cleared. */
-  onChange: (id: string | null, scopeType?: string | null) => void;
+  /** The selected scope includes its type and property when available. */
+  onChange: (id: string | null, scopeType?: string | null, scopePropertyId?: string | null) => void;
   onValidityChange?: (valid: boolean) => void;
   /** Names the field where a page shows two selectors, so that a message can point at one of them. */
   label?: string;
@@ -48,7 +48,7 @@ export function AccountingScopeSelector({ propertyId, value, onChange, kind, cap
       id: value, label: error ? "Übernommener Kreis nicht verfügbar – bitte neu wählen" : "Abrechnungskreis wird geprüft…",
       scope_type: "", valid_from: "", valid_to: null,
     }) : null}
-    onChange={item => { setError(null); setSelected(item); onChange(item?.id ?? null, item?.scope_type ?? null); }}
+    onChange={item => { setError(null); setSelected(item); onChange(item?.id ?? null, item?.scope_type ?? null, item?.property_id ?? null); }}
     display={item => !item.valid_from ? item.label : `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`}
   />{error && <p role="alert" className="error-text">{error}</p>}</div>;
 }

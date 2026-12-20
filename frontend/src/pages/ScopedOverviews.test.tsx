@@ -47,7 +47,7 @@ it("dashboard recovers with a scoped result and does not invent a WEG tenant-deb
   await screen.findByRole("alert");
   await screen.findByRole("option", { name: /WEG-Kreis/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "weg" } });
-  await screen.findByText("WEG-Frist");
+  await screen.findByRole("button", { name: /Akte öffnen: WEG-Jahresabrechnung.*WEG-Frist/ });
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "weg");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();

@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 import json
 import os
+import re
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -11,6 +12,19 @@ from urllib.parse import urlsplit
 from playwright.async_api import expect
 
 from tests.bdd.browser import VIEWPORT, hosted_stack
+
+
+NAVIGATION_SOURCE = Path(__file__).resolve().parents[4] / "frontend/src/components/navigation.ts"
+
+
+def warm_bar_width():
+    """The width from which Warm shows its navigation bar: ``WARM_BAR_MIN_WIDTH`` of components/navigation.ts.
+
+    Read from that source, so these browser tests follow the one constant instead of keeping a copy.
+    """
+    found = re.search(r"export const WARM_BAR_MIN_WIDTH = (\d+);", NAVIGATION_SOURCE.read_text())
+    assert found, f"WARM_BAR_MIN_WIDTH is not declared in {NAVIGATION_SOURCE}"
+    return int(found.group(1))
 
 
 def euro(amount):
@@ -124,7 +138,7 @@ async def sign_in_context(browser_world, email, password):
         await page.get_by_label("E-Mail", exact=True).fill(email)
         await page.get_by_label("Passwort", exact=True).fill(password)
         await page.get_by_role("button", name="Anmelden", exact=True).click()
-    await expect(page.get_by_role("link", name="Objekte", exact=True)).to_be_visible()
+    await expect(page.get_by_role("link", name="Bestand", exact=True)).to_be_visible()
     return context, page
 
 
@@ -145,15 +159,16 @@ async def resize_window(page, width, height):
     The frame swaps the desktop sidebar and the drawer in script, a task after the media queries of the stylesheet
     apply. A measurement taken right after ``set_viewport_size`` can still see the sidebar beside a phone-wide page.
     The frame says which of the two it shows in ``data-navigation``; its breakpoint depends on the personal design
-    (768 px for Klar, 1024 px for Warm), so only the widths below the smaller and from the larger one are waited for.
+    (768 px for Klar, ``warm_bar_width()`` for Warm), so only the widths below the smaller and from the larger one are
+    waited for.
     A page without the frame (sign-in, setup) has nothing to follow.
     """
     await page.set_viewport_size({"width": width, "height": height})
     await page.wait_for_function(
-        "(width) => { const frame = document.querySelector('[data-navigation]'); if (!frame) return true;"
+        "({width, bar}) => { const frame = document.querySelector('[data-navigation]'); if (!frame) return true;"
         " const shown = frame.getAttribute('data-navigation');"
-        " return width < 768 ? shown === 'mobile' : width >= 1024 ? shown === 'desktop' : true; }",
-        arg=width)
+        " return width < 768 ? shown === 'mobile' : width >= bar ? shown === 'desktop' : true; }",
+        arg={"width": width, "bar": warm_bar_width()})
 
 
 async def capture_amount_form(page, form, width, card=None):

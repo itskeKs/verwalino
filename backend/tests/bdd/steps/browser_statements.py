@@ -11,7 +11,6 @@ from tests.bdd.steps.browser_setup import create
 
 TENANT_DEBT = "24 überfällige(r) Posten (Mahnwesen prüfen)."
 ALL_CLEAR = re.compile("Keine überfälligen|Keine Fristen ermittelt|Alle fälligen")
-DASHBOARD_UNAVAILABLE = "Fristenübersicht nicht verfügbar. Der Handlungsbedarf kann derzeit nicht ermittelt werden."
 DASHBOARD_ALL_CLEAR = re.compile("alles im grünen Bereich|Alles erledigt|keine offenen Posten")
 RETENTION_UNKNOWN = "Aufbewahrungsübersicht nicht verfügbar; die Belegzuordnung ist noch unvollständig."
 
@@ -181,7 +180,7 @@ def dashboard_after_revocation(browser_world):
 def dashboard_unavailable(browser_world):
     async def run():
         page = browser_world.page
-        await expect(page.get_by_text(DASHBOARD_UNAVAILABLE, exact=True)).to_be_visible()
+        await expect(page.get_by_role("link", name=re.compile(r"^Fristen überfällig.*Nicht verfügbar$"))).to_be_visible()
         await expect(page.get_by_text(DASHBOARD_ALL_CLEAR)).to_have_count(0)
     browser_world.run(run())
 
@@ -276,6 +275,9 @@ def monitor_weg(browser_world):
 def dashboard_weg(browser_world):
     async def run():
         await browser_world.visit("/")
+        scope = browser_world.page.locator("details.today-scope")
+        if not await scope.evaluate("element => element.open"):
+            await scope.locator("summary").click()
         await browser_world.select("Abrechnungskreis", browser_world.world.data["deadline_scopes"]["WEG"]["id"])
     browser_world.run(run())
 

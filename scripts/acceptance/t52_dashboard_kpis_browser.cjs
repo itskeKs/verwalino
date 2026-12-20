@@ -174,7 +174,7 @@ let browser;
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword');
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN'); authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Kennzahlenweg 52'],

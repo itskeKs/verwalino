@@ -152,7 +152,7 @@ class BrowserSession:
             if second_factor_secret:
                 await page.get_by_label("6-stelliger Code", exact=True).fill(totp_code(second_factor_secret))
                 await page.get_by_role("button", name="Anmelden", exact=True).click()
-            await expect(page.get_by_role("link", name="Objekte", exact=True)).to_be_visible()
+            await expect(page.get_by_role("link", name="Bestand", exact=True)).to_be_visible()
             self.auth = await context.storage_state()
         finally:
             await context.close()

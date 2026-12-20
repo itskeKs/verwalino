@@ -154,7 +154,7 @@ let browser;
     const principal = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200,
       bodyIs({ email: 'test@example.de', password }));
     assert.equal(principal.role, 'OWNER_ADMIN'); assert.ok(principal.user_id); authPhase = 'authenticated';
-    await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
     await page.goto(`${base}/objekte`); await button(page, '+ Neues Objekt').click();
     for (const [name, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Stammdatenweg 55'],
       ['PLZ', '12345'], ['Stadt', 'Teststadt'], ['Baujahr', '1984'], ['Gesamtfläche (m²)', '1234.56']]) {
