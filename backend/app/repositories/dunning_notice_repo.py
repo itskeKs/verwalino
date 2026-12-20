@@ -25,8 +25,11 @@ ITEM_KEYS_PER_STATEMENT = 500
 # A stored item of an issued notice demands the item with the given key when its period is the
 # same, its payment type is the same (or it is the joint operating advance that also demanded
 # the heating advance, $joint_advance) and, when the key has a due date (item_key adds it only
-# for special levies), its due date is the same. An item stored without a due date matches every
-# due date of its month and type; so does a key without one.
+# for special levies and for an item without a year, whose value date it is), its due date is the
+# same. An item stored without a due date matches every due date of its month and type; so does
+# a key without one. An item without a year stores no year at all (null, `is_dated_yearless`), so
+# the year decides first: a row of an earlier notice (the year 0 and the first of January of the
+# year it was made in) is never demanded by it, and null equals null only for its own kind (#1187).
 _DEMANDED_ITEM = cast(
     "$[*] ? (@.period_year == $period_year && @.period_month == $period_month"
     " && (@.payment_type == $payment_type"

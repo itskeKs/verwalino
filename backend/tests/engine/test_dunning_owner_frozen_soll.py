@@ -46,7 +46,7 @@ def paid(amount, month, *, payment_type="HAUSGELD_VORSCHUSS", direction="IN", re
 def draft_of(charges, payments):
     """The overdue items an owner draft froze: what `create_dunning_for_unit` reads, as of the end of June."""
     statement = account_statement(charges, payments)
-    return dunning.find_overdue_items(list(statement.open_items), REFERENCE, current_year=2026)
+    return dunning.find_overdue_items(list(statement.open_items), REFERENCE)
 
 
 def principals_at_issue(items, payments, levy_charges=()):
