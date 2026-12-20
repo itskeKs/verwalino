@@ -22,16 +22,17 @@ when it inserted or raised it and the loop still ends with the first pass that c
 statement recipients and the edge of the dunning addressees move into the loop with the same statements and joins. Two edges
 differ:
 
-* The ownership edge stays before the loop as it is: it plans every ownership row of the property of a finalized statement or
-  plan at the end the statements and plans had before the loop, and that is all a row gets that no statement or plan touches. The
-  loop adds a second statement that raises only the rows whose period the period of the reading statement or plan touches (owner
-  decision on #1293, 2026-12-19). An ownership row is `[valid_from, valid_to)` (`valid_to` exclusive, NULL for an open row), a
-  statement or plan `[period_start, period_end]`, and they touch when `valid_from <= period_end` and `valid_to` is NULL or
-  `valid_to > period_start`, as the app asks for the owners of a period; a corrected row is a row like any other, because the
-  legacy rendering reads it too. A row of an owner who left before the period or arrived after it keeps the end 0245 gave it, and
-  so do its unit and profile and person unless something else raises them: the owner who sold in 2015 stays at 31.12.2028 when the
-  statement 2020 is raised to 31.12.2034, the owner of 2020 follows it. A row that touches several statements or plans takes the
-  latest end among them.
+* The unchanged 0147 edge gives every ownership row of the property the pre-loop deadline. The loop raises only rows
+  that supply legacy names (owner decision #1293, 2026-12-20). For finalized readers, backend/app/services/render_names.py:216-220
+  and :263-267 use the frozen values when snapshot_payload.display_names is a block with schema_version equal to 1 and
+  object-valued values (:58-95). Even an empty object counts. Python equality accepts true as 1. The shared SQL predicate
+  mirrors that comparison and treats missing, unknown or malformed blocks as legacy.
+  backend/app/services/weg_jahresabrechnung_pdf.py:223-245 keys owner blocks by settlement_line.addressee_owner_profile_id,
+  and backend/app/services/wirtschaftsplan_pdf.py:165-178 reads economic_plan_line.owner_profile_id for OWNER_ADVANCE.
+  backend/app/services/render_names.py:128-137 and backend/app/repositories/settlement_repo.py:399-418 resolve each profile
+  through any unit of the property, including corrected and retroactively ended rows. Neither dates nor the particular unit
+  of an advance restrict the map. Each matching row follows the latest applicable reader. Frozen names add no ownership
+  deadline, and an unnamed seller of 2015 keeps the 2028 baseline when the 2020 statement rises to 2034.
 * The asset report edge reads `report_retention_recipients(to_jsonb(t))`, which serializes the whole row of a statement, snapshot
   included, so the loop does not call it in every pass. The addressees are read once before the loop, from the statements kept
   there (the statements 0245 read), into a temporary table of (statement, profile) pairs; every pass raises the profiles from that
@@ -57,14 +58,14 @@ A person's end follows the person end of the record that reads the row: an edge 
 of its foreign-key step, which gives a record the latest person end of the rows that reference it and carry one (the lines of a
 statement or plan, the payments that reference a statement), never through a receipt, a link or a disposition, which carry none.
 So the person of an asset report or dunning addressee keeps the person end of its report or notice, while the persons of the
-ownership rows that touch the period of a statement raised by a line, and of the recipients of its Abrechnungsspitze, take the
+ownership rows named by a legacy statement raised by a line, and of the recipients of its Abrechnungsspitze, take the
 statement's person end with it.
 
 The recipients of an Abrechnungsspitze (0218) cannot be carried by the ownership edge, which is why their edge moves into the loop
 too: a recipient row is written with an uncorrected ownership row of the same unit and owner that holds on the day of the
 resolution (`guard_settlement_run_recipient` raises otherwise), and that day can lie after the period of the statement, so the
 owner who bought in March 2021 receives the Abrechnungsspitze of the statement 2020 resolved in May 2021 although the row of
-that owner does not touch the period 2020 and the ownership statement of the loop does not raise it. The edge of the recipients
+that owner need not be named by any statement line. The edge of the recipients
 raises the profile with the statement.
 
 The function is patched in its present text with `CREATE OR REPLACE FUNCTION` (read back with `pg_get_functiondef`, so the owner,
@@ -99,7 +100,7 @@ BANK_BEFORE = """      -- Bank evidence inherits the cost deadline without becom
         ON CONFLICT(entity,identity) DO UPDATE SET
           retention_until=GREATEST(existing.retention_until,EXCLUDED.retention_until);
 """
-# This edge stays where it is; the loop gets a second statement for the rows that a reading period touches.
+# This edge stays where it is; the loop gets a second statement for profiles named on legacy lines.
 OWNERSHIP_BEFORE = """      -- Legacy WEG/plan rendering resolves every historical owner of the
       -- property through ownership_history, a semantic edge without a run FK.
       INSERT INTO pg_temp.organization_retention_work AS existing
@@ -183,22 +184,29 @@ BANK_IN_LOOP = """        -- Bank evidence inherits the cost deadline without be
             WHERE existing.retention_until<EXCLUDED.retention_until;
         GET DIAGNOSTICS altered=ROW_COUNT; changes:=changes+altered;
 """
-OWNERSHIP_IN_LOOP = """        -- The legacy WEG/plan rendering reads the owners of a property through ownership_history, a semantic edge without a run
-        -- FK. The rows whose period the period of a statement or plan touches are raised with it in every pass, from the
-        -- statements and plans as the earlier passes raised them; the other rows keep the end of the edge before the loop (#1293).
+OWNERSHIP_IN_LOOP = """        -- Only legacy lines need the property-wide owner map. Both readers use the same frozen-block test.
         INSERT INTO pg_temp.organization_retention_work AS existing
           SELECT 'ownership_history',jsonb_build_object('id',h.id),max(w.retention_until),
             'ADR-0012: permanent legacy owner-name fallback',max(w.person_until)
           FROM public.ownership_history h JOIN public.unit u ON u.id=h.unit_id AND u.organization_id=h.organization_id
-          JOIN (SELECT organization_id,id,property_id,period_start,period_end FROM public.settlement_run
-              WHERE status='finalized' AND run_type='WEG_JAHRESABRECHNUNG'
-            UNION ALL SELECT organization_id,id,property_id,period_start,period_end FROM public.economic_plan
-              WHERE status='finalized') r
-            ON r.organization_id=u.organization_id AND r.property_id=u.property_id
-            AND h.valid_from<=r.period_end AND (h.valid_to IS NULL OR h.valid_to>r.period_start)
-          JOIN pg_temp.organization_retention_work w ON w.entity IN ('settlement_run','economic_plan')
-            AND w.identity=jsonb_build_object('id',r.id)
-          WHERE h.organization_id=org GROUP BY h.id
+          JOIN (
+            SELECT 'settlement_run' AS entity,t.organization_id,t.id,t.property_id,t.snapshot_payload,
+              l.addressee_owner_profile_id AS owner_profile_id
+            FROM public.settlement_run t JOIN public.settlement_line l
+              ON l.organization_id=t.organization_id AND l.settlement_run_id=t.id
+            WHERE t.organization_id=org AND t.status='finalized' AND t.run_type='WEG_JAHRESABRECHNUNG'
+            UNION ALL
+            SELECT 'economic_plan',p.organization_id,p.id,p.property_id,p.snapshot_payload,l.owner_profile_id
+            FROM public.economic_plan p JOIN public.economic_plan_line l
+              ON l.organization_id=p.organization_id AND l.economic_plan_id=p.id
+            WHERE p.organization_id=org AND p.status='finalized' AND l.line_type='OWNER_ADVANCE'
+          ) r ON r.organization_id=u.organization_id AND r.property_id=u.property_id AND r.owner_profile_id=h.owner_profile_id
+          JOIN pg_temp.organization_retention_work w ON w.entity=r.entity AND w.identity=jsonb_build_object('id',r.id)
+          WHERE h.organization_id=org AND (
+            r.snapshot_payload->'display_names'->'schema_version' IN ('1'::jsonb,'true'::jsonb)
+            AND jsonb_typeof(r.snapshot_payload->'display_names'->'values')='object'
+          ) IS NOT TRUE
+          GROUP BY h.id
           ON CONFLICT(entity,identity) DO UPDATE SET retention_until=GREATEST(existing.retention_until,EXCLUDED.retention_until),
             person_until=GREATEST(existing.person_until,EXCLUDED.person_until)
             WHERE existing.retention_until<EXCLUDED.retention_until

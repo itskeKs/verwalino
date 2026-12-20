@@ -8,10 +8,8 @@ them once, before the loop that raises a record to the end of the latest row tha
 link to the resolution and its computation receipts, a cost to its latest receipt, a notice to its latest disposition), so the rows
 a record reads ended before the record did. Revision 0246 plans the five edges in every pass of that loop. The ownership edge is
 planned twice: the edge of 0147 stays before the loop and gives every ownership row of the property the end its statements and
-plans had then, and a second statement in the loop raises only the rows whose period the period of the reading statement or plan
-touches (owner decision on #1293): an owner who left before the period or arrived after it keeps the end 0245 gave the row
-(`test_the_ownership_rows_that_no_period_touches_keep_the_end_0245_gave_them`). The recipients of an Abrechnungsspitze are in the
-loop because their ownership row (the owner on the day of the resolution) need not touch the period of the statement
+plans had then. Inside the loop only owners named on legacy statement lines or plan advances follow the reader.
+The unnamed seller of 2015 keeps the original deadline. A resolution recipient can have no line, so the profile needs its own edge
 (`test_the_profile_of_a_recipient_whose_ownership_row_does_not_touch_the_statement_is_kept_as_long_as_the_statement`). The asset
 report addressees are read once before the loop (`test_the_addressees_of_the_asset_reports_are_read_once_not_in_every_pass_of_the_loop`
 in `test_retention_plan_cost.py`).
@@ -19,17 +17,17 @@ in `test_retention_plan_cost.py`).
 A record is kept to the end of the eighth year after the year of its relevant date (period end, else the day it was made; ADR-0012),
 and a record is kept as long as the latest record it requires, so every row it reads is kept at least as long. Hand figures:
 * the Jahresabrechnung 2024 made on 15.03.2025: its own end is 31.12.2032, its lines (made on 15.03.2025) end 31.12.2033, so the
-  statement is kept to 31.12.2033 and so are the ownership rows of its property (they ended 31.12.2032 up to 0245); the
+  statement is kept to 31.12.2033 and so are the ownership rows of the owners its lines name (they ended 31.12.2032 up to 0245); the
   Wirtschaftsplan 2024 (made on 20.11.2023, own end 31.12.2032) is the earlier reader and does not shorten them;
 * the statement 2020 resolved at a meeting of 12.05.2021: the link ends 31.12.2029, the statement (own end 31.12.2028) and the
   rows follow to 31.12.2029;
 * the statement 2020 (finalized on 15.03.2021, own end 31.12.2028) with a line made on 15.03.2026 is kept to 31.12.2034: the rows of
-  the owners who held the unit at some day of 2020 are kept to 31.12.2034 with their profiles and persons, the row of the owner who
+  the owners named on its legacy lines are kept to 31.12.2034 with their profiles and persons, the row of the owner who
   sold in 2015 stays at 31.12.2028; the owner who bought on 01.03.2021 and received the Abrechnungsspitze of the statement
   resolved on 12.05.2021 (link and recipient end 31.12.2029) is a recipient whose row does not touch 2020 and whose profile is
   kept to 31.12.2034 all the same;
 * the statement 2020 written through the app on the day the test runs: its lines and receipts carry that day, so they end the end
-  of that year plus eight (31.12.2034 in 2026), the statement with them, and the rows too (31.12.2028 up to 0245);
+  of that year plus eight (31.12.2034 in 2026), the statement with them, while frozen names leave ownership at 31.12.2028;
 * the Wirtschaftsplan 2020 (own end 31.12.2028) with a line made on 15.03.2026 is kept to 31.12.2034, and so are the rows;
 * the cost of 2024 (invoice 30.06.2024, service period to 31.12.2024: end 31.12.2032) with the receipt of its entry made on
   15.03.2026 (end 31.12.2034) is kept to 31.12.2034, and so is the bank line paid for it; a cost without a later record and its
@@ -60,6 +58,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 import pytest
 from sqlalchemy import text
+
+from app.services.render_names import DISPLAY_NAMES_KEY, freeze_block, read_frozen_values
 
 # The world of the erasure tests: two organizations with an administrator each.
 from tests.test_organization_deletion import isolate_erasure_decisions as isolate_erasure_decisions, rent_world as rent_world  # noqa: F401
@@ -101,7 +101,7 @@ def add_owner(connection, org, property_id, *, start, end=None, label, unit=None
     connection.execute(text("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)"), row)
     row["history"] = str(connection.scalar(text("""INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,
           valid_to,corrected_at,corrected_by)
-        VALUES (:org,:unit,:owner,:start,:end,CASE WHEN CAST(:corrector AS uuid) IS NULL THEN NULL ELSE now() END,
+        VALUES (:org,:unit,:owner,:start,:end,CASE WHEN CAST(:corrector AS uuid) IS NULL THEN NULL ELSE TIMESTAMPTZ '2021-02-01 12:00+01' END,
           CAST(:corrector AS uuid)) RETURNING id"""), row))
     return row
 
@@ -152,15 +152,15 @@ def add_statement(connection, org, property_id, year, *, line_made=None, payload
     return run
 
 
-def add_plan(connection, org, property_id, year, *, line_made):
+def add_plan(connection, org, property_id, year, *, line_made, payload=None):
     """A finalized Wirtschaftsplan of `year`, made on 20.11. of the year before (kept to 31.12. of `year` + 8), with a line made on
     the day `line_made`, which takes the plan to the end of the eighth year after that year; the plan's id."""
     plan_id = uuid.uuid4()
     connection.execute(text("""INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,
-          engine_version,created_at)
-        VALUES (:id,:org,:property,:year,make_date(:year,1,1),make_date(:year,12,31),'finalized','m4.0.0',
+          engine_version,snapshot_payload,created_at)
+        VALUES (:id,:org,:property,:year,make_date(:year,1,1),make_date(:year,12,31),'finalized','m4.0.0',CAST(:payload AS jsonb),
           make_timestamptz(:year-1,11,20,12,0,0,'Europe/Berlin'))"""),
-                       {"id": plan_id, "org": org, "property": property_id, "year": year})
+                       {"id": plan_id, "org": org, "property": property_id, "year": year, "payload": json.dumps(payload)})
     category = connection.execute(text("SELECT id,code FROM cost_category WHERE plan_version=1 ORDER BY code LIMIT 1")).one()
     connection.execute(text("""INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,cost_category_id,
           cost_category_code,label,planned_amount,sort_order,created_at)
@@ -344,8 +344,8 @@ def dunning_case(connection, raised=True):
 def recipient_case(connection):
     """The statement 2020 (finalized on 15.03.2021, own end 31.12.2028) of a unit that was sold on 01.03.2021 and is resolved at a
     meeting of 12.05.2021: the link and the recipient end 31.12.2029. The recipient is the buyer, who owns the unit on the day of the
-    resolution (the guard of the recipient table asks for exactly that) and whose row starts after the period 2020; the seller's row
-    touches it. A line made on 15.03.2026 raises the statement to 31.12.2034."""
+    resolution (the guard of the recipient table asks for exactly that) and whose row starts after the period 2020; the statement
+    names only the seller. A line made on 15.03.2026 raises the statement to 31.12.2034."""
     org = new_organization(connection)
     actor = new_actor(connection, org)
     property_id = new_property(connection, org, "Statement recipient")
@@ -353,6 +353,7 @@ def recipient_case(connection):
     buyer = add_owner(connection, org, property_id, start=date(2021, 3, 1), label="Buyer", unit=seller["unit"])
     run = add_statement(connection, org, property_id, 2020, line_made=date(2026, 3, 15), payload={
         "result": {"units": [{"unit_id": str(seller["unit"]), "abrechnungsspitze": "100.00"}]}})
+    name_owner(connection, run, seller)
     meeting, resolution = uuid.uuid4(), uuid.uuid4()
     connection.execute(text("""INSERT INTO owners_meeting(id,organization_id,property_id,meeting_date,location,meeting_type,status,created_at)
         VALUES (:id,:org,:property,DATE '2021-05-12','Gemeinschaftsraum','ORDENTLICH','HELD',make_timestamptz(2021,5,12,18,0,0,'Europe/Berlin'))"""),
@@ -371,7 +372,7 @@ def recipient_case(connection):
         name="recipient", org=org, entity="owner_profile", reader=("settlement_run", str(run), END_2034),
         ends={str(buyer["owner"]): END_2034}, lag=END_2029, absent=[],
         person={str(buyer["person"]): END_2034}, person_before={str(buyer["person"]): END_2028},
-        # The seller's row touches the period: it follows the statement with its unit, profile and person.
+        # The legacy line names the seller, whose row follows the statement.
         family={"ownership_history", "unit", "owner_profile", "person"}, seller=seller, buyer=buyer, run=str(run))
 
 
@@ -383,9 +384,9 @@ RAISED_READER_CASES = {
     STATEMENT_RECIPIENT: recipient_case,
     "ADR-0012: frozen dunning addressee": dunning_case,
 }
-# The edge that is planned before the loop as well, and the test that shows what it alone gives: the rows that no period touches.
+# The edge that is planned before the loop as well, and the test that shows what it alone gives: the unnamed seller.
 PLANNED_ONCE = {
-    LEGACY_OWNER_NAME: "test_the_ownership_rows_that_no_period_touches_keep_the_end_0245_gave_them"}
+    LEGACY_OWNER_NAME: "test_the_unnamed_seller_of_2015_keeps_the_end_0245_gave_him"}
 
 
 def check_edge(connection, case, made=None):
@@ -446,7 +447,7 @@ def test_the_profile_of_the_owner_frozen_into_a_unit_notice_raised_by_a_disposit
 
 def test_the_profile_of_a_recipient_whose_ownership_row_does_not_touch_the_statement_is_kept_as_long_as_the_statement():
     """The recipient of the Abrechnungsspitze is the owner on the day of the resolution, which lies after the period of the statement
-    when the unit was sold in between. Her row starts after the period, so the ownership statement of the loop does not raise it and
+    when the unit was sold in between. No line names her, so the ownership statement of the loop does not raise it and
     the profile follows the statement only through the edge of the recipients: with that edge before the loop the profile ends with
     the link (31.12.2029), with it in the loop with the statement (31.12.2034), and so does the person (31.12.2028 up to 0245)."""
     with migrator() as connection:
@@ -458,7 +459,7 @@ def test_the_profile_of_a_recipient_whose_ownership_row_does_not_touch_the_state
         assert ends(head, "owner_profile")[str(buyer["owner"])] == END_2034
         assert ends(previous, "owner_profile")[str(buyer["owner"])] == END_2029
         assert ends(head, "person")[str(buyer["person"])] == END_2034 and ends(previous, "person")[str(buyer["person"])] == END_2028
-        # The buyer's own row is not read by the statement of 2020 (the owner of 2021 is no owner of its period): the ownership edge
+        # The buyer's own row is not read by the statement of 2020 (only the seller has a line): the ownership edge
         # leaves it at the end of the edge before the loop, which is no later than the statement had then. The seller's row is read.
         assert ends(head, "ownership_history")[buyer["history"]] == END_2028 == ends(previous, "ownership_history")[buyer["history"]]
         assert ends(head, "ownership_history")[seller["history"]] == END_2034
@@ -480,9 +481,9 @@ def test_an_organization_in_which_no_record_is_raised_after_its_edges_were_plann
 
 
 # ---------------------------------------------------------------------------
-# The ownership rows that no period touches keep the end 0245 gave them (owner decision on #1293)
+# Unnamed ownership rows keep the end 0245 gave them (owner decision on #1293)
 # ---------------------------------------------------------------------------
-def test_the_ownership_rows_that_no_period_touches_keep_the_end_0245_gave_them():
+def test_the_unnamed_seller_of_2015_keeps_the_end_0245_gave_him():
     """The owner who sold in 2015 is no owner of 2020: with the statement 2020 (own end 31.12.2028) raised by a line of 2026 to
     31.12.2034 his row, his profile and his person end as on 0245 (31.12.2028), and the row, profile and person of the owner of
     2020 follow the statement."""
@@ -492,6 +493,7 @@ def test_the_ownership_rows_that_no_period_touches_keep_the_end_0245_gave_them()
         gone = add_owner(connection, org, property_id, start=date(2010, 1, 1), end=date(2015, 6, 1), label="Gone")
         holds = add_owner(connection, org, property_id, start=date(2015, 6, 1), label="Holds", unit=gone["unit"])
         run = str(add_statement(connection, org, property_id, 2020, line_made=date(2026, 3, 15)))
+        name_owner(connection, run, holds)
         previous_plan(connection)
         new, old = plan_rows(connection, org), plan_rows(connection, org, PREVIOUS)
         assert ends(new, "settlement_run")[run] == END_2034 == ends(old, "settlement_run")[run]
@@ -505,45 +507,74 @@ def test_the_ownership_rows_that_no_period_touches_keep_the_end_0245_gave_them()
         assert {identity for (entity, identity) in raised if entity == "ownership_history"} == {holds["history"]}
 
 
-# Per row: the days of the owner (the row is [start, end)), whether the period 2020 (01.01.2020 to 31.12.2020) touches it, and
-# whether the row is a corrected one (the legacy rendering reads those too).
-TOUCHING_ROWS = {
-    "an owner who left before the period": (date(2010, 1, 1), date(2015, 6, 1), False, False),
-    "a row whose last day is the day before the period": (date(2018, 1, 1), date(2020, 1, 1), False, False),
-    "a row whose last day is the first day of the period": (date(2018, 1, 1), date(2020, 1, 2), True, False),
-    "an open row from before the period": (date(2010, 1, 1), None, True, False),
-    "a row that starts on the last day of the period": (date(2020, 12, 31), None, True, False),
-    "a row that starts the day after the period": (date(2021, 1, 1), None, False, False),
-    "a corrected row inside the period": (date(2019, 1, 1), date(2020, 6, 1), True, True),
-    "a corrected row before the period": (date(2010, 1, 1), date(2012, 1, 1), False, True),
-}
+def name_owner(connection, reader, row, *, plan=False, order=2):
+    """An early line names the owner. A separate, later line raises the reader independently."""
+    params = {**row, "reader": reader, "position": order}
+    if plan:
+        connection.execute(text("""INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,owner_profile_id,unit_id,
+              label,planned_amount,monthly_amount,sort_order,created_at)
+            VALUES (:org,:reader,'OWNER_ADVANCE',:owner,:unit,'Hausgeld',3000,250,:position,'2019-03-15')"""), params)
+    else:
+        connection.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,addressee_owner_profile_id,
+              label,amount,sort_order,created_at)
+            VALUES (:org,:reader,'BALANCE',:owner,'Nachzahlung',100,:position,'2020-03-15')"""), params)
 
 
-def test_the_ownership_rows_are_raised_with_the_statement_exactly_when_its_period_touches_them():
-    """The edges of a period are the days the row covers: `valid_to` is the first day without the owner. Each row has a unit of
-    its own, so no row shares a profile or a unit with another; those that touch the period 2020 follow the statement (raised by a
-    line of 2026 from 31.12.2028 to 31.12.2034) with their profile and person, the others end as on 0245, corrected or not."""
+@pytest.mark.parametrize("case", ["corrected", "added", "ended", "frozen", "legacy", "plan", "frozen-plan"])
+def test_only_owners_named_by_legacy_lines_follow_the_reader(case):
     with migrator() as connection:
         org = new_organization(connection)
+        prop = new_property(connection, org, "Legacy names")
         actor = new_actor(connection, org)
-        property_id = new_property(connection, org, "Period edges")
-        owners = {name: (add_owner(connection, org, property_id, start=start, end=end, label=f"Row{n}",
-                                   corrected_by=actor if corrected else None), touches)
-                  for n, (name, (start, end, touches, corrected)) in enumerate(TOUCHING_ROWS.items())}
-        add_statement(connection, org, property_id, 2020, line_made=date(2026, 3, 15))
+        named = add_owner(connection, org, prop, start=date(2018, 1, 1), label="Named")
+        if case == "corrected":
+            other = add_owner(connection, org, prop, start=date(2018, 1, 1), label="Wrong",
+                              unit=named["unit"], corrected_by=actor)
+        plan = case.endswith("plan")
+        block = freeze_block({}) if case.startswith("frozen") else None
+        if case == "legacy":
+            block = {"schema_version": 2, "values": {}}
+        if case == "plan":
+            block = {"schema_version": 1, "values": []}
+        reader = (add_plan if plan else add_statement)(
+            connection, org, prop, 2020, line_made=date(2026, 3, 15), payload={DISPLAY_NAMES_KEY: block})
+        name_owner(connection, reader, named, plan=plan)
+        if plan:
+            # The map keys by profile across the property, even on a different unit from the advance.
+            another = add_owner(connection, org, prop, start=date(2018, 1, 1), label="Another")
+            same_profile = connection.scalar(text("""INSERT INTO ownership_history(
+                  organization_id,unit_id,owner_profile_id,valid_from,valid_to)
+                VALUES (:org,:unit,:owner,'2010-01-01','2015-01-01') RETURNING id::text"""),
+                {**named, "unit": another["unit"]})
+        if case == "added":
+            other = add_owner(connection, org, prop, start=date(2020, 5, 1), label="Later")
+        if case in ("ended", "legacy", "plan"):
+            connection.execute(text("UPDATE ownership_history SET valid_to='2019-01-01' WHERE id=:history"), named)
+        if case in ("legacy", "plan"):
+            connection.execute(text("UPDATE ownership_history SET corrected_at=now(),corrected_by=:actor WHERE id=:history"),
+                               {**named, "actor": actor})
         previous_plan(connection)
         new, old = plan_rows(connection, org), plan_rows(connection, org, PREVIOUS)
-        assert {touches for _, touches in owners.values()} == {True, False}
-        for name, (owner, touches) in owners.items():
+        assert ends(new, "economic_plan" if plan else "settlement_run")[str(reader)] == END_2034
+        if case in ("corrected", "added"):
             for entity, key in (("ownership_history", "history"), ("owner_profile", "owner"), ("person", "person")):
-                assert ends(old, entity)[str(owner[key])] == END_2028, (name, entity)
-                assert ends(new, entity)[str(owner[key])] == (END_2034 if touches else END_2028), (name, entity)
+                assert ends(new, entity)[str(other[key])] == END_2028 == ends(old, entity)[str(other[key])]
+        expected = END_2034 if read_frozen_values(block) is None else END_2028
+        assert ends(old, "ownership_history")[named["history"]] == END_2028
+        assert ends(new, "ownership_history")[named["history"]] == expected
+        if plan:
+            assert ends(new, "ownership_history")[same_profile] == expected
+            assert ends(new, "ownership_history")[another["history"]] == END_2028
+        if expected == END_2028:
+            assert ends(new, "person") == ends(old, "person")
+        else:
+            assert ends(new, "person")[str(named["person"])] == END_2034
 
 
-def test_the_ownership_rows_take_the_end_of_the_statement_or_plan_whose_period_touches_them_and_the_latest_of_both():
+def test_the_ownership_rows_take_the_end_of_the_statement_or_plan_that_names_them_and_the_latest_of_both():
     """The Wirtschaftsplan 2019 (made on 20.11.2018, own end 31.12.2027) with a line of 2026 is kept to 31.12.2034, the statement
     2020 (own end 31.12.2028) stays. The row that ended on 31.12.2019 is read by the plan only (31.12.2034), the row that began on
-    01.06.2020 by the statement only (31.12.2028, not by the plan's later end), the row that spans both takes the later end."""
+    01.06.2020 by the statement only (31.12.2028, not by the plan's later end), both readers name the third owner, whose row takes the later end."""
     with migrator() as connection:
         org = new_organization(connection)
         property_id = new_property(connection, org, "Plan and statement")
@@ -552,6 +583,10 @@ def test_the_ownership_rows_take_the_end_of_the_statement_or_plan_whose_period_t
         both = add_owner(connection, org, property_id, start=date(2018, 1, 1), label="Both")
         statement = str(add_statement(connection, org, property_id, 2020))
         plan_id = str(add_plan(connection, org, property_id, 2019, line_made=date(2026, 3, 15)))
+        for order, owner in enumerate((early, both), 2):
+            name_owner(connection, plan_id, owner, plan=True, order=order)
+        for order, owner in enumerate((late, both), 2):
+            name_owner(connection, statement, owner, order=order)
         previous_plan(connection)
         new, old = plan_rows(connection, org), plan_rows(connection, org, PREVIOUS)
         assert (ends(new, "settlement_run")[statement], ends(new, "economic_plan")[plan_id]) == (END_2028, END_2034)
@@ -584,7 +619,7 @@ def test_every_edge_without_a_foreign_key_is_planned_inside_the_closure_loop_and
     """The edges are read from the text of the live function: every static statement that plans a row of one entity from another
     (`INSERT INTO pg_temp.organization_retention_work AS existing SELECT '<entity>',...,'<legal basis>'`). A statement outside the
     loop is a defect of the class of #1293 unless the edge is named in `PLANNED_ONCE` with the test that shows what it alone gives
-    (the ownership rows that no period touches); every edge of the function has a statement in the loop and a case. The table is
+    (the unnamed seller); every edge of the function has a statement in the loop and a case. The table is
     kept by hand because a case needs the rows that raise the record the edge reads, which no text can tell."""
     with migrator() as connection:
         live = definition(connection)
@@ -618,9 +653,19 @@ def test_every_edge_without_a_foreign_key_is_planned_inside_the_closure_loop_and
 
 
 def edges_outside_the_loop(function_text):
-    """The legal bases of the edges planned before the closure loop that are not named in `PLANNED_ONCE`."""
+    """Only the exact property-wide statement of 0147 may precede the closure loop."""
     outside, _ = loop_parts(function_text)
-    return {match["basis"] for match in EDGE_STATEMENT.finditer(outside)} - set(PLANNED_ONCE)
+    baseline = importlib.import_module(MODULE).OWNERSHIP_BEFORE
+    return {match["basis"] for match in EDGE_STATEMENT.finditer(outside.replace(baseline, "", 1))}
+
+
+def test_the_guard_rejects_moving_the_second_ownership_statement_before_the_loop():
+    migration = importlib.import_module(MODULE)
+    with migrator() as connection:
+        live = definition(connection)
+    moved = edge_before_the_loop(live, "ownership").replace(
+        migration.LOOP_HEAD, migration.OWNERSHIP_IN_LOOP + migration.LOOP_HEAD)
+    assert edges_outside_the_loop(moved) == {LEGACY_OWNER_NAME}
 
 
 @pytest.mark.parametrize("name", [edge[0] for edge in importlib.import_module(MODULE).EDGES])
@@ -665,6 +710,8 @@ def test_the_ownership_rows_of_a_statement_raised_by_its_resolution_link_are_kep
         for statement, params in sql:
             connection.execute(text(statement), params)
         owners = add_owners(connection, org, ids["property", "2021"])
+        for order, owner in enumerate(owners, 2):
+            name_owner(connection, ids["settlement_run", "2020"], owner, order=order)
         rows = plan_rows(connection, org)
         # The statement 2020 ends 31.12.2028 by itself; the link to the resolution of 12.05.2021 raises it to 31.12.2029.
         assert ends(rows, "settlement_run")[str(ids["settlement_run", "2020"])] == END_2029
@@ -672,14 +719,15 @@ def test_the_ownership_rows_of_a_statement_raised_by_its_resolution_link_are_kep
         assert history == {owner["history"]: END_2029 for owner in owners}
 
 
-async def test_the_ownership_rows_of_a_statement_written_through_the_app_are_kept_as_long_as_its_lines_and_receipts(
+async def test_the_app_freezes_names_so_ownership_rows_keep_their_original_end(
         rent_world, rent_db):  # noqa: F811
     w = rent_world
     run = await statement_through_the_api(w, rent_db, 2020, "2021-04-20")
     with migrator() as connection:
-        finalized, property_id = connection.execute(text(
-            "SELECT (finalized_at AT TIME ZONE 'Europe/Berlin')::date,property_id FROM settlement_run WHERE id=:run"),
+        finalized, property_id, payload = connection.execute(text(
+            "SELECT (finalized_at AT TIME ZONE 'Europe/Berlin')::date,property_id,snapshot_payload FROM settlement_run WHERE id=:run"),
             {"run": run}).one()
+        assert read_frozen_values(payload[DISPLAY_NAMES_KEY]) is not None
         written = date(finalized.year + 8, 12, 31)
         rows = plan_rows(connection, w["org"])
         assert ends(rows, "settlement_run")[run] == written
@@ -688,7 +736,7 @@ async def test_the_ownership_rows_of_a_statement_written_through_the_app_are_kep
             WHERE h.organization_id=:org AND u.property_id=:property"""), {"org": w["org"], "property": property_id}))
         assert mine
         history = ends(rows, "ownership_history")
-        assert {history[row] for row in mine} == {written}
+        assert {history[row] for row in mine} == {END_2028}
 
 
 def test_the_ownership_rows_of_an_economic_plan_raised_by_its_latest_line_are_kept_as_long_as_the_plan():
