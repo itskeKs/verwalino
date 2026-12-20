@@ -448,3 +448,44 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects():
                 migration.upgrade()
         finally:
             context.__exit__(None, None, None)
+
+
+def test_raised_statement_content_in_the_large_organization_stays_within_the_plan_bound():
+    """A later payment raises all 255 lines of one annual statement in the four-year, 17-unit corpus."""
+    from time import perf_counter
+
+    with migrator() as connection:
+        org = organization(connection, units=LARGE)
+        run, prop = connection.execute(text("""SELECT id,property_id FROM settlement_run
+            WHERE organization_id=:org AND run_type='WEG_JAHRESABRECHNUNG' AND period_end=DATE '2024-12-31'"""), {"org": org}).one()
+        connection.execute(text("""INSERT INTO payment(organization_id,bank_account_id,property_id,settlement_run_id,
+            direction,amount,value_date,payment_type,owner_profile_id,status,created_at)
+            SELECT :org,b.id,:prop,:run,'IN',100,DATE '2026-01-10','NACHZAHLUNG',o.id,'booked',TIMESTAMPTZ '2026-01-10 12:00+01'
+            FROM bank_account b CROSS JOIN LATERAL (SELECT id FROM owner_profile WHERE organization_id=:org ORDER BY id LIMIT 1) o
+            WHERE b.organization_id=:org AND b.property_id=:prop"""), {"org": org, "prop": prop, "run": run})
+        ids = set(connection.scalars(text("SELECT id::text FROM settlement_line WHERE settlement_run_id=:run"), {"run": run}))
+        connection.execute(text(f"SET LOCAL statement_timeout='{TIMEOUT}'"))
+        migration = importlib.import_module("migrations.versions.0247_retention_statement_content")
+        head = definition(connection)
+        mark, progress = "        changes:=0;\n", "GET DIAGNOSTICS altered=ROW_COUNT; changes:=changes+altered;"
+        assert head.count(mark) == 1 and head.count(migration.CONTENT_EDGES) == 1
+        connection.execute(text("CREATE TEMP TABLE content_passes(n integer)"))
+        connection.execute(text("CREATE TEMP TABLE content_updates(n integer)"))
+        counted = head.replace(mark, mark + "        INSERT INTO pg_temp.content_passes VALUES (1);\n", 1).replace(
+            migration.CONTENT_EDGES, migration.CONTENT_EDGES.replace(
+                progress, progress + "\n        INSERT INTO pg_temp.content_updates VALUES (altered);"), 1)
+        counted_name = "pg_temp.organization_retention_plan_counted_content"
+        connection.execute(text(renamed(counted, counted_name)))
+        start = perf_counter()
+        rows = plan(connection, org, counted_name)
+        elapsed = perf_counter() - start
+        matching = [until for entity, identity, until, _ in rows if entity == "settlement_line" and identity["id"] in ids]
+        assert len(matching) == len(ids) == LARGE * CATEGORIES
+        assert set(matching) == {date(2034, 12, 31)}
+        assert len([1 for entity, _, _, _ in rows if entity == "settlement_line"]) == LARGE * CATEGORIES * len(YEARS) + 4
+        passes = connection.scalar(text("SELECT count(*) FROM pg_temp.content_passes"))
+        updates, raised = connection.execute(text("SELECT count(*),sum(n) FROM pg_temp.content_updates")).one()
+        assert 2 <= passes <= 8
+        assert updates == passes * len(migration.EDGES)
+        assert raised == len(matching)
+        print(f"Raised content: {len(rows)} planned rows, {len(matching)} raised lines, {passes} passes, {updates} updates, {elapsed:.3f}s")

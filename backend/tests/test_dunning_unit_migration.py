@@ -52,6 +52,7 @@ class Rehearsal:
         if self.module == MIGRATION:
             # Newest first: 0246 moves the edge of the owners of a unit notice into the loop, and the downgrade of 0230 looks for
             # it where 0230 wrote it.
+            importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
             importlib.import_module(RETENTION_EDGES).downgrade()
             importlib.import_module(NEWER).downgrade()
         # Notices of earlier tests of the session: the rehearsal looks at its own rows only.
