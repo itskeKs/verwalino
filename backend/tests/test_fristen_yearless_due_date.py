@@ -11,6 +11,7 @@ The statements are the engine's, the service's reads of them are replaced (the s
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -20,6 +21,8 @@ import pytest
 
 from app.engine.dunning import UnknownDueDate, find_overdue_items
 from app.engine.mietkonto import ExpectedCharge, OpenItem, PaymentInput, account_statement
+from app.engine.types import OwnerPeriodInput
+from app.engine.unit_account import UnitItem, unit_account
 from app.services.fristen_service import FristenService
 from app.services.payment_service import PaymentService
 
@@ -49,7 +52,8 @@ def owner_service(monkeypatch, statement):
     service = FristenService(None, org)
     service._repo = SimpleNamespace(finalized_plans=AsyncMock(return_value=[plan]))
     monkeypatch.setattr(PaymentService, "plan_unit_ids", AsyncMock(return_value=[unit]))
-    monkeypatch.setattr(PaymentService, "unit_account", AsyncMock(return_value=statement))
+    account = SimpleNamespace(items=[UnitItem(item, frozenset({OWNER})) for item in statement.open_items])
+    monkeypatch.setattr(PaymentService, "unit_account", AsyncMock(return_value=account))
     return service
 
 
@@ -111,3 +115,23 @@ async def test_the_tenant_count_is_one_per_value_date_of_a_refund_without_a_year
     service._payments = SimpleNamespace(tenant_statement_in_current_scope=AsyncMock(return_value=statement))
     assert await service._overdue_count(date(2026, 3, 20)) == 3
     assert len(find_overdue_items(statement.open_items, date(2026, 3, 20), grace_days=0)) == 3
+
+
+@pytest.mark.parametrize("paid,same_owner,expected", [("50", True, 0), ("20", True, 1), ("50", False, 1)])
+async def test_the_monitor_settles_yearless_hausgeld_across_plans_only_for_the_same_debtors(monkeypatch, paid, same_owner, expected):
+    unit, prop = uuid.uuid4(), uuid.uuid4()
+    cutoff = date(2027, 1, 10)
+    plans = [SimpleNamespace(id=uuid.uuid4(), property_id=prop, period_start=date(year, 1, 1), period_end=date(year, 12, 31))
+             for year in (2026, 2027)]
+    service = FristenService(None, uuid.uuid4())
+    service._repo = SimpleNamespace(finalized_plans=AsyncMock(return_value=plans))
+    monkeypatch.setattr(PaymentService, "plan_unit_ids", AsyncMock(return_value=[unit]))
+    payer = OWNER if same_owner else uuid.uuid4()
+    holdings = [OwnerPeriodInput(unit, OWNER, date(2026, 1, 1), date(2026, 12, 31)),
+                OwnerPeriodInput(unit, payer, date(2027, 1, 1), None)]
+    payments = [refund("50", date(2026, 12, 20)),
+                replace(refund(paid, date(2027, 1, 5)), direction="IN", owner_profile_id=payer)]
+    accounts = [unit_account([], [payment], holdings, as_of=cutoff, period=(plan.period_start, plan.period_end))
+                for payment, plan in zip(payments, plans, strict=True)]
+    monkeypatch.setattr(PaymentService, "unit_account", AsyncMock(side_effect=accounts))
+    assert await service._owner_overdue_count(cutoff) == expected

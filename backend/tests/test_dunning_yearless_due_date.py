@@ -365,3 +365,21 @@ async def test_a_refund_demanded_by_a_notice_of_the_new_rule_and_still_open_is_l
     second = await january_notice(api, seed)
     assert (second["level"], second["fee_amount"]) == (2, "2.50")
     assert [(row["period_year"], row["due_date"]) for row in second["included_items"]] == [(None, "2025-01-01")]
+
+
+@pytest.mark.asyncio
+async def test_a_hausgeld_refund_repaid_next_year_keeps_its_date_until_settled(unscoped):
+    w = unscoped
+    period = dict(economic_plan_id=None, period_start="2026-12-01", period_end="2027-01-10", reference_date="2027-01-10")
+    refund_without_a_year(w, "50.00", "2026-12-20")
+    owner_payment(w, "IN", "20.00", "2027-01-05", year=None, month=None)
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w, **period)
+        assert shown(draft) == [(None, "2026-12-20", "30.00")]
+        assert shown(await issue(api, draft)) == shown(draft)
+        second = await unscoped_draft(api, w, **period)
+        assert second["level"] == 2
+        owner_payment(w, "IN", "30.00", "2027-01-06", year=None, month=None)
+        assert await refusal_of(api, second, MOVED) == moved_sentence(f"{HAUSGELD} (fällig am 20.12.2026)", "30,00", "0,00")
+        settled = await api.post("/api/dunning/owner", json={"unit_id": w["unit"], **period})
+        assert settled.status_code == 422 and "keine überfälligen Beträge" in settled.text

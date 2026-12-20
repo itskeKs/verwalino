@@ -275,6 +275,9 @@ class FristenService:
                 levy_months[unit] = {(item.period_year, item.period_month) for item in items}
                 total += _overdue_in(items, reference_date)
 
+        # A unit's yearless money can span several plans. Keep the debtor groups of the unit account
+        # separate so a new owner's receipt never pays a former owner's refund (#1439).
+        yearless = {}
         for plan in plans:
             for unit in await payments.plan_unit_ids(plan):
                 result = await payments.unit_account(unit, plan.id,
@@ -283,8 +286,15 @@ class FristenService:
                 # A plan statement can also include levies or their payments.
                 # Those buckets already use the complete levy allocation above.
                 counted_months = levy_months.get(unit, ())
-                items = [item for item in result.open_items
-                         if item.payment_type != PT_SONDERZAHLUNG
-                         or (item.period_year, item.period_month) not in counted_months]
-                total += _overdue_in(items, reference_date)
+                assigned = []
+                for entry in result.items:
+                    item = entry.item
+                    if item.payment_type == PT_SONDERZAHLUNG and (item.period_year, item.period_month) in counted_months:
+                        continue
+                    if item.period_year is None and item.due_date is None:
+                        yearless.setdefault((unit, entry.debtors), []).append(item)
+                    else:
+                        assigned.append(item)
+                total += _overdue_in(assigned, reference_date)
+        total += sum(_overdue_in(items, reference_date) for items in yearless.values())
         return total

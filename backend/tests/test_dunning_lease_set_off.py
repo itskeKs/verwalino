@@ -298,3 +298,39 @@ async def test_a_rent_surplus_leaves_the_unpaid_advance_open_where_the_settlemen
         credit = next(row for row in account_2025['open_items'] if row['period_month'] == 6 and row['payment_type'] == 'KALTMIETE')
         assert (credit['open_amount'], account_2025['balance']) == ('-500.00', '-400.00')
         assert Decimal('100.00') + Decimal(credit['open_amount']) == Decimal(account_2025['balance'])
+
+
+async def test_a_yearless_refund_repaid_next_year_leaves_only_the_unpaid_amount_in_notices_and_deadlines(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        first, last, reference = '2026-12-01', '2027-01-31', '2027-01-10'
+        lease, account = await new_lease(api, w, valid_from=first, rent='500.00', number='Refund across years')
+        for year, month in [(2026, 12), (2027, 1)]:
+            await pay(api, w, lease, account, '500.00', year, month, f'{year}-{month:02d}-02')
+        baseline = await overdue_count(api, reference)
+        await pay(api, w, lease, account, '50.00', None, None, '2026-12-20', direction='OUT')
+        original = (await notice(api, w, lease, first, last, reference)).json()
+        issued = await api.post(f"/api/dunning/{original['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert (original['principal_amount'], original['level'], original['fee_amount']) == ('50.00', 1, '0.00')
+
+        await pay(api, w, lease, account, '20.00', None, None, '2027-01-05')
+        partial = (await notice(api, w, lease, first, last, reference)).json()
+        assert (partial['principal_amount'], partial['level'], partial['fee_amount']) == ('30.00', 2, '2.50')
+        assert [(row['period_year'], row['due_date']) for row in partial['included_items']] == [(None, '2026-12-20')]
+        assert await overdue_count(api, reference) == baseline + 1
+
+        await pay(api, w, lease, account, '30.00', None, None, '2027-01-05')
+        stale = await api.post(f"/api/dunning/{partial['id']}/issue")
+        assert stale.status_code == 409 and stale.json()['detail']['code'] == 'dunning_principal_changed', stale.text
+        settled = await notice(api, w, lease, first, last, reference)
+        assert (settled.status_code, settled.json()['detail']) == NOTHING_OVERDUE
+        assert await overdue_count(api, reference) == baseline
+        assert (await rent_account(api, lease, first, last, reference))['balance'] == '0.00'
+        assert (await rent_account(api, lease, first, '2026-12-31', reference))['balance'] == '50.00'
+        assert (await rent_account(api, lease, '2027-01-01', last, reference))['balance'] == '-50.00'
+        frozen = (await api.get(f"/api/dunning/{original['id']}")).json()
+        assert frozen['included_items'] == original['included_items']
+        await pay(api, w, lease, account, '10.00', None, None, '2027-01-07', direction='OUT')
+        fresh = (await notice(api, w, lease, first, last, reference)).json()
+        assert (fresh['principal_amount'], fresh['level'], fresh['fee_amount']) == ('10.00', 1, '0.00')

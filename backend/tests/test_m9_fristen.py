@@ -44,7 +44,8 @@ async def test_owner_deadline_count_uses_the_same_statement_and_resolved_due_dat
     service = FristenService(None, org)
     service._repo = SimpleNamespace(finalized_plans=AsyncMock(return_value=[plan]))
     charges = [ExpectedCharge(2026, 7, 'HAUSGELD_VORSCHUSS', Decimal('600.00'), due_date=date(2026, 7, 3))]
-    statement = AsyncMock(return_value=account_statement(charges, []))
+    from app.engine.unit_account import UnitItem
+    statement = AsyncMock(return_value=SimpleNamespace(items=[UnitItem(item, None) for item in account_statement(charges, []).open_items]))
     monkeypatch.setattr(PaymentService, 'plan_unit_ids', AsyncMock(return_value=[unit]))
     monkeypatch.setattr(PaymentService, 'unit_account', statement)
     assert await service._owner_overdue_count(cutoff) == expected

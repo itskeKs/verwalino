@@ -405,7 +405,14 @@ the same interest) on every day of the year, also across New Year.
   what the merged position was. The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
   per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
-  period holds and those it does not are two more) and the dunning splits each of these positions per value date.
+  period holds and those it does not are separate).
+- **Repayment across years (#1439).** Within the selected period, notices and the deadline monitor use the receipts
+  left after the tenant's annual set-off. A receipt without a year settles the oldest outstanding refund of the same
+  type even across New Year or when valued before the refund. For Hausgeld the monitor joins plan periods only for
+  the same unit and debtor group. A scoped plan notice still reads only its selected period within that plan.
+  A December-only notice therefore excludes a January receipt that a monitor covering both plans includes.
+  Of 50,00 EUR refunded on 20.12.2026 and 20,00 EUR returned on 05.01.2027,
+  30,00 EUR remains due on 20.12.2026. A further 30,00 EUR clears it. Annual statement figures stay unchanged.
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
   open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
   open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not

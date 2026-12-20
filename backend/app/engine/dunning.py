@@ -243,12 +243,12 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
     Every position is listed, overdue or not, settled or in credit: the item of a draft may have left the overdue
     list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
     moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A booking without a year is
-    listed as the positions `dated_positions` makes of it, one per value date, as the draft was made. A key that two
+    listed as the positions `_dunning_positions` makes of it, one per value date, as the draft was made. A key that two
     positions share (two bookings without a year of one type and day) does not tell which one an item is, so it holds
     None: no single position, never one of them and never their sum. A key that is not listed is no position of the ledger.
     """
     owed: dict[tuple, Decimal | None] = {}
-    for position in (position for item in open_items for position in dated_positions(item)):
+    for position in _dunning_positions(open_items):
         key = open_item_identity(position)
         owed[key] = None if key in owed else open_principal(position.soll, position.ist)
     return owed
@@ -342,6 +342,34 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
     ]
 
 
+def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
+    """Rejoin the dated fragments of a yearless position of one debtor and type for dunning (#1439).
+
+    A tenant statement separates these by calendar year (and by the statement period), then sets off surplus against
+    assigned charges. Here only the remaining money is available to repay yearless refunds, oldest value date first
+    across the year end. Undated rows and already dated items retain their identities. Overlapping dates in separate
+    rows may mean ambiguous identities, so those rows are kept separate, as are rows that contain only credits.
+    """
+    groups: dict[tuple[str, int | None], list[OpenItem]] = {}
+    for item in open_items:
+        if (item.period_year is None and item.due_date is None and not item.soll
+                and item.payment_changes and sum((change for _, change in item.payment_changes), Decimal("0.00")) == item.ist):
+            groups.setdefault((item.payment_type, item.period_month), []).append(item)
+        else:
+            yield from dated_positions(item)
+
+    for fragments in groups.values():
+        changes = tuple(change for fragment in fragments for change in fragment.payment_changes)
+        if (len(fragments) > 1 and len({day for day, _ in changes}) == len(changes)
+                and any(change <= 0 for _, change in changes)):
+            ist = sum((fragment.ist for fragment in fragments), Decimal("0.00"))
+            yield from dated_positions(replace(fragments[0], ist=ist, open_amount=Decimal("0.00") - ist,
+                                               payment_changes=changes))
+        else:
+            for fragment in fragments:
+                yield from dated_positions(fragment)
+
+
 def find_overdue_items(
     open_items: list[OpenItem],
     reference_date: date,
@@ -360,7 +388,7 @@ def find_overdue_items(
     """
     overdue: list[OverdueItem] = []
     undated: list[OpenItem] = []
-    for item in (position for open_item in open_items for position in dated_positions(open_item)):
+    for item in _dunning_positions(open_items):
         open_amount = open_principal(item.soll, item.ist)
         if open_amount <= Decimal("0"):
             continue

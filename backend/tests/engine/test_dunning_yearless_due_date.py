@@ -378,3 +378,130 @@ def test_a_row_of_the_old_rule_is_never_the_identity_of_a_refund_valued_on_the_d
 def test_an_item_with_a_year_keeps_its_key_whatever_its_due_date():
     key = item_key(OverdueItem(2026, 3, HAUSGELD, D("400.00"), D("0.00"), D("400.00"), due_date=date(2026, 3, 3)))
     assert key == {"payment_type": HAUSGELD, "period_year": 2026, "period_month": 3}
+
+
+# --- repayment across calendar years (#1439) -----------------------------------------------------------------------------
+
+DECEMBER_REFUND = date(2026, 12, 20)
+JANUARY_REFUND = date(2027, 1, 2)
+LAST_DAY = date(2029, 1, 10)
+CROSS_YEAR_ACCOUNTS = pytest.mark.parametrize("payment_type,set_off", [("KALTMIETE", True), (HAUSGELD, False)],
+                                               ids=["tenant", "owner"])
+
+
+def cross_year_account(payment_type, set_off, events, charges=()):
+    payments = [booked(amount, day, direction=direction, payment_type=payment_type)
+                for direction, amount, day in events]
+    return account_statement(list(charges), payments, as_of=LAST_DAY, set_off_surplus=set_off,
+                             period=(date(2025, 1, 1), LAST_DAY))
+
+
+@CROSS_YEAR_ACCOUNTS
+@pytest.mark.parametrize("receipt,remaining", [
+    ([("IN", "50.00", date(2027, 1, 5))], "0.00"),
+    ([("IN", "20.00", date(2027, 1, 5))], "30.00"),
+    ([("IN", "20.00", date(2025, 12, 31))], "30.00"),
+    ([("IN", "50.00", date(2026, 12, 25))], "0.00"),
+    ([("IN", "20.00", date(2028, 1, 5))], "30.00"),
+    ([("IN", "70.00", date(2027, 1, 5))], "0.00"),
+    ([("IN", "10.00", date(2027, 1, 5)), ("IN", "20.00", date(2028, 3, 5))], "20.00"),
+])
+def test_yearless_repayment_settles_the_refund_whichever_year_it_is_booked_in(payment_type, set_off, receipt, remaining):
+    refund = [("OUT", "50.00", DECEMBER_REFUND)]
+    [draft] = overdue_of(cross_year_account(payment_type, set_off, refund), LAST_DAY)
+    now = cross_year_account(payment_type, set_off, refund + receipt)
+    remaining = D(remaining)
+    # The creation and issue-time readers must use the same cross-year allocation, retaining the settled item's key.
+    assert open_principal_by_item(now.open_items)[item_identity(draft)] == remaining
+    assert shown(overdue_of(now, LAST_DAY)) == ([(None, None, payment_type, remaining, DECEMBER_REFUND)] if remaining else [])
+
+
+@CROSS_YEAR_ACCOUNTS
+def test_repayment_across_two_years_settles_the_oldest_refund_first(payment_type, set_off):
+    refunds = [("OUT", "50.00", DECEMBER_REFUND), ("OUT", "30.00", JANUARY_REFUND)]
+    draft = overdue_of(cross_year_account(payment_type, set_off, refunds), LAST_DAY)
+    now = cross_year_account(payment_type, set_off, refunds + [("IN", "60.00", date(2027, 1, 5))])
+    owed = open_principal_by_item(now.open_items)
+    assert [owed[item_identity(item)] for item in draft] == [D("0.00"), D("20.00")]
+    assert shown(overdue_of(now, LAST_DAY)) == [(None, None, payment_type, D("20.00"), JANUARY_REFUND)]
+
+
+@CROSS_YEAR_ACCOUNTS
+def test_a_yearless_receipt_only_settles_refunds_of_its_own_type(payment_type, set_off):
+    other = "NK_VORAUSZAHLUNG" if set_off else "RUECKLAGENANTEIL"
+    result = account_statement([], [booked("50.00", DECEMBER_REFUND, payment_type=payment_type),
+                                     booked("50.00", date(2027, 1, 5), direction="IN", payment_type=other)],
+                               as_of=LAST_DAY, set_off_surplus=set_off)
+    [item] = overdue_of(result, LAST_DAY)
+    assert (item.payment_type, item.open_amount) == (payment_type, D("50.00"))
+    assert open_principal_by_item(result.open_items)[item_identity(item)] == D("50.00")
+
+
+def test_dunning_allocates_only_the_credit_left_after_tenant_setoff():
+    charge = ExpectedCharge(2027, 1, "KALTMIETE", D("30.00"), due_date=date(2027, 1, 3))
+    result = cross_year_account("KALTMIETE", True, [("OUT", "50.00", DECEMBER_REFUND),
+                                                     ("IN", "50.00", date(2027, 1, 5))], [charge])
+    assert sorted(item.open_amount for item in result.open_items) == [D("-20.00"), D("0.00"), D("50.00")]
+    [item] = overdue_of(result, LAST_DAY)
+    assert (item.open_amount, item.due_date) == (D("30.00"), DECEMBER_REFUND)
+    assert open_principal_by_item(result.open_items)[item_identity(item)] == D("30.00")
+    assert result.balance == D("30.00")
+
+
+def test_yearless_repayment_keeps_the_date_it_reduces_interest():
+    reference = date(2027, 1, 10)
+    result = cross_year_account("KALTMIETE", True, [("OUT", "50.00", DECEMBER_REFUND),
+                                                     ("IN", "20.00", date(2027, 1, 5))])
+    notice = assemble_dunning(overdue_of(result, reference), 0, reference,
+                              rate_periods=((date(2026, 7, 1), D("2.00")), (date(2027, 1, 1), D("2.00"))))
+    # 15 days at 50.00 + 6 days at 30.00, at 7% per year, round(930 * 7 / 36500) = 0.18 EUR.
+    assert (notice.principal_amount, notice.interest_amount) == (D("30.00"), D("0.18"))
+    [row] = notice.interest_snapshot["items"]
+    assert [(segment["start"], segment["end"], segment["principal"]) for segment in row["segments"]] == [
+        ("2026-12-21", "2027-01-04", "50.00"), ("2027-01-05", "2027-01-10", "30.00")]
+
+
+def test_disjoint_fragments_of_a_yearless_position_can_share_a_calendar_year():
+    refund = OpenItem(None, None, "KALTMIETE", D("0.00"), D("-50.00"), D("50.00"),
+                      payment_changes=((DECEMBER_REFUND, D("-50.00")),))
+    receipt = OpenItem(None, None, "KALTMIETE", D("0.00"), D("20.00"), D("-20.00"),
+                       payment_changes=((date(2026, 12, 30), D("10.00")), (date(2027, 1, 5), D("10.00"))))
+    [item] = find_overdue_items([refund, receipt], LAST_DAY)
+    assert (item.due_date, item.open_amount) == (DECEMBER_REFUND, D("30.00"))
+    assert open_principal_by_item([refund, receipt])[item_identity(item)] == D("30.00")
+
+
+def test_overlapping_dated_positions_still_have_an_ambiguous_identity():
+    first = OpenItem(None, None, "KALTMIETE", D("0.00"), D("-50.00"), D("50.00"),
+                     payment_changes=((DECEMBER_REFUND, D("-50.00")),))
+    second = OpenItem(None, None, "KALTMIETE", D("0.00"), D("-20.00"), D("20.00"),
+                      payment_changes=((DECEMBER_REFUND, D("-20.00")),))
+    items = find_overdue_items([first, second], LAST_DAY)
+    assert [item.open_amount for item in items] == [D("50.00"), D("20.00")]
+    assert open_principal_by_item([first, second]) == {item_identity(items[0]): None}
+
+
+def test_undated_and_settled_refunds_and_legacy_year_zero_keep_distinct_keys():
+    result = cross_year_account("KALTMIETE", True, [("OUT", "50.00", DECEMBER_REFUND),
+                                                     ("OUT", "10.00", None),
+                                                     ("IN", "50.00", date(2027, 1, 5))])
+    legacy = OpenItem(0, None, "KALTMIETE", D("0.00"), D("-20.00"), D("20.00"), due_date=DECEMBER_REFUND)
+    items = [*result.open_items, legacy]
+    with pytest.raises(UnknownDueDate) as refused:
+        find_overdue_items(items, LAST_DAY)
+    assert [item.open_amount for item in refused.value.undated] == [D("10.00")]
+    assert shown(refused.value.overdue) == [(0, None, "KALTMIETE", D("20.00"), DECEMBER_REFUND)]
+    owed = open_principal_by_item(items)
+    refund = OverdueItem(None, None, "KALTMIETE", D("0.00"), D("0.00"), D("0.00"), due_date=DECEMBER_REFUND)
+    assert owed[item_identity(refund)] == D("0.00")
+    assert owed[open_item_identity(refused.value.undated[0])] == D("10.00")
+    assert owed[open_item_identity(legacy)] == D("20.00")
+
+
+def test_a_month_alone_keeps_its_key_but_assigns_no_year_to_a_refund():
+    payments = [booked("50", DECEMBER_REFUND, month=12, payment_type="KALTMIETE"),
+                booked("20", date(2027, 1, 5), month=12, payment_type="KALTMIETE", direction="IN")]
+    result = account_statement([], payments, as_of=LAST_DAY, set_off_surplus=True)
+    [item] = overdue_of(result, LAST_DAY)
+    assert shown([item]) == [(None, 12, "KALTMIETE", D("30.00"), DECEMBER_REFUND)]
+    assert open_principal_by_item(result.open_items)[item_identity(item)] == D("30.00")

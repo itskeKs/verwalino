@@ -118,3 +118,26 @@ def test_every_caller_of_find_overdue_items_is_a_known_one():
     assert set(callers) == set(CALLERS), (
         "a module that calls find_overdue_items decides what a notice or the deadline monitor counts: add it to CALLERS with "
         f"its reason, or remove the call: {callers}")
+
+
+def test_every_reader_of_yearless_positions_has_cross_year_coverage():
+    """Keep the reader inventory paired with the lease, unit and deadline repayment tests (#1439)."""
+    expected = {
+        "_unassigned_groups": {"engine/mietkonto.py:account_statement"},
+        "dated_positions": {"engine/dunning.py:_dunning_positions", "services/dunning_service.py:_require_unit_group_unchanged",
+                            "services/dunning_service.py:_require_principal_unchanged"},
+        "_dunning_positions": {"engine/dunning.py:find_overdue_items", "engine/dunning.py:open_principal_by_item"},
+        "find_overdue_items": {"services/dunning_service.py:tenant_basis", "services/dunning_service.py:create_dunning_for_unit",
+                               "services/fristen_service.py:_overdue_in"},
+        "open_principal_by_item": {"services/dunning_service.py:_open_principals_now",
+                                   "services/dunning_service.py:_require_principal_unchanged"},
+        "_overdue_in": {"services/fristen_service.py:_overdue_count", "services/fristen_service.py:_owner_overdue_count"},
+    }
+    readers = {name: set() for name in expected}
+    for module, tree in _modules():
+        for function in ast.walk(tree):
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for _, name in _names(function):
+                    if name in readers:
+                        readers[name].add(f"{module}:{function.name}")
+    assert readers == expected, "Cover each new reader with a refund and repayment in different years"

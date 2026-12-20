@@ -377,6 +377,12 @@ letters/PDFs are not changed and nothing is sent.
 
 ### Escalation levels (M7)
 
+For notices, draft checks and the deadline monitor, receipts without a year left after any annual set-off
+settle refunds without a year of the same type oldest first across all years in the selected period (#1439).
+The tenant statement keeps its annual positions. A unit account keeps each debtor group separate, including
+when the monitor reads several plans. A partial repayment leaves the balance due on the refund's value date.
+A settled refund still has that identity and zero principal at issue, and contributes no arrears or level to a new notice.
+
 The level counts per item. For each item that is overdue now, the service counts the
 already-issued notices of the same person -- for tenants restricted to the same lease, whichever
 accounting scope made them (below) -- whose frozen `included_items` contain that item; item identity is

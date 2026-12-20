@@ -697,7 +697,9 @@ class DunningService:
         if not rows:
             return
         for_owner = account is not None
-        owed = (open_principal_by_item(account.open_items) if for_owner
+        # Each unit entry already holds all years for one debtor group. Date it separately, as at creation,
+        # before looking up identities across groups. Only lease statements split one group's money by year.
+        owed = (open_principal_by_item(position for entry in account.items for position in dated_positions(entry.item)) if for_owner
                 else await self._open_principals_now(notice, scope_context, rows))
         account = OWNER_ACCOUNT if for_owner else LEASE_ACCOUNT
         # Only a tenant draft with neither a scope context nor a stored period (made before revision 0228) is read over
