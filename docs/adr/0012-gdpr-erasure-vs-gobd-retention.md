@@ -71,7 +71,8 @@ A finalized statement keeps the rows it needs to print a take-back, late booking
 through its own final deadline (revision 0248, #1451, owner decision of 2026-12-20). This can keep a
 payment with its bank line and an earlier statement with frozen owner names longer. If 2024 names
 2023 and 2023 names 2022, all three stay at least through the end for 2024. The cost and unit behind
-a tenant vacancy share follow the tenant statement. Personal master data still follows its own
+a tenant vacancy share follow the tenant statement, and with the cost its invoice original and the
+bank line that paid it (counterparty name, IBAN, purpose). Personal master data still follows its own
 anonymization deadline. The Rücklagenbuch keeps rows, dates and amounts. Its optional payment note,
 Belegnummer, Beschluss-Nr., unit and owner labels do not extend retention.
 
