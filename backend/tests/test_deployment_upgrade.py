@@ -49,7 +49,7 @@ async def test_advance_mode_downgrade_refuses_to_erase_dated_meaning(rent_world)
 def test_eligible_reserve_erasure_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0161')
     assert revision.down_revision == '0160'
-    assert deployment.TARGET == '0247'
+    assert deployment.TARGET == '0248'
 
 
 @pytest.mark.asyncio
@@ -213,7 +213,7 @@ def test_reject_unknown_or_ambiguous_database_version(heads):
 
 def test_release_graph_is_exact_and_linear(tmp_path):
     graph = ScriptDirectory('migrations')
-    assert deployment.release_head(graph) == '0247'
+    assert deployment.release_head(graph) == '0248'
     (tmp_path / 'versions').mkdir()
     (tmp_path / 'versions' / 'unexpected.py').write_text(
         "revision='0156'\ndown_revision=None\nbranch_labels=None\ndepends_on=None\n")
@@ -221,7 +221,7 @@ def test_release_graph_is_exact_and_linear(tmp_path):
         deployment.release_head(ScriptDirectory(str(tmp_path)))
 
 
-@pytest.mark.parametrize('schema', ['0028', '0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247'])  # accepted sources plus target
+@pytest.mark.parametrize('schema', ['0028', '0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226', '0227', '0228', '0229', '0230', '0231', '0232', '0233', '0234', '0235', '0236', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248'])  # accepted sources plus target
 def test_measured_release_schema_is_a_supported_upgrade_source(schema):
     assert deployment.supported_schema((schema,)) == schema
 
@@ -346,7 +346,7 @@ def rehearse_initial_upgrade(starting_schema='0122'):
     _, _, url = require_disposable_database_settings(settings)
     engine = create_engine(url)
     graph = ScriptDirectory('migrations')
-    revisions = list(graph.iterate_revisions('0247', starting_schema))
+    revisions = list(graph.iterate_revisions('0248', starting_schema))
     try:
         with engine.connect() as connection:
             transaction = connection.begin()
@@ -576,7 +576,7 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                             FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)""")
                         previous_lookup = connection.execute(lookup_acl, lookup_signature).one()
                         assert previous_lookup[5:] == (True, True, False)
-                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247')):
+                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247'), ('0247', '0248')):
                         plan_signature = {'signature': revision.module.SIGNATURE}
                         plan_contract = text("""SELECT pg_get_functiondef(oid),oid,proowner,proacl::text,prosecdef,
                             proconfig,provolatile,pg_get_function_result(oid),
@@ -638,7 +638,7 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                         assert connection.execute(reader_contract, reader_signature).one() == previous_reader
                         revision.module.upgrade()
                         assert connection.execute(reader_contract, reader_signature).one() == upgraded_reader
-                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247')):
+                    if (starting_schema, revision.revision) in (('0245', '0246'), ('0246', '0247'), ('0247', '0248')):
                         # The retention plan keeps its identity, owner, grants, security settings and result type;
                         # the downgrade restores the previous definition exactly.
                         upgraded_plan = connection.execute(plan_contract, plan_signature).one()
@@ -986,7 +986,7 @@ def rehearse_initial_upgrade(starting_schema='0122'):
                     assert connection.scalar(nullable) == 'YES'
             assert old_rows() == before
             after_security = connection.execute(text("SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,c.relacl::text FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY(:tables) ORDER BY c.relname"), {'tables': tables}).all()
-            if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243', '0244', '0245', '0246'):  # accepted sources
+            if starting_schema in ('0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0241', '0242', '0243', '0244', '0245', '0246', '0247'):  # accepted sources
                 assert after_security == expected_security
             else:
                 before_by_name = {row.relname: row for row in security}
@@ -1008,16 +1008,16 @@ def rehearse_initial_upgrade(starting_schema='0122'):
         engine.dispose()
 
 
-@pytest.mark.parametrize('starting_schema', ['0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246'])  # accepted sources
-def test_upgrade_to_0247_preserves_existing_rows_and_security(run_migrations, starting_schema):
+@pytest.mark.parametrize('starting_schema', ['0122', '0139', '0140', '0141', '0142', '0143', '0144', '0145', '0146', '0147', '0148', '0149', '0150', '0151', '0152', '0153', '0154', '0155', '0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247'])  # accepted sources
+def test_upgrade_to_0248_preserves_existing_rows_and_security(run_migrations, starting_schema):
     # The actual rehearsal ran before any retained domain-test originals existed.
     # Its SQL/data/security assertions fail fixture setup if preservation fails.
-    assert run_migrations[f'upgrade_{starting_schema}_to_0247_tables'] > 50
-    assert deployment.database_check('preflight') == '0247'
+    assert run_migrations[f'upgrade_{starting_schema}_to_0248_tables'] > 50
+    assert deployment.database_check('preflight') == '0248'
 
 
-def test_upgrade_0028_to_0247_preserves_existing_rows_and_rls(run_migrations):
-    assert run_migrations['upgrade_0028_to_0247_tables'] > 20
+def test_upgrade_0028_to_0248_preserves_existing_rows_and_rls(run_migrations):
+    assert run_migrations['upgrade_0028_to_0248_tables'] > 20
 
 
 def test_document_archive_restore_is_exact_and_refuses_overwrite(tmp_path):
@@ -1130,7 +1130,7 @@ def test_cli_preflight_and_actual_runtime_credentials_are_read_only():
            'CI', 'HV_DECLARATION_TEST_DATABASE_PROFILE') if name in os.environ}
     env['HV_DATABASE_URL_WORKER'] = runtime.set(username='app_worker', password='worker_secret').render_as_string(hide_password=False)
     env.setdefault('HV_DATABASE_URL_REVIEW', runtime.set(username='app_review', password='review_secret').render_as_string(hide_password=False))
-    for arguments, expected in [(['preflight'], '0247'), (['runtime', 'app_rw'], ''),
+    for arguments, expected in [(['preflight'], '0248'), (['runtime', 'app_rw'], ''),
                                 (['runtime', 'app_review'], ''), (['runtime', 'app_worker'], '')]:
         result = subprocess.run([sys.executable, '-m', 'app.deployment', *arguments],
                                 env=env, capture_output=True, text=True)
@@ -1168,7 +1168,7 @@ def test_quiescence_rejects_another_database_client():
 def test_report_recipients_are_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0162')
     assert revision.down_revision == '0161'
-    assert deployment.TARGET == '0247'
+    assert deployment.TARGET == '0248'
 
 
 def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reversible(run_migrations):
@@ -1210,9 +1210,10 @@ def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reve
                         connection.execute(text("UPDATE settlement_run SET snapshot_payload=snapshot_payload-'addressees' WHERE id=ANY(:ids)"),
                                            {'ids': addressed_reports})
                         connection.execute(text('ALTER TABLE settlement_run ENABLE TRIGGER USER'))
-                    # This projection describes 0162's bodies: peel off what 0247 (the content raises), 0246 (the edges in the loop), 0235 (the
+                    # This projection describes 0162's bodies: peel off what 0248 (snapshot rows), 0247 (the content raises), 0246 (the edges in the loop), 0235 (the
                     # resolution date), 0233 (the equality join), 0230 (owners of a unit notice), 0218 (recipients of a Spitze)
                     # and 0171 added, newest first.
+                    import_module('migrations.versions.0248_retention_snapshot_rows').downgrade()
                     import_module('migrations.versions.0247_retention_statement_content').downgrade()
                     import_module('migrations.versions.0246_retention_edges_follow_their_reader').downgrade()
                     import_module('migrations.versions.0235_retention_resolution_date').downgrade()
@@ -1241,7 +1242,7 @@ def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reve
 def test_dated_successor_dunning_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0163')
     assert revision.down_revision == '0162'
-    assert deployment.TARGET == '0247'
+    assert deployment.TARGET == '0248'
 
 
 @pytest.mark.parametrize('column', ['distribution_base_total', 'distribution_base_share'])
@@ -1324,7 +1325,7 @@ async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservation
     run_migrations, client_a_admin, seed_data, migrator_session, discard_extraction_runs,
 ):
     from app.models.declaration_import import DeclarationExtractionRun
-    assert run_migrations['upgrade_0178_to_0247_tables'] > 50
+    assert run_migrations['upgrade_0178_to_0248_tables'] > 50
     org = seed_data['org_a_id']
     path = f"/api/organizations/{org}/ai-settings"
     assert (await client_a_admin.put(path,json={'api_key':'synthetic-key','model':'gpt-5.6-luna','document_model':'gpt-5.4-mini','import_enabled':True,'confirmation':True})).status_code == 200
@@ -1356,7 +1357,7 @@ async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservation
 def test_planned_reserve_line_constraint_upgrades_and_downgrades(run_migrations):
     revision = ScriptDirectory('migrations').get_revision('0181')
     assert revision.down_revision == '0180'
-    assert run_migrations['upgrade_0180_to_0247_tables'] > 50
+    assert run_migrations['upgrade_0180_to_0248_tables'] > 50
 
 
 @pytest.mark.asyncio
@@ -1387,11 +1388,11 @@ async def test_planned_reserve_downgrade_refuses_retained_lines(rent_world):
 def test_global_signin_email_is_the_next_release_revision():
     revision = ScriptDirectory('migrations').get_revision('0183')
     assert revision.down_revision == '0182'
-    assert deployment.TARGET == '0247'
+    assert deployment.TARGET == '0248'
 
 
 def test_global_signin_email_constraint_upgrades_and_downgrades(run_migrations):
-    assert run_migrations['upgrade_0182_to_0247_tables'] > 50
+    assert run_migrations['upgrade_0182_to_0248_tables'] > 50
 
 
 def test_global_signin_email_upgrade_refuses_cross_organization_duplicates(run_migrations):
@@ -1514,5 +1515,5 @@ def test_global_signin_email_duplicates_are_resolved_by_the_documented_statement
 def test_settlement_period_guard_upgrades_from_0181(run_migrations):
     revision = ScriptDirectory('migrations').get_revision('0182')
     assert revision.down_revision == '0181'
-    assert ScriptDirectory('migrations').get_heads() == ['0247']
-    assert run_migrations['upgrade_0181_to_0247_tables'] > 50
+    assert ScriptDirectory('migrations').get_heads() == ['0248']
+    assert run_migrations['upgrade_0181_to_0248_tables'] > 50

@@ -2105,9 +2105,16 @@ whichever of these two parent keys it carries. Its `actor_id` remains a required
 Only rows already in the organization's plan can rise. These steps leave `person_until` and individual bindings
 unchanged so that extending one owner's line cannot extend another owner's personal deadline.
 A statement can also be raised by its own content: computed on 20.12.2025 and finalized on 10.01.2026, its lines end
-on 31.12.2034 and its computation receipt of 2025 follows them. Rows a statement reads by an ID stored in its snapshot
-(Storno and late-booked payments, earlier statements, snapshot cost entries) are not foreign-key children and are not
-raised by this step (#1451).
+on 31.12.2034 and its computation receipt of 2025 follows them.
+
+Revision 0248 (#1451) extracts the IDs read from finalized snapshots once before the loop. It validates UUIDs
+and checks each target in the same organization. On every pass, a Storno named by a credit take-back or a
+nonzero refund take-back follows the latest statement that prints it. Only credits need the periods in
+`credited_by`. Nonzero late bookings retain the payment and the closing statement in `closed_by`.
+The Storno's foreign key carries its deadline to the original payment. Earlier statements propagate the
+extension backwards through their own snapshots, lines and evidence. Tenant vacancy shares with saved
+person-days keep both the cost and unit. Units can enter the plan here. Each pass counts only new rows
+or strictly later ends. No snapshot edge raises `person_until`. Rücklagenbuch labels remain optional.
 
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
