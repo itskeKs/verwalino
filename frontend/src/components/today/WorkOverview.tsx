@@ -194,6 +194,7 @@ export function WorkOverview({
   // The task API gives no total and orders by creation: a count is a page's count unless this is the only page.
   const paged = filter !== "deadline" && taskPage !== null && (partial || offset > 0);
   const countNote = visibleTaskError ? " geladen" : paged ? " auf dieser Seite" : "";
+  // While the task page loads the rows are the deadlines alone: no count then, it would read as the total.
   const noRows = !waiting && !visibleTaskError && (!deadlinesListed || deadlinesReady);
   const next = taskPage?.next;
   const dateLabel = new Intl.DateTimeFormat("de-DE", {
@@ -281,7 +282,7 @@ export function WorkOverview({
           <section className="today-queue" aria-label="Fällige Aufgaben und Fristen">
             <header className="today-list-heading">
               <h2 tabIndex={-1} ref={queueHeading}>Fällig</h2>
-              {(filtered.length > 0 || noRows) && (
+              {!waiting && (filtered.length > 0 || noRows) && (
                 <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}`}</span>
               )}
             </header>
@@ -314,7 +315,7 @@ export function WorkOverview({
                 if (group.length === 0) return null;
                 return (
                   <div key={String(overdue)}>
-                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"} <span>· {group.length}{countNote}</span></h3>
+                    <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}</span></>}</h3>
                     <ul>
                       {group.map(row => (
                         <li key={row.id}>
@@ -419,7 +420,7 @@ export function WorkOverview({
             <p>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>
           </div>
           {selected.task ? canWrite ? (
-            <button type="button" className="btn btn--primary" disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : <>Erledigen<span className="sr-only">: {selected.task.title}</span></>}</button>
+            <button type="button" className="btn btn--primary" aria-label={pending ? undefined : `Erledigen: ${selected.task.title}`} disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : "Erledigen"}</button>
           ) : (
             <Link to={tasksLink(selected.task)} className="btn btn--primary">Aufgaben ansehen</Link>
           ) : (

@@ -10,4 +10,5 @@ Feature: Responsive property dashboard
     Examples:
       | width |
       | 360   |
+      | 1280  |
       | 1440  |

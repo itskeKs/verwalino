@@ -74,23 +74,17 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: clamp(2px, 1.4vw, 22px);
   padding: 0;
   overflow: visible;
 }
-.app-layout[data-page="today"] .app-desktop-nav .primary-navigation { display: flex; gap: clamp(2px, 1.4vw, 24px); }
 .app-layout[data-page="today"] .primary-navigation .app-nav-link {
   min-height: 44px;
-  padding-inline: clamp(5px, .75vw, 14px);
   border-radius: 0;
   box-shadow: inset 0 -2px transparent;
   font-size: 1rem;
 }
 .app-layout[data-page="today"] .primary-navigation .app-nav-link.active { box-shadow: inset 0 -2px var(--today-forest); }
-.app-layout[data-page="today"] .primary-navigation .app-nav-link svg { display: none; }
 .app-layout[data-page="today"] .app-desktop-nav .navigation-more > summary {
-  margin: 0;
-  min-width: max-content;
   font-size: .95rem;
   color: var(--today-muted-ink);
 }

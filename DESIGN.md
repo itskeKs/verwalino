@@ -324,12 +324,19 @@ every export had before #1332):
 horizontal navigation for Warm, plus a column of **Topbar**
 and `main` (the scroll container; the window itself never scrolls) with centred content.
 Klar has a pale 220 px desktop sidebar with grouped disclosures; Warm has petrol
-horizontal desktop navigation with the same grouped links in dropdowns. Topbar right side: role chip (from `sm`), "Meldungen" with
+horizontal desktop navigation with the same grouped links in dropdowns. The row of the
+horizontal bar, in Warm on every page and on Heute in both designs, is one rule set in
+`index.css`: the seven links and “Weitere Bereiche” stay on one line, without icons and
+without wrapping a label, and the padding and gaps follow the viewport width
+(`clamp(…, vw, …)`). Warm’s bar starts at 1100 px because that row, with the brand, needs
+about 1040 px at 1024 px, 1055 px at 1100 px, 1075 px at 1200 px and 1090 px at 1280 px (Inter,
+without kerning); `DashboardPage.css` adds only Heute’s colours, type size and placement. Topbar right side: role chip (from `sm`), "Meldungen" with
 its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
 (opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
 
 Below 768 px, the standard shell has shortcuts for Heute, Bestand and Posteingang.
-Below 768 px in Klar and 1024 px in Warm, the hamburger opens a modal navigation drawer over a `bg-black/40`
+Below 768 px in Klar and 1100 px in Warm (`WARM_BAR_MIN_WIDTH` in `components/navigation.ts`; on Heute below 900 px in both
+designs), the hamburger opens a modal navigation drawer over a `bg-black/40`
 overlay. Closed navigation is unmounted. The existing Radix Dialog primitive moves focus to
 “Navigation schließen”, contains Tab and Shift+Tab, and hides the obscured page from assistive
 technology. Escape, the close button, route selection and the backdrop close the drawer and return
@@ -547,7 +554,7 @@ second step, ended session, reset dialog for a deactivated user, 1280 px and 360
 
 ### Sidebar groups
 
-Source: `GROUPS` in `Sidebar.tsx`, shared by both designs and the mobile menu.
+Source: `GROUPS` in `components/navigation.ts`, shared by both designs and the mobile menu.
 The active group opens automatically; native disclosures group the remaining links.
 Klar highlights the active link on white; Warm uses a pale petrol tint.
 Detail pages (`/objekte/:id`, `/mandate/:id`, ...) have no nav entry; the parent stays highlighted. „Meldungen“
@@ -615,7 +622,9 @@ and counted once; “Fristen” shows all of them. When all tasks fit on one pag
 reads “N Vorgänge” and the groups “Überfällig · N” and “Fällig · N”. When more pages exist,
 or a later page is shown, both say what they count: “50 Vorgänge auf dieser Seite · weitere
 vorhanden”, “Überfällig · 3 auf dieser Seite”. After a failed task request they say
-“N Vorgänge geladen”. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
+“N Vorgänge geladen”. While the first task page loads neither the heading nor the groups
+carry a count (“Aufgaben werden geladen…” shows), so the deadlines alone are never read as the
+total. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
 an overdue task on a later page appears once that page is loaded.
 
 The right-hand dossier shows the selected record’s available date and context.
@@ -636,8 +645,8 @@ from an empty list.
 The bottom action completes the selected task for writers, opens the task list for
 readers, or opens the deadline monitor for a deadline. For writers the sentence beside
 the button reads “Die Aufgabe „<title>“ wird als erledigt markiert.” and the button’s
-accessible name is “Erledigen: <title>”, so the target is named although the first row
-is selected on a desktop without a click.
+accessible name is “Erledigen: <title>” (its `aria-label`; the visible text stays “Erledigen”),
+so the target is named although the first row is selected on a desktop without a click.
 
 | Synthetic browser capture | 1440 × 900 | 360 px |
 | --- | --- | --- |
@@ -1127,7 +1136,7 @@ wrap when a single word exceeds the available width.
 |---|---|
 | < 640 (`sm`) | `DialogFooter` stacks (Cancel under primary) |
 | < 768 (`md`) | top shortcuts and dialog menu; role chip and topbar action labels hidden; page gutter 18 px; `.form-grid` 1 column; property cards; 44 px controls |
-| >= 1024 (`lg`) | Warm horizontal desktop navigation |
+| >= 1100 (`WARM_BAR_MIN_WIDTH`) | Warm horizontal desktop navigation |
 
 Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-table` (`index.css`). Long
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in

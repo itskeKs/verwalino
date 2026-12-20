@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
+import { DesignThemeCtx } from "../design/useDesignTheme";
+import type { DesignTheme } from "../api/types";
 import { AppShell } from "./AppShell";
+import { WARM_BAR_MIN_WIDTH } from "./navigation";
 
 vi.mock("./OrganizationDeletionBanner", () => ({ OrganizationDeletionBanner: () => null }));
 
@@ -18,7 +21,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-function shell(desktop = false, path = "/") {
+function shell(desktop = false, path = "/", theme: DesignTheme = "klar") {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
   const media = {
     matches: desktop,
@@ -27,7 +30,9 @@ function shell(desktop = false, path = "/") {
   };
   vi.stubGlobal("matchMedia", vi.fn(() => media));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
-    <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
+    <DesignThemeCtx.Provider value={{ theme, loading: false, loaded: true, saving: false, error: null, reload: () => {}, save: async () => false }}>
+      <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
+    </DesignThemeCtx.Provider>
   </AuthCtx.Provider>);
   return (desktop: boolean) => act(() => {
     media.matches = desktop;
@@ -79,6 +84,21 @@ it("dismisses an immediate backdrop click before outside pointer handling is reg
 
   expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
   await waitFor(() => expect(toggle).toHaveFocus());
+});
+
+it("shows the bar from the width where its seven links fit: Warm from its constant, Klar from 768 px, Heute from 900 px", () => {
+  for (const [theme, path, query] of [
+    ["warm", "/objekte", `(min-width: ${WARM_BAR_MIN_WIDTH}px)`],
+    ["klar", "/objekte", "(min-width: 768px)"],
+    ["warm", "/", "(min-width: 900px)"],
+  ] as const) {
+    shell(false, path, theme);
+    const asked = vi.mocked(window.matchMedia).mock.calls.map(([media]) => media);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(asked)).toEqual(new Set([query]));
+    cleanup();
+  }
+  expect(WARM_BAR_MIN_WIDTH).toBeGreaterThan(1024);
 });
 
 it("keeps desktop navigation outside a modal dialog", () => {

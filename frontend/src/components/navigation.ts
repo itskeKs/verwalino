@@ -128,6 +128,13 @@ export const GROUPS: NavGroup[] = [
 /** The primary links, in this order, outside "Weitere Bereiche" on every page. All sit in groups every role sees. */
 export const PRIMARY_PATHS = ["/", "/posteingang", "/objekte", "/zahlungen", "/abrechnungen", "/versammlungen", "/briefe"];
 
+/**
+ * The viewport width from which Warm shows its navigation as a bar and not as the drawer: the brand, the seven
+ * primary links and “Weitere Bereiche” need about 1040 px in Inter at 1024 px and about 1055 px at this width (the
+ * row is styled in `index.css`), so 1024 px is too narrow. Below it the drawer opens from the menu button.
+ */
+export const WARM_BAR_MIN_WIDTH = 1100;
+
 /** The phone shortcut row: the entries with a `shortcutIcon`, in the order of `GROUPS`. */
 export const SHORTCUTS = GROUPS.flatMap(group => group.items)
   .filter((item): item is NavItem & { shortcutIcon: LucideIcon } => !!item.shortcutIcon);

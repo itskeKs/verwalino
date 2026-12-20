@@ -444,6 +444,21 @@ it("keeps plain counts when the whole list is on one page", async () => {
   expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Fällig · 1$/);
 });
 
+it("counts nothing while the task page loads, so deadlines alone are not read as the total", async () => {
+  vi.mocked(endpoints.listFristen).mockResolvedValue([overdueDeadline]);
+  const request = deferred<{ items: Task[]; next_offset: number | null }>();
+  vi.mocked(endpoints.listTasks).mockReturnValue(request.promise);
+  show();
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  await queue.findByRole("button", { name: /Akte öffnen: Betriebskostenabrechnung/ });
+  expect(queue.getByText("Aufgaben werden geladen…")).toBeVisible();
+  expect(queue.queryByText(/\d+ Vorg/)).toBeNull();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig$/);
+  await act(async () => request.resolve({ items: [task], next_offset: null }));
+  expect(await queue.findByText("2 Vorgänge")).toBeVisible();
+  expect(queue.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Überfällig · 1", "Fällig · 1"]);
+});
+
 it("never presents one task page as the total, lists deadlines once and shows later overdue tasks once loaded", async () => {
   const bulk = (index: number): Task => ({
     ...task, id: `bulk-${index}`, title: `Vorgang ${String(index).padStart(3, "0")}`, due_date: iso(index >= 110 ? yesterday : tomorrow),
@@ -545,7 +560,10 @@ it("names the task that Erledigen completes, in the action and in the sentence b
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task, { ...task, id: "other", title: "Heizung ablesen" }], next_offset: null });
   show();
   const first = await screen.findByRole("button", { name: `Erledigen: ${task.title}` });
-  expect(first).toHaveTextContent("Erledigen");
+  // The name is an attribute of the button, not text of a hidden child: a browser composes a name from
+  // the rendered children, which jsdom (no stylesheet) does not reproduce; CI's browser run failed on it.
+  expect(first).toHaveAttribute("aria-label", `Erledigen: ${task.title}`);
+  expect(first.textContent).toBe("Erledigen");
   expect(screen.getByText(`Die Aufgabe „${task.title}“ wird als erledigt markiert.`)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Akte öffnen: Heizung ablesen" }));
   expect(screen.getByRole("button", { name: "Erledigen: Heizung ablesen" })).toBeVisible();
