@@ -489,3 +489,33 @@ def test_raised_statement_content_in_the_large_organization_stays_within_the_pla
         assert updates == passes * len(migration.EDGES)
         assert raised == len(matching)
         print(f"Raised content: {len(rows)} planned rows, {len(matching)} raised lines, {passes} passes, {updates} updates, {elapsed:.3f}s")
+
+
+def test_snapshot_sources_are_read_once_and_only_record_ends_rise_in_the_loop():
+    """Each pass reads the cached IDs and current deadlines, without revisiting source tables."""
+    with migrator() as connection:
+        head = definition(connection)
+    before, loop = head.split("      LOOP\n        changes:=0;\n")
+    assert before.count("CREATE TEMP TABLE organization_retention_snapshot ") == 1
+    assert before.count("jsonb_array_elements(") == 1
+    assert before.count("jsonb_array_elements_text(") == 1
+    # The existing issued-notice pass expands its own frozen owner list.
+    assert "jsonb_array_elements(" not in loop
+    assert loop.count("jsonb_array_elements_text(") == 1 and "n.frozen_display_names" in loop
+    assert "payment_record" not in loop and "vacancy_attribution" not in loop
+    count = "GET DIAGNOSTICS altered=ROW_COUNT; changes:=changes+altered;"
+    writes = [sql for sql in loop.split(count) if "FROM pg_temp.organization_retention_snapshot " in sql]
+    assert len(writes) == loop.count("FROM pg_temp.organization_retention_snapshot ") == 4
+    for target, sql in zip(("payment", "settlement_run", "cost_entry", "unit"), writes, strict=True):
+        assert "public." not in sql and "person_until" not in sql
+        assert f"s.target='{target}' GROUP BY s.target_id" in sql
+        assert "max(r.retention_until)" in sql and "r.entity='settlement_run'" in sql
+        assert sql.count("pg_temp.organization_retention_work AS existing") == 1
+        if target == "unit":
+            assert "SELECT 'unit',d.key,d.deadline" in sql
+            assert "ON CONFLICT(entity,identity) DO UPDATE SET retention_until=EXCLUDED.retention_until" in sql
+            assert sql.strip().endswith("WHERE existing.retention_until<EXCLUDED.retention_until;")
+        else:
+            assert f"existing.entity='{target}' AND existing.identity=d.key" in sql
+            assert "SET retention_until=d.deadline" in sql
+            assert sql.strip().endswith("AND existing.retention_until<d.deadline;")

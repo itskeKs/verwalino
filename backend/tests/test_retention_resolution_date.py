@@ -428,6 +428,7 @@ class Rehearsal:
         self.migration = importlib.import_module(MODULE)
         self.connection.execute(text("SET LOCAL row_security=off"))
         # Rehearse 0235 with its own date order and the original source deadline propagation.
+        importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
         importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
         importlib.import_module("migrations.versions.0238_dunning_retention_anchor").downgrade()
         return self

@@ -859,6 +859,12 @@ lines likewise follow their own finalized parent. Computation receipts follow th
 or plan, including the reference to the deactivated user who performed the computation.
 These extensions leave individual person deadlines unchanged.
 
+When checking the retained rows after erasure, include the payments and earlier statements
+needed for take-backs and late bookings, even across several years (#1451). Their bank lines
+and frozen owner names can therefore stay longer. A tenant statement also keeps the cost entry
+and unit used for each vacancy share with saved person-days. Optional Rücklagenbuch labels can
+fall back to the date and amount or an unavailable unit without extending the source deadline.
+
 `organization_retention_catalog()` derives coverage from every public table
 carrying `organization_id`, its primary key, runtime DELETE privileges, DELETE
 policies and enabled DELETE triggers. Missing keys are unclassified and stop the
