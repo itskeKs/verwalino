@@ -40,6 +40,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from alembic.migration import MigrationContext
@@ -361,7 +362,10 @@ async def test_the_link_and_its_owners_are_kept_at_least_to_the_end_of_their_sta
     run = await statement_through_the_api(rent_world, rent_db, 2025, "2024-11-20")
     with migrator() as connection:
         rows = statement_rows(connection, rent_world["org"], run)
-        expected = max(END_2033, *rows["settlement_line"], *rows["financial_computation_receipt"])
+        # Lines and receipts are stamped on the day of the test run, in German time: that year plus eight.
+        stamped = date(datetime.now(ZoneInfo("Europe/Berlin")).year + 8, 12, 31)
+        expected = max(END_2033, stamped)
+        assert rows["settlement_line"] == rows["financial_computation_receipt"] == {expected}
         assert rows["settlement_run_resolution"] == rows["settlement_run_recipient"] == rows["settlement_run"] == {expected}
 
 

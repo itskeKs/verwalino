@@ -2069,7 +2069,9 @@ end of its recording year plus eight years and the end of the statement or plan
 it computed; the statement, resolution and meeting the link requires are kept at
 least as long. These initial deadlines are independent of the reading day.
 An undated dependency such as an allocation correction can still raise a
-statement, resolution or meeting based on the day the plan runs.
+statement, resolution or meeting based on the day the plan runs; since revision
+0247 the statement's lines, link, frozen recipients and computation receipts
+follow that raised end, and with them the profiles, units and users they require.
 Since revision 0246 (#1293) each dependency pass propagates five deadlines. Bank evidence follows the confirmed cost,
 asset report addressees follow the finalized report (the plan reads their IDs once before the loop), and frozen unit
 notice addressees follow the issued notice. Frozen Abrechnungsspitze recipients follow their statement independently.
@@ -2099,6 +2101,10 @@ A Wirtschaftsplan keeps its `economic_plan_line` rows through `economic_plan_id`
 whichever of these two parent keys it carries. Its `actor_id` remains a required user reference through that deadline.
 Only rows already in the organization's plan can rise. These steps leave `person_until` and individual bindings
 unchanged so that extending one owner's line cannot extend another owner's personal deadline.
+A statement can also be raised by its own content: computed on 20.12.2025 and finalized on 10.01.2026, its lines end
+on 31.12.2034 and its computation receipt of 2025 follows them. Rows a statement reads by an ID stored in its snapshot
+(Storno and late-booked payments, earlier statements, snapshot cost entries) are not foreign-key children and are not
+raised by this step (#1451).
 
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the

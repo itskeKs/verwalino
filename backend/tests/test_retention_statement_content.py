@@ -135,7 +135,8 @@ def test_content_and_evidence_follow_the_raised_root(fixture, root_table, child,
                     if entity == "user" and identity["id"] == str(actor)} == {END_2034}
 
 
-# Reviewed from the live branches of retention_source_until. The excluded cost edge concerns
+# The guard covers foreign-key content and evidence only: a row a statement reads by an ID stored in its snapshot
+# is invisible to it (#1451). Reviewed from the live branches of retention_source_until. The excluded cost edge concerns
 # two independent roots through invoice/allocation evidence; upward maxima already have FK closure.
 REVIEWED_SOURCES = {
     "entity_type='cost_entry'": ({"invoice_document", "document_cost_link"}, {}, "Independent cost/invoice roots, out of scope"),
