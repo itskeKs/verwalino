@@ -378,9 +378,12 @@ letters/PDFs are not changed and nothing is sent.
 ### Escalation levels (M7)
 
 For notices, draft checks and the deadline monitor, receipts without a year left after any annual set-off
-settle refunds without a year of the same type oldest first across all years in the selected period (#1439).
-The tenant statement keeps its annual positions. A unit account keeps each debtor group separate, including
-when the monitor reads several plans. A partial repayment leaves the balance due on the refund's value date.
+settle refunds without a year of the same type and month key oldest first across calendar years, through
+the reference date (#1439). The selected period or plan chooses which remaining claims are shown, by the
+refund's value date. Refund repayment stays within the accounting scope. The tenant statement keeps its annual
+positions, and the annual set-off still counts surplus from other scopes against assigned dues. A unit account
+keeps each debtor group separate. Each plan notice and the deadline monitor use that same allocation,
+including repayments beyond the plan period. A partial repayment leaves the balance due on the refund's value date.
 A settled refund still has that identity and zero principal at issue, and contributes no arrears or level to a new notice.
 
 The level counts per item. For each item that is overdue now, the service counts the

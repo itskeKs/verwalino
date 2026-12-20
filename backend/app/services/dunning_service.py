@@ -241,7 +241,7 @@ class DunningService:
         fees, rates = await self.terms()
         result = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
             lease.id, period_start, period_end, accounting_scope_id,
-            as_of=reference_date, include_payment_dates=rates is not None,
+            as_of=reference_date, include_payment_dates=rates is not None, for_dunning=True,
         )
         overdue = self._engine_result(find_overdue_items, list(result.open_items), reference_date, grace_days=grace_days)
         if not overdue:
@@ -306,7 +306,7 @@ class DunningService:
         _, rates = await self.terms()
         account = await PaymentService(self._session, self._org_id, self._user_id).unit_account(
             unit.id, economic_plan_id, period_start, period_end, accounting_scope_id,
-            as_of=ref_date, include_payment_dates=rates is not None)
+            as_of=ref_date, include_payment_dates=rates is not None, for_dunning=True)
 
         # One overdue item per open item, with the debtors of its group: the rule is the engine's, applied item by item.
         overdue_entries = []
@@ -741,7 +741,7 @@ class DunningService:
             start, end, scope_id = date(min(years), 1, 1), date(max(years), 12, 31), None
         try:
             statement = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
-                lease_id, start, end, scope_id, as_of=notice.issue_date)
+                lease_id, start, end, scope_id, as_of=notice.issue_date, for_dunning=True)
         except HTTPException as refusal:
             detail = refusal.detail
             if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:
@@ -770,7 +770,8 @@ class DunningService:
             (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, None
         try:
             return await PaymentService(self._session, self._org_id, self._user_id).unit_account(
-                unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items))
+                unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items),
+                for_dunning=True)
         except HTTPException as refusal:
             detail = refusal.detail
             if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:

@@ -234,7 +234,7 @@ class FristenService:
                 if period_start > period_end:
                     continue
                 result = await self._payments.tenant_statement_in_current_scope(
-                    lease, period_start, period_end, as_of=reference_date)
+                    lease, period_start, period_end, as_of=reference_date, for_dunning=True)
                 total += _overdue_in(result.open_items, reference_date)
             except HTTPException:
                 # Missing access is unknown, never a zero overdue count.
@@ -275,26 +275,20 @@ class FristenService:
                 levy_months[unit] = {(item.period_year, item.period_month) for item in items}
                 total += _overdue_in(items, reference_date)
 
-        # A unit's yearless money can span several plans. Keep the debtor groups of the unit account
-        # separate so a new owner's receipt never pays a former owner's refund (#1439).
-        yearless = {}
+        # Each plan selects claims after the unit account settles yearless money within each debtor group (#1439).
         for plan in plans:
             for unit in await payments.plan_unit_ids(plan):
                 result = await payments.unit_account(unit, plan.id,
                     plan.period_start, min(reference_date, plan.period_end),
-                    sphere.id if sphere else None, as_of=reference_date)
+                    sphere.id if sphere else None, as_of=reference_date, for_dunning=True)
                 # A plan statement can also include levies or their payments.
                 # Those buckets already use the complete levy allocation above.
                 counted_months = levy_months.get(unit, ())
-                assigned = []
+                items = []
                 for entry in result.items:
                     item = entry.item
                     if item.payment_type == PT_SONDERZAHLUNG and (item.period_year, item.period_month) in counted_months:
                         continue
-                    if item.period_year is None and item.due_date is None:
-                        yearless.setdefault((unit, entry.debtors), []).append(item)
-                    else:
-                        assigned.append(item)
-                total += _overdue_in(assigned, reference_date)
-        total += sum(_overdue_in(items, reference_date) for items in yearless.values())
+                    items.append(item)
+                total += _overdue_in(items, reference_date)
         return total

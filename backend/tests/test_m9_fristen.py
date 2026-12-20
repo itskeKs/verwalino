@@ -49,7 +49,7 @@ async def test_owner_deadline_count_uses_the_same_statement_and_resolved_due_dat
     monkeypatch.setattr(PaymentService, 'plan_unit_ids', AsyncMock(return_value=[unit]))
     monkeypatch.setattr(PaymentService, 'unit_account', statement)
     assert await service._owner_overdue_count(cutoff) == expected
-    statement.assert_awaited_once_with(unit, plan_id, plan.period_start, cutoff, None, as_of=cutoff)
+    statement.assert_awaited_once_with(unit, plan_id, plan.period_start, cutoff, None, as_of=cutoff, for_dunning=True)
 
 
 @pytest.mark.asyncio
@@ -91,7 +91,7 @@ async def test_deadline_uses_canonical_ledger_in_the_admitted_scope():
     service._payments = SimpleNamespace(tenant_statement_in_current_scope=ledger)
     assert await service._overdue_count(end) == 0
     # The statement is read at the reference date: a surplus settles only what is due on that day (#806).
-    ledger.assert_awaited_once_with(lease, start, end, as_of=end)
+    ledger.assert_awaited_once_with(lease, start, end, as_of=end, for_dunning=True)
 
 
 @pytest_asyncio.fixture

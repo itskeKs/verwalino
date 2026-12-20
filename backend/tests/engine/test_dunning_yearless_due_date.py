@@ -505,3 +505,16 @@ def test_a_month_alone_keeps_its_key_but_assigns_no_year_to_a_refund():
     [item] = overdue_of(result, LAST_DAY)
     assert shown([item]) == [(None, 12, "KALTMIETE", D("30.00"), DECEMBER_REFUND)]
     assert open_principal_by_item(result.open_items)[item_identity(item)] == D("30.00")
+
+
+
+def test_yearless_dunning_keeps_assigned_rent_set_off_and_settles_only_the_remaining_refund():
+    period = (date(2026, 3, 1), date(2026, 6, 30))
+    reference = date(2026, 9, 15)
+    rent = ExpectedCharge(2026, 4, 'KALTMIETE', D('100.00'), due_date=date(2026, 4, 3))
+    payments = [booked('100.00', date(2026, 2, 1), direction='IN', payment_type='KALTMIETE'),
+                booked('100.00', date(2026, 5, 15), payment_type='KALTMIETE')]
+    result = account_statement([rent], payments, as_of=reference, set_off_surplus=True, period=period,
+                               dunning_period=period)
+    assert shown(overdue_of(result, reference)) == [(None, None, 'KALTMIETE', D('100.00'), date(2026, 5, 15))]
+    assert next(item for item in result.open_items if item.period_year == 2026).open_amount == D('0.00')

@@ -370,7 +370,7 @@ async def test_a_refund_demanded_by_a_notice_of_the_new_rule_and_still_open_is_l
 @pytest.mark.asyncio
 async def test_a_hausgeld_refund_repaid_next_year_keeps_its_date_until_settled(unscoped):
     w = unscoped
-    period = dict(economic_plan_id=None, period_start="2026-12-01", period_end="2027-01-10", reference_date="2027-01-10")
+    period = dict(economic_plan_id=None, period_start="2026-12-01", period_end="2026-12-31", reference_date="2027-01-10")
     refund_without_a_year(w, "50.00", "2026-12-20")
     owner_payment(w, "IN", "20.00", "2027-01-05", year=None, month=None)
     async with ownership_client(w) as api:

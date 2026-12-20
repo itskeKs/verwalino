@@ -124,9 +124,12 @@ def test_every_reader_of_yearless_positions_has_cross_year_coverage():
     """Keep the reader inventory paired with the lease, unit and deadline repayment tests (#1439)."""
     expected = {
         "_unassigned_groups": {"engine/mietkonto.py:account_statement"},
+        "tenant_basis": {"services/dunning_service.py:create_dunning_for_tenant", "services/dunning_batch_service.py:preview"},
         "dated_positions": {"engine/dunning.py:_dunning_positions", "services/dunning_service.py:_require_unit_group_unchanged",
                             "services/dunning_service.py:_require_principal_unchanged"},
-        "_dunning_positions": {"engine/dunning.py:find_overdue_items", "engine/dunning.py:open_principal_by_item"},
+        "_dunning_positions": {"engine/dunning.py:find_overdue_items", "engine/dunning.py:open_principal_by_item",
+                               "engine/dunning.py:dunning_period_positions"},
+        "dunning_period_positions": {"engine/mietkonto.py:account_statement"},
         "find_overdue_items": {"services/dunning_service.py:tenant_basis", "services/dunning_service.py:create_dunning_for_unit",
                                "services/fristen_service.py:_overdue_in"},
         "open_principal_by_item": {"services/dunning_service.py:_open_principals_now",
@@ -141,3 +144,27 @@ def test_every_reader_of_yearless_positions_has_cross_year_coverage():
                     if name in readers:
                         readers[name].add(f"{module}:{function.name}")
     assert readers == expected, "Cover each new reader with a refund and repayment in different years"
+
+
+
+def test_yearless_dunning_readers_select_the_dunning_account():
+    """The period and cross-year receipt tests exercise every notice reader, including the batch via tenant_basis."""
+    expected = {
+        'services/dunning_service.py:tenant_basis': 'account_statement_for_lease',
+        'services/dunning_service.py:_open_principals_now': 'account_statement_for_lease',
+        'services/dunning_service.py:create_dunning_for_unit': 'unit_account',
+        'services/dunning_service.py:_unit_account_now': 'unit_account',
+        'services/fristen_service.py:_overdue_count': 'tenant_statement_in_current_scope',
+        'services/fristen_service.py:_owner_overdue_count': 'unit_account',
+    }
+    found = {}
+    for module, tree in _modules():
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call) or not any(keyword.arg == 'for_dunning'
+                    and isinstance(keyword.value, ast.Constant) and keyword.value.value is True for keyword in call.keywords):
+                    continue
+                found[f'{module}:{function.name}'] = _called(call, set(expected.values()))
+    assert found == expected

@@ -755,3 +755,19 @@ async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(ren
         response = await foreign.post(f"/api/dunning/{draft['id']}/issue")
         assert response.status_code == 404, response.text
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+
+
+async def test_a_scoped_tenant_refund_is_not_repaid_in_another_scope_after_its_period(two_scopes):
+    ids = two_scopes
+    # 2025 rent and advances hold 6200.00 open before the refund. January's 2026 rent is fully paid,
+    # so the yearless repayment in January is still available after the annual set-off (#806).
+    await add_payments(ids, {'amount': '500.00', 'year': 2026, 'month': 1, 'value_date': date(2026, 1, 2)},
+                       {'amount': '50.00', 'direction': 'OUT', 'year': None, 'month': None,
+                        'scope': ids['scope'], 'bank': ids['bank'], 'value_date': date(2025, 12, 20)})
+    async with client(ids) as api:
+        draft = await prepare(api, ids, reference='2026-01-15')
+        assert draft['principal_amount'] == '6250.00'
+        await add_payments(ids, {'amount': '50.00', 'year': None, 'month': None, 'value_date': date(2026, 1, 5)})
+        fresh = await prepare(api, ids, reference='2026-01-15')
+        assert fresh['principal_amount'] == '6250.00'
+        assert (await issue(api, draft))['principal_amount'] == '6250.00'

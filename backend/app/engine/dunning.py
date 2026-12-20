@@ -345,7 +345,7 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
 def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
     """Rejoin the dated fragments of a yearless position of one debtor and type for dunning (#1439).
 
-    A tenant statement separates these by calendar year (and by the statement period), then sets off surplus against
+    A tenant statement separates these by calendar year and statement period, then sets off surplus against
     assigned charges. Here only the remaining money is available to repay yearless refunds, oldest value date first
     across the year end. Undated rows and already dated items retain their identities. Overlapping dates in separate
     rows may mean ambiguous identities, so those rows are kept separate, as are rows that contain only credits.
@@ -368,6 +368,19 @@ def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
         else:
             for fragment in fragments:
                 yield from dated_positions(fragment)
+
+
+def dunning_period_positions(open_items: Iterable[OpenItem], period: tuple[date, date]) -> list[OpenItem]:
+    """Settle yearless refunds before selecting the dates the notice can demand (#1439).
+
+    Call with all yearless money of one debtor group up to the reference date, after any annual set-off.
+    Assigned positions keep their existing period selection. Zero-principal dated claims remain available to
+    recheck a draft; a claim without a value date remains visible for the structured refusal.
+    """
+    return [item for item in _dunning_positions(open_items)
+            if item.period_year is not None
+            or (item.due_date is not None and period[0] <= item.due_date <= period[1])
+            or (item.due_date is None and item.open_amount > 0)]
 
 
 def find_overdue_items(

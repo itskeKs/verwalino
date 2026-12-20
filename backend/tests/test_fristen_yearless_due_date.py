@@ -131,7 +131,7 @@ async def test_the_monitor_settles_yearless_hausgeld_across_plans_only_for_the_s
                 OwnerPeriodInput(unit, payer, date(2027, 1, 1), None)]
     payments = [refund("50", date(2026, 12, 20)),
                 replace(refund(paid, date(2027, 1, 5)), direction="IN", owner_profile_id=payer)]
-    accounts = [unit_account([], [payment], holdings, as_of=cutoff, period=(plan.period_start, plan.period_end))
-                for payment, plan in zip(payments, plans, strict=True)]
+    accounts = [unit_account([], payments, holdings, as_of=cutoff, period=(plan.period_start, min(cutoff, plan.period_end)),
+                             for_dunning=True) for plan in plans]
     monkeypatch.setattr(PaymentService, "unit_account", AsyncMock(side_effect=accounts))
     assert await service._owner_overdue_count(cutoff) == expected

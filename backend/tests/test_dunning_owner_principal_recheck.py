@@ -16,6 +16,7 @@ Every figure is written by hand from the rule: open principal = the Soll of the 
 of the booked payments of the owner and the property that are not reversed and no reversal, a refund counting negative;
 no surplus is set off between months on an owner's account. The tenant drafts of the same rule are #973.
 """
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -67,14 +68,15 @@ def missing_sentence(item, was):
 # --- an owner in an accounting scope: Hausgeld of 100.00 a month ------------------------------------------------------
 
 @pytest.fixture
-async def owner_scopes(migrator_session, scope_seed):
+async def owner_scopes(migrator_session, scope_seed, request):
     """One owner paying 100.00 Hausgeld a month of 2025 (a finalized plan of 1200.00 bound to the first of two WEG
     scopes of the property); the clerk prepares and issues in both scopes, and another owner profile exists."""
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
+    year = getattr(request, 'param', 2025)
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True, scope_end=date(2027 if year == 2026 else year, 12, 31))
     for scope in ('scope', 'second_scope'):
         await give(ids, 'clerk', scope, PREPARE_AND_ISSUE)
     ids['plan'], ids['other_owner'] = uuid.uuid4(), uuid.uuid4()
-    await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,2025,'2025-01-01','2025-12-31','draft','fixture')"), ids)
+    await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,:year,:start,:end,'draft','fixture')"), {**ids, 'year': year, 'start': date(year, 1, 1), 'end': date(year, 12, 31)})
     await mutate(text("INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,unit_id,owner_profile_id,label,planned_amount,monthly_amount,sort_order) VALUES (:org,:plan,'OWNER_ADVANCE',:unit,:profile,'Plan source',1200,100,1)"), ids)
     await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,economic_plan_id,origin,reason,reviewed_by) VALUES (:org,:property,:scope,:plan,'REVIEWED','Plan fixture',:actor)"), ids)
     await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),finalized_by=:actor,snapshot_payload='{}',snapshot_sha256=:sha WHERE id=:plan"), {**ids, 'sha': 'd' * 64})
@@ -865,3 +867,43 @@ async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key
                 point.rollback()
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('owner_scopes', [2026], indirect=True)
+@pytest.mark.parametrize('amount,scope,payer,expected', [
+    ('50.00', 'scope', 'profile', '0.00'),
+    ('20.00', 'scope', 'profile', '30.00'),
+    ('50.00', 'second_scope', 'profile', '50.00'),
+    ('50.00', 'scope', 'other_owner', '50.00'),
+])
+async def test_a_plan_notice_and_monitor_count_repayment_after_its_year_within_the_same_scope_and_debtors(
+        owner_scopes, amount, scope, payer, expected):
+    ids = owner_scopes
+    if payer == 'other_owner':
+        await mutate(text("UPDATE ownership_history SET valid_to='2027-01-01' WHERE unit_id=:unit AND owner_profile_id=:profile"), ids)
+        await mutate(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) VALUES (:org,:unit,:other_owner,'2027-01-01')"), ids)
+    period, reference = ('2026-01-01', '2026-12-31'), '2027-01-10'
+    async with client(ids) as api:
+        async def count():
+            response = await api.get('/api/fristen', params={'reference_date': reference, 'accounting_scope_id': str(ids['scope'])})
+            assert response.status_code == 200, response.text
+            detail = next(row['detail'] for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
+            return int(re.match(r'(\d+) ', detail).group(1))
+
+        baseline = await count()
+        await book(ids, [{**pay('50.00', direction='OUT'), 'year': None, 'month': None, 'value_date': date(2026, 12, 20)}], {})
+        draft = await prepare(api, ids, period=period, reference=reference)
+        assert draft['principal_amount'] == '1250.00'
+        assert await count() == baseline + 1
+        await book(ids, [{**pay(amount, into=scope, owner=payer), 'year': None, 'month': None, 'value_date': date(2027, 1, 5)}], {})
+        fresh = await prepare(api, ids, period=period, reference=reference)
+        assert (fresh['principal_amount'], await count() - baseline) == (str(Decimal('1200.00') + Decimal(expected)), int(expected != '0.00'))
+        assert [(row['due_date'], row['open_amount']) for row in fresh['included_items'] if row['period_year'] is None] == (
+            [] if expected == '0.00' else [('2026-12-20', expected)])
+        assert await count() == baseline + (expected != '0.00')
+        if expected == '50.00':
+            assert (await issue(api, draft))['principal_amount'] == '1250.00'
+            fresh = await prepare(api, ids, period=period, reference=reference)
+        else:
+            assert await refusal_of(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 20.12.2026)', '50,00', expected.replace('.', ','))
+        assert (await issue(api, fresh))['principal_amount'] == fresh['principal_amount']

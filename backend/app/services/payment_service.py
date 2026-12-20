@@ -58,6 +58,7 @@ from app.engine.mietkonto import (
     MietkontoResult,
     OwnerAdvanceChargeInput,
     PaymentInput,
+    TENANT_SOLL_TYPES,
     account_statement,
     derive_advance_total,
     derive_advance_credits_for_period,
@@ -852,7 +853,7 @@ class PaymentService:
     async def account_statement_for_lease(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,
         accounting_scope_id: uuid.UUID | None = None,
-        *, as_of: date | None = None, include_payment_dates: bool = False,
+        *, as_of: date | None = None, include_payment_dates: bool = False, for_dunning: bool = False,
     ) -> MietkontoResult:
         """Soll/Ist/Saldo + offene Posten of one lease over a period (§3.1)."""
         await FinancialScopeService(self._session, self._org_id, self._user_id).select_report_scope(
@@ -863,11 +864,11 @@ class PaymentService:
             raise HTTPException(status_code=404, detail="Lease agreement not found")
 
         return await self.tenant_statement_in_current_scope(
-            lease, period_start, period_end, as_of=as_of, include_payment_dates=include_payment_dates)
+            lease, period_start, period_end, as_of=as_of, include_payment_dates=include_payment_dates, for_dunning=for_dunning)
 
     async def tenant_statement_in_current_scope(
         self, lease, period_start: date, period_end: date,
-        *, as_of: date | None = None, include_payment_dates: bool = False,
+        *, as_of: date | None = None, include_payment_dates: bool = False, for_dunning: bool = False,
     ) -> MietkontoResult:
         """Compute a visible lease in the caller's already admitted reporting scope."""
         rent_changes = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
@@ -893,25 +894,41 @@ class PaymentService:
         # A period that ends before it starts has none.
         years = ((period_start.replace(month=1, day=1), period_end.replace(month=12, day=31))
                  if period_start <= period_end else (period_start, period_end))
-        charges = tenant_expected_charges(lc, *years, federal_state=prop.federal_state)
-        period_charges = tenant_expected_charges(lc, period_start, period_end, federal_state=prop.federal_state)
-
-        def counted(rows):
-            return [p for p in self._scope_payments_to_period(rows, *years) if p.payment_type != "KAUTION"]
-
+        as_of = as_of or booking_date(datetime.now(timezone.utc))
         # The debt of a lease counts every booked payment of it, whichever accounting scope's account received it
         # (#803): the selected scope decides what the caller may open, not what the lease owes. The payments it
         # cannot read come as amounts only and are shown as one summed amount.
         payments = await self._repo.list_for_lease(lease.id)
-        elsewhere = counted(await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in payments]))
+        elsewhere = await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in payments])
+        extra_years = set()
+        if for_dunning:
+            # Include complete years with yearless money, so #806 consumes any surplus on the ordinary charges
+            # of its own year before the remaining money repays refunds. Only distinct booking years are needed.
+            extra_years = {p.value_date.year for p in (*payments, *elsewhere)
+                           if p.period_year is None and p.payment_type in TENANT_SOLL_TYPES
+                           and p.status == 'booked' and p.reversed_by_id is None and p.reverses_id is None
+                           and p.value_date is not None and p.value_date <= as_of
+                           and not years[0].year <= p.value_date.year <= years[1].year}
+        charges = tenant_expected_charges(lc, *years, federal_state=prop.federal_state)
+        for year in sorted(extra_years):
+            charges += tenant_expected_charges(lc, date(year, 1, 1), date(year, 12, 31), federal_state=prop.federal_state)
+        period_charges = tenant_expected_charges(lc, period_start, period_end, federal_state=prop.federal_state)
+
+        def counted(rows):
+            if for_dunning:
+                return [p for p in rows if p.payment_type != "KAUTION" and (
+                    (p.period_year is None and (p.value_date is None or p.value_date <= as_of))
+                    or (p.period_year is not None and (years[0].year <= p.period_year <= years[1].year
+                                                     or p.period_year in extra_years)))]
+            return [p for p in self._scope_payments_to_period(rows, *years) if p.payment_type != "KAUTION"]
+
         inputs = await self._tenant_payment_inputs(lease, rent_changes, counted(payments))
-        inputs += [replace(row, other_scope=True) for row in await self._tenant_payment_inputs(lease, rent_changes, elsewhere)]
-        # What a payment paid beyond its position owed settles the oldest due open position of its calendar year and
-        # payment type (#806): the open items, the rent account, the bank matching, the deadline monitor and a
-        # dunning notice all read the same positions of the period.
-        return account_statement(charges, inputs, as_of=as_of or booking_date(datetime.now(timezone.utc)), include_payment_dates=include_payment_dates,
-                                 set_off_surplus=True, period=(period_start, period_end),
-                                 period_charges=period_charges)
+        inputs += [replace(row, other_scope=True) for row in await self._tenant_payment_inputs(lease, rent_changes, counted(elsewhere))]
+        # Annual set-off (#806) and the period's day-accurate Soll are shared with the statement; dunning settles
+        # the remaining yearless money across years before selecting claims by their due date (#1439).
+        return account_statement(charges, inputs, as_of=as_of, include_payment_dates=include_payment_dates,
+                                 set_off_surplus=True, period=(period_start, period_end), period_charges=period_charges,
+                                 dunning_period=(period_start, period_end) if for_dunning else None)
 
     async def _owner_plan_inputs(self, plan: EconomicPlan):
         """Frozen owner advances, dated ownership and the property of a plan's Hausgeld Soll."""
@@ -1049,7 +1066,7 @@ class PaymentService:
         period_end: date,
         accounting_scope_id: uuid.UUID | None = None,
         *, as_of: date | None = None, include_payment_dates: bool = False,
-        frozen_charges: list[ExpectedCharge] | None = None,
+        frozen_charges: list[ExpectedCharge] | None = None, for_dunning: bool = False,
     ) -> UnitAccount:
         """The Hausgeld account of one unit over a period (#1125; owner decision of 2026-12-01 on #1051).
 
@@ -1091,7 +1108,8 @@ class PaymentService:
 
         basis = await self._property_credits(unit.property_id, sphere, plan)
         account, credits = self._unit_account_of(
-            unit, basis, charges, period_start, period_end, as_of or booking_date(datetime.now(timezone.utc)), include_payment_dates)
+            unit, basis, charges, period_start, period_end, as_of or booking_date(datetime.now(timezone.utc)),
+            include_payment_dates, for_dunning=for_dunning)
         await self._require_owner_profiles_readable(
             {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
         return account
@@ -1152,7 +1170,7 @@ class PaymentService:
         return accounts
 
     def _unit_account_of(self, unit, basis: PropertyCredits, charges, period_start: date, period_end: date, as_of: date,
-                         include_payment_dates: bool):
+                         include_payment_dates: bool, *, for_dunning: bool = False):
         """The account of one unit from the credits its property's accounts share, and the credits it counts (#1125)."""
         levies: dict[uuid.UUID, list] = {}
         for allocation, due in basis.levies:
@@ -1171,15 +1189,15 @@ class PaymentService:
         counted = {p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
         credits = []
         for p, amount, share in credited:
-            if p.id in counted:
-                # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
-                year, month = credit_key(share, p.period_year, p.period_month)
+            # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
+            year, month = credit_key(share, p.period_year, p.period_month)
+            if p.id in counted or (for_dunning and year is None and p.value_date <= as_of):
                 credits.append(PaymentInput(
                     payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
                     period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
         account = engine_unit_account(
             charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of,
-            period=(period_start, period_end), include_payment_dates=include_payment_dates)
+            period=(period_start, period_end), include_payment_dates=include_payment_dates, for_dunning=for_dunning)
         return account, credits
 
     async def _require_units_in_scope(self, unit_ids: list[uuid.UUID]) -> None:
