@@ -874,6 +874,48 @@ prüfen“ beside the refusal. „Zur Datengrundlage“ focuses the review field
 incomplete financial inputs. Missing unit and cost labels use „Einheit“ and
 „Kostenposition“.
 
+The captures use synthetic data on the test database: the property „Wohnanlage am alten
+Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße“ with unit 1, the
+tenant Periodentest (lease 01.01.2020 to 30.09.2025) and the successor Nachmieter B from
+01.10.2025, a confirmed annual Grundsteuer of 3.650,00 € for 2025 by area with one synthetic
+invoice file, and advances of 0,00 €. The statement for 01.01. to 30.09.2025 shows 273 / 365
+Tage and 2.730,00 €. The blocked draft belongs to a second property, „Mietobjekt am langen
+Sonnenhof mit Vorderhaus und Seitenflügel“ (tenant Ada Synthetisch), whose Girokonto has no
+Abrechnungskreis; its captures are taken after „Finalisieren“ was refused. The viewport is
+1440 px or 360 px wide and as tall as the page, 1024 px for the breakpoint. „Before“ is
+`main`, which has the earlier shell, against the same data and API. The creation-form
+captures list only the drafts of the property below the form. „Abrechnung für … finalisieren?“
+is a `window.confirm`, which a browser capture does not show: the „finalize“ captures are
+taken right before the click, with the focus on „Finalisieren“. On `main`, „Kostenposition
+und Beleg ansehen“ is a link to the cost entry, which the „evidence“ captures show; its
+„return“ captures follow the browser Back. The „After“ return captures show the focus ring
+on „Kostenposition und Beleg ansehen“ after a keyboard return from „Zurück zur
+Kostenaufstellung“. The finalised captures are taken after a reload of the finalised
+statement.
+
+| Synthetic browser capture | 1440 px | 360 px |
+| --- | --- | --- |
+| Before, „Neue Abrechnung anlegen“ with the lease selected | [View](docs/assets/design/settlement-draft-review/before-form-1440.png) | [View](docs/assets/design/settlement-draft-review/before-form-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-form-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-form-1024.png) | [View](docs/assets/design/settlement-draft-review/after-form-360.png) |
+| Before, saved draft without a calculation | [View](docs/assets/design/settlement-draft-review/before-draft-empty-1440.png) | [View](docs/assets/design/settlement-draft-review/before-draft-empty-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-draft-empty-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-draft-empty-1024.png) | [View](docs/assets/design/settlement-draft-review/after-draft-empty-360.png) |
+| Before, „Vorschau (nicht gespeichert)“ | [View](docs/assets/design/settlement-draft-review/before-preview-1440.png) | [View](docs/assets/design/settlement-draft-review/before-preview-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-preview-1440.png) | [View](docs/assets/design/settlement-draft-review/after-preview-360.png) |
+| Before, saved calculation (2.730,00 € for 273 of 365 days) | [View](docs/assets/design/settlement-draft-review/before-calculated-1440.png) | [View](docs/assets/design/settlement-draft-review/before-calculated-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-calculated-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-calculated-1024.png) | [View](docs/assets/design/settlement-draft-review/after-calculated-360.png) |
+| Before, the cost entry that „Kostenposition und Beleg ansehen“ opens | [View](docs/assets/design/settlement-draft-review/before-evidence-1440.png) | [View](docs/assets/design/settlement-draft-review/before-evidence-360.png) |
+| After, „Kostenposition und Beleg“ opened | [View](docs/assets/design/settlement-draft-review/after-evidence-1440.png) | [View](docs/assets/design/settlement-draft-review/after-evidence-360.png) |
+| Before, after browser Back from the cost entry | [View](docs/assets/design/settlement-draft-review/before-return-1440.png) | [View](docs/assets/design/settlement-draft-review/before-return-360.png) |
+| After, back from the evidence | [View](docs/assets/design/settlement-draft-review/after-return-1440.png) | [View](docs/assets/design/settlement-draft-review/after-return-360.png) |
+| Before, „Abrechnungen“ with both tenants | [View](docs/assets/design/settlement-draft-review/before-list-1440.png) | [View](docs/assets/design/settlement-draft-review/before-list-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-list-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-list-1024.png) | [View](docs/assets/design/settlement-draft-review/after-list-360.png) |
+| Before, page right before „Finalisieren“ is confirmed | [View](docs/assets/design/settlement-draft-review/before-finalize-1440.png) | [View](docs/assets/design/settlement-draft-review/before-finalize-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-finalize-1440.png) | [View](docs/assets/design/settlement-draft-review/after-finalize-360.png) |
+| Before, blocked draft after „Finalisieren“ | [View](docs/assets/design/settlement-draft-review/before-blocked-1440.png) | [View](docs/assets/design/settlement-draft-review/before-blocked-360.png) |
+| After, with „Zu den Bankkonten“ | [View](docs/assets/design/settlement-draft-review/after-blocked-1440.png) | [View](docs/assets/design/settlement-draft-review/after-blocked-360.png) |
+| Before, finalised statement after a reload | [View](docs/assets/design/settlement-draft-review/before-final-1440.png) | [View](docs/assets/design/settlement-draft-review/before-final-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-final-1440.png) | [View](docs/assets/design/settlement-draft-review/after-final-360.png) |
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.
