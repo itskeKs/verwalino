@@ -229,12 +229,11 @@ class FristenService:
                 inc_to = db_exclusive_to_engine_inclusive(lease.valid_to)
                 period_start = max(lease.valid_from, sphere.valid_from) if sphere else lease.valid_from
                 period_end = min(reference_date, sphere.valid_to) if sphere and sphere.valid_to else reference_date
-                if inc_to is not None and inc_to < period_end:
-                    period_end = inc_to
-                if period_start > period_end:
+                # A lease ending within this scope can have a final claim due after it ends.
+                if period_start > period_end or (inc_to is not None and inc_to < period_start):
                     continue
                 result = await self._payments.tenant_statement_in_current_scope(
-                    lease, period_start, period_end, as_of=reference_date)
+                    lease, period_start, period_end, as_of=reference_date, for_dunning=True)
                 total += _overdue_in(result.open_items, reference_date)
             except HTTPException:
                 # Missing access is unknown, never a zero overdue count.
@@ -263,28 +262,34 @@ class FristenService:
         # together per unit so a monthly payment is applied oldest due first.
         # A unit is one account whoever owes it (#1125): a co-owned unit's overdue
         # month counts once, not once per co-owner.
-        levy_months = {}
+        levy_positions = {}
         if sphere is not None:
             end = min(reference_date, sphere.valid_to) if sphere.valid_to else reference_date
             levy_starts = await self._repo.levy_unit_starts(
                 sphere.id, sphere.property_id, sphere.valid_from, end)
-            for unit, start in levy_starts.items():
-                result = await payments.unit_account(unit, None, start, end, sphere.id, as_of=reference_date)
+            for unit in levy_starts:
+                # A refund may precede the first levy due date. Read all claims within the scope.
+                result = await payments.unit_account(unit, None, sphere.valid_from, end, sphere.id,
+                                                     as_of=reference_date, for_dunning=True)
                 items = [item for item in result.open_items
                          if item.payment_type == PT_SONDERZAHLUNG and item.due_date is not None]
-                levy_months[unit] = {(item.period_year, item.period_month) for item in items}
+                levy_positions[unit] = {(item.period_year, item.period_month, item.due_date) for item in items}
                 total += _overdue_in(items, reference_date)
 
+        # Each plan selects claims after the unit account settles yearless money within each debtor group (#1439).
         for plan in plans:
             for unit in await payments.plan_unit_ids(plan):
                 result = await payments.unit_account(unit, plan.id,
                     plan.period_start, min(reference_date, plan.period_end),
-                    sphere.id if sphere else None, as_of=reference_date)
+                    sphere.id if sphere else None, as_of=reference_date, for_dunning=True)
                 # A plan statement can also include levies or their payments.
                 # Those buckets already use the complete levy allocation above.
-                counted_months = levy_months.get(unit, ())
-                items = [item for item in result.open_items
-                         if item.payment_type != PT_SONDERZAHLUNG
-                         or (item.period_year, item.period_month) not in counted_months]
+                counted_levies = levy_positions.get(unit, ())
+                items = []
+                for entry in result.items:
+                    item = entry.item
+                    if item.payment_type == PT_SONDERZAHLUNG and (item.period_year, item.period_month, item.due_date) in counted_levies:
+                        continue
+                    items.append(item)
                 total += _overdue_in(items, reference_date)
         return total

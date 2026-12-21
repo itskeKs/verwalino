@@ -175,7 +175,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
-            **self._unscoped_period_columns(sphere, period_start, period_end),
+            **self._unscoped_columns(sphere, period_start, period_end),
         )
         await context.attach(notice, sphere, period_start, period_end, lease_id=lease_agreement_id)
         notice = await self._repo.create(notice)
@@ -241,7 +241,7 @@ class DunningService:
         fees, rates = await self.terms()
         result = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
             lease.id, period_start, period_end, accounting_scope_id,
-            as_of=reference_date, include_payment_dates=rates is not None,
+            as_of=reference_date, include_payment_dates=rates is not None, for_dunning=True,
         )
         overdue = self._engine_result(find_overdue_items, list(result.open_items), reference_date, grace_days=grace_days)
         if not overdue:
@@ -306,7 +306,7 @@ class DunningService:
         _, rates = await self.terms()
         account = await PaymentService(self._session, self._org_id, self._user_id).unit_account(
             unit.id, economic_plan_id, period_start, period_end, accounting_scope_id,
-            as_of=ref_date, include_payment_dates=rates is not None)
+            as_of=ref_date, include_payment_dates=rates is not None, for_dunning=True)
 
         # One overdue item per open item, with the debtors of its group: the rule is the engine's, applied item by item.
         overdue_entries = []
@@ -367,7 +367,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
-            **self._unscoped_period_columns(sphere, period_start, period_end),
+            **self._unscoped_columns(sphere, period_start, period_end, economic_plan_id),
         )
         await context.attach(notice, sphere, period_start, period_end, plan_id=economic_plan_id, levy_ids=levies)
         notice = await self._repo.create(notice)
@@ -393,9 +393,11 @@ class DunningService:
         return notice
 
     @staticmethod
-    def _unscoped_period_columns(sphere, period_start: date, period_end: date) -> dict:
-        """The period a draft without an Abrechnungskreis stores (#1070); a draft in one keeps it in its scope context."""
-        return {} if sphere is not None else {"period_start": period_start, "period_end": period_end}
+    def _unscoped_columns(sphere, period_start: date, period_end: date, plan_id: uuid.UUID | None = None) -> dict:
+        """The period and plan of an unscoped draft; a scoped draft keeps both in its scope context."""
+        return {} if sphere is not None else {
+            "period_start": period_start, "period_end": period_end, "economic_plan_id": plan_id,
+        }
 
     # ------------------------------------------------------------------
     # The debtors of a unit notice (#1127)
@@ -681,7 +683,8 @@ class DunningService:
         The open principal of every item (`open_principal`, the rule `find_overdue_items` made the draft with) is
         compared with the one the account holds for that item now: the lease's account for a tenant draft, as of the
         draft's issue date, and for a unit draft the account of the unit (`account`, `_unit_account_now`), in which the
-        Hausgeld Soll of an item stays the one the draft froze and only what was paid, the levies and the owners are read again.
+        Hausgeld Soll of an item stays the one the draft froze, with the other months of its stored plan available for refund
+        allocation, and the payments, levies and owners are read again.
         Any difference refuses the issue, whatever its direction and whatever caused it (a payment, a refund, a Storno,
         and for a tenant a rent change or a lease that ends): the draft is what the user saw, and issuing it would
         freeze a demand that is no longer right. Fees and interest are not looked at again, and an item whose due date
@@ -697,7 +700,9 @@ class DunningService:
         if not rows:
             return
         for_owner = account is not None
-        owed = (open_principal_by_item(account.open_items) if for_owner
+        # Each unit entry already holds all years for one debtor group. Date it separately, as at creation,
+        # before looking up identities across groups. Only lease statements split one group's money by year.
+        owed = (open_principal_by_item(position for entry in account.items for position in dated_positions(entry.item)) if for_owner
                 else await self._open_principals_now(notice, scope_context, rows))
         account = OWNER_ACCOUNT if for_owner else LEASE_ACCOUNT
         # Only a tenant draft with neither a scope context nor a stored period (made before revision 0228) is read over
@@ -717,10 +722,8 @@ class DunningService:
 
         The statement is the one the draft was made with: the same call over the same period, scope and date. A scoped
         draft reads the period of its scope context, an unscoped one the period it stored (`period_start`, `period_end`,
-        #1070), so a month the period cut is the day-accurate Soll the draft froze. A draft made before the period was
-        stored reads the complete calendar years of its items (a surplus is set off within a calendar year, so the years
-        are what decides the Ist of a month; an edge month such a draft cut shows whole, which is why it is told to choose
-        whole months). Always as of the draft's issue date, which is the reference date the draft was made with. A
+        #1070). The whole lease account is allocated first and the period selects claims by due date (#1439). A draft
+        made before the period was stored selects dates in the complete calendar years of its items. Always as of the draft's issue date, which is the reference date the draft was made with. A
         refusal of the read is told by its structure, never by its sentence:
         a code that names unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be
         undone by an assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts
@@ -739,7 +742,7 @@ class DunningService:
             start, end, scope_id = date(min(years), 1, 1), date(max(years), 12, 31), None
         try:
             statement = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
-                lease_id, start, end, scope_id, as_of=notice.issue_date)
+                lease_id, start, end, scope_id, as_of=notice.issue_date, for_dunning=True)
         except HTTPException as refusal:
             detail = refusal.detail
             if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:
@@ -753,9 +756,11 @@ class DunningService:
         """The account of the notice's unit as it stands now, for the re-read of a unit draft at issue (#1065, #1127).
 
         The account is read the way `create_dunning_for_unit` made it, with the Hausgeld Soll the draft froze for every
-        item (`frozen_soll_charges`) and the Soll of a special levy read from the live allocations of the unit; the credits
+        item (`frozen_soll_charges`), the other months of a selected plan for refund allocation, and the Soll of a special levy
+        read from the live allocations of the unit; the credits
         of the unit's payments are read now (`PaymentService.unit_account`, the selection of the creation): a scoped draft
-        reads the period of its scope context and its plan, an unscoped one the period it stored (`_unscoped_period`). A
+        reads the period and plan of its scope context, an unscoped one the period it stored (`_unscoped_period`) and its
+        stored plan. A null plan means a plan-less read, including drafts made before revision 0249. A
         refusal of the read is told by its structure, never by its sentence: a code that names unclassified inputs is
         passed on as it is; any other refusal of an unscoped draft cannot be undone by an assignment, the draft is made
         anew; any other refusal of a scoped one leaves the paid amounts unknown until what it forbids is done.
@@ -765,10 +770,11 @@ class DunningService:
             start, end, scope_id, plan_id = (scope_context.period_start, scope_context.period_end, scope_context.scope_id,
                                              scope_context.economic_plan_id)
         else:
-            (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, None
+            (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, notice.economic_plan_id
         try:
             return await PaymentService(self._session, self._org_id, self._user_id).unit_account(
-                unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items))
+                unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items),
+                for_dunning=True)
         except HTTPException as refusal:
             detail = refusal.detail
             if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:
@@ -949,7 +955,7 @@ class DunningService:
             return
         counting = {(charge.period_year, charge.period_month): charge.amount
                     for charge in await PaymentService(self._session, self._org_id, self._user_id).unit_plan_charges(
-                        plan, unit.id, scope_context.period_start, scope_context.period_end)}
+                        plan, unit.id, plan.period_start, plan.period_end)}
         for (year, month), item in sorted(demanded.items()):
             soll, now = Decimal(item["soll"]), counting.get((year, month), Decimal("0.00"))
             if now != soll:

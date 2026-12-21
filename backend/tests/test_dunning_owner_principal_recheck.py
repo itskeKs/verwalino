@@ -3,8 +3,9 @@
 A draft demands what the owner still owed when it was made. Issuing it reads the owner's account of the notice's
 property again, through the selection of payments the draft was made with and with the period it was made for (a draft
 in an accounting scope stores its period in the scope context, one without stores it in `dunning_notice.period_start`
-and `period_end`, #1070): the Soll of every item stays the one the draft froze (an owner draft stores no plan or levy ids that could derive
-it once more), only the paid amount is read from the ledger as it is, and the Soll of a special levy comes from the
+and `period_end`, #1070): the Soll of every item stays the one the draft froze. The selected plan is stored in the scope
+context or `dunning_notice.economic_plan_id` (#1439), supplying the other months of Soll for refund allocation. The paid
+amount is read from the ledger as it is, and the Soll of a special levy comes from the
 owner's live allocations. The open principal
 (`open_principal`, the rule the draft was made with) of every item is compared with the one the account holds now, and
 any difference refuses the issue with 409 `dunning_principal_changed` and a German sentence that names the item, the
@@ -16,7 +17,9 @@ Every figure is written by hand from the rule: open principal = the Soll of the 
 of the booked payments of the owner and the property that are not reversed and no reversal, a refund counting negative;
 no surplus is set off between months on an owner's account. The tenant drafts of the same rule are #973.
 """
+import re
 import uuid
+from collections import Counter
 from datetime import date
 from decimal import Decimal
 
@@ -28,22 +31,26 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.rbac import ScopeCapability
 from app.models.dunning_notice import DunningNotice
+from app.services import payment_service
 from app.services.payment_service import PaymentService
 from app.services.authorization_service import AuthorizationService
 from app.services.dunning_pdf import build_dunning_html
 from tests.conftest import MIGRATOR_URL
-from tests.test_dunning_level_across_scopes import PREPARE_AND_ISSUE, give, issue
+from tests.test_dunning_level_across_scopes import (
+    PREPARE_AND_ISSUE, give, issue, prepare as tenant_prepare, two_scopes as two_scopes,
+)
 from tests.test_dunning_principal_recheck import (
     ASK_FOR_A_NEW_DRAFT, MISSING, MOVED, OPEN_ASSIGNMENTS_FIRST, SCOPE_REQUIRED, SCOPED_READS,
     UNCLASSIFIED_ACCOUNT, UNCLASSIFIED_ACCOUNT_SENTENCE, UNKNOWN, UNSCOPED_DRAFT_UNREADABLE, UNSCOPED_READS,
-    refusal_of, refused, refusing, untouched,
+    refusal_of, refused, refusing, untouched, unscoped_lease,
 )
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_m7_dunning import (
-    IBAN_B, _add_second_weg, _finalized_hausgeld_plan, _grant_levy_actor, _insert_account, _insert_owner_payment,
+    JANUARY, _tenant_notice, IBAN_B, _add_second_weg, _finalized_hausgeld_plan, _grant_levy_actor, _insert_account, _insert_owner_payment,
 )
 from tests.test_ownership_change import create_owner, ownership_client, ownership_world as ownership_world
 from tests.test_scoped_account_statements import client, mutate, statement_fixture
+from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
 from tests.test_special_levy import client as levy_client, create, levy_db as levy_db, levy_fixture as levy_fixture
 from tests.test_special_levy_dunning import book_payment, dunning_body, hausgeld_draft
 
@@ -67,15 +74,17 @@ def missing_sentence(item, was):
 # --- an owner in an accounting scope: Hausgeld of 100.00 a month ------------------------------------------------------
 
 @pytest.fixture
-async def owner_scopes(migrator_session, scope_seed):
+async def owner_scopes(migrator_session, scope_seed, request):
     """One owner paying 100.00 Hausgeld a month of 2025 (a finalized plan of 1200.00 bound to the first of two WEG
     scopes of the property); the clerk prepares and issues in both scopes, and another owner profile exists."""
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
+    year = getattr(request, 'param', 2025)
+    year, monthly = year if isinstance(year, tuple) else (year, 100)
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True, scope_end=date(2027 if year == 2026 else year, 12, 31))
     for scope in ('scope', 'second_scope'):
         await give(ids, 'clerk', scope, PREPARE_AND_ISSUE)
     ids['plan'], ids['other_owner'] = uuid.uuid4(), uuid.uuid4()
-    await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,2025,'2025-01-01','2025-12-31','draft','fixture')"), ids)
-    await mutate(text("INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,unit_id,owner_profile_id,label,planned_amount,monthly_amount,sort_order) VALUES (:org,:plan,'OWNER_ADVANCE',:unit,:profile,'Plan source',1200,100,1)"), ids)
+    await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,:year,:start,:end,'draft','fixture')"), {**ids, 'year': year, 'start': date(year, 1, 1), 'end': date(year, 12, 31)})
+    await mutate(text("INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,unit_id,owner_profile_id,label,planned_amount,monthly_amount,sort_order) VALUES (:org,:plan,'OWNER_ADVANCE',:unit,:profile,'Plan source',:annual,:monthly,1)"), {**ids, 'annual': monthly * 12, 'monthly': monthly})
     await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,economic_plan_id,origin,reason,reviewed_by) VALUES (:org,:property,:scope,:plan,'REVIEWED','Plan fixture',:actor)"), ids)
     await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),finalized_by=:actor,snapshot_payload='{}',snapshot_sha256=:sha WHERE id=:plan"), {**ids, 'sha': 'd' * 64})
     await mutate(text('INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:other_owner,:org,:person)'), ids)
@@ -578,12 +587,14 @@ def owner_payment(w, direction, amount, value_date, *, year, month):
     import psycopg2
     from tests.conftest import MIGRATOR_SYNC_URL
 
+    payment_id = uuid.uuid4()
     with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
         cur.execute("""INSERT INTO payment(id,organization_id,bank_account_id,property_id,direction,amount,value_date,
             payment_type,owner_profile_id,period_year,period_month,status,booked_at,booked_by)
             VALUES (%s,%s,%s,%s,%s,%s,%s,'HAUSGELD_VORSCHUSS',%s,%s,%s,'booked',now(),%s)""",
-                    (str(uuid.uuid4()), str(w['org_a_id']), w['account'], w['property'], direction, amount, value_date,
+                    (str(payment_id), str(w['org_a_id']), w['account'], w['property'], direction, amount, value_date,
                      w['seller'], year, month, str(w['user_a_admin_id'])))
+    return payment_id
 
 
 def refund_without_a_year(w, amount, value_date):
@@ -846,7 +857,7 @@ async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key
             try:
                 connection.execute(text('CREATE TEMP TABLE dunning_0228_fixture AS SELECT * FROM dunning_notice WHERE id=:id'), row)
                 # 0228 knows owner drafts: the draft of the unit is turned into the one of the owner the 0227 code made.
-                connection.execute(text('UPDATE dunning_0228_fixture SET unit_id=NULL, owner_profile_id=CAST(:owner AS uuid)'),
+                connection.execute(text('UPDATE dunning_0228_fixture SET unit_id=NULL, owner_profile_id=CAST(:owner AS uuid), economic_plan_id=NULL'),
                                    {'owner': w['seller']})
                 connection.execute(text('TRUNCATE public.dunning_notice CASCADE'))
                 connection.execute(text('INSERT INTO dunning_notice SELECT * FROM dunning_0228_fixture'))
@@ -861,6 +872,346 @@ async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key
                     'start': '2026-03-01', 'end': '2026-03-31'}
                 migration.upgrade()
                 assert connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n')) == before
+            finally:
+                point.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize('owner_scopes', [2026], indirect=True)
+@pytest.mark.parametrize('amount,scope,payer,expected', [
+    ('50.00', 'scope', 'profile', '0.00'),
+    ('20.00', 'scope', 'profile', '30.00'),
+    ('50.00', 'second_scope', 'profile', '50.00'),
+    ('50.00', 'scope', 'other_owner', '50.00'),
+])
+async def test_a_plan_notice_and_monitor_count_repayment_after_its_year_within_the_same_scope_and_debtors(
+        owner_scopes, amount, scope, payer, expected):
+    ids = owner_scopes
+    if payer == 'other_owner':
+        await mutate(text("UPDATE ownership_history SET valid_to='2027-01-01' WHERE unit_id=:unit AND owner_profile_id=:profile"), ids)
+        await mutate(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) VALUES (:org,:unit,:other_owner,'2027-01-01')"), ids)
+    period, reference = ('2026-01-01', '2026-12-31'), '2027-01-10'
+    async with client(ids) as api:
+        async def count():
+            response = await api.get('/api/fristen', params={'reference_date': reference, 'accounting_scope_id': str(ids['scope'])})
+            assert response.status_code == 200, response.text
+            detail = next(row['detail'] for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
+            return int(re.match(r'(\d+) ', detail).group(1))
+
+        baseline = await count()
+        await book(ids, [{**pay('50.00', direction='OUT'), 'year': None, 'month': None, 'value_date': date(2026, 12, 20)}], {})
+        draft = await prepare(api, ids, period=period, reference=reference)
+        assert draft['principal_amount'] == '1250.00'
+        assert await count() == baseline + 1
+        await book(ids, [{**pay(amount, into=scope, owner=payer), 'year': None, 'month': None, 'value_date': date(2027, 1, 5)}], {})
+        fresh = await prepare(api, ids, period=period, reference=reference)
+        assert (fresh['principal_amount'], await count() - baseline) == (str(Decimal('1200.00') + Decimal(expected)), int(expected != '0.00'))
+        assert [(row['due_date'], row['open_amount']) for row in fresh['included_items'] if row['period_year'] is None] == (
+            [] if expected == '0.00' else [('2026-12-20', expected)])
+        assert await count() == baseline + (expected != '0.00')
+        if expected == '50.00':
+            assert (await issue(api, draft))['principal_amount'] == '1250.00'
+            fresh = await prepare(api, ids, period=period, reference=reference)
+        else:
+            assert await refusal_of(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 20.12.2026)', '50,00', expected.replace('.', ','))
+        assert (await issue(api, fresh))['principal_amount'] == fresh['principal_amount']
+
+async def test_a_yearless_owner_refund_repaid_after_the_reference_date_refuses_a_stale_draft(unscoped):
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2026-12-20')
+    body = dict(unit_id=w['unit'], economic_plan_id=None, period_start='2026-12-01',
+                period_end='2026-12-31', reference_date='2027-01-10')
+    async with ownership_client(w) as api:
+        draft = await api.post('/api/dunning/owner', json=body)
+        assert draft.status_code == 201 and draft.json()['principal_amount'] == '50.00', draft.text
+        owner_payment(w, 'IN', '50.00', '2027-01-12', year=None, month=None)
+        fresh = await api.post('/api/dunning/owner', json=body)
+        stale = await api.post(f"/api/dunning/{draft.json()['id']}/issue")
+        assert (stale.status_code, fresh.status_code) == (409, 422), (stale.text, fresh.text)
+        assert fresh.json()['detail'] == (
+            'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
+        assert stale.json()['detail']['code'] == 'dunning_principal_changed'
+
+
+REFUND_PERIOD = ('2026-01-01', '2026-09-30')
+REFUND_REFERENCE = '2026-10-01'
+REFUND_DATES = dict(period_start=REFUND_PERIOD[0], period_end=REFUND_PERIOD[1], reference_date=REFUND_REFERENCE)
+
+
+@pytest.mark.parametrize('owner_scopes', [(2026, 400)], indirect=True)
+@pytest.mark.parametrize('september_paid,change,now', [
+    (True, None, None),
+    (False, None, None),
+    (True, 'repayment', '0,00'),
+    (True, 'reverse surplus', '100,00'),
+], ids=['refund only', 'refund and unpaid September', 'refund repaid', 'surplus reversed'])
+@pytest.mark.parametrize('scoped', [True, False], ids=['scoped', 'unscoped'])
+async def test_a_plan_draft_rechecks_refund_surplus_from_months_outside_its_items(owner_scopes, unscoped, scoped, september_paid, change, now):
+    ids = owner_scopes if scoped else unscoped
+    booked = {}
+    payments = [{**pay('450.00' if month == 3 else '400.00', month=month, label='march' if month == 3 else None),
+                 'year': 2026, 'value_date': date(2026, month, 10)}
+                for month in range(1, 10 if september_paid else 9)]
+    payments.append({**pay('100.00', direction='OUT'), 'year': None, 'month': None, 'value_date': date(2026, 5, 15)})
+    if scoped:
+        await book(ids, payments, booked)
+    else:
+        for row in payments:
+            payment_id = owner_payment(ids, row['direction'], row['amount'], row['value_date'].isoformat(),
+                                       year=row['year'], month=row['month'])
+            if row['label']:
+                booked[row['label']] = payment_id
+    async with (client(ids) if scoped else ownership_client(ids)) as api:
+        draft = (await prepare(api, ids, period=REFUND_PERIOD, reference=REFUND_REFERENCE) if scoped else
+                 await unscoped_draft(api, ids, **REFUND_DATES))
+        principal = '50.00' if september_paid else '450.00'
+        assert draft['principal_amount'] == principal
+        assert [(row['period_month'], row['open_amount']) for row in draft['included_items']] == (
+            [(None, '50.00')] if september_paid else [(None, '50.00'), (9, '400.00')])
+        assert draft['included_items'][0]['due_date'] == '2026-05-15'
+        if change == 'repayment':
+            if scoped:
+                await book(ids, [{**pay('50.00'), 'year': None, 'month': None, 'value_date': date(2026, 9, 15)}], booked)
+            else:
+                owner_payment(ids, 'IN', '50.00', '2026-09-15', year=None, month=None)
+        elif change == 'reverse surplus':
+            if scoped:
+                await book(ids, [reverse('march'), {**pay('400.00', month=3), 'year': 2026,
+                                                   'value_date': date(2026, 3, 10)}], booked)
+            else:
+                response = await api.post(f"/api/payments/{booked['march']}/reverse")
+                assert response.status_code == 201, response.text
+                owner_payment(ids, 'IN', '400.00', '2026-03-10', year=2026, month=3)
+        if now is None:
+            issued = await issue(api, draft)
+            assert (issued['principal_amount'], issued['included_items']) == (principal, draft['included_items'])
+        else:
+            assert await refused(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 15.05.2026)', '50,00', now)
+
+
+@pytest.fixture
+def account_reads(monkeypatch):
+    """Record the money and period inputs of the two account engines, independent of order and payment-date display."""
+    reads = []
+
+    def inputs(charges, credits, as_of):
+        return (Counter((c.period_year, c.period_month, c.payment_type, c.amount, c.due_date) for c in charges),
+                Counter((p.payment_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month,
+                         p.value_date) for p in credits), as_of)
+
+    unit_account = payment_service.engine_unit_account
+    dunning_account = payment_service.dunning_account
+    select_period = payment_service.select_dunning_period
+
+    def unit_spy(charges, credits, holdings, **kwargs):
+        reads.append(('unit', inputs(charges, credits, kwargs['as_of']), kwargs['period']))
+        return unit_account(charges, credits, holdings, **kwargs)
+
+    def lease_spy(charges, credits, **kwargs):
+        reads.append(('lease', inputs(charges, credits, kwargs['as_of'])))
+        return dunning_account(charges, credits, **kwargs)
+
+    def period_spy(result, period):
+        reads.append(('period', period))
+        return select_period(result, period)
+
+    monkeypatch.setattr(payment_service, 'engine_unit_account', unit_spy)
+    monkeypatch.setattr(payment_service, 'dunning_account', lease_spy)
+    monkeypatch.setattr(payment_service, 'select_dunning_period', period_spy)
+    return reads
+
+
+async def assert_same_account(api, draft, reads):
+    creation = reads[:]
+    assert creation
+    reads.clear()
+    issued = await issue(api, draft)
+    assert issued['principal_amount'] == draft['principal_amount']
+    assert reads == creation
+
+
+async def test_account_inputs_are_the_same_for_a_scoped_lease(two_scopes, account_reads):
+    async with client(two_scopes) as api:
+        draft = await tenant_prepare(api, two_scopes, period=('2025-02-01', '2025-03-31'))
+        await assert_same_account(api, draft, account_reads)
+
+
+async def test_account_inputs_are_the_same_for_an_unscoped_lease(rent_world, account_reads):
+    async with api_client(rent_world) as api:
+        lease, _ = await unscoped_lease(api, rent_world)
+        draft = await _tenant_notice(api, rent_world, lease, *JANUARY)
+        await assert_same_account(api, draft, account_reads)
+
+
+async def test_account_inputs_are_the_same_for_a_scoped_owner_plan(owner_scopes, account_reads):
+    async with client(owner_scopes) as api:
+        draft = await prepare(api, owner_scopes)
+        await assert_same_account(api, draft, account_reads)
+
+
+async def test_account_inputs_are_the_same_for_scoped_levies_without_a_plan(levy_db, levy_fixture, account_reads):
+    await _grant_levy_actor(levy_db, levy_fixture)
+    async with levy_client(levy_fixture, 'actor') as api:
+        await two_levies(api, levy_fixture)
+        draft = await levy_draft(api, levy_fixture)
+        await assert_same_account(api, draft, account_reads)
+
+
+@pytest.mark.parametrize('with_plan', [True, False], ids=['with-plan', 'without-plan'])
+async def test_account_inputs_are_the_same_for_an_unscoped_owner(unscoped, account_reads, with_plan):
+    refund_without_a_year(unscoped, '50.00', '2026-03-10')
+    async with ownership_client(unscoped) as api:
+        draft = await unscoped_draft(api, unscoped, economic_plan_id=unscoped['plan'] if with_plan else None)
+        await assert_same_account(api, draft, account_reads)
+
+
+def refund_ledger(w, march):
+    for month in range(1, 10):
+        owner_payment(w, 'IN', march if month == 3 else '400.00', f'2026-{month:02d}-10', year=2026, month=month)
+    refund_without_a_year(w, '100.00', '2026-05-15')
+
+
+async def test_a_surplus_in_a_non_item_month_refuses_a_stale_unscoped_plan_draft(unscoped):
+    w = unscoped
+    refund_ledger(w, '400.00')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w, **REFUND_DATES)
+        assert draft['principal_amount'] == '100.00'
+        owner_payment(w, 'IN', '50.00', '2026-03-10', year=2026, month=3)
+        assert await refused(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 15.05.2026)', '100,00', '50,00')
+        fresh = await unscoped_draft(api, w, **REFUND_DATES)
+        assert fresh['principal_amount'] == '50.00'
+        assert (await issue(api, fresh))['principal_amount'] == '50.00'
+
+
+async def test_an_unscoped_draft_without_a_plan_has_no_assigned_surplus_for_refunds(unscoped):
+    w = unscoped
+    refund_ledger(w, '450.00')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w, economic_plan_id=None, **REFUND_DATES)
+        assert draft['principal_amount'] == '100.00'
+        assert await _count(w, 'SELECT economic_plan_id FROM dunning_notice WHERE id=:id', {'id': uuid.UUID(draft['id'])}) is None
+        owner_payment(w, 'IN', '50.00', '2026-03-10', year=2026, month=3)
+        assert (await issue(api, draft))['principal_amount'] == '100.00'
+        fresh = await unscoped_draft(api, w, economic_plan_id=None, **REFUND_DATES)
+        assert fresh['principal_amount'] == '100.00'
+        assert (await issue(api, fresh))['principal_amount'] == '100.00'
+
+
+async def test_an_unscoped_owner_plan_is_stored_internally_and_frozen_on_issue(unscoped, owner_scopes):
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        row = {'id': uuid.UUID(draft['id'])}
+        plan = uuid.UUID(w['plan'])
+        assert await _count(w, 'SELECT economic_plan_id FROM dunning_notice WHERE id=:id', row) == plan
+        with pytest.raises(DBAPIError, match='fk_dunning_notice_economic_plan'):
+            await mutate(text('UPDATE dunning_notice SET economic_plan_id=:plan WHERE id=:id'),
+                         {**row, 'plan': owner_scopes['plan']})
+        issued = await issue(api, draft)
+        stored_items = await _count(w, 'SELECT included_items FROM dunning_notice WHERE id=:id', row)
+        fetched = (await api.get(f"/api/dunning/{draft['id']}")).json()
+        for shown in (draft, issued, fetched):
+            assert 'economic_plan_id' not in shown
+            assert all('economic_plan_id' not in item and str(plan) not in str(item) for item in shown['included_items'])
+        assert all('economic_plan_id' not in item and str(plan) not in str(item) for item in stored_items)
+        letter = build_dunning_html(DunningNotice(
+            level=1, issue_date=date(2026, 3, 20), due_date=date(2026, 4, 3), principal_amount=Decimal('400.00'),
+            fee_amount=Decimal('0.00'), total_amount=Decimal('400.00'), interest_amount=Decimal('0.00'),
+            included_items=stored_items, status='issued', economic_plan_id=plan))
+        assert 'economic_plan_id' not in letter and str(plan) not in letter
+        with pytest.raises(DBAPIError, match='Immutability: Cannot change economic_plan_id on issued dunning_notice'):
+            await mutate(text('UPDATE dunning_notice SET economic_plan_id=NULL WHERE id=:id'), row)
+        assert await _count(w, 'SELECT economic_plan_id FROM dunning_notice WHERE id=:id', row) == plan
+
+
+async def test_a_scoped_plan_stays_in_the_scope_context(owner_scopes):
+    async with client(owner_scopes) as api:
+        draft = await prepare(api, owner_scopes)
+        row = {'id': uuid.UUID(draft['id'])}
+        assert await _count(owner_scopes, 'SELECT economic_plan_id FROM dunning_notice WHERE id=:id', row) is None
+        assert await _count(owner_scopes, 'SELECT economic_plan_id FROM dunning_scope_context WHERE dunning_notice_id=:id',
+                            row) == owner_scopes['plan']
+
+
+async def test_a_tenant_notice_cannot_store_a_plan(rent_world, unscoped):
+    async with api_client(rent_world) as api:
+        lease, _ = await unscoped_lease(api, rent_world)
+        draft = await _tenant_notice(api, rent_world, lease, *JANUARY)
+        row = {'id': uuid.UUID(draft['id']), 'plan': uuid.UUID(unscoped['plan'])}
+        assert await _count(rent_world, 'SELECT economic_plan_id FROM dunning_notice WHERE id=:id', row) is None
+        with pytest.raises(DBAPIError, match='ck_dunning_notice_plan_unit'):
+            await mutate(text('UPDATE dunning_notice SET economic_plan_id=:plan WHERE id=:id'), row)
+
+
+PLAN_MIGRATION = 'migrations.versions.0249_dunning_notice_plan'
+
+
+async def test_a_legacy_unscoped_draft_stays_plan_less_through_the_upgrade(unscoped):
+    import importlib
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    w = unscoped
+    refund_ledger(w, '450.00')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w, economic_plan_id=None, **REFUND_DATES)
+        assert draft['principal_amount'] == '100.00'
+        row = {'id': uuid.UUID(draft['id'])}
+        migration = importlib.import_module(PLAN_MIGRATION)
+        engine = _sync_engine()
+        try:
+            with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+                point = connection.begin_nested()
+                try:
+                    connection.execute(text('CREATE TEMP TABLE legacy_draft AS SELECT * FROM dunning_notice WHERE id=:id'), row)
+                    connection.execute(text('TRUNCATE public.dunning_notice CASCADE'))
+                    connection.execute(text('INSERT INTO dunning_notice SELECT * FROM legacy_draft'))
+                    connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                    original = connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n'))
+                    migration.downgrade()
+                    function_sql = text("SELECT pg_get_functiondef('trg_dunning_notice_immutability()'::regprocedure)")
+                    before = connection.scalar(function_sql)
+                    legacy = connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n'))
+                    assert 'economic_plan_id' not in legacy
+                    migration.upgrade()
+                    assert connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n')) == {**legacy, 'economic_plan_id': None} == original
+                    migration.downgrade()
+                    assert connection.scalar(function_sql) == before
+                finally:
+                    point.rollback()
+        finally:
+            engine.dispose()
+        assert (await issue(api, draft))['principal_amount'] == '100.00'
+
+
+@pytest.mark.parametrize('cancelled', [False, True], ids=['issued', 'cancelled'])
+async def test_downgrade_refuses_to_lose_a_frozen_plan(unscoped, cancelled):
+    import importlib
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    async with ownership_client(unscoped) as api:
+        draft = await unscoped_draft(api, unscoped)
+        if not cancelled:
+            await issue(api, draft)
+    row = {'id': uuid.UUID(draft['id'])}
+    migration = importlib.import_module(PLAN_MIGRATION)
+    engine = _sync_engine()
+    try:
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            point = connection.begin_nested()
+            try:
+                connection.execute(text('CREATE TEMP TABLE frozen_plan AS SELECT * FROM dunning_notice WHERE id=:id'), row)
+                connection.execute(text('TRUNCATE public.dunning_notice CASCADE'))
+                connection.execute(text('INSERT INTO dunning_notice SELECT * FROM frozen_plan'))
+                if cancelled:
+                    connection.execute(text('UPDATE dunning_notice SET cancelled_at=now() WHERE id=:id'), row)
+                connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                with pytest.raises(DBAPIError, match='Cannot downgrade 0249'):
+                    with connection.begin_nested():
+                        migration.downgrade()
             finally:
                 point.rollback()
     finally:

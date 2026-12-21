@@ -149,7 +149,11 @@ class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
 
-    # CHECK constraints + trigger live in migrations 0019 and 0228.
+    # The plan an owner draft without an accounting scope read (#1439). Scoped drafts keep it in their context; the
+    # composite foreign key and index live in revision 0249. Older drafts and drafts made without a plan keep null here.
+    economic_plan_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+    # CHECK constraints + trigger live in migrations 0019, 0228 and 0249.
 
 
 # Read-only canonical scope; never a mutable attribute of the frozen letter.

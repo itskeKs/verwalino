@@ -9,15 +9,19 @@ written by hand from the rule: open = Soll - Ist, a Storno and a reversed bookin
 counts negative, a position without a Soll is made by its payments alone.
 """
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from hypothesis import example, given, strategies as st
 
 from app.engine import dunning
 from app.engine.mietkonto import (
     ExpectedCharge, PaymentInput, account_statement, special_levy_expected_charges,
 )
+from app.engine.types import OwnerPeriodInput
+from app.engine.unit_account import unit_account
 
 pytestmark = pytest.mark.no_db
 
@@ -79,6 +83,48 @@ def test_a_refund_without_a_claim_has_no_soll_and_is_made_by_its_payment_alone()
     assert dunning.frozen_soll_charges(items, OWNER) == []
     now = principals_at_issue(items, [refund])
     assert now[dunning.item_identity(items[0])] == D("100.00")
+
+
+def unit_dunning_items(charges, payments):
+    account = unit_account(charges, payments, [OwnerPeriodInput(uuid.UUID(int=1), OWNER, date(2026, 1, 1), None, None)],
+                           as_of=date(2026, 10, 1), period=(date(2026, 1, 1), date(2026, 9, 30)), for_dunning=True)
+    return [entry.item for entry in account.items]
+
+
+@given(months=st.lists(st.tuples(st.sampled_from([0, 300, 400, 500]), st.integers(0, 650)), min_size=12, max_size=12),
+       refunds=st.tuples(st.integers(1, 300), st.integers(1, 300)), repayment=st.integers(0, 100))
+@example(months=[(400, 400), (400, 400), (400, 450)] + [(400, 400)] * 8 + [(400, 0)], refunds=(100, 25), repayment=0)
+def test_unchanged_unit_ledger_keeps_every_drafted_principal(months, refunds, repayment):
+    charges = [hausgeld(month, str(soll)) for month, (soll, _) in enumerate(months, 1) if soll]
+    payments = [replace(paid(str(amount), month), value_date=date(2026, month, 10))
+                for month, (_, amount) in enumerate(months, 1) if amount]
+    payments += [replace(paid(str(amount), None, direction='OUT'), period_year=None, value_date=date(2026, month, 15))
+                 for month, amount in zip((5, 7), refunds)]
+    if repayment:
+        payments.append(replace(paid(str(repayment), None), period_year=None, value_date=date(2026, 10, 5)))
+    items = dunning.find_overdue_items(unit_dunning_items(charges, payments), date(2026, 10, 1))
+    recheck_charges = dunning.overlay_frozen_charges(charges, dunning.frozen_soll_charges(items, OWNER))
+    now = dunning.open_principal_by_item(unit_dunning_items(recheck_charges, payments))
+    assert [now[dunning.item_identity(item)] for item in items] == [item.open_amount for item in items]
+
+
+def test_frozen_charge_overrides_its_month_and_other_months_keep_the_live_soll():
+    live = [hausgeld(3, '450.00'), hausgeld(4, '400.00')]
+    frozen = [replace(hausgeld(3), due_date=date(2026, 3, 5))]
+    assert dunning.overlay_frozen_charges(live, frozen) == [live[1], frozen[0]]
+
+
+def test_a_nonitem_charge_change_alters_the_refund_surplus_at_recheck():
+    charges = [hausgeld(3), hausgeld(9)]
+    payments = [replace(paid('450.00', 3), value_date=date(2026, 3, 10)),
+                replace(paid('100.00', None, direction='OUT'), period_year=None, value_date=date(2026, 5, 15)),
+                replace(paid('900.00', 8), value_date=date(2026, 8, 10))]  # no August Soll: no refund surplus
+    items = dunning.find_overdue_items(unit_dunning_items(charges, payments), date(2026, 10, 1))
+    assert [item.open_amount for item in items] == [D('50.00'), D('400.00')]
+    live = [hausgeld(3, '425.00'), hausgeld(9)]
+    recheck_charges = dunning.overlay_frozen_charges(live, dunning.frozen_soll_charges(items, OWNER))
+    now = dunning.open_principal_by_item(unit_dunning_items(recheck_charges, payments))
+    assert [now[dunning.item_identity(item)] for item in items] == [D('75.00'), D('400.00')]
 
 
 # --- the Hausgeld of a month: the paid amount is read again ---------------------------------------------------------
