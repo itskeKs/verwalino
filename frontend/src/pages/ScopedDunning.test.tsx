@@ -5,6 +5,7 @@ import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
 import { DunningNoticesPage } from "./DunningNoticesPage";
 import { DunningNoticeDetailPage } from "./DunningNoticeDetailPage";
 import * as endpoints from "../api/endpoints";
+import type { OpenItemsContext } from "../lib/openItemsNavigation";
 import { ApiError } from "../api/client";
 import { OpenItemsPage } from "./OpenItemsPage";
 import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
@@ -92,30 +93,91 @@ it("shows the complete selected tenant option below the selector without changin
   expect(within(tenantSelect.closest("label")!.parentElement!).getByText(option.textContent!, { selector: "p" })).toBeVisible();
 });
 
-it("drops the original open-items return link when a different tenant's draft is created", async () => {
-  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }, { id: "tenant-2", person_id: "person-2" }] as never);
-  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person", first_name: "Test", last_name: "Person" }, { id: "person-2", first_name: "Andere", last_name: "Person" }] as never);
-  vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2025-01-01" }, { id: "other", tenant_profile_id: "tenant-2", unit_id: "unit-2", valid_from: "2025-01-01" }] as never);
-  const created = { ...notice, organization_id: "org", tenant_profile_id: "tenant-2", issue_date: "2026-04-15", due_date: "2026-04-30" };
+const openItems: OpenItemsContext = { sessionKey: "org:user:CLERK", leaseId: "lease", tenantId: "tenant", periodStart: "2026-04-01", periodEnd: "2026-04-30", scopeId: "scope", periodBalance: "100,00 €", focus: "draft" };
+
+async function renderOpenItemsDraft(source: OpenItemsContext = openItems, tenantId = "tenant", scopeId: string | null = "scope") {
+  const created = { ...notice, accounting_scope_id: scopeId, organization_id: "org", tenant_profile_id: tenantId, issue_date: "2026-04-15", due_date: "2026-04-30" };
   vi.mocked(endpoints.createDunningForTenant).mockResolvedValue(created as never);
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue(created as never);
   render(<MemoryRouter initialEntries={[{
     pathname: "/mahnungen", search: "?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&period_start=2026-04-01&period_end=2026-04-30&accounting_scope_id=scope",
-    state: { openItems: { sessionKey: "org:user:CLERK", leaseId: "lease", tenantId: "tenant", periodStart: "2026-04-01", periodEnd: "2026-04-30", scopeId: "scope", periodBalance: "100,00 €", focus: "draft" } },
+    state: { openItems: source },
   }]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
-  await screen.findByRole("region", { name: "Auswahl aus den offenen Posten" });
-  await waitFor(() => expect(screen.getByLabelText("Mieter *")).toHaveValue("tenant"));
-  fireEvent.change(screen.getByLabelText("Mieter *"), { target: { value: "tenant-2" } });
-  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
-  await screen.findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
+  if (source === openItems) expect(screen.getByRole("region", { name: "Auswahl aus den offenen Posten" })).toBeVisible();
+}
+
+function expectNoContextCard() {
+  expect(screen.queryByRole("region", { name: "Auswahl aus den offenen Posten" })).toBeNull();
+}
+
+async function createWithoutReturnLink(expected: Record<string, string | null>) {
+  expectNoContextCard();
   const submit = screen.getByRole("button", { name: "Entwurf anlegen" });
   await waitFor(() => expect(submit).toBeEnabled());
   fireEvent.click(submit);
   expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
-  expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ tenant_profile_id: "tenant-2", lease_agreement_id: "other" }));
+  expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining(expected));
   expect(screen.queryByRole("link", { name: /Zurück zu den offenen Posten/ })).toBeNull();
   expect(screen.getByText("Auswahl beim Anlegen")).toBeVisible();
+}
+
+it.each([
+  ["Zeitraum bis *", "period_end", "2026-04-29"],
+  ["Zeitraum von *", "period_start", "2026-04-02"],
+])("drops the open-items context when only %s changes", async (label, field, value) => {
+  await renderOpenItemsDraft();
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  await createWithoutReturnLink({ [field]: value, accounting_scope_id: "scope" });
+});
+
+it("drops the open-items context when only the lease changes for the same tenant", async () => {
+  await renderOpenItemsDraft();
+  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
+  await screen.findByRole("option", { name: /Mietkreis/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await createWithoutReturnLink({ tenant_profile_id: "tenant", lease_agreement_id: "other", accounting_scope_id: "scope" });
+});
+
+it("drops the open-items context when only the saved tenant differs from the prefill", async () => {
+  // Changing the tenant selector also clears the lease and scope.
+  await renderOpenItemsDraft({ ...openItems, tenantId: "tenant-2" });
+  await createWithoutReturnLink({ tenant_profile_id: "tenant", lease_agreement_id: "lease", accounting_scope_id: "scope" });
+});
+
+it("drops the open-items context when only the scope changes", async () => {
+  await renderOpenItemsDraft(openItems, "tenant", null);
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "" } });
+  await createWithoutReturnLink({ accounting_scope_id: null });
+});
+
+it("keeps the open-items card hidden after switching to owner and back", async () => {
+  await renderOpenItemsDraft();
+  const recipient = screen.getByLabelText("Empfängertyp *");
+  fireEvent.change(recipient, { target: { value: "owner" } });
+  expectNoContextCard();
+  fireEvent.change(recipient, { target: { value: "tenant" } });
+  expectNoContextCard();
+});
+
+it("hides the open-items card for an owner even if history matches the reset tenant form", async () => {
+  // Switching recipient resets every tenant field. Only synthetic history can match that empty form.
+  const year = new Date().getFullYear();
+  await renderOpenItemsDraft({ ...openItems, tenantId: "", leaseId: "", scopeId: null, periodStart: `${year}-01-01`, periodEnd: `${year}-12-31` });
+  fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
+  expectNoContextCard();
+});
+
+it("drops the original open-items return link when a different tenant's draft is created", async () => {
+  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }, { id: "tenant-2", person_id: "person-2" }] as never);
+  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person", first_name: "Test", last_name: "Person" }, { id: "person-2", first_name: "Andere", last_name: "Person" }] as never);
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2025-01-01" }, { id: "other", tenant_profile_id: "tenant-2", unit_id: "unit-2", valid_from: "2025-01-01" }] as never);
+  await renderOpenItemsDraft(openItems, "tenant-2");
+  fireEvent.change(screen.getByLabelText("Mieter *"), { target: { value: "tenant-2" } });
+  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
+  await screen.findByRole("option", { name: /Mietkreis/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await createWithoutReturnLink({ tenant_profile_id: "tenant-2", lease_agreement_id: "other" });
 });
 
 it.each([
