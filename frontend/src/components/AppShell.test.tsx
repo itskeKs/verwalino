@@ -187,3 +187,76 @@ it("anchors the Warm navigation panel to the trigger and aligns it below the sum
   expect(shellCss).toMatch(/\.navigation-more\s*\{\s*position:\s*relative/);
   expect(shellCss).toMatch(/\.navigation-more > \.navigation-groups\s*\{[^{}]*top:\s*100%;[^{}]*inset-inline:\s*auto 0/);
 });
+
+it("uses the work layout on the bank transactions route with a trailing slash", () => {
+  shell(true, "/bankkonten/a/umsaetze/", "warm");
+  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
+  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith("not all and (min-width: 900px)");
+});
+
+// jsdom does not implement the visibility of the content slot of closed native details.
+function emulateDetailsVisibility() {
+  render(<style>{"details:not([open]) > :not(summary) { display: none; }"}</style>);
+}
+
+it.each([
+  ["klar", true, "/bankkonten/a/umsaetze"],
+  ["klar", false, "/bankkonten/a/umsaetze/"],
+  ["warm", true, "/bankkonten/a/umsaetze/"],
+  ["warm", false, "/bankkonten/a/umsaetze"],
+] as const)("keeps further areas closed on the bank work page (%s, desktop: %s, %s)", async (theme, desktop, path) => {
+  emulateDetailsVisibility();
+  shell(desktop, path, theme);
+  const user = userEvent.setup();
+  const toggle = screen.getByRole("button", { name: "Navigation umschalten" });
+  if (!desktop) await user.click(toggle);
+  const nav = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  const summary = within(nav).getByText("Weitere Bereiche");
+  const disclosure = summary.closest("details")!;
+  expect(disclosure.open).toBe(false);
+  expect(within(nav).queryByRole("link", { name: "Bankkonten" })).not.toBeInTheDocument();
+  summary.focus();
+  await user.tab();
+  expect(disclosure.contains(document.activeElement)).toBe(false);
+
+  await user.click(summary);
+  expect(disclosure.open).toBe(true);
+  const bank = within(nav).getByRole("link", { name: "Bankkonten" });
+  expect(bank).toBeVisible();
+  await user.click(summary);
+  expect(disclosure.open).toBe(false);
+  expect(bank).not.toBeVisible();
+  await user.click(summary);
+  bank.closest("details")!.querySelector("summary")!.focus();
+  await user.tab();
+  expect(bank).toHaveFocus();
+  await user.keyboard("{Escape}");
+  if (desktop) {
+    expect(disclosure.open).toBe(false);
+    expect(summary).toHaveFocus();
+  } else {
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+    await user.click(toggle);
+  }
+  const reopenedNav = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  const reopenedSummary = within(reopenedNav).getByText("Weitere Bereiche");
+  expect(reopenedSummary.closest("details")!.open).toBe(false);
+  await user.click(reopenedSummary);
+  await user.click(within(reopenedNav).getByRole("link", { name: "Heute" }));
+  if (!desktop) await user.click(toggle);
+  const todayNav = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  expect(within(todayNav).getByText("Weitere Bereiche").closest("details")!.open).toBe(false);
+  expect(within(todayNav).queryByRole("link", { name: "Bankkonten" })).not.toBeInTheDocument();
+});
+
+it("closes Heute's desktop disclosure on Escape and returns focus to its summary", async () => {
+  shell(true);
+  const user = userEvent.setup();
+  const summary = screen.getByText("Weitere Bereiche");
+  await user.click(summary);
+  expect(summary.closest("details")!.open).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(summary.closest("details")!.open).toBe(false);
+  expect(summary).toHaveFocus();
+});

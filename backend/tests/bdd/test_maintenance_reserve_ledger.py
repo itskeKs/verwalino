@@ -892,6 +892,7 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await capture('imported-payment-edit', width)
             await page.get_by_role('button', name='Abbrechen', exact=True).click()
             await browser_world.visit(f"/bankkonten/{w['bank_giro']}/umsaetze")
+            await page.get_by_role('button', name='Umsatz prüfen', exact=False).first.click()
             await page.get_by_role('button', name='Aufteilen', exact=True).click()
             await page.get_by_label('Zuordnen als', exact=True).select_option('payment')
             await page.get_by_label('Zahlungstyp', exact=True).select_option('RUECKLAGENENTNAHME')

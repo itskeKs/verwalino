@@ -27,6 +27,20 @@ def transaction(browser, purpose):
     return transactions(browser).get_by_role("row").filter(has=browser.page.get_by_role("cell", name=purpose, exact=True))
 
 
+async def review_transaction(page, row):
+    await row.get_by_role("button", name="Umsatz prüfen", exact=False).click()
+    dossier = page.get_by_role("region", name="Umsatzakte", exact=True)
+    await expect(dossier).to_be_visible()
+    return dossier
+
+
+async def return_to_transactions(page):
+    back = button(page, "Zurück zu den Umsätzen")
+    if await back.is_visible():
+        await back.click()
+    await expect(field(page, "Status")).to_be_visible()
+
+
 async def open_transactions(browser):
     await browser.visit("/bankkonten")
     page = browser.page
@@ -147,7 +161,7 @@ async def assign_sparkasse_cost(browser_world, width):
     await page.set_viewport_size({'width': width, 'height': 1000})
     row = transaction(browser_world, 'Abschlag Allgemeinstrom Musterstr 1').filter(
         has=page.get_by_role('cell', name='15.01.2026', exact=True))
-    await button(row, 'Aufteilen').click()
+    await button(await review_transaction(page, row), 'Aufteilen').click()
     await field(page, 'Kostenposition').select_option(browser_world.world.data['electricity_cost']['id'])
     await expect(page.get_by_text('Nach Zuordnung noch offen: 0,00 €', exact=True)).to_be_visible()
     await button(page.get_by_role('dialog'), 'Kostenposition zuordnen').click()
@@ -159,7 +173,7 @@ async def assign_sparkasse_cost(browser_world, width):
 async def assign_electricity(browser, number):
     await open_transactions(browser)
     page = browser.page
-    await button(transaction(browser, f'Stromabschlag {number}'), 'Aufteilen').click()
+    await button(await review_transaction(page, transaction(browser, f'Stromabschlag {number}')), 'Aufteilen').click()
     dialog = page.get_by_role('dialog', name='Umsatz aufteilen')
     await expect(dialog).to_be_visible()
     if await field(page, 'Kostenposition').count():
@@ -226,7 +240,10 @@ def electricity_year(world, total):
 @browser_step
 async def accept_suggestion(browser_world):
     await open_transactions(browser_world)
-    await button(transaction(browser_world, "Warmmiete Januar 2026"), "Vorschlag übernehmen").click()
+    dossier = await review_transaction(browser_world.page, transaction(browser_world, "Warmmiete Januar 2026"))
+    await button(dossier, "Vorschlag übernehmen").click()
+    await expect(field(browser_world.page, "Status")).to_be_visible()
+    await expect(browser_world.page.get_by_role("status")).to_contain_text("Umsatz zugeordnet.")
     await expect(transaction(browser_world, "Warmmiete Januar 2026")).to_have_count(0)
 
 
@@ -250,7 +267,7 @@ async def january_paid(browser_world):
 async def split_receipt(browser_world):
     await open_transactions(browser_world)
     page = browser_world.page
-    await button(transaction(browser_world, "Warmmiete Februar 2026"), "Aufteilen").click()
+    await button(await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026")), "Aufteilen").click()
     dialog = page.get_by_role("dialog", name="Umsatz aufteilen", exact=True)
     amounts = field(dialog, "Betrag (EUR)")
     await amounts.nth(0).fill("500.00")
@@ -262,7 +279,10 @@ async def split_receipt(browser_world):
 @when("the manager ignores the unrelated receipt")
 @browser_step
 async def ignore_receipt(browser_world):
-    await button(transaction(browser_world, "Nichtmiete ignorieren"), "Ignorieren").click()
+    dossier = await review_transaction(browser_world.page, transaction(browser_world, "Nichtmiete ignorieren"))
+    await button(dossier, "Ignorieren").click()
+    await expect(field(browser_world.page, "Status")).to_be_visible()
+    await expect(browser_world.page.get_by_role("status")).to_contain_text("Umsatz ignoriert.")
     await expect(transaction(browser_world, "Nichtmiete ignorieren")).to_have_count(0)
 
 
@@ -273,7 +293,9 @@ async def assigned_filters(browser_world):
     await page.reload()
     await field(page, "Status").select_option("ZUGEORDNET")
     await expect(transaction(browser_world, "Warmmiete Februar 2026")).to_contain_text("Zugeordnet")
-    await expect(button(transaction(browser_world, "Warmmiete Februar 2026"), "Aufteilen")).to_have_count(0)
+    dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
+    await expect(button(dossier, "Aufteilen")).to_have_count(0)
+    await return_to_transactions(page)
     await field(page, "Status").select_option("IGNORIERT")
     await expect(transaction(browser_world, "Nichtmiete ignorieren")).to_contain_text("Ignoriert")
     await field(page, "Status").select_option("")
@@ -327,8 +349,11 @@ async def sparkasse_anna_receipt(browser_world):
     row = anna_april_receipt(browser_world)
     await expect(row).to_have_count(1)
     await expect(row.get_by_role("cell").nth(0)).to_have_text("07.04.2026")
-    for value in ("Anna Beispiel", "DE89 3704 0044 0532 0130 00", "800,00 €"):
+    for value in ("Anna Beispiel", "800,00 €"):
         await expect(row.get_by_role("cell", name=value, exact=True)).to_be_visible()
+    dossier = await review_transaction(browser_world.page, row)
+    await expect(dossier).to_contain_text("IBAN: DE89 3704 0044 0532 0130 00")
+    await return_to_transactions(browser_world.page)
 
 
 @then("Anna's April receipt visibly suggests her lease")
@@ -336,9 +361,10 @@ async def sparkasse_anna_receipt(browser_world):
 async def sparkasse_anna_suggestion(browser_world):
     page = browser_world.page
     row = anna_april_receipt(browser_world)
-    await expect(row.locator("strong")).to_contain_text("Anna Beispiel")
-    await expect(button(row, "Vorschlag übernehmen")).to_be_visible()
-    await button(row, "Aufteilen").click()
+    dossier = await review_transaction(page, row)
+    await expect(dossier.locator("strong")).to_contain_text("Anna Beispiel")
+    await expect(button(dossier, "Vorschlag übernehmen")).to_be_visible()
+    await button(dossier, "Aufteilen").click()
     dialog = page.get_by_role("dialog", name="Umsatz aufteilen", exact=True)
     targets = field(dialog, "Mietvertrag")
     await expect(targets).to_have_count(2)
@@ -347,6 +373,7 @@ async def sparkasse_anna_suggestion(browser_world):
             "Anna Beispiel · Einheit Wohnung 1 · ab 01.01.2026 (laufend)"
         )
     await button(dialog, "Abbrechen").click()
+    await return_to_transactions(page)
 
 
 @then("the browser shows 31 duplicate transactions and no new transactions")
@@ -406,7 +433,7 @@ async def submit_invalid_deposit(browser_world, width):
     b = browser_world
     await b.page.set_viewport_size({"width": width, "height": 640 if width == 360 else 900})
     await open_transactions(b)
-    await button(transaction(b, "Kaution Sonnenhof"), "Aufteilen").click()
+    await button(await review_transaction(b.page, transaction(b, "Kaution Sonnenhof")), "Aufteilen").click()
     dialog = deposit_split(b)
     await field(dialog, "Zahlungstyp").select_option("KAUTION")
     await field(dialog, "Mietvertrag").select_option(b.world.data["leases"][0]["id"])
