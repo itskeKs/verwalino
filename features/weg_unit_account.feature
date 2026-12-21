@@ -47,7 +47,7 @@ Feature: The Hausgeld account is kept per unit
 
   Scenario: A levy paid after its due month without a period is credited by the open levy and settles it
     Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
-    And the Fristenmonitor of 20 July 2026 counts its overdue items
+    And the Fristenmonitor of 20 July 2026 reports a positive open-item count marked as overdue
     And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
     When the manager opens the Hausgeld account of unit 2 from 1 January to 31 December 2026
     Then the levy of the account is settled with 400 euros
@@ -59,7 +59,7 @@ Feature: The Hausgeld account is kept per unit
   Scenario: Two levies paid late one after the other without a period are both settled
     Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
     And a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA
-    And the Fristenmonitor of 20 October 2026 counts its overdue items
+    And the Fristenmonitor of 20 October 2026 reports a positive open-item count marked as overdue
     And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
     And Bernd Brandt paid 400 euros Sonderzahlung on 15 October 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
     When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
@@ -73,7 +73,7 @@ Feature: The Hausgeld account is kept per unit
   Scenario: Two levies paid late are settled whatever the order in which the payments were booked
     Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
     And a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA
-    And the Fristenmonitor of 20 October 2026 counts its overdue items
+    And the Fristenmonitor of 20 October 2026 reports a positive open-item count marked as overdue
     And Bernd Brandt paid 400 euros Sonderzahlung on 15 October 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
     And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
     When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026

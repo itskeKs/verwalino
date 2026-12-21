@@ -614,8 +614,8 @@ The worklist combines open tasks due through the next seven Berlin calendar days
 and overdue or due entries from the deadline monitor. A property filter and “Meine
 Aufgaben” use the existing task API filters. “Fristen” shows only deadlines and fetches no task pages.
 The property filter keeps the organization-wide “Überfällige offene Posten” row
-in the list and the metric strip. The monitor reports a positive count as one
-“Fällig” entry. Only entries with status `OVERDUE` count as “Überfällig”.
+in the list and the metric strip. For a positive count the monitor returns one
+`OVERDUE` entry. The list and header count it once as “Überfällig”.
 Search checks titles, properties, units, assignees and available context, including
 lease dates in the displayed German date format. Each search
 batch reads up to five task pages of 50, with a continuation when more are available.
@@ -1737,13 +1737,16 @@ imports and on a design token nothing reads.
   `MoreResults` in `ListSearch.tsx`. Export previews (`DatevExport`, `SepaExport`, `ReportsPage`) use
   unclassed tables inside `overflow-x-auto`.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum:
-  Heute groups records under “Überfällig” and “Fällig”. Mandate types in `MandatePage.tsx`
+  Heute groups records under “Überfällig” and “Fällig”. A positive overdue-open-item count
+  appears under “Überfällig” and uses the destructive “Überfällig” badge in the Fristenmonitor.
+  Mandate types in `MandatePage.tsx`
   (WEG primary, MIET success, SEV warning); `components/SourceBadge.tsx` (E-Rechnung primary, PDF-Import
   info, Manuell default, unknown outline); legacy maps `STATUS_CSS` in `CostEntriesPage.tsx` and
   `SettlementsPage.tsx`. `InvoiceProcessingStatus.tsx` and the rule pill in `knowledge/RuleCard.tsx` are
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
 - **Heute metrics.** The date and heading sit next to a four-column metric strip, which wraps to
-  two columns on phones. “Überfällige Posten” uses the existing deadline monitor count. A successful
+  two columns on phones. A positive “Überfällige Posten” count adds one overdue entry to “Fristen
+  überfällig”. “Überfällige Posten” displays the underlying count. A successful
   no-overdue result becomes zero in an unscoped legacy or MIET view. A WEG view without a reported
   count shows “Für diesen Bereich nicht ausgewiesen”. Failed or unavailable data shows “Nicht verfügbar”.
   Dashboard rent metrics remain under “Mietkennzahlen”.

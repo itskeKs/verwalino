@@ -17,7 +17,7 @@ Scope (SDD section 12, roadmap M9):
      calendar date the way 556 III does; "promptly after year end" is the norm.
      We use a provisional offset (default: end of the following year).
   3. Wirtschaftsplan for the COMING year: due per WEG; PROVISIONAL due date.
-  4. Overdue open items (count, from M6) -- nachrichtlich.
+  4. Overdue open items (aggregate count, from M6).
   5. Beleg-Aufbewahrung (retention_until) -- nachrichtlich (informational).
 
 Output: a flat list of DeadlineItem (kind, reference, due_date, status). The
@@ -44,7 +44,7 @@ KIND_BK_ABRECHNUNG = "BK_ABRECHNUNG"          # section 556 III BGB (HARD)
 KIND_WEG_JAHRESABRECHNUNG = "WEG_JAHRESABRECHNUNG"  # [section 18/fachlich]
 KIND_WEG_VERMOEGENSBERICHT = "WEG_VERMOEGENSBERICHT"  # [section 18/fachlich]
 KIND_WIRTSCHAFTSPLAN = "WIRTSCHAFTSPLAN"      # coming year, [section 18/fachlich]
-KIND_OFFENE_POSTEN = "OFFENE_POSTEN"          # overdue items (nachrichtlich)
+KIND_OFFENE_POSTEN = "OFFENE_POSTEN"          # overdue-item aggregate
 KIND_BELEG_AUFBEWAHRUNG = "BELEG_AUFBEWAHRUNG"  # retention (nachrichtlich)
 
 # ---------------------------------------------------------------------------
@@ -53,8 +53,8 @@ KIND_BELEG_AUFBEWAHRUNG = "BELEG_AUFBEWAHRUNG"  # retention (nachrichtlich)
 STATUS_OK = "OK"            # done / no action (e.g. a finalized settlement exists)
 STATUS_UPCOMING = "UPCOMING"  # due in the future, within the look-ahead window
 STATUS_DUE = "DUE"          # due now / very soon (within DUE_SOON_DAYS of deadline)
-STATUS_OVERDUE = "OVERDUE"  # deadline passed without fulfilment
-STATUS_INFO = "INFO"        # purely informational (retention, open-item count)
+STATUS_OVERDUE = "OVERDUE"  # deadline passed without fulfilment, or a positive overdue-item count
+STATUS_INFO = "INFO"        # purely informational (retention)
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional rule parameters -- must be validated by a
@@ -164,11 +164,11 @@ class WirtschaftsplanObligationInput:
 
 @dataclass(frozen=True)
 class OverdueItemsInput:
-    """Nachrichtlich: the count of overdue open items (from the M6 derivation).
+    """The count of overdue open items (from the M6 derivation).
 
     The service runs the M6 account_statement + find_overdue_items per
-    lease/owner and supplies the aggregate count + total. The engine only
-    surfaces it as an INFO/DUE item (it does not recompute Mahnwesen).
+    lease/owner and supplies the aggregate count. The engine surfaces it as an
+    OVERDUE/OK item (it does not recompute Mahnwesen).
     """
 
     overdue_item_count: int
@@ -199,7 +199,7 @@ class DeadlineItem:
 
     `kind`       -- one of the KIND_* constants.
     `reference`  -- human-readable subject (property name + period / year).
-    `due_date`   -- the (possibly provisional) deadline; None for pure INFO.
+    `due_date`   -- the (possibly provisional) deadline; None for undated entries.
     `status`     -- one of the STATUS_* constants.
     `is_statutory` -- True only for the HARD section 556 III BK deadline.
     `is_provisional` -- True where the deadline rule is [section 18/fachlich].
@@ -428,12 +428,12 @@ def evaluate_wirtschaftsplan_obligations(
 
 
 # ===========================================================================
-# Overdue open items + retention -- nachrichtlich.
+# Overdue open items + informational retention.
 # ===========================================================================
 def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
-    """Surface the overdue-open-item count as a single DUE/INFO item (M6/M7).
+    """Surface the overdue-open-item count as a single OVERDUE/OK item (M6/M7).
 
-    > 0 overdue items -> STATUS_DUE (action: consider Mahnwesen). 0 -> STATUS_OK.
+    > 0 overdue items -> STATUS_OVERDUE (action: consider Mahnwesen). 0 -> STATUS_OK.
     No deadline date (it is a running aggregate, not a single Frist).
     """
     if overdue.overdue_item_count <= 0:
@@ -451,7 +451,7 @@ def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
             kind=KIND_OFFENE_POSTEN,
             reference="Überfällige offene Posten",
             due_date=None,
-            status=STATUS_DUE,
+            status=STATUS_OVERDUE,
             detail=f"{overdue.overdue_item_count} überfällige(r) Posten (Mahnwesen prüfen).",
         )
     ]

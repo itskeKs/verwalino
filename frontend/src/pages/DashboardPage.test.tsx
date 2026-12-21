@@ -24,7 +24,8 @@ vi.mock("../components/AccountingScopeSelector", () => ({
   ),
 }));
 const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// The page counts days in Europe/Berlin; a local-date helper is a day early on a UTC machine before Berlin midnight.
+const iso = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(d);
 const task: Task = { id: "task", organization_id: "org", created_by: "user", assigned_user_id: "user", title: "Morgen erledigen", note: "", due_date: iso(tomorrow), completed: false, property_id: null, unit_id: null, lease_agreement_id: null, property_name: null, unit_number: null, lease_label: null, assigned_user_name: "Anna", created_at: "2026-10-21", updated_at: "2026-10-21" };
 function show(role = "CLERK") { return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><DashboardPage /></MemoryRouter></AuthCtx.Provider>); }
 beforeEach(() => {
@@ -731,16 +732,17 @@ it("does not fetch task pages under the deadline filter, even with a search", as
   expect(endpoints.listTasks).not.toHaveBeenCalled();
 });
 
-it("keeps organization-wide open items in the due group and metric under a property filter", async () => {
+it("keeps organization-wide open items in the overdue group and metric under a property filter", async () => {
   withHausgeld();
-  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "DUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
+  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "OVERDUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
   show();
   await screen.findByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Objekt" }), { target: { value: "weg" } });
   fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
   const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
   expect(queue.getByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Fristen überfällig 0 1 fällig" })).toBeVisible();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig · 1$/);
+  expect(screen.getByRole("link", { name: "Fristen überfällig 1" })).toBeVisible();
   expect(screen.getByRole("link", { name: /Überfällige Posten 3/ })).toBeVisible();
 });
 
@@ -767,12 +769,13 @@ it("puts the phone dossier in router history with its own h1 and restores the fi
 });
 
 
-it("classifies the overdue-open-items row as due, just as the monitor and metric do", async () => {
-  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "DUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
+it("classifies the overdue-open-items row as overdue, just as the monitor and metric do", async () => {
+  vi.mocked(endpoints.listFristen).mockResolvedValue([{ ...overdueDeadline, kind: "OFFENE_POSTEN", status: "OVERDUE", due_date: null, property_id: null, detail: "3 überfällige(r) Posten (Mahnwesen prüfen)." }]);
   show();
   await screen.findByRole("button", { name: /Akte öffnen: Überfällige offene Posten/ });
   fireEvent.click(screen.getByRole("button", { name: "Fristen" }));
   const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
-  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Fällig · 1$/);
-  expect(screen.getByRole("link", { name: "Fristen überfällig 0 1 fällig" })).toBeVisible();
+  expect(queue.getByRole("heading", { level: 3 })).toHaveTextContent(/^Überfällig · 1$/);
+  expect(screen.getByRole("link", { name: "Fristen überfällig 1" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Überfällige Posten 3 Mahnwesen prüfen" })).toBeVisible();
 });

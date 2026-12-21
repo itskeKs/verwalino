@@ -48,11 +48,11 @@ const QUICK_ACTIONS: QuickAction[] = [
 /**
  * The count of the OFFENE_POSTEN row of /api/fristen, or null where the row reports none: status OK is
  * zero, shown only where zero is a statement about tenant arrears (no scope or a rental scope); a WEG
- * scope keeps "nicht ausgewiesen". Only a DUE row carries a count, and only in its text (recorded debt).
+ * scope keeps "nicht ausgewiesen". Only an OVERDUE row carries a count, and only in its text (recorded debt).
  */
 function overdueItemsCount(row: DeadlineItem | undefined, zeroIsReported: boolean): number | null {
   if (row?.status === "OK") return zeroIsReported ? 0 : null;
-  if (row?.status !== "DUE") return null;
+  if (row?.status !== "OVERDUE") return null;
   const digits = row.detail.match(/\d+/);
   return digits ? Number(digits[0]) : null;
 }

@@ -316,11 +316,13 @@ class TestWirtschaftsplan:
 # Overdue items + retention (nachrichtlich)
 # ---------------------------------------------------------------------------
 class TestNachrichtlich:
-    def test_overdue_items_due(self):
-        items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=3))
+    @pytest.mark.parametrize("count", [1, 3])
+    def test_positive_open_item_count_is_overdue(self, count):
+        items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=count))
         assert items[0].kind == KIND_OFFENE_POSTEN
-        assert items[0].status == STATUS_DUE
-        assert "3" in items[0].detail
+        assert items[0].status == STATUS_OVERDUE
+        assert items[0].due_date is None
+        assert items[0].detail.startswith(f"{count} ")
 
     def test_no_overdue_items_ok(self):
         items = evaluate_overdue_items(OverdueItemsInput(overdue_item_count=0))
@@ -370,13 +372,12 @@ class TestBuildMonitor:
             ],
             reference_date=date(2026, 6, 2),
         )
-        # First item must be the most urgent (OVERDUE).
-        assert monitor[0].status == STATUS_OVERDUE
-        # INFO/OK items rank after action items.
-        statuses = [it.status for it in monitor]
-        assert statuses == sorted(
-            statuses, key=lambda s: fristen._STATUS_RANK[s]
-        )
+        assert [(it.kind, it.status) for it in monitor] == [
+            (KIND_BK_ABRECHNUNG, STATUS_OVERDUE),
+            (KIND_OFFENE_POSTEN, STATUS_OVERDUE),
+            (KIND_WIRTSCHAFTSPLAN, STATUS_UPCOMING),
+            (KIND_BELEG_AUFBEWAHRUNG, STATUS_INFO),
+        ]
 
     def test_deterministic(self):
         ob = _bk_ob()
