@@ -749,6 +749,28 @@ show only the notice data. The API supplies amounts and status in both cases.
 For scoped drafts the page checks approval for „Mahnung ausgeben“ and
 preparation for „Entwurf verwerfen“ separately. Readers see neither action.
 
+The captures use synthetic data on the test database: property „Musterhaus“
+with the accounting scope „Mietkreis Musterhaus“, the tenants Anna Beispiel
+(rent 900,00 €, April paid 800,00 €) and Anne Beispiel in another unit (rent
+700,00 €, April paid 650,00 €), the list filtered to April 2026, Stichtag
+01.11.2026 and automatic default interest on. The viewport is 1440 px or
+360 px wide and as tall as the page, 1024 px for the breakpoint. „Before“ is
+`main`, which has the earlier shell, against the same data; the table below
+its form lists the drafts that the capture runs discarded as „Verworfen“. The
+return captures show the focus ring on „Mahnentwurf vorbereiten“ after a
+keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
+„Zurück zu den offenen Posten“ in the saved draft.
+
+| Synthetic browser capture | 1440 px | 360 px |
+| --- | --- | --- |
+| Before, „Offene Posten“ filtered to April 2026 | [List](docs/assets/design/dunning-open-item/before-list-1440.png) | [List](docs/assets/design/dunning-open-item/before-list-360.png) |
+| After | [List](docs/assets/design/dunning-open-item/after-list-1440.png) | [List](docs/assets/design/dunning-open-item/after-list-360.png) |
+| Before, form from „Mahnung erstellen“ | [Form](docs/assets/design/dunning-open-item/before-form-1440.png) | [Form](docs/assets/design/dunning-open-item/before-form-360.png) |
+| After, form from „Mahnentwurf vorbereiten“ | [Form](docs/assets/design/dunning-open-item/after-form-1440.png) · [at 1024 px](docs/assets/design/dunning-open-item/after-form-1024.png) | [Form](docs/assets/design/dunning-open-item/after-form-360.png) |
+| Before, saved draft | [Draft](docs/assets/design/dunning-open-item/before-draft-1440.png) | [Draft](docs/assets/design/dunning-open-item/before-draft-360.png) |
+| After, saved draft (100,00 € and 3,66 €) | [Draft](docs/assets/design/dunning-open-item/after-draft-1440.png) | [Draft](docs/assets/design/dunning-open-item/after-draft-360.png) |
+| After, return to the filtered list | [List](docs/assets/design/dunning-open-item/after-return-1440.png) | [List](docs/assets/design/dunning-open-item/after-return-360.png) |
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.
