@@ -15,7 +15,8 @@ and the years 2021 to 2024: 1020 WEG lines plus 4 Betriebskosten lines, 840 book
 Hand figures: a record is kept to the end of the eighth year after the year of its relevant date (period end, value date,
 invoice date or, without one, the day it was made; ADR-0012). A Jahresabrechnung line of 2024 was made on 15.03.2025 and is kept
 to 31.12.2033; a Hausgeld payment of 2024, a cost of 2024 and the Wirtschaftsplan of 2024 to 31.12.2032; a statement is kept as
-long as its latest line (31.12.2033), and so is the owner its lines are addressed to.
+long as its latest line (31.12.2033), and so are the owner its lines are addressed to and the ownership rows its legacy rendering
+reads (31.12.2032 up to revision 0245, #1293).
 """
 from __future__ import annotations
 
@@ -251,7 +252,7 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
         "cost_entry": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "bank_transaction": (15 * 4, 15 * 4, date(2032, 12, 31)),
         "owner_profile": (17, 2, date(2033, 12, 31)),
-        "ownership_history": (17, 2, date(2032, 12, 31)),
+        "ownership_history": (17, 2, date(2033, 12, 31)),
     }
     assert {entity: large[entity] for entity in expected} == {
         entity: (rows, until) for entity, (rows, _, until) in expected.items()}
@@ -301,9 +302,10 @@ async def test_the_plan_and_the_preview_of_a_large_organization_end_inside_the_t
 # Equivalence: the equality join plans exactly what the containment join planned
 # ---------------------------------------------------------------------------
 def test_the_equality_join_plans_exactly_what_the_containment_join_planned():
-    """The text of 0232 is made again from the function of the head by the revision's own reverse patch and created under a
-    temporary name in a transaction that is rolled back; both plan the same organizations, and every row (entity, identity,
-    end, legal basis) is the same. Two shapes: two owners over two years, and three owners and one tenant over one year."""
+    """The head's function with the containment join of 0232 put back by the revision's own reverse patch (the edges of 0246 stay in
+    it, so both plan the same rows) is created under a temporary name in a transaction that is rolled back; both plan the same
+    organizations, and every row (entity, identity, end, legal basis) is the same. Two shapes: two owners over two years, and
+    three owners and one tenant over one year."""
     migration = importlib.import_module(MODULE)
     with migrator() as connection:
         connection.execute(text(renamed(migration.patched(definition(connection), reverse=True), PARENT)))
@@ -344,6 +346,41 @@ def test_every_identity_is_the_primary_key_of_its_table_so_equality_is_containme
         assert {(entity, tuple(sorted(identity))) for entity, identity, _, _ in rows} == {
             (entity, tuple(keys[entity])) for entity, _, _, _ in rows}
         assert {entity for entity, *_ in rows if len(keys[entity]) == 3} == {"property_creation_receipt", "master_import_batch"}
+
+
+# ---------------------------------------------------------------------------
+# The addressees of the asset reports are read once, not in every pass of the loop (#1293)
+# ---------------------------------------------------------------------------
+def test_the_addressees_of_the_asset_reports_are_read_once_not_in_every_pass_of_the_loop():
+    """`report_retention_recipients(to_jsonb(t))` serializes the whole row of a statement, snapshot included, so the plan calls it
+    once per statement kept before the loop, into a table that the loop reads, however many passes the loop takes. The call is
+    counted by a stand-in that records each call and answers as the function does, the passes by a mark at the head of each pass.
+    Two Jahresabrechnungen (2023, 2024) and a Betriebskostenabrechnung are three statements; the loop needs a pass that raises the
+    statements by their lines, a pass in which the ownership rows read the raised statements and a pass that changes nothing."""
+    with migrator() as connection:
+        org = organization(connection, units=SMALL, years=(2023, 2024), tenants=1)
+        head = definition(connection)
+        call, mark = "public.report_retention_recipients(", "        changes:=0;\n"
+        assert head.count(call) == 1 and head.count(mark) == 1
+        connection.execute(text("CREATE TEMP TABLE report_recipient_calls(n integer)"))
+        connection.execute(text("CREATE TEMP TABLE plan_passes(n integer)"))
+        connection.execute(text("""CREATE FUNCTION pg_temp.counted_report_recipients(item jsonb)
+            RETURNS TABLE(owner_profile_id uuid,unit_id uuid) LANGUAGE plpgsql AS $$
+            #variable_conflict use_column
+            BEGIN INSERT INTO pg_temp.report_recipient_calls VALUES (1);
+              RETURN QUERY SELECT a.owner_profile_id,a.unit_id FROM public.report_retention_recipients(item) a; END $$"""))
+        counted = head.replace(call, "pg_temp.counted_report_recipients(", 1).replace(
+            mark, mark.replace("changes:=0;", "changes:=0; INSERT INTO pg_temp.plan_passes VALUES (1);"), 1)
+        connection.execute(text(renamed(counted, "pg_temp.organization_retention_plan_counted")))
+        rows = plan(connection, org, "pg_temp.organization_retention_plan_counted")
+        assert rows == plan(connection, org)
+        statements = sum(1 for row in rows if row[0] == "settlement_run")
+        assert statements == 2 + 1
+        assert {row[2] for row in rows if row[0] == "ownership_history"} == {date(2033, 12, 31)}
+        passes = connection.scalar(text("SELECT count(*) FROM pg_temp.plan_passes"))
+        calls = connection.scalar(text("SELECT count(*) FROM pg_temp.report_recipient_calls"))
+        assert passes >= 3
+        assert calls == statements
 
 
 # ---------------------------------------------------------------------------
@@ -411,3 +448,74 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects():
                 migration.upgrade()
         finally:
             context.__exit__(None, None, None)
+
+
+def test_raised_statement_content_in_the_large_organization_stays_within_the_plan_bound():
+    """A later payment raises all 255 lines of one annual statement in the four-year, 17-unit corpus."""
+    from time import perf_counter
+
+    with migrator() as connection:
+        org = organization(connection, units=LARGE)
+        run, prop = connection.execute(text("""SELECT id,property_id FROM settlement_run
+            WHERE organization_id=:org AND run_type='WEG_JAHRESABRECHNUNG' AND period_end=DATE '2024-12-31'"""), {"org": org}).one()
+        connection.execute(text("""INSERT INTO payment(organization_id,bank_account_id,property_id,settlement_run_id,
+            direction,amount,value_date,payment_type,owner_profile_id,status,created_at)
+            SELECT :org,b.id,:prop,:run,'IN',100,DATE '2026-01-10','NACHZAHLUNG',o.id,'booked',TIMESTAMPTZ '2026-01-10 12:00+01'
+            FROM bank_account b CROSS JOIN LATERAL (SELECT id FROM owner_profile WHERE organization_id=:org ORDER BY id LIMIT 1) o
+            WHERE b.organization_id=:org AND b.property_id=:prop"""), {"org": org, "prop": prop, "run": run})
+        ids = set(connection.scalars(text("SELECT id::text FROM settlement_line WHERE settlement_run_id=:run"), {"run": run}))
+        connection.execute(text(f"SET LOCAL statement_timeout='{TIMEOUT}'"))
+        migration = importlib.import_module("migrations.versions.0247_retention_statement_content")
+        head = definition(connection)
+        mark, progress = "        changes:=0;\n", "GET DIAGNOSTICS altered=ROW_COUNT; changes:=changes+altered;"
+        assert head.count(mark) == 1 and head.count(migration.CONTENT_EDGES) == 1
+        connection.execute(text("CREATE TEMP TABLE content_passes(n integer)"))
+        connection.execute(text("CREATE TEMP TABLE content_updates(n integer)"))
+        counted = head.replace(mark, mark + "        INSERT INTO pg_temp.content_passes VALUES (1);\n", 1).replace(
+            migration.CONTENT_EDGES, migration.CONTENT_EDGES.replace(
+                progress, progress + "\n        INSERT INTO pg_temp.content_updates VALUES (altered);"), 1)
+        counted_name = "pg_temp.organization_retention_plan_counted_content"
+        connection.execute(text(renamed(counted, counted_name)))
+        start = perf_counter()
+        rows = plan(connection, org, counted_name)
+        elapsed = perf_counter() - start
+        matching = [until for entity, identity, until, _ in rows if entity == "settlement_line" and identity["id"] in ids]
+        assert len(matching) == len(ids) == LARGE * CATEGORIES
+        assert set(matching) == {date(2034, 12, 31)}
+        assert len([1 for entity, _, _, _ in rows if entity == "settlement_line"]) == LARGE * CATEGORIES * len(YEARS) + 4
+        passes = connection.scalar(text("SELECT count(*) FROM pg_temp.content_passes"))
+        updates, raised = connection.execute(text("SELECT count(*),sum(n) FROM pg_temp.content_updates")).one()
+        assert 2 <= passes <= 8
+        assert updates == passes * len(migration.EDGES)
+        assert raised == len(matching)
+        print(f"Raised content: {len(rows)} planned rows, {len(matching)} raised lines, {passes} passes, {updates} updates, {elapsed:.3f}s")
+
+
+def test_snapshot_sources_are_read_once_and_only_record_ends_rise_in_the_loop():
+    """Each pass reads the cached IDs and current deadlines, without revisiting source tables."""
+    with migrator() as connection:
+        head = definition(connection)
+    before, loop = head.split("      LOOP\n        changes:=0;\n")
+    assert before.count("CREATE TEMP TABLE organization_retention_snapshot ") == 1
+    assert before.count("jsonb_array_elements(") == 1
+    assert before.count("jsonb_array_elements_text(") == 1
+    # The existing issued-notice pass expands its own frozen owner list.
+    assert "jsonb_array_elements(" not in loop
+    assert loop.count("jsonb_array_elements_text(") == 1 and "n.frozen_display_names" in loop
+    assert "payment_record" not in loop and "vacancy_attribution" not in loop
+    count = "GET DIAGNOSTICS altered=ROW_COUNT; changes:=changes+altered;"
+    writes = [sql for sql in loop.split(count) if "FROM pg_temp.organization_retention_snapshot " in sql]
+    assert len(writes) == loop.count("FROM pg_temp.organization_retention_snapshot ") == 4
+    for target, sql in zip(("payment", "settlement_run", "cost_entry", "unit"), writes, strict=True):
+        assert "public." not in sql and "person_until" not in sql
+        assert f"s.target='{target}' GROUP BY s.target_id" in sql
+        assert "max(r.retention_until)" in sql and "r.entity='settlement_run'" in sql
+        assert sql.count("pg_temp.organization_retention_work AS existing") == 1
+        if target == "unit":
+            assert "SELECT 'unit',d.key,d.deadline" in sql
+            assert "ON CONFLICT(entity,identity) DO UPDATE SET retention_until=EXCLUDED.retention_until" in sql
+            assert sql.strip().endswith("WHERE existing.retention_until<EXCLUDED.retention_until;")
+        else:
+            assert f"existing.entity='{target}' AND existing.identity=d.key" in sql
+            assert "SET retention_until=d.deadline" in sql
+            assert sql.strip().endswith("AND existing.retention_until<d.deadline;")

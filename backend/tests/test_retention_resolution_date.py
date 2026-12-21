@@ -20,10 +20,10 @@ as long as the link that requires them:
   31.12.2027;
 * resolution of 20.11.2025 for the statement 2026: the resolution alone gives 31.12.2033, the statement 31.12.2034, so link, statement,
   resolution and meeting are kept to 31.12.2034; through the app, statement 2025 resolved on 20.11.2024: link and recipient to
-  31.12.2033, not 31.12.2032;
+  at least 31.12.2033, including any later line or receipt end;
 * resolution of 12.05.2021 in another organization: link, statement 2020 (own end 31.12.2028), resolution and meeting to 31.12.2029;
-* statement 2020 of the current engine resolved on 20.04.2021: link, its frozen recipient, resolution and meeting to 31.12.2029; its
-  lines and receipts, written on the day the test runs, to the end of that year plus eight, and the statement with them;
+* statement 2020 of the current engine resolved on 20.04.2021: link, its frozen recipient, resolution and meeting initially to 31.12.2029; its
+  lines and receipts, written on the day the test runs, to the end of that year plus eight, and the statement, link, recipient, resolution and meeting with them (#1446);
 * a receipt recorded on 10.12.2026 for a statement or plan of 2030 (own end 31.12.2038) to 31.12.2038; recorded on 15.03.2036 for the
   statement 2026 (own end 31.12.2034) to 31.12.2044.
 Every end is the same whatever day the plan is read; the plan of a day in 2026 gave each link 31.12.2034 before the change.
@@ -40,6 +40,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from alembic.migration import MigrationContext
@@ -357,19 +358,22 @@ def statement_rows(connection, org, run):
 
 async def test_the_link_and_its_owners_are_kept_at_least_to_the_end_of_their_statement(rent_world, rent_db):
     """The statement 2025, finalized through the app, is resolved at a meeting of 20.11.2024: the resolution alone gives 31.12.2032,
-    the statement 31.12.2033, so the link and the owner frozen with it are kept to 31.12.2033."""
+    the statement at least 31.12.2033. Later lines and receipts extend the link and its recipient too."""
     run = await statement_through_the_api(rent_world, rent_db, 2025, "2024-11-20")
     with migrator() as connection:
         rows = statement_rows(connection, rent_world["org"], run)
-        assert {kind: rows[kind] for kind in ("settlement_run_resolution", "settlement_run_recipient")} == {
-            "settlement_run_resolution": {END_2033}, "settlement_run_recipient": {END_2033}}
+        # Lines and receipts are stamped on the day of the test run, in German time: that year plus eight.
+        stamped = date(datetime.now(ZoneInfo("Europe/Berlin")).year + 8, 12, 31)
+        expected = max(END_2033, stamped)
+        assert rows["settlement_line"] == rows["financial_computation_receipt"] == {expected}
+        assert rows["settlement_run_resolution"] == rows["settlement_run_recipient"] == rows["settlement_run"] == {expected}
 
 
 async def test_a_statement_finalized_and_linked_through_the_app_ends_the_same_whatever_the_day_of_reading(rent_world, rent_db):
     """The statement 2020 is finalized through the API on the day the test runs, which writes its lines and its computation receipts
-    with that day's stamps, and is resolved on 20.04.2021. Link and recipient end 31.12.2029, and the resolution and the meeting,
-    which are kept only as the link requires them, with them; lines and receipts end with the year of their stamp plus eight, and
-    the statement (own end 31.12.2028) with them. The plan read on any other day gives the same ends."""
+    with that day's stamps, and is resolved on 20.04.2021. The lines and receipts raise the statement to their stamped year's end
+    plus eight. Its link, recipient, resolution and meeting follow that raised end (#1446). The plan read on any other day gives
+    the same ends."""
     w = rent_world
     run = await statement_through_the_api(w, rent_db, 2020, "2021-04-20")
     with migrator() as connection:
@@ -377,8 +381,8 @@ async def test_a_statement_finalized_and_linked_through_the_app_ends_the_same_wh
                                            "WHERE id=:run"), {"run": run})
         written = date(finalized.year + 8, 12, 31)
         rows = statement_rows(connection, w["org"], run)
-        assert rows == {"settlement_run_resolution": {END_2029}, "settlement_run_recipient": {END_2029},
-                        "resolution": {END_2029}, "owners_meeting": {END_2029}, "settlement_line": {written},
+        assert rows == {"settlement_run_resolution": {written}, "settlement_run_recipient": {written},
+                        "resolution": {written}, "owners_meeting": {written}, "settlement_line": {written},
                         "financial_computation_receipt": {written}, "settlement_run": {written}}
         for day in READING_DAYS:
             savepoint = connection.begin_nested()
@@ -423,7 +427,9 @@ class Rehearsal:
         self.operations.__enter__()
         self.migration = importlib.import_module(MODULE)
         self.connection.execute(text("SET LOCAL row_security=off"))
-        # Rehearse 0235 with its own date order.
+        # Rehearse 0235 with its own date order and the original source deadline propagation.
+        importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
+        importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
         importlib.import_module("migrations.versions.0238_dunning_retention_anchor").downgrade()
         return self
 

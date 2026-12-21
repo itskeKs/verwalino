@@ -71,7 +71,7 @@ let context;
     }
   });
   await go('/'); await fill('E-Mail', 'test@example.de'); await fill('Passwort', 'testpassword'); await click('Anmelden');
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   authenticated = true;
   assert.ok(anonymousSessionProbes.length > 0, 'Anonymous bootstrap must require authentication');
   console.log('Expected pre-login session probes:', anonymousSessionProbes);

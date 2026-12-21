@@ -20,6 +20,7 @@ from tests.test_m7_dunning import (
 
 MIGRATION = "migrations.versions.0230_dunning_notice_unit"
 NEWER = "migrations.versions.0231_dunning_unit_frozen_owners"
+RETENTION_EDGES = "migrations.versions.0246_retention_edges_follow_their_reader"
 ITEM = {"payment_type": "SONDERZAHLUNG", "period_year": 2026, "period_month": 6, "soll": "3000.00", "ist": "0.00",
         "open_amount": "3000.00", "due_date": "2026-06-15"}
 NOTICE = ("INSERT INTO dunning_notice(id,organization_id,{counterparty},level,issue_date,due_date,principal_amount,fee_amount,"
@@ -49,6 +50,11 @@ class Rehearsal:
         self.operations.__enter__()
         self.migration = importlib.import_module(self.module)
         if self.module == MIGRATION:
+            # Newest first: 0246 moves the edge of the owners of a unit notice into the loop, and the downgrade of 0230 looks for
+            # it where 0230 wrote it.
+            importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
+            importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
+            importlib.import_module(RETENTION_EDGES).downgrade()
             importlib.import_module(NEWER).downgrade()
         # Notices of earlier tests of the session: the rehearsal looks at its own rows only.
         # Quarantine dispositions of earlier tests reference notices; the contexts and the dispositions go with them.

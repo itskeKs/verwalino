@@ -843,12 +843,27 @@ former-owner access path; only the operator can retrieve them during retention.
 | Link of a finalized WEG annual statement to its resolution, and the owners of the day of the resolution frozen with it | Retain unchanged to the later of the calendar-year end of the day of the resolution + eight years and the end of the statement (#1038); the statement, the resolution and its meeting are kept at least as long as required dependencies |
 | Receipts of the computations of a statement or plan | Retain unchanged to the later of the calendar-year end of the recording (German time) + eight years and the end of the statement or plan computed (#1038); the statement or plan is kept at least as long |
 | Required parent/profile/lease/ownership/property/bank dependencies | Preserve structural rows/FKs through the latest dependent deadline; only voucher ancestry binds a person's readable fields |
+| Rows that an edge without a foreign key reads: ownership rows of a finalized WEG annual statement or economic plan (legacy owner-name rendering), bank lines paid for a confirmed cost, owner profiles named by a finalized asset report, frozen as a recipient of an Abrechnungsspitze or frozen into an issued unit notice | Retain unchanged to the end of the record that reads them, as raised by its lines, its link to the resolution and the receipts and dispositions that require it (#1293). The original property-wide ownership deadline remains. Only legacy statements and plans without usable frozen display names raise it for profiles named on statement lines or plan advances, including corrected rows on any unit of that property regardless of dates. Frozen statement recipients follow the statement independently |
 | Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run (the German calendar day) is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
 | Persons without a binding or with every known binding expired | Preserve IDs/structural references; neutralize all ADR-0012 contact/address/bank fields and mark anonymized |
 | Users and organization label | Preserve account IDs for audit references; neutralize contacts/credentials, deactivate everyone and neutralize the organization label |
 | Mutable retained configuration text | Replace with `Gelöscht` or empty JSON; keep IDs/FKs, and replace assignment stable keys with `Gelöscht <row UUID>` to preserve uniqueness |
 | Other unretained mutable rows, drafts, notes | Delete in dependency order; any database guard failure rolls back the transaction |
 | Unreferenced document files and transient exports | Remove only after successful database commit; never remove retained URIs |
+
+The statement or plan deadline in this table includes extensions from later records (#1446).
+For example, the lines, resolution link and frozen recipients of a 2024 Jahresabrechnung
+made and resolved in 2025 end on 31.12.2033. A payment against it on 10.01.2026
+extends all three to 31.12.2034. Tenant statement, Vermögensbericht and Wirtschaftsplan
+lines likewise follow their own finalized parent. Computation receipts follow their statement
+or plan, including the reference to the deactivated user who performed the computation.
+These extensions leave individual person deadlines unchanged.
+
+When checking the retained rows after erasure, include the payments and earlier statements
+needed for take-backs and late bookings, even across several years (#1451). Their bank lines
+and frozen owner names can therefore stay longer. A tenant statement also keeps the cost entry
+and unit used for each vacancy share with saved person-days. Optional Rücklagenbuch labels can
+fall back to the date and amount or an unavailable unit without extending the source deadline.
 
 `organization_retention_catalog()` derives coverage from every public table
 carrying `organization_id`, its primary key, runtime DELETE privileges, DELETE

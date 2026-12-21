@@ -1710,8 +1710,11 @@ and commit before the success response. Global tasks are not a financial-scope c
 existing tasks remain editable if the assignee is later deactivated.
 
 The task UI adopts property/unit contexts without automatic
-saving; the dashboard reads open tasks with a local, inclusive
-seven-day limit. Due-task text and pagination wrap within the dashboard card on
+saving. The work overview at `/` (“Heute”) reads open tasks due through the Berlin
+calendar day seven days ahead, inclusive, overdue ones included, 50 per request. The task
+API returns no total and orders by creation, so the page pages (a search batch reads up
+to five pages) and labels its counts as counts of the loaded page; deadline-monitor
+entries are listed once, with the first page. Due-task text and the action bar wrap on
 phones, and reload, completion and pagination use the shared button style.
 The dashboard rent KPI form keeps long property choices inside the card at 360 px.
 Property details keep wide unit rows in their own horizontal scroll container;
@@ -2067,10 +2070,52 @@ end of the resolution's year plus eight years and the end of their statement,
 and a computation receipt (`financial_computation_receipt`) to the later of the
 end of its recording year plus eight years and the end of the statement or plan
 it computed; the statement, resolution and meeting the link requires are kept at
-least as long. The ends of the link, its owners and the receipt do not depend
-on the day the plan is read; a statement, resolution or meeting still does when
-an undated retained row (an allocation correction, a scope payment
-reconciliation, a special levy allocation) depends on it.
+least as long. These initial deadlines are independent of the reading day.
+An undated dependency such as an allocation correction can still raise a
+statement, resolution or meeting based on the day the plan runs; since revision
+0247 the statement's lines, link, frozen recipients and computation receipts
+follow that raised end, and with them the profiles, units and users they require.
+Since revision 0246 (#1293) each dependency pass propagates five deadlines. Bank evidence follows the confirmed cost,
+asset report addressees follow the finalized report (the plan reads their IDs once before the loop), and frozen unit
+notice addressees follow the issued notice. Frozen Abrechnungsspitze recipients follow their statement independently.
+A buyer on the resolution date may have no statement line.
+
+The fifth edge preserves the 0147 baseline for every ownership row of the property. Only finalized WEG annual statements
+and economic plans that need live names raise that baseline. A frozen `snapshot_payload.display_names` block has
+`schema_version` equal to 1 and an object in `values`, even if empty. Otherwise the loop matches
+`settlement_line.addressee_owner_profile_id` or the `owner_profile_id` of an `OWNER_ADVANCE` plan line to ownership
+history on any unit of the same property and organization. The name lookup includes corrected rows and ignores dates.
+For a legacy Jahresabrechnung 2024 made on 15.03.2025, named owners' rows follow the statement from 31.12.2032 to
+31.12.2033. An unnamed seller of 2015 keeps 31.12.2028 when the 2020 statement rises to 31.12.2034.
+
+For those five edges the reader supplies the person deadline where applicable. The edge copies
+it, and the loop raises it only through the rows that reference a statement or plan and carry a person end of their own (the lines of
+a statement or plan, the payments that reference a statement), so the persons of the ownership rows named on legacy lines and of the
+recipients rise with a statement raised by a line, and the persons of the addressees of an asset report or a unit notice keep the
+person end of the report or notice. The loop is the one of revision 0147 and still ends with the first pass that changes no row:
+every change inserts a row once or raises a stored end to an end the plan already holds.
+`backend/tests/test_retention_edges_follow_reader.py` fails when a new edge is planned outside the loop without a reviewed reason, or
+an edge has no case that raises its reader after the edge was planned.
+
+Revision 0247 (#1446) also propagates a finalized reader's current `retention_until` back to its content and evidence
+on every pass. A WEG annual statement, tenant statement or Vermögensbericht keeps its own `settlement_line` rows
+through `settlement_run_id`. The WEG resolution link and its frozen recipient rows use the same key.
+A Wirtschaftsplan keeps its `economic_plan_line` rows through `economic_plan_id`. A computation receipt follows
+whichever of these two parent keys it carries. Its `actor_id` remains a required user reference through that deadline.
+Only rows already in the organization's plan can rise. These steps leave `person_until` and individual bindings
+unchanged so that extending one owner's line cannot extend another owner's personal deadline.
+A statement can also be raised by its own content: computed on 20.12.2025 and finalized on 10.01.2026, its lines end
+on 31.12.2034 and its computation receipt of 2025 follows them.
+
+Revision 0248 (#1451) extracts the IDs read from finalized snapshots once before the loop. It validates UUIDs
+and checks each target in the same organization. On every pass, a Storno named by a credit take-back or a
+nonzero refund take-back follows the latest statement that prints it. Only credits need the periods in
+`credited_by`. Nonzero late bookings retain the payment and the closing statement in `closed_by`.
+The Storno's foreign key carries its deadline to the original payment. Earlier statements propagate the
+extension backwards through their own snapshots, lines and evidence. Tenant vacancy shares with saved
+person-days keep both the cost and unit. Units can enter the plan here. Each pass counts only new rows
+or strictly later ends. No snapshot edge raises `person_until`. Rücklagenbuch labels remain optional.
+
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.

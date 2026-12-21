@@ -134,7 +134,7 @@ async def test_levy_without_plan_real_dunning_payment_issue_pdf(levy_db, levy_fi
             due_today = await monitor_open_items(reader, ids, '2026-06-15')
             assert due_today['status'] == 'OK'
             overdue = await monitor_open_items(reader, ids, '2026-06-16')
-            assert overdue['status'] == 'DUE'
+            assert overdue['status'] == 'OVERDUE'
             assert overdue['detail'].startswith('3 '), overdue
         for day in ('2026-06-14', '2026-06-15'):
             before = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date=day))
@@ -260,7 +260,7 @@ async def test_monitor_counts_frozen_levies_across_a_plan_boundary_once(levy_fix
         due_today = await monitor_open_items(reader, ids, '2025-07-17')
         assert due_today['status'] == 'OK'
         overdue = await monitor_open_items(reader, ids, '2025-08-15')
-        assert overdue['status'] == 'DUE'
+        assert overdue['status'] == 'OVERDUE'
         assert overdue['detail'].startswith('1 '), overdue
 
 

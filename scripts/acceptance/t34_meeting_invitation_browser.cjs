@@ -158,7 +158,7 @@ function sortedRecords(records) {
   const { json: principal } = await uiWrite('POST', '/api/auth/login', () => button(page, 'Anmelden').click(), 200);
   assert.equal(principal.role, 'OWNER_ADMIN'); // regular setup role, never a source-access bypass
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);

@@ -218,7 +218,7 @@ class FristenService:
             )
 
     # ------------------------------------------------------------------
-    # Org-wide overdue open-item count (nachrichtlich; reuses the M6 engine).
+    # Org-wide overdue open-item count (one overdue row from one item on; reuses the M6 engine).
     # Tenant and owner paths both reuse the ledger's dates and dunning filter.
     # ------------------------------------------------------------------
     async def _overdue_count(self, reference_date: date, sphere=None) -> int:

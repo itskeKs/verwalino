@@ -40,11 +40,11 @@ by fogu UG (haftungsbeschränkt), where every property-management company gets i
 isolated organization. Public registration for the hosted service is not open yet
 ([roadmap](docs/roadmap.md)).
 
-| Dashboard | Property list |
+| Work overview | Property list |
 | --- | --- |
-| ![Dashboard with due tasks, the property inventory, deadlines and rent figures](docs/assets/design/themes-klar-dashboard-1280.png) | ![Property list with search and import buttons](docs/assets/design/themes-klar-properties-1280.png) |
+| ![Work overview with a due-task list and selected record dossier](docs/assets/design/work-overview/after-1440.png) | ![Property list with search and import buttons](docs/assets/design/themes-klar-properties-1280.png) |
 
-Screenshots show synthetic demo data in the Klar design.
+Screenshots show synthetic demo data.
 
 ## Features
 
@@ -52,8 +52,8 @@ Screenshots show synthetic demo data in the Klar design.
   self-hosted), user administration with invitations and password recovery by e-mail
   (both need SMTP), admin/clerk/read-only roles, password changes and session revocation,
   personal Klar/Warm design settings, management mandates, export, import and deletion
-  of an organization, and a dashboard with deadlines, due tasks, and monthly rent
-  figures.
+  of an organization, and a work overview with due tasks, deadlines, dossiers, and
+  monthly rent figures.
 - **Properties and units:** rental, WEG, SEV, and mixed properties; unit areas and
   co-ownership shares (MEA); meters and readings; CSV master-data import;
   AI-assisted declaration-of-division import and property knowledge with sources

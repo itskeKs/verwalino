@@ -180,7 +180,7 @@ async function selectCode(scope, label, code) {
   const { json: principal } = await observe('POST', '/api/auth/login', () => button(page, 'Anmelden').click());
   assert.equal(principal.role, 'OWNER_ADMIN');
   authPhase = 'authenticated';
-  await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);

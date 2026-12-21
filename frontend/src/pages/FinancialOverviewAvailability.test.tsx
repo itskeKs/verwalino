@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { DashboardPage } from "./DashboardPage";
 import { FristenmonitorPage } from "./FristenmonitorPage";
 import { getMyOrganization, getFristenContext, listTasks, listFristen, listPersons, listProperties } from "../api/endpoints";
-import type { DeadlineItem } from "../api/types";
+import type { DeadlineItem, TaskPage } from "../api/types";
 
 vi.mock("../api/endpoints", () => ({ getOrganizationQuota: vi.fn(async () => ({ plan: "unlimited" })), getMyOrganization: vi.fn(), getFristenContext: vi.fn(), listTasks: vi.fn(), listFristen: vi.fn(), listPersons: vi.fn(), listProperties: vi.fn() }));
 // Offers one rental and one WEG scope and reports the chosen scope's type like the real selector does.
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: false });
   vi.mocked(listTasks).mockResolvedValue({ items: [], next_offset: null });
   vi.mocked(getMyOrganization).mockResolvedValue({ name: "Testverwaltung" } as Awaited<ReturnType<typeof getMyOrganization>>);
-  vi.mocked(listProperties).mockResolvedValue([{}, {}] as Awaited<ReturnType<typeof listProperties>>);
+  vi.mocked(listProperties).mockResolvedValue([{ id: "p1", name: "First" }, { id: "p2", name: "Second" }] as Awaited<ReturnType<typeof listProperties>>);
   vi.mocked(listPersons).mockResolvedValue([{}] as Awaited<ReturnType<typeof listPersons>>);
 });
 const deferred = <T,>() => {
@@ -36,10 +36,10 @@ const deferred = <T,>() => {
 const item: DeadlineItem = { property_id: "property", kind: "BK_ABRECHNUNG", status: "OVERDUE", reference: "Altes Objekt", due_date: "2025-12-31", detail: "Abrechnung fehlt", is_statutory: true, is_provisional: false };
 // The OFFENE_POSTEN rows of GET /api/fristen exactly as backend/app/engine/fristen.py emits them.
 const noOverdueItems: DeadlineItem = { kind: "OFFENE_POSTEN", reference: "Ueberfaellige offene Posten", due_date: null, status: "OK", is_statutory: false, is_provisional: false, property_id: null, detail: "Keine ueberfaelligen offenen Posten." };
-const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "DUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
+const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "OVERDUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
 const overdueCard = () => within(screen.getByRole("link", { name: /^Überfällige Posten/ }));
 const expectNoAllClear = () => {
-  expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen ermittelt/i)).toHaveLength(0);
+  expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen ermittelt|Keine fälligen Vorgänge|Keine passenden Vorgänge|Kein Hausgeld im ausgewerteten Zeitraum/i)).toHaveLength(0);
 };
 
 it("keeps successful master counts and marks failed dashboard finance unavailable, including while loading", async () => {
@@ -50,7 +50,7 @@ it("keeps successful master counts and marks failed dashboard finance unavailabl
   await act(async () => request.reject(new Error("Financial overview requires scope")));
   expect(await screen.findByRole("alert")).toHaveTextContent("Financial overview requires scope");
   expectNoAllClear();
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Guten Tag$/);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Arbeitsübersicht$/);
   expect(screen.getByText("Testverwaltung", { exact: true })).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("2")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Personen 1/ })).getByText("1")).toBeInTheDocument();
@@ -67,7 +67,33 @@ it("does not invent missing financial counts or failed master counts", async () 
   expect(within(screen.getByRole("link", { name: /^Objekte/ })).getByText("—")).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();
-  expect(screen.getByText(/Keine überfälligen oder fälligen Fristen. Alles erledigt/)).toBeInTheDocument();
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeInTheDocument();
+});
+
+it("shows no empty-list result while the task request is pending or after it failed", async () => {
+  vi.mocked(listFristen).mockResolvedValue([]);
+  const request = deferred<TaskPage>();
+  vi.mocked(listTasks).mockReturnValue(request.promise);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  expect(await screen.findByText("Aufgaben werden geladen…")).toBeInTheDocument();
+  expectNoAllClear();
+  await act(async () => request.reject(new Error("Aufgaben offline")));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Aufgaben offline");
+  expectNoAllClear();
+  expect(screen.getByText("Kein Vorgang zum Anzeigen: Die Aufgaben konnten nicht geladen werden.")).toBeInTheDocument();
+});
+
+it("shows no empty-list result for deadlines or for a failed monitor behind the deadline filter", async () => {
+  const request = deferred<DeadlineItem[]>();
+  vi.mocked(listFristen).mockReturnValue(request.promise);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Fristen" }));
+  expect(screen.getByText("Fristen werden geladen…")).toBeInTheDocument();
+  expectNoAllClear();
+  await act(async () => request.reject(new Error("Monitor offline")));
+  expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Monitor offline");
+  expectNoAllClear();
+  expect(screen.getByText("Finanzielle Fristen sind derzeit nicht verfügbar.")).toBeInTheDocument();
 });
 
 it("shows no clear or empty result when the deadline monitor fails", async () => {
@@ -112,6 +138,14 @@ it("preserves completed deadlines after a successful response", async () => {
   expect(await screen.findByText("Alle fälligen Fristen sind erledigt.")).toBeInTheDocument();
 });
 
+it("shows overdue open items with the overdue badge in the monitor", async () => {
+  vi.mocked(listFristen).mockResolvedValue([overdueItems(33)]);
+  render(<FristenmonitorPage />);
+  const row = within(await screen.findByRole("row", { name: /Überfällige offene Posten/ }));
+  expect(row.getByText("Überfällig", { exact: true })).toBeVisible();
+  expect(row.queryByText("Fällig", { exact: true })).toBeNull();
+});
+
 it("shows 0 and the zero copy on a fresh organization without a scope", async () => {
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
@@ -154,7 +188,7 @@ it("shows 0 again after switching from a WEG scope to a rental scope", async () 
   expect(overdueCard().getByText("0")).toBeInTheDocument();
 });
 
-it("shows the count of a DUE row in a rental and in a WEG scope", async () => {
+it("shows the count of an OVERDUE row in a rental and in a WEG scope", async () => {
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(listFristen).mockResolvedValue([overdueItems(33)]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
@@ -167,7 +201,7 @@ it("shows the count of a DUE row in a rental and in a WEG scope", async () => {
   }
 });
 
-it("reads the count from the text of a DUE row only, never from an OK row", async () => {
+it("reads the count from the text of an OVERDUE row only, never from an OK row", async () => {
   vi.mocked(listFristen).mockResolvedValue([{ ...noOverdueItems, detail: "Keine ueberfaelligen offenen Posten (Stand 2026-12-08)." }]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   await screen.findByText("keine offenen Posten");

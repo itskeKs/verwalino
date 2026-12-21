@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
+import { DesignThemeCtx } from "../design/useDesignTheme";
+import type { DesignTheme } from "../api/types";
 import { AppShell } from "./AppShell";
+import { TODAY_BAR_MIN_WIDTH, WARM_BAR_MIN_WIDTH } from "./navigation";
+import shellCss from "../index.css?raw";
+import todayCss from "../pages/DashboardPage.css?raw";
 
 vi.mock("./OrganizationDeletionBanner", () => ({ OrganizationDeletionBanner: () => null }));
 
@@ -18,20 +23,23 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-function shell(desktop = false) {
+function shell(desktop = false, path = "/", theme: DesignTheme = "klar") {
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  let query = "";
   const media = {
-    matches: desktop,
+    get matches() { return query.startsWith("not all and") ? !desktop : desktop; },
     addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
     removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
   };
-  vi.stubGlobal("matchMedia", vi.fn(() => media));
+  vi.stubGlobal("matchMedia", vi.fn((value: string) => { query = value; return media; }));
   render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
-    <MemoryRouter><AppShell><button>Page action</button></AppShell></MemoryRouter>
+    <DesignThemeCtx.Provider value={{ theme, loading: false, loaded: true, saving: false, error: null, reload: () => {}, save: async () => false }}>
+      <MemoryRouter initialEntries={[path]}><AppShell><button>Page action</button></AppShell></MemoryRouter>
+    </DesignThemeCtx.Provider>
   </AuthCtx.Provider>);
-  return (desktop: boolean) => act(() => {
-    media.matches = desktop;
-    listeners.forEach(listener => listener({ matches: desktop } as MediaQueryListEvent));
+  return (nextDesktop: boolean) => act(() => {
+    desktop = nextDesktop;
+    listeners.forEach(listener => listener({ matches: media.matches } as MediaQueryListEvent));
   });
 }
 
@@ -55,7 +63,7 @@ it("opens a named mobile dialog and restores toggle focus after Escape and route
   expect(toggle).toHaveFocus();
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   await user.keyboard("{Enter}");
-  await user.click(within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("link", { name: "Objekte" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("link", { name: "Bestand" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(toggle).toHaveFocus();
 });
@@ -81,9 +89,24 @@ it("dismisses an immediate backdrop click before outside pointer handling is reg
   await waitFor(() => expect(toggle).toHaveFocus());
 });
 
+it("shows the bar from the width where its seven links fit: Warm from its constant, Klar from 768 px, Heute from 900 px", () => {
+  for (const [theme, path, query] of [
+    ["warm", "/objekte", `(min-width: ${WARM_BAR_MIN_WIDTH}px)`],
+    ["klar", "/objekte", "(min-width: 768px)"],
+    ["warm", "/", `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`],
+  ] as const) {
+    shell(false, path, theme);
+    const asked = vi.mocked(window.matchMedia).mock.calls.map(([media]) => media);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(asked)).toEqual(new Set([query]));
+    cleanup();
+  }
+  expect(WARM_BAR_MIN_WIDTH).toBeGreaterThan(1024);
+});
+
 it("keeps desktop navigation outside a modal dialog", () => {
   shell(true);
-  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Übersicht" })).toBeInTheDocument();
+  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Heute" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
@@ -95,7 +118,7 @@ it("restores navigation focus after the closed toggle becomes hidden at the desk
   // Browsers blur a display:none toggle before dispatching the media change.
   toggle.blur();
   resize(true);
-  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Übersicht" })).toHaveFocus();
+  expect(within(screen.getByRole("navigation", { name: "Hauptnavigation" })).getByRole("link", { name: "Heute" })).toHaveFocus();
 });
 
 it("keeps page control focus when navigation changes at the desktop breakpoint", async () => {
@@ -116,4 +139,51 @@ it.each([true, false])("offers the Meldungen with their count in the top bar of 
   const entry = await screen.findByRole("link", { name: "Meldungen, 1 offen" });
   expect(entry).toHaveAttribute("href", "/meldungen");
   expect(within(screen.getByRole("banner")).getByRole("link", { name: "Meldungen, 1 offen" })).toBe(entry);
+});
+
+const PRIMARY_LABELS = ["Heute", "Posteingang", "Bestand", "Zahlungen", "Abrechnungen", "Versammlungen", "Briefe"];
+const labels = (container: HTMLElement) => Array.from(container.querySelectorAll("a")).map(link => link.textContent);
+
+it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and the shortcut row from one table on %s", async path => {
+  shell(true, path);
+  const bar = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  expect(labels(bar.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
+  expect(within(bar).queryByRole("link", { name: "Objekte" })).not.toBeInTheDocument();
+  expect(within(bar).queryByRole("link", { name: "Betriebskosten" })).not.toBeInTheDocument();
+  cleanup();
+
+  shell(false, path);
+  expect(labels(screen.getByRole("navigation", { name: "Schnellnavigation" }))).toEqual(["Heute", "Bestand", "Posteingang"]);
+  await userEvent.click(screen.getByRole("button", { name: "Navigation umschalten" }));
+  const drawer = screen.getByRole("dialog", { name: "Navigation" });
+  expect(labels(drawer.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
+  expect(within(drawer).queryByRole("link", { name: "Objekte" })).not.toBeInTheDocument();
+  expect(within(drawer).queryByRole("link", { name: "Betriebskosten" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+});
+
+
+it("uses the shell layout state for Heute's responsive styles", () => {
+  expect(TODAY_BAR_MIN_WIDTH).toBe(900);
+  expect(todayCss).not.toContain("899px");
+  expect(todayCss).toContain('[data-navigation="mobile"]');
+  expect(todayCss).toContain('[data-layout="mobile"]');
+});
+
+it("keeps the work overview's large title styles scoped to its heading", () => {
+  expect(todayCss).toContain('.app-layout[data-page="today"] .today-heading h1');
+  expect(todayCss).toContain('.today[data-layout="mobile"] .today-heading h1');
+  expect(todayCss).not.toContain('.today h1');
+  expect(todayCss).toMatch(/\.app-layout\[data-page="today"\] \.today-dossier > h1[^{}]*\{[^{}]*font-size:\s*1\.05rem/);
+});
+
+it("limits Warm's light focus token and dark topbar palette to pages other than Heute", () => {
+  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-sidebar[^{}]+:focus-visible\s*\{\s*outline-color:\s*var\(--nav-ink\)/);
+  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-topbar\s*\{\s*--ring:\s*var\(--sidebar-foreground\)/);
+  expect(todayCss).toContain("--ring: 152 33% 20%");
+});
+
+it("anchors the Warm navigation panel to the trigger and aligns it below the summary", () => {
+  expect(shellCss).toMatch(/\.navigation-more\s*\{\s*position:\s*relative/);
+  expect(shellCss).toMatch(/\.navigation-more > \.navigation-groups\s*\{[^{}]*top:\s*100%;[^{}]*inset-inline:\s*auto 0/);
 });
