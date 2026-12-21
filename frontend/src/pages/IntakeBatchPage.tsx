@@ -69,7 +69,7 @@ function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; b
   return <fieldset disabled={disabled} className="min-w-0 space-y-2">
     {!disabled && item.can_export && item.original_id && <a className="btn" href={intakeApi.content(item.original_id)}>Original herunterladen</a>}
     {item.can_upload && <div className="space-y-2">
-      <label className="block">Fehlende Datei erneut auswählen: {item.filename}<input className="block max-w-full" type="file" disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
+      <label className="block intake-filename">Fehlende Datei erneut auswählen: {item.filename}<input className="block max-w-full" type="file" disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
       <button className="btn" disabled={busy || !file} onClick={() => void upload()}>Datei übertragen</button>
     </div>}
     {item.can_retry && <div className="space-y-2">
@@ -139,9 +139,9 @@ function BatchDetail({ batchId }: { batchId: string }) {
         {(Object.keys(labels) as IntakeStatus[]).map(status => <div className="card min-w-0" key={status}><p className="text-2xl font-semibold">{counts[status]}</p><p>{labels[status]}</p></div>)}
       </section>
       <p>Nach der Dateiprüfung werden die Belege vorbereitet und ausgelesen; ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist. „Zur Sichtung“ zeigt ungeprüfte Vorschläge und bestätigt keine Kosten, Zuordnung oder Abrechnung.</p>
-      <p className="intake-context">Stapel {batch.id} · {batch.item_count} Datei(en) · Eingang vom {formatDateTime(batch.created_at)}</p>
+      <p className="intake-context">Eingang vom {formatDateTime(batch.created_at)} · {batch.item_count} Datei(en)</p>
       <div className="space-y-3">{batch.items.map(item => <article className="card min-w-0 space-y-3" key={item.id}>
-        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename">{item.filename}</h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 max-w-full"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename">{item.filename}</h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
         <p className="text-sm">{(item.content_byte_size / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} KiB · {item.mime_type}</p>
         {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <p className="break-words max-w-prose">{explain(item)}</p>}

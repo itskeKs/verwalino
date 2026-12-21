@@ -726,22 +726,27 @@ and reserve payout captures linked below show the same dialogs on this page.
 ### Reviewing a multi-document scan (#1404)
 
 „Posteingang“, „Dokumentenstapel“ and „Belege und Vorschläge“ use the Heute shell, Source Sans 3 and its mobile
-navigation. Follow „Stapel öffnen“ and „Belege und Vorschläge ansehen“ to carry the batch identifier, file number
+navigation. Follow „Stapel öffnen“ and „Belege und Vorschläge ansehen“ to carry the file number
 and name into the review. „Zum Dokumentenstapel“ returns focus to that file. Direct source links can lack batch
 context and offer „Zum Posteingang“. „Beleg auswählen“ identifies a document by number and original page range.
 
-From 1024 px „Originalseiten“ sits beside the boundary selection. Below it the sections stack. „Originalseiten ansehen“
-highlights the selected document’s pages in the numbered list. With export permission, „Original zur Prüfung öffnen“
-downloads the original file. „Zurück zur Aufteilung“
-returns focus to that control. Browser history keeps the selected document and draft for the same source, user,
-organization and role across reload. The server supplies the saved version and permissions.
+From 1024 px „Originalseiten“ sits beside the boundary selection. Below that width the sections stack and
+„Originalseiten ansehen“ temporarily hides the selection. At either width this button moves focus to the
+„Originalseiten“ heading. The numbered list marks the selected document’s pages. It renders no page images.
+With export permission, „Original zur Prüfung öffnen“ downloads the original file. „Zurück zur Aufteilung“
+returns focus to „Originalseiten ansehen“. Long filenames wrap within the card and amounts stay on one line.
 
-„Seite 3: fehlt“ and „Seite 1: mehrfach enthalten“ identify individual problems before confirmation. Saving needs
-exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restores the saved selection. The review
-explains that extraction uses each confirmed document’s own pages. Destination proposals, adopted assignments
-and confirmed costs remain separate from this decision.
+Browser history keeps the selected document, draft boundaries, base version and reason for the same source,
+user, organization and role across reload. A reload always requires a fresh acknowledgement. An unanswered
+save preserves the draft. A changed base version requires an explicit reset before saving.
 
-The captures use synthetic data on the test database: property „Musterhaus“ and the four-page scan
+„Seiten 3–4: fehlen“ and „Seiten 1–2: mehrfach enthalten“ group adjacent coverage problems. Saving requires
+exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restores the saved selection. The draft
+shows which pages each selected document can contribute to extraction and which candidates are excluded.
+„Vorgeschlagener Abrechnungskreis“ labels the proposed destination. A confirmed receipt lists „Bestätigte Kosten“
+and links to the retained document under „Übernommene Zuordnung“.
+
+The captures below predate the review changes to labels, coverage and focus. They use synthetic data on the test database: property „Musterhaus“ and the four-page scan
 `eingang-vier-seiten.pdf` (pages 1–2 an insurance invoice, pages 3–4 a water bill) handed in as one batch that
 waits for its division, with the ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is
 1440 px or 360 px wide and as tall as the page, 1024 px for the two-column breakpoint. „Before“ is `main`, which
@@ -4154,7 +4159,7 @@ failed: the batch page counts the original under „Zur Sichtung“, names the s
 under it, from the same map (`awaiting_split`), that the original has more than one page and is evaluated only after the division is
 confirmed, where to confirm it („Seiten zu Belegen zusammenstellen“: the documents it falls into, or the whole original as one document),
 that nothing was sent to an AI provider until then, that each document is then evaluated with only its own pages and that the original
-is kept. The source page shows „Wartet auf die Aufteilung“ with the same sentence and offers no retry (there
+is kept. The source page labels an excluded document „Nicht Teil der Aufteilung“. While a decision is pending, it shows „Wartet auf die Aufteilung“ with the same sentence and offers no retry (there
 is nothing to retry); the status line names „Versuch N von höchstens 3“ only once an attempt has made a request to an AI provider (a park
 or a refusal before the first request uses none of the three). A document the confirmed division leaves out (the unsplit whole after the
 split, or a document whose run was stopped by a new division) says (`not_in_split`) that it does not belong to the confirmed division and is

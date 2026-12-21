@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { IntakeSourcePage } from './IntakeSourcePage';
 import { IntakeBatchPage } from './IntakeBatchPage';
+import { ExceptionDetailPage } from './ExceptionDetailPage';
+import { intakeSessionKey } from '../lib/intakeNavigation';
+import journeyCss from './IntakeJourney.css?raw';
 
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' } }) }));
 
@@ -63,6 +66,10 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
   expect(card('Rechnungsdatum')).toHaveTextContent('03.02.2026');
   expect(card('Bruttobetrag')).toHaveTextContent('1.234,50 €');
   expect(card('Umsatzsteuerbetrag')).toHaveTextContent('197,12 €');
+  for (const amount of ['1.234,50 €', '197,12 €']) {
+    expect(screen.getByText(amount)).toHaveClass('whitespace-nowrap');
+    expect(screen.getByText(amount)).not.toHaveClass('overflow-x-auto');
+  }
   expect(card('Umsatzsteuersatz')).toHaveTextContent('19 %');
   expect(card('Leistungszeitraum von')).toHaveTextContent('01.01.2026');
   expect(card('Leistungszeitraum bis')).toHaveTextContent('31.12.2026');
@@ -72,9 +79,12 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
 });
 
 it('shows a value that a format cannot read, and a category the list does not name, as stored', async () => {
-  withFields([stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
+  const raw = 'unreadable'.repeat(20);
+  withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
   expect(card('Bruttobetrag')).toHaveTextContent('ca. 312,00');
+  expect(screen.getByText(raw)).toHaveClass('break-words');
+  expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
   expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('UNBEKANNT');
 });
@@ -341,6 +351,8 @@ it('retains the unsaved four-page split and the selected source through inspecti
   fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
   fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
+  fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
   fireEvent.change(screen.getByLabelText('Beleg auswählen'), { target: { value: 'second' } });
   const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
   fireEvent.click(inspect);
@@ -349,6 +361,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   expect(inspect).toHaveFocus();
   expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
   const entry = router.state.location;
+  expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
   view.unmount();
   const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
   render(<RouterProvider router={reloaded} />);
@@ -357,6 +370,8 @@ it('retains the unsaved four-page split and the selected source through inspecti
   expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Two invoices');
+  expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
 });
 
 it('returns from a source to the same batch file, focuses its link and reopens its draft', async () => {
@@ -393,5 +408,133 @@ it('returns from a source to the same batch file, focuses its link and reopens i
   await screen.findByText('Noch keine geprüfte Aufteilung.');
   expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
-  expect(screen.getByText('Dokumentenstapel batch-1 · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
+  expect(screen.getByText('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
+});
+
+
+const sourceRoutes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
+const wholeSource = { ...child, page_start: 1, page_end: 3 };
+const sourceSession = { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' };
+const historyDraft = { refId: 'ref-1', sessionKey: intakeSessionKey(sourceSession), selected: child.id,
+  draft: { expected: null, selected: [child.id], reason: 'Draft from history', acknowledged: true },
+  batch: { id: 'batch-1', position: 1, filename: 'Private.pdf' } };
+function historySource(context = historyDraft) {
+  const router = createMemoryRouter(sourceRoutes, { initialEntries: [{ pathname: '/posteingang/belege/ref-1', state: { intakeReview: context } }] });
+  const view = render(<RouterProvider router={router} />);
+  return { router, view };
+}
+
+it.each([
+  { sessionKey: intakeSessionKey({ ...sourceSession, organization_id: 'other-org' }) },
+  { sessionKey: intakeSessionKey({ ...sourceSession, user_id: 'other-user' }) },
+  { sessionKey: intakeSessionKey({ ...sourceSession, role: 'OWNER_ADMIN' }) }, { refId: 'different-source' },
+])('ignores stored draft and batch context of a different source or session (%o)', async mismatch => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
+  historySource({ ...historyDraft, ...mismatch });
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
+  expect(screen.queryByRole('link', { name: 'Zum Dokumentenstapel' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Private.pdf/)).not.toBeInTheDocument();
+});
+
+it('requires explicit adoption of a changed saved version before using a history draft', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/partition')
+    ? json({ current: { id: 'new-version', revision_number: 1, logical_document_ids: [child.id], reason: 'Saved review' }, can_review: true, can_export: true })
+    : url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url)));
+  historySource();
+  await screen.findByText('Geprüfte Aufteilung · Version 1');
+  const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
+  if (!ack.checked) fireEvent.click(ack);
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Neueste Aufteilung übernehmen' }));
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
+});
+
+it('retains the boundaries, reason and uncertain command after reload, requiring a fresh acknowledgement', async () => {
+  const requests: RequestInit[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { requests.push(init); return json({}, 503); }
+    return url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url);
+  }));
+  const { router, view } = historySource();
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
+  if (!ack.checked) fireEvent.click(ack);
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
+  await screen.findByText(/Keine bestätigte Antwort erhalten. Senden/);
+  const entry = router.state.location;
+  expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
+  view.unmount();
+  render(<RouterProvider router={createMemoryRouter(sourceRoutes, { initialEntries: [entry] })} />);
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
+  expect(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0].body).toBe(requests[1].body);
+  expect(new Headers(requests[0].headers).get('Idempotency-Key')).toBe(new Headers(requests[1].headers).get('Idempotency-Key'));
+});
+
+it.each(['processing', 'children'])('clears history on access denial from %s', async endpoint => {
+  let denied = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => denied && (endpoint === 'processing' ? url.endsWith('/processing') : url.startsWith('/api/logical-documents?')) ? json({}, 404) : response(url)));
+  const { router } = historySource();
+  await screen.findByText('Gesamtbetrag: 119,00 EUR');
+  denied = true;
+  fireEvent.click(screen.getByRole('button', { name: endpoint === 'processing' ? 'Vorschläge aktualisieren' : 'Belege aktualisieren' }));
+  await screen.findByRole('alert');
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+});
+
+it('distinguishes an excluded document from one waiting for a decision', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/processing')
+    ? json({ ...status, status: 'awaiting_split', error_code: 'not_in_split', can_retry: false, attempt_number: 0 })
+    : url.includes('/extractions?') ? json({ items: [] }) : response(url)));
+  page();
+  expect(await screen.findByText('Nicht Teil der Aufteilung')).toBeVisible();
+  expect(screen.queryByText('Wartet auf die Aufteilung')).not.toBeInTheDocument();
+  expect(screen.getByText(/Dieser Beleg gehört nicht zur bestätigten Aufteilung/)).toBeVisible();
+});
+
+it('follows an assignment reference from a read-only clarification case to the source with no write controls', async () => {
+  const caseItem = { id: 'case-1', document_ref_id: 'ref-1', logical_document_id: child.id, extraction_revision_id: revision.id,
+    scope_label: 'WEG Lindenstraße', scope_type: 'WEG', cause: 'scope_hint_conflict', revision_number: 1, workflow_state: 'open', resolution_state: 'unresolved', dependency_count: 1, can_work: false };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/exceptions/case-1') return json(caseItem);
+    if (url.endsWith('/completion-preview')) return json({ can_complete: false, expected_event_id: 'event-1', preview_digest: null, members: [], comparisons: [], dispositions: [] });
+    if (url.startsWith('/api/exceptions/case-1/')) return json({ items: [], next_before_revision: null });
+    if (url.endsWith('/partition')) return json({ current: { id: 'partition', revision_number: 1, logical_document_ids: [child.id], reason: 'Saved' }, can_review: false, can_export: true });
+    if (url.endsWith('/processing')) return json({ ...status, can_retry: false });
+    if (url.includes('/assignment-proposals')) return json({ items: [{ id: 'assignment', revision_number: 1, scope_label: 'WEG Lindenstraße', scope_type: 'WEG', state: 'blocked', reason: 'Assignment evidence', blockers: [], partition_revision_id: 'partition', extraction_revision_id: revision.id }], next_before_revision: null });
+    if (url.endsWith('/revision-1')) return json({ ...revision, document_ref_id: 'ref-1' });
+    return response(url);
+  }));
+  render(<RouterProvider router={createMemoryRouter([...sourceRoutes, { path: '/klaerungsfaelle/:caseId', element: <ExceptionDetailPage /> }], { initialEntries: ['/klaerungsfaelle/case-1'] })} />);
+  fireEvent.click(await screen.findByRole('link', { name: 'Original und Zuordnungsvorschläge prüfen' }));
+  await screen.findByText('Assignment evidence');
+  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue(child.id);
+  expect(await screen.findByText('Gesamtbetrag: 119,00 EUR')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Geprüfte Aufteilung · Version 1' })).toBeVisible();
+  expect(screen.getByText('Vorgeschlagener Abrechnungskreis', { selector: 'dt' }).nextElementSibling).toHaveTextContent('WEG Lindenstraße · WEG');
+  expect(screen.queryByRole('heading', { name: 'Übernommene Zuordnung' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Bestätigte Kosten' })).not.toBeInTheDocument();
+  for (const name of ['Aufteilung speichern', 'Zuordnung vorschlagen', 'Feldprüfung speichern', 'Kontextprüfung speichern', 'Privaten Auszug erzeugen', 'Auswertung erneut anfordern']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+});
+
+
+it('uses the responsive split layout and limits emergency wrapping to file names', () => {
+  expect(journeyCss).toMatch(/\.intake-journey\s*\{[^{}]*padding-block:[^{}]*\}/);
+  expect(journeyCss).not.toMatch(/\.intake-journey\s*\{[^{}]*overflow-wrap/);
+  expect(journeyCss).toMatch(/\.intake-filename\s*\{[^{}]*overflow-wrap:\s*anywhere/);
+  expect(journeyCss).not.toMatch(/\.intake-filename\s*\{[^{}]*overflow-x:/);
+  expect(journeyCss).toMatch(/input:is\(\[type="checkbox"\], \[type="radio"\]\)\s*\{\s*flex-shrink:\s*0/);
+  expect(journeyCss).toMatch(/\.btn\[hidden\]\s*\{\s*display:\s*none/);
+  expect(journeyCss).toMatch(/@media \(min-width: 1024px\)\s*\{\s*\.intake-review-grid\s*\{[^{}]*minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  expect(journeyCss).toMatch(/\.intake-review-grid\[data-inspecting="true"\] \.intake-boundaries\s*\{\s*display:\s*none/);
 });

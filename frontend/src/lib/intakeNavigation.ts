@@ -1,6 +1,6 @@
 import type { LoginResponse } from '../api/types';
 
-export type PartitionDraft = { expected: string | null; selected: string[]; reason: string; acknowledged: boolean };
+export type PartitionDraft = { expected: string | null; selected: string[]; reason: string; pendingKey?: string };
 
 export interface IntakeReviewContext {
   sessionKey: string;

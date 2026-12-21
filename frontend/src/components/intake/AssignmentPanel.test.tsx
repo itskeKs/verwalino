@@ -27,7 +27,7 @@ it('submits manual context against exact evidence and shows its unresolved block
   await screen.findByText('Upload-Kontext und vorgeschlagener Abrechnungskreis weichen voneinander ab.');
   expect(JSON.parse(String(request?.body))).toEqual({ partition_revision_id: 'partition', extraction_revision_id: 'extraction', scope_id: 'scope', reason: 'Original manuell gesichtet' });
   expect(new Headers(request?.headers).get('If-Match')).toBe('"none"');
-  expect(screen.getByText('Objekt Nord · WEG', { selector: 'p' })).toBeInTheDocument();
+  expect(screen.getByText('Vorgeschlagener Abrechnungskreis', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Objekt Nord · WEG');
 });
 
 it('preserves a frozen assignment through a failed fresh read', async () => {

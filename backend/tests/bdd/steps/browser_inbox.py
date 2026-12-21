@@ -156,13 +156,15 @@ async def mark_ranges(browser_world, a, b, c, d):
     await page.set_viewport_size(PHONE)
     await browser_world.visit("/posteingang")
     batch = browser_world.world.data["batch"]["id"]
-    await expect(page.get_by_text(f"Stapel {batch}", exact=True)).to_be_visible()
+    await expect(page.get_by_role("link", name="Stapel öffnen", exact=True)).to_have_attribute("href", f"/posteingang/{batch}")
+    await expect(page.get_by_text(batch)).to_have_count(0)
     await _fits_the_width(page)
     await page.get_by_role("link", name="Stapel öffnen", exact=True).click()
     await expect(page.get_by_text("Datei 1 von 1")).to_be_visible()
     source = page.get_by_role("link", name="Belege und Vorschläge ansehen")
     await source.click()
-    await expect(page.get_by_text(f"Dokumentenstapel {batch} · Datei 1 · unterlagen.pdf")).to_be_visible()
+    await expect(page.get_by_text("Dokumentenstapel · Datei 1 · unterlagen.pdf", exact=True)).to_be_visible()
+    await expect(page.get_by_text(batch)).to_have_count(0)
     await page.get_by_role("link", name="Zum Dokumentenstapel").click()
     await expect(source).to_be_focused()
     await source.press("Enter")
@@ -185,13 +187,11 @@ async def refuse_bad_boundaries(browser_world):
     await page.get_by_label("Begründung der Aufteilung").fill("Zwei Belege, Grenzen am Original geprüft")
     await page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.").check()
     save = page.get_by_role("button", name="Aufteilung speichern", exact=True)
-    for number in (3, 4):
-        await expect(page.get_by_text(f"Seite {number}: fehlt", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Seiten 3–4: fehlen", exact=True)).to_be_visible()
     await expect(save).to_be_disabled()
     whole = page.get_by_label("Seiten 1–4 in Aufteilung aufnehmen")
     await whole.check()
-    for number in (1, 2):
-        await expect(page.get_by_text(f"Seite {number}: mehrfach enthalten", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Seiten 1–2: mehrfach enthalten", exact=True)).to_be_visible()
     await expect(save).to_be_disabled()
     await whole.uncheck()
 
@@ -207,6 +207,7 @@ async def inspect_both_documents(browser_world):
         option = page.locator("#logical-source option").filter(has_text=pages)
         await page.locator("#logical-source").select_option(await option.get_attribute("value"))
         await inspect.press("Enter")
+        await expect(original.get_by_role("heading", name="Originalseiten", exact=True)).to_be_focused()
         await expect(original).to_contain_text(pages)
         rows = original.get_by_role("listitem")
         await expect(rows).to_have_count(4)
@@ -222,6 +223,8 @@ async def inspect_both_documents(browser_world):
     await page.reload()
     await expect(page.get_by_label("Begründung der Aufteilung")).to_have_value("Zwei Belege, Grenzen am Original geprüft")
     await expect(page.get_by_text("Jede sichtbare Seite ist genau einmal enthalten.")).to_be_visible()
+    await expect(page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.")).not_to_be_checked()
+    await expect(page.get_by_role("button", name="Aufteilung speichern", exact=True)).to_be_disabled()
     for width in (360, 1024, 1440):
         await page.set_viewport_size({"width": width, "height": 900})
         await _fits_the_width(page)
@@ -236,10 +239,15 @@ async def inspect_both_documents(browser_world):
         assert await controls.evaluate_all("nodes => nodes.every(node => node.getBoundingClientRect().height >= 44)")
 
 
-@when("the reviewer confirms the corrected division")
+@when("the reviewer checks the pages for extraction and confirms the corrected division")
 @browser_step
 async def confirm_division(browser_world):
     page = browser_world.page
+    panel = page.get_by_role("region", name="Geprüfte Seitenaufteilung")
+    await expect(panel).to_contain_text("Nach dem Speichern können die ausgewählten Belege ausgewertet werden.")
+    for sentence in ("Beleg 2 umfasst die Seiten 1–2.", "Beleg 3 umfasst die Seiten 3–4.",
+                     "Beleg 1 (Seiten 1–4) wird nicht ausgewertet."):
+        await expect(panel.get_by_text(sentence, exact=True)).to_be_visible()
     await page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.").check()
     await page.get_by_role("button", name="Aufteilung speichern", exact=True).click()
     await expect(page.get_by_text("Aufteilung als Version 1 gespeichert.")).to_be_visible()

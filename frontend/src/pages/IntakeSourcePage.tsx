@@ -21,6 +21,8 @@ const statuses: Record<string, string> = { queued: 'Wartet auf Auswertung', runn
   awaiting_split: 'Wartet auf die Aufteilung' };
 // How the page a passage stands on was read: its own text layer, the organization's document reading model, or (results of earlier releases) text recognition.
 const readAs: Record<string, string> = { text_layer: 'PDF-Text', reading_model: 'vom Lesemodell gelesen', ocr: 'Texterkennung (frühere Version)', xml: 'Strukturiertes Feld' };
+const processingLabel = (status: ExtractionStatus) => status.status === 'awaiting_split' && status.error_code === 'not_in_split'
+  ? 'Nicht Teil der Aufteilung' : statuses[status.status] ?? 'Verarbeitungsstand unbekannt';
 const MODEL_RESULT = 'intake-model-v1';
 // The project's display formats for the values of a proposal, as the invoice page shows them (`shown` keeps a value a format cannot read as it is stored).
 const valueFormats: Record<string, (value: string) => string> = { invoice_date: formatDate, service_period_from: formatDate, service_period_to: formatDate,
@@ -122,7 +124,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
     {error && <p role="alert" className="error-text">{error}</p>}
     {view && <>
       {focusExtraction && <p>Der Extraktionsstand dieses Klärungsfalls ist in der Historie markiert. Neue Vorschläge verwenden weiterhin die neueste Grundlage.</p>}
-      <p>{`${statuses[view.status.status] ?? 'Verarbeitungsstand unbekannt'}${view.status.attempt_number > 0 ? ` · Versuch ${view.status.attempt_number} von höchstens 3` : ''}`}</p>
+      <p>{`${processingLabel(view.status)}${view.status.attempt_number > 0 ? ` · Versuch ${view.status.attempt_number} von höchstens 3` : ''}`}</p>
       {showStatusReason && <Outcome status={view.status.status} code={view.status.error_code} />}
       <IntakeModelUsage logicalId={document.id} state={`${view.status.status}:${view.status.attempt_number}`} />
       {!view.revisions.length && <p>Es liegt noch kein Extraktionsergebnis vor.</p>}
@@ -135,12 +137,16 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
         <summary className="cursor-pointer">{revision.id === focusExtraction ? 'Grundlage des Klärungsfalls · ' : ''}{index === 0 ? 'Neuester Versuch' : 'Früherer Versuch'} · {statuses[revision.status] ?? revision.status} · {formatDateTime(revision.created_at)}</summary>
         <Outcome status={revision.status} code={revision.error_code} />
         {!revision.fields.length && <p>Dieser Versuch enthält keine Feldvorschläge. Frühere Ergebnisse bleiben in der Historie erhalten.</p>}
-        <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => <article key={field.field_name} className="min-w-0 rounded-md border border-input p-3 space-y-2">
-          <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3><p className={field.field_name === 'gross_amount' || field.field_name === 'vat_amount'
-            ? 'font-semibold whitespace-nowrap overflow-x-auto' : 'break-words font-semibold'}>{displayed(field)}</p>
-          {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}
-          <Location field={field} byModel={revision.processor_version === MODEL_RESULT} />
-        </article>)}</div>
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => {
+          const value = displayed(field);
+          const money = valueFormats[field.field_name] === formatDecimalMoney && value !== field.value;
+          return <article key={field.field_name} className="min-w-0 rounded-md border border-input p-3 space-y-2">
+            <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3>
+            <p className={money ? 'font-semibold whitespace-nowrap' : 'break-words font-semibold'}>{value}</p>
+            {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}
+            <Location field={field} byModel={revision.processor_version === MODEL_RESULT} />
+          </article>;
+        })}</div>
       </details>)}
     </>}
     <AssignmentPanel extraction={view?.revisions[0] ?? null} logicalId={document.id} refId={document.document_ref_id} extractionId={view?.revisions[0]?.id ?? null}
@@ -192,10 +198,10 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
     extractionApi.children(refId, controller.signal).then(result => { if (!controller.signal.aborted) {
       if (initialLogical && !result.items.some(item => item.id === initialLogical)) { setDocuments(null); setError('Der verknüpfte Teilbeleg gehört nicht zu diesem Original oder ist nicht zugänglich.'); return; }
       setDocuments(result.items); setSelected(previous => result.items.some(item => item.id === previous) ? previous : initialLogical || result.items[0]?.id || '');
-    } }).catch(failure => { if (!controller.signal.aborted) { if (denied(failure)) setDocuments(null); setError('Belege nicht verfügbar. Bitte Berechtigung und Verbindung prüfen.'); } })
+    } }).catch(failure => { if (!controller.signal.aborted) { if (denied(failure)) onDenied(); else setError('Belege nicht verfügbar. Bitte Berechtigung und Verbindung prüfen.'); } })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [refId, generation, initialLogical]);
+  }, [refId, generation, initialLogical, onDenied]);
   const refresh = useCallback(() => setGeneration(value => value + 1), []);
   const document = documents?.find(item => item.id === selected);
   return <div className="intake-journey min-w-0 space-y-5">
@@ -203,7 +209,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
       : <Link to="/posteingang">Zum Posteingang</Link>}
     <header className="flex flex-wrap justify-between gap-3"><div><h1>Belege und Vorschläge</h1>
       <p>Aus dem Original erkannte Werte und ihre Fundstellen.</p></div><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Belege aktualisieren</button></header>
-    {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel {review.batch.id} · Datei {review.batch.position} · {review.batch.filename}</p>}
+    {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel · Datei {review.batch.position} · {review.batch.filename}</p>}
     <p>Alle Vorschläge sind ungeprüft. Fundstellen helfen bei der Sichtung; sie bestätigen keine Kosten, Zuordnung oder Vollständigkeit.</p>
     {error && <p role="alert" className="error-text">{error}</p>}
     {busy && <p role="status">Lade Belege…</p>}

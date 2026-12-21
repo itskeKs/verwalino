@@ -72,7 +72,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       {!view.items.length && <p>Noch kein lesbarer Zuordnungsvorschlag.</p>}
       {view.items.map((item, index) => <details key={item.id} className="min-w-0 space-y-2" open={index === 0}>
         <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary>
-        <p>{item.scope_label} · {item.scope_type}</p><p className="break-words">{item.reason}</p>
+        <dl><dt className="font-semibold">Vorgeschlagener Abrechnungskreis</dt><dd className="break-words">{item.scope_label} · {item.scope_type}</dd></dl><p className="break-words">{item.reason}</p>
         {item.blockers.map(code => <p key={code}>{blockers[code] ?? 'Dieser Vorschlag benötigt weitere Klärung.'}</p>)}
         {(item.partition_revision_id !== view.partition.current?.id || item.extraction_revision_id !== extractionId) && <p>Dieser Vorschlag bezieht sich auf eine frühere Grundlage. Er wurde nicht automatisch angepasst.</p>}
       </details>)}

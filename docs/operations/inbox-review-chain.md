@@ -103,7 +103,11 @@ Belegen zusammenstellen“, „Aufteilung speichern“); the partition that list
 
 Open the batch and choose „Belege und Vorschläge ansehen“ beside the file. Compare each range with the original
 through „Original zur Prüfung öffnen“ where export is allowed. Creating a range adds a candidate. Only tick the
-candidates that together cover each page once. „fehlt“ names an omitted page and „mehrfach enthalten“ an overlap.
+candidates that together cover each page once. The review groups consecutive missing or overlapping pages.
+Before saving, compare the selected documents and their pages with the list of excluded candidates.
+If the response is lost, reload to recover the choices and reason. Check the original again before acknowledging.
+A queued range can be claimed for local inspection. For a multipage source the worker checks membership in
+the latest saved division before creating a provider. An excluded range shows „Nicht Teil der Aufteilung“.
 „Aufteilung abbrechen“ restores the saved selection and clears the draft reason and acknowledgement. It leaves
 created ranges available. If another reviewer saved first, check the current version before starting again.
 Saving decides which pages can be evaluated together. Proposing an accounting scope, adopting an assignment

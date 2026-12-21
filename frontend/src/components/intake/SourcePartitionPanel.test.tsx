@@ -27,6 +27,7 @@ it('requires exact coverage and sends an explicit visual review with predecessor
   }));
   page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
   expect(screen.getByRole('link', { name: 'Original zur Prüfung öffnen' })).toHaveAttribute('href', '/api/intake-batches/originals/original/content');
+  expect(screen.getAllByRole('checkbox').every(box => box.classList.contains('shrink-0'))).toBe(true);
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
   complete(); fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
@@ -159,15 +160,19 @@ it('identifies uncovered and overlapping original pages, and cancelling restores
   render(<SourcePartitionPanel refId="ref" documents={[full, insurance, water]} parentBusy={false} parentGeneration={0} onDenied={vi.fn()} onCreated={vi.fn()} />);
   await screen.findByText('Geprüfte Aufteilung · Version 1');
   fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
-  expect(screen.getByText('Seite 1: mehrfach enthalten')).toBeVisible();
+  expect(screen.getByText('Seiten 1–2: mehrfach enthalten')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
-  expect(screen.getByText('Seite 3: fehlt')).toBeVisible();
+  expect(screen.getByText('Seiten 3–4: fehlen')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
+  expect(screen.getByText('Nach dem Speichern können die ausgewählten Belege ausgewertet werden. Jeder Beleg wird dabei nur mit seinen eigenen Seiten ausgewertet.')).toBeVisible();
+  expect(screen.getByText('Beleg 2 umfasst die Seiten 1–2.')).toBeVisible();
+  expect(screen.getByText('Beleg 3 umfasst die Seiten 3–4.')).toBeVisible();
+  expect(screen.getByText('Beleg 1 (Seiten 1–4) wird nicht ausgewertet.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung abbrechen' }));
   expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).not.toBeChecked();
@@ -184,6 +189,8 @@ it('allows a reader to inspect the numbered source without offering an edit or c
   await screen.findByText('Geprüfte Aufteilung · Version 1');
   const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
   fireEvent.click(inspect);
+  expect(screen.getByRole('heading', { name: 'Originalseiten' })).toHaveFocus();
+  expect(inspect).not.toHaveAttribute('aria-pressed');
   expect(screen.getByRole('region', { name: 'Originalseiten' })).toHaveTextContent('Seiten 1–3');
   fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Aufteilung' }));
   expect(inspect).toHaveFocus();
@@ -191,4 +198,24 @@ it('allows a reader to inspect the numbered source without offering an edit or c
   expect(screen.queryByRole('button', { name: 'Aufteilung speichern' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Privaten Auszug erzeugen' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Beleg für den Auszug')).toBeEnabled();
+});
+
+
+it('groups missing and overlapping ranges in a 200-page original and requires exact coverage', async () => {
+  const full = { ...whole, page_end: 200, verified_page_count: 200 };
+  const half = { ...full, id: 'half', page_end: 100 };
+  const remainder = { ...full, id: 'remainder', page_start: 101 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
+  render(<SourcePartitionPanel refId="ref" documents={[full, half, remainder]} parentBusy={false} parentGeneration={0} onDenied={vi.fn()} onCreated={vi.fn()} />);
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByText('Seiten 1–200: fehlen')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Seiten 1–200 in Aufteilung aufnehmen'));
+  fireEvent.click(screen.getByLabelText('Seiten 1–100 in Aufteilung aufnehmen'));
+  expect(screen.getByText('Seiten 1–100: mehrfach enthalten')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Seiten 1–200 in Aufteilung aufnehmen'));
+  expect(screen.getByText('Seiten 101–200: fehlen')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Seiten 101–200 in Aufteilung aufnehmen'));
+  expect(screen.queryByRole('list', { name: 'Seiten mit fehlender oder mehrfacher Zuordnung' })).not.toBeInTheDocument();
+  expect(screen.getByText('Jede sichtbare Seite ist genau einmal enthalten.')).toBeVisible();
+  expect(screen.getByText('Seite 200 · Beleg 1')).toBeVisible();
 });

@@ -112,7 +112,7 @@ export function InboxPage() {
       {error && <p role="alert" className="error-text">{error}</p>}
       {!busy && !error && !rows.length && <p>Noch keine zugänglichen Eingänge vorhanden.</p>}
       {rows.map(row => <article className="card flex flex-wrap items-center justify-between gap-3" key={row.id}>
-        <div className="min-w-0"><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p><p className="intake-context">Stapel {row.id}</p></div>
+        <div className="min-w-0"><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p></div>
         <Link className="btn" to={`/posteingang/${row.id}`}>Stapel öffnen</Link>
       </article>)}
       {busy && <p role="status">Lade Eingänge…</p>}

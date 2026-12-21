@@ -1,31 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { intakeApi, partitionApi, type LogicalDocument, type PartitionReview, type PartitionState } from '../../api/intake';
-import type { PartitionDraft as Draft } from '../../lib/intakeNavigation';
+import type { PartitionDraft } from '../../lib/intakeNavigation';
 import { VisualExtractPanel } from './VisualExtractPanel';
 
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 const denied = (failure: unknown) => failure instanceof ApiError && [401, 403, 404].includes(failure.status);
 const range = (document: LogicalDocument) => document.page_start === null ? 'Gesamtes XML-Dokument' : document.page_start === document.page_end
   ? `Seite ${document.page_start}` : `Seiten ${document.page_start}–${document.page_end}`;
+type Draft = PartitionDraft & { acknowledged: boolean };
 const draftFrom = (state: PartitionState): Draft => ({ expected: state.current?.id ?? null, selected: state.current?.logical_document_ids ?? [], reason: '', acknowledged: false });
 
-type Props = { refId: string; documents: LogicalDocument[]; parentBusy: boolean; parentGeneration: number; onDenied: () => void; onCreated: () => void; selectedDocument?: LogicalDocument; initialDraft?: Draft | null; onDraftChange?: (draft: Draft | null) => void };
+type Props = { refId: string; documents: LogicalDocument[]; parentBusy: boolean; parentGeneration: number; onDenied: () => void; onCreated: () => void; selectedDocument?: LogicalDocument; initialDraft?: PartitionDraft | null; onDraftChange?: (draft: PartitionDraft | null) => void };
 
 export function SourcePartitionPanel({ refId, documents, parentBusy, parentGeneration, onDenied, onCreated, selectedDocument, initialDraft, onDraftChange }: Props) {
   const [state, setState] = useState<PartitionState | null>(null);
   const [original, setOriginal] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(initialDraft ?? null);
+  const [draft, setDraft] = useState<Draft | null>(initialDraft ? { ...initialDraft, acknowledged: false } : null);
   const [inspecting, setInspecting] = useState(false);
   const inspectButton = useRef<HTMLButtonElement>(null);
-  const returnButton = useRef<HTMLButtonElement>(null);
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
   const focusReturn = useRef(false);
   useEffect(() => {
-    if (inspecting) returnButton.current?.focus();
+    if (inspecting) sourceHeading.current?.focus();
     else if (focusReturn.current) { inspectButton.current?.focus(); focusReturn.current = false; }
   }, [inspecting]);
   function updateDraft(value: Draft | null) {
-    setDraft(value); onDraftChange?.(value);
+    setDraft(value); onDraftChange?.(value ? { expected: value.expected, selected: value.selected, reason: value.reason, pendingKey: value.pendingKey } : null);
   }
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -59,15 +60,23 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
     const count = selected.filter(item => item.page_start !== null && item.page_end !== null && item.page_start <= page && item.page_end >= page).length;
     return { page, count };
   });
+  const problems: { first: number; last: number; missing: boolean }[] = [];
+  for (const { page, count } of coverage) {
+    if (count === 1) continue;
+    const missing = count === 0;
+    const previous = problems.at(-1);
+    if (previous?.last === page - 1 && previous.missing === missing) previous.last = page;
+    else problems.push({ first: page, last: page, missing });
+  }
   const complete = !!draft && selected.length === draft.selected.length && selected.length > 0 && (pages === null
     ? selected.length === 1 && selected[0].page_start === null
     : Number.isInteger(pages) && coverage.every(({ count }) => count === 1));
   const blocked = busy || parentBusy || sending || rangeBusy;
   async function save() {
     if (blocked || !state?.can_review || !draft || (!pending.current && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))) return;
-    pending.current ??= { key: crypto.randomUUID(), expected: draft.expected,
+    pending.current ??= { key: draft.pendingKey ?? crypto.randomUUID(), expected: draft.expected,
       body: { logical_document_ids: draft.selected, reason: draft.reason.trim(), visual_pages_reviewed: true } };
-    const request = pending.current; setSending(true); setSubmitted(true); onDraftChange?.(null); setError(null); setSaved(null);
+    const request = pending.current; setSending(true); setSubmitted(true); updateDraft({ ...draft, pendingKey: request.key }); setError(null); setSaved(null);
     try {
       const result = await partitionApi.review(refId, request.body, request.expected, request.key);
       if (!alive.current) return;
@@ -76,7 +85,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       if (!alive.current) return;
       if (denied(failure)) { setState(null); setOriginal(null); updateDraft(null); onDenied(); }
       else if (failure instanceof ApiError && [409, 422, 428].includes(failure.status)) {
-        pending.current = null; setSubmitted(false); onDraftChange?.(draft);
+        pending.current = null; setSubmitted(false); updateDraft({ ...draft, pendingKey: undefined });
         if (failure.status === 409) { setConflict(true); refresh(); }
         setError(failure.status === 409 ? 'Die Aufteilung wurde inzwischen geändert. Ihre Eingaben bleiben erhalten.' : 'Die Aufteilung konnte nicht gespeichert werden. Bitte Seiten und Eingaben prüfen.');
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Aufteilung erneut.');
@@ -93,10 +102,10 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
     {error && <p role="alert" className="error-text">{error}</p>}
     {saved !== null && <p role="status">Aufteilung als Version {saved} gespeichert.</p>}
     {state && <>
-      <button ref={inspectButton} className="btn" disabled={!canInspect} aria-pressed={inspecting} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
+      <button ref={inspectButton} className="btn" disabled={!canInspect} hidden={inspecting && canInspect} onClick={() => setInspecting(true)}>Originalseiten ansehen</button>
       <div className="intake-review-grid" data-inspecting={inspecting && canInspect}>
       <section className="intake-source-pane space-y-3" aria-label="Originalseiten">
-        <h3>Originalseiten</h3>
+        <h3 ref={sourceHeading} tabIndex={-1}>Originalseiten</h3>
         <p>{pages === null ? 'XML-Original' : `Original · ${pages} ${pages === 1 ? 'Seite' : 'Seiten'}`}</p>
         <p className="font-semibold">{sourceDocument && range(sourceDocument)}</p>
         {pages !== null && sourceDocument?.page_start != null && sourceDocument.page_end != null && <ol className="intake-page-numbers" aria-label="Seiten des Originals">
@@ -110,7 +119,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           <a className="btn" href={intakeApi.content(original)} target="_blank" rel="noreferrer">Original zur Prüfung öffnen</a>
         </>}
         {!state.can_export && <p>Für das Öffnen des Originals fehlt die Exportberechtigung.</p>}
-        {inspecting && canInspect && <button ref={returnButton} className="btn" onClick={() => { focusReturn.current = true; setInspecting(false); }}>Zurück zur Aufteilung</button>}
+        {inspecting && canInspect && <button className="btn" onClick={() => { focusReturn.current = true; setInspecting(false); }}>Zurück zur Aufteilung</button>}
       </section>
       <div className="intake-boundaries space-y-3">
       {state.current ? <div className="space-y-1"><h3>Geprüfte Aufteilung · Version {state.current.revision_number}</h3>
@@ -122,17 +131,23 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button></div>}
         <fieldset disabled={blocked || submitted} className="min-w-0 space-y-3">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
-          <div className="max-h-64 overflow-auto space-y-2">{documents.map(item => <label key={item.id} className="flex items-start gap-2">
-            <input type="checkbox" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
-              updateDraft({ ...draft, selected: event.target.checked ? [...draft.selected, item.id] : draft.selected.filter(id => id !== item.id) }); setSaved(null);
-            }} /><span>{range(item)}</span></label>)}</div>
+          <div className="max-h-64 overflow-auto space-y-2">{documents.map((item, index) => <label key={item.id} className="flex items-start gap-2">
+            <input type="checkbox" className="shrink-0" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
+              updateDraft({ ...draft, pendingKey: undefined, selected: event.target.checked ? [...draft.selected, item.id] : draft.selected.filter(id => id !== item.id) }); setSaved(null);
+            }} /><span>Beleg {index + 1} · {range(item)}</span></label>)}</div>
           <p>{complete ? 'Jede sichtbare Seite ist genau einmal enthalten.' : 'Die Auswahl muss alle sichtbaren Seiten ohne Lücken oder Überschneidungen enthalten.'}</p>
-          {coverage.some(({ count }) => count !== 1) && <ul className="intake-coverage" aria-label="Seiten mit fehlender oder mehrfacher Zuordnung">
-            {coverage.filter(({ count }) => count !== 1).map(({ page, count }) => <li key={page}>Seite {page}: {count === 0 ? 'fehlt' : 'mehrfach enthalten'}</li>)}
+          {problems.length > 0 && <ul className="intake-coverage" aria-label="Seiten mit fehlender oder mehrfacher Zuordnung">
+            {problems.map(({ first, last, missing }) => <li key={first}>{first === last ? `Seite ${first}` : `Seiten ${first}–${last}`}: {missing ? first === last ? 'fehlt' : 'fehlen' : 'mehrfach enthalten'}</li>)}
           </ul>}
+          {complete && <div className="space-y-2">
+            <p>Nach dem Speichern können die ausgewählten Belege ausgewertet werden. Jeder Beleg wird dabei nur mit seinen eigenen Seiten ausgewertet.</p>
+            <ul className="space-y-1">{documents.map((item, index) => <li key={item.id}>{draft.selected.includes(item.id)
+              ? `Beleg ${index + 1} umfasst ${item.page_start === null ? 'das gesamte XML-Dokument' : item.page_start === item.page_end ? `die Seite ${item.page_start}` : `die Seiten ${item.page_start}–${item.page_end}`}.`
+              : `Beleg ${index + 1} (${range(item)}) wird nicht ausgewertet.`}</li>)}</ul>
+          </div>}
           <label className="block" htmlFor="partition-reason">Begründung der Aufteilung</label>
-          <textarea id="partition-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => updateDraft({ ...draft, reason: event.target.value })} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
+          <textarea id="partition-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => updateDraft({ ...draft, pendingKey: undefined, reason: event.target.value })} />
+          <label className="flex items-start gap-2"><input type="checkbox" className="shrink-0" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
             <span>Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.</span></label>
         </fieldset>
         <div className="flex flex-wrap gap-2"><button className="btn btn--primary" disabled={blocked || (!submitted && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>
