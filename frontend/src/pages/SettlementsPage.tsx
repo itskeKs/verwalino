@@ -5,6 +5,9 @@
  * Status badges: Entwurf (draft) / Finalisiert (finalized).
  */
 
+import "./SettlementJourney.css";
+import { SettlementContext } from "../components/SettlementContext";
+import { settlementContext } from "../lib/settlementContext";
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useLocation, useSearchParams, useNavigate } from "react-router-dom";
@@ -73,7 +76,7 @@ export function SettlementsPage() {
     if (location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [location, navigate]);
   const { session } = useAuth();
-  const canBatch = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const [showBatch, setShowBatch] = useState(false);
   const [batchForm, setBatchForm] = useState<SettlementBatchCreate>({ property_id: "", period_start: "", period_end: "", accounting_scope_id: null });
   const [batchResult, setBatchResult] = useState<SettlementBatchResult | null>(null);
@@ -150,33 +153,13 @@ export function SettlementsPage() {
     setSearchParams(next, { replace: true });
   }
 
-  function getPropertyName(id: string): string {
-    const prop = properties.find((p) => p.id === id);
-    return prop ? prop.name : id.slice(0, 8);
+  const records = { properties, leases, units, tenantProfiles, persons };
+  const formContext = settlementContext(form, records);
+  function leaseLabel(context: ReturnType<typeof settlementContext>): string {
+    return `${context.unit} — ${context.tenant} (${context.occupancy})`;
   }
-
-  function getTenantName(tenantProfileId: string): string {
-    const tp = tenantProfiles.find((t) => t.id === tenantProfileId);
-    if (!tp) return "—";
-    const person = persons.find((p) => p.id === tp.person_id);
-    if (!person) return "—";
-    const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "—";
-  }
-
-  function getUnitLabel(unitId: string): string {
-    const unit = units.find((u) => u.id === unitId);
-    if (!unit) return unitId.slice(0, 8);
-    return unit.location ? `${unit.number} ${unit.location}` : unit.number;
-  }
-
   function getLeaseLabel(id: string): string {
-    const lease = leases.find((l) => l.id === id);
-    if (!lease) return id.slice(0, 8);
-    const unitLabel = getUnitLabel(lease.unit_id);
-    const tenantName = getTenantName(lease.tenant_profile_id);
-    const period = `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
-    return `${unitLabel} — ${tenantName} (${period})`;
+    return leaseLabel(settlementContext({ property_id: "", lease_agreement_id: id, period_start: "", period_end: "" }, records));
   }
 
   // All leases are shown when a property is selected; the backend validates
@@ -193,7 +176,7 @@ export function SettlementsPage() {
   }
 
   function openBatch() {
-    if (!canBatch || batchLock.current || saving) return;
+    if (!canWrite || batchLock.current || saving) return;
     batchGeneration.current += 1;
     setShowForm(false);
     setBatchForm({ property_id: properties.some(p => p.id === propertyFilter) ? propertyFilter : "", period_start: "", period_end: "", accounting_scope_id: null });
@@ -212,7 +195,7 @@ export function SettlementsPage() {
 
   async function handleBatchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canBatch || batchLock.current) return;
+    if (!canWrite || batchLock.current) return;
     if (!properties.some(p => p.id === batchForm.property_id) || !batchForm.period_start || !batchForm.period_end) {
       setBatchError("Bitte Objekt und Zeitraum vollständig angeben.");
       return;
@@ -275,7 +258,7 @@ export function SettlementsPage() {
   }
 
   return (
-    <div className="min-w-0 [&_select]:max-w-full">
+    <div className="today settlement-journey min-w-0">
       <div
         style={{
           display: "flex",
@@ -287,10 +270,10 @@ export function SettlementsPage() {
         }}
       >
         <h1 style={{ margin: 0 }}>Abrechnungen</h1>
-        <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
+        {canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
           + Neue Abrechnung
-        </button>
-        {canBatch && <button className="btn btn--primary" onClick={openBatch} disabled={batchSaving || saving}>BK-Sammellauf</button>}
+        </button>}
+        {canWrite && <button className="btn btn--primary" onClick={openBatch} disabled={batchSaving || saving}>BK-Sammellauf</button>}
       </div>
 
       {/* Filters */}
@@ -332,7 +315,7 @@ export function SettlementsPage() {
       {error && <p className="error-text">{error}</p>}
       {notice && <p role="status">{notice}</p>}
 
-      {showBatch && canBatch && (
+      {showBatch && canWrite && (
         <section aria-label="BK-Sammellauf" className="card" style={{ marginBottom: "1rem" }}>
           <h2>BK-Sammellauf</h2>
           <form onSubmit={handleBatchSubmit} noValidate>
@@ -372,7 +355,7 @@ export function SettlementsPage() {
         </section>
       )}
 
-      {showForm && (
+      {showForm && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Abrechnung anlegen</h2>
           <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
@@ -438,6 +421,7 @@ export function SettlementsPage() {
                 }
               />
             </label>
+            {form.property_id && <div className="settlement-form-context"><SettlementContext context={formContext} /></div>}
             <label>
               Betriebskosten-Vorauszahlung (EUR)
               <input
@@ -493,7 +477,7 @@ export function SettlementsPage() {
       ) : runs.length === 0 ? (
         <p className="empty-hint">Keine Abrechnungen vorhanden.</p>
       ) : (
-        <div className="card overflow-x-auto">
+        <div className="card">
           <table className="data-table">
             <thead>
               <tr>
@@ -509,20 +493,20 @@ export function SettlementsPage() {
             <tbody>
               {runs.map((run) => (
                 <tr key={run.id}>
-                  <td>
+                  <td data-label="Zeitraum">
                     {formatDate(run.period_start)} bis {formatDate(run.period_end)}
                   </td>
-                  <td>{getPropertyName(run.property_id)}</td>
-                  <td>
+                  <td data-label="Objekt">{settlementContext(run, records).property}</td>
+                  <td data-label="Mietvertrag">
                     {run.lease_agreement_id
-                      ? getLeaseLabel(run.lease_agreement_id)
+                      ? leaseLabel(settlementContext(run, records))
                       : "—"}
                   </td>
-                  <td>{run.run_type}</td>
-                  <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
+                  <td data-label="Typ">{run.run_type}</td>
+                  <td data-label="Ergebnis" className="settlement-money" style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
                     {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${STATUS_CSS[run.status] ?? ""}`}
                     >

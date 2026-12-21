@@ -135,8 +135,10 @@ it.each([
 
 it("offers no deletion to a read-only member", async () => {
   show("READ_ONLY");
-  await screen.findByRole("button", { name: "Berechnen" });
-  expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
+  await screen.findByRole("region", { name: "Abrechnungskontext" });
+  for (const name of ["Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"]) {
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
 });
 
 it("shows a refusal of the server where the click was made and takes the button away", async () => {

@@ -360,3 +360,16 @@ it("reports a deleted draft above the list and does not keep the message in the 
   await waitFor(() => expect(screen.getByTestId("history-state")).toHaveTextContent("null"));
   expect(screen.getByRole("status")).toHaveTextContent(notice);
 });
+
+it("shows the chosen tenant and the complete property name during period selection", async () => {
+  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const form = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" }).parentElement!.querySelector("form")!;
+  fireEvent.change(within(form).getByLabelText(/^Objekt/), { target: { value: "property-1" } });
+  fireEvent.change(within(form).getByLabelText(/^Mietvertrag/), { target: { value: "lease-1" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-01-01" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2025-09-30" } });
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Sonnenhof"); expect(context).toHaveTextContent("Ada Mieter");
+  expect(context).toHaveTextContent("Wohnung 1"); expect(context).toHaveTextContent("01.01.2025 bis 30.09.2025");
+});

@@ -13,6 +13,21 @@ Status: **Draft for confirmation by the human — no application code, no migrat
 
 ---
 
+## Reviewing a tenant statement (#1405)
+
+On `/abrechnungen`, compare „Mietverhältnis“ with „Abrechnungszeitraum“ before
+saving. The lease can start years before the billing period. The same context
+appears on `/abrechnungen/:id`. „Vorschau“ leaves the saved calculation intact.
+„Berechnen“ stores the draft calculation. „Kostenposition und Beleg ansehen“
+shows the calculation line alongside the source charge and its linked documents.
+The source gross amount and service dates describe the charge. The allocated
+amount and days come from the statement line. No amount is recalculated in the browser.
+
+Cancelling „Finalisieren“ sends no finalization request. Successful finalization
+freezes the result. Subsequent changes require a correction. For an unassigned
+bank account, follow „Zu den Bankkonten“, assign the account to the correct
+„Abrechnungskreis“ and repeat the review.
+
 ## Property settlement periods (#68)
 
 `property.fiscal_year_start_month` defines twelve months from the first of that month;

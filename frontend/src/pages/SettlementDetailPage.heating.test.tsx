@@ -148,9 +148,9 @@ it("keeps heating and hot-water configuration independent per cost entry", async
 it("restores saved external, manual and generic overrides as well as internal intent", async () => {
   const saved = { external_amounts: [{ cost_entry_id: "external", unit_id: "unit-1", tenant_amount: "12.34" }], manual_amounts: [{ cost_entry_id: "manual", unit_id: "unit-1", amount: "5.67" }], unit_metrics: [{ unit_id: "unit-1", consumption: "0", person_count: 2 }], heating_inputs: [config] };
   vi.mocked(api.getSettlement).mockResolvedValue({ ...run, extra_inputs: saved } as never);
-  vi.mocked(api.listCostEntries).mockResolvedValue([{ id: "heat", cost_category_id: "cat", tenant_distribution_key: "EXTERNE_ABRECHNUNG" }, { id: "external", tenant_distribution_key: "EXTERNE_ABRECHNUNG" }, { id: "manual", tenant_distribution_key: "MANUELLER_BETRAG" }, { id: "water", tenant_distribution_key: "VERBRAUCH" }, { id: "persons", tenant_distribution_key: "PERSONENZAHL" }] as never);
+  vi.mocked(api.listCostEntries).mockResolvedValue([{ id: "heat", cost_category_id: "cat", tenant_distribution_key: "EXTERNE_ABRECHNUNG" }, { id: "external", document_number: "Externer Beleg", tenant_distribution_key: "EXTERNE_ABRECHNUNG" }, { id: "manual", document_number: "Manueller Beleg", tenant_distribution_key: "MANUELLER_BETRAG" }, { id: "water", tenant_distribution_key: "VERBRAUCH" }, { id: "persons", tenant_distribution_key: "PERSONENZAHL" }] as never);
   show(); fireEvent.click(await screen.findByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
-  expect(await screen.findByLabelText("external")).toHaveValue("12,34"); expect(screen.getByLabelText("manual")).toHaveValue("5,67");
+  expect(await screen.findByLabelText("Externer Beleg")).toHaveValue("12,34"); expect(screen.getByLabelText("Manueller Beleg")).toHaveValue("5,67");
   expect(screen.getByLabelText("Verbrauch (1)")).toHaveValue("0"); expect(screen.queryByLabelText("Personenzahl (1)")).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));

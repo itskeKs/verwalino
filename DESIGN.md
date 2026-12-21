@@ -829,6 +829,51 @@ keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
 | After, saved draft (100,00 € and 3,66 €) | [Draft](docs/assets/design/dunning-open-item/after-draft-1440.png) | [Draft](docs/assets/design/dunning-open-item/after-draft-360.png) |
 | After, return to the filtered list | [List](docs/assets/design/dunning-open-item/after-return-1440.png) | [List](docs/assets/design/dunning-open-item/after-return-360.png) |
 
+### Reviewing a tenant statement (#1405)
+
+„Abrechnungen“ and „Betriebskostenabrechnung“ use the Heute shell, Source Sans 3
+and mobile navigation. The form has two columns from 1024 px and one below.
+At 360 px each table record stacks with its labels. Names wrap at spaces, amounts
+stay on one line and controls have a minimum height of 44 px.
+
+The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
+and „Abrechnungszeitraum“ on the creation form and the statement. A lease reads
+„ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
+use „—“. The selected billing dates can cover only part of the lease.
+„Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
+from „Gespeicherte Berechnung“. An empty draft reads „Noch keine Berechnung gespeichert.“
+„Abrechnungsergebnis“ identifies the final result. Mobile rows reuse the column labels
+„Zeitraum“, „Objekt“, „Mietvertrag“, „Typ“, „Ergebnis“, „Status“, „Kostenart“,
+„Gesamtkosten“, „Umlageschlüssel“, „Anteilsbasis“, „Zeitanteil“ and „Mieteranteil“.
+Mail history uses „Person“, „E-Mail“, „Status“, „Vorbereitet am“, „Abgeschlossen am“
+and „Versand-PDF“. A missing recipient name appears as „—“ in the statement.
+
+„Kostenposition und Beleg ansehen“ moves focus to „Kostenposition und Beleg“
+within the statement. „Gesamtkosten der Abrechnung“, „Zeitanteil“ and
+„Mieteranteil“ describe the calculation. „Bruttobetrag der Kostenposition“,
+„Leistungszeitraum“ and, when available, „Belegnummer“ describe its source.
+While loading, show „Lade Kostenposition und Belege…“. A failed request shows
+„Kostenposition und Belege konnten nicht geladen werden.“ Under „Verknüpfte Belege“,
+show the filename or „Beleg“, „Version“ and its number, or „Keine Belege verknüpft.“
+Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
+„Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
+button. No return information is written to history or session storage.
+
+The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht
+noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“
+Before the actions, the page says „Berechnen speichert die Berechnung im Entwurf.
+Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
+here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
+{Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
+
+Readers can review saved results and evidence. Creation, editing, calculation,
+preview, finalization and correction controls are hidden for them. A missing
+prerequisite can disable an available action. For an unassigned account or
+other unclassified inputs, administrators get „Zu den Bankkonten“ or „Bestand
+prüfen“ beside the refusal. „Zur Datengrundlage“ focuses the review field for
+incomplete financial inputs. Missing unit and cost labels use „Einheit“ and
+„Kostenposition“.
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.

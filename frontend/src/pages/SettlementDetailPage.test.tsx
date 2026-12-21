@@ -92,8 +92,8 @@ describe("SettlementDetailPage with database distribution keys", () => {
     vi.mocked(api.getSettlement).mockResolvedValue(run);
     vi.mocked(api.listCostEntries).mockResolvedValue([
       createCostEntry({ tenant_distribution_key: "VERBRAUCH", id: "water" }),
-      createCostEntry({ tenant_distribution_key: "EXTERNE_ABRECHNUNG", id: "heating" }),
-      createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG", id: "manual" }),
+      createCostEntry({ tenant_distribution_key: "EXTERNE_ABRECHNUNG", id: "heating", document_number: "Heizkostenbeleg" }),
+      createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG", id: "manual", document_number: "Manueller Beleg" }),
       createCostEntry({ tenant_distribution_key: "PERSONENZAHL", id: "persons" }),
     ]);
     vi.mocked(api.computeSettlement).mockResolvedValue(run);
@@ -108,8 +108,8 @@ describe("SettlementDetailPage with database distribution keys", () => {
     await user.click(await screen.findByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
     await user.type(await screen.findByLabelText(/^Verbrauch \(/), "30");
     expect(screen.queryByLabelText(/^Personenzahl \(/)).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText("heating"), "210.00");
-    await user.type(screen.getByLabelText("manual"), "12.34");
+    await user.type(screen.getByLabelText("Heizkostenbeleg"), "210.00");
+    await user.type(screen.getByLabelText("Manueller Beleg"), "12.34");
     const expected = {
       heating_inputs: [],
       external_amounts: [{ cost_entry_id: "heating", unit_id: "unit-1", tenant_amount: "210.00" }],
@@ -139,8 +139,8 @@ describe("SettlementDetailPage typed external and manual amounts", () => {
   async function showAmounts() {
     vi.mocked(api.getSettlement).mockResolvedValue(run);
     vi.mocked(api.listCostEntries).mockResolvedValue([
-      createCostEntry({ tenant_distribution_key: "EXTERNE_ABRECHNUNG", id: "heating" }),
-      createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG", id: "manual" }),
+      createCostEntry({ tenant_distribution_key: "EXTERNE_ABRECHNUNG", id: "heating", document_number: "Heizkostenbeleg" }),
+      createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG", id: "manual", document_number: "Manueller Beleg" }),
     ]);
     vi.mocked(api.computeSettlement).mockResolvedValue(run);
     vi.mocked(api.previewSettlement).mockResolvedValue(run);
@@ -150,7 +150,7 @@ describe("SettlementDetailPage typed external and manual amounts", () => {
       <Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes>
     </MemoryRouter></AuthCtx.Provider>);
     fireEvent.click(await screen.findByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
-    return { external: await screen.findByLabelText("heating"), manual: screen.getByLabelText("manual"), confirm };
+    return { external: await screen.findByLabelText("Heizkostenbeleg"), manual: screen.getByLabelText("Manueller Beleg"), confirm };
   }
 
   it.each([["1.234,56", "1234.56"], ["700,00", "700.00"], ["1234.56", "1234.56"], ["0,00", "0.00"], ["-5,5", "-5.50"]])(
@@ -172,7 +172,7 @@ describe("SettlementDetailPage typed external and manual amounts", () => {
     fireEvent.change(external, { target: { value: "700,00" } });
     fireEvent.change(manual, { target: { value: "7x" } });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(button) }));
-    expect(await screen.findByText(/manual: Bitte eine Zahl wie 1\.234,56 mit höchstens zwei Nachkommastellen eingeben\./)).toBeVisible();
+    expect(await screen.findByText(/Manueller Beleg: Bitte eine Zahl wie 1\.234,56 mit höchstens zwei Nachkommastellen eingeben\./)).toBeVisible();
     expect(manual).toHaveValue("7x");
     expect(api.computeSettlement).not.toHaveBeenCalled();
     expect(api.previewSettlement).not.toHaveBeenCalled();
@@ -1054,6 +1054,7 @@ describe("T31 meter consumption prefill", () => {
       await waitFor(() => expect(finalize).toBeEnabled());
       fireEvent.click(finalize);
       expect(await within(actions()).findByRole("alert")).toHaveTextContent(refusal);
+      expect(within(actions()).getByRole("link", { name: "Zu den Bankkonten" })).toHaveAttribute("href", "/bankkonten");
       expect(screen.getAllByRole("alert")).toHaveLength(1);
       expect(screen.getByText("Entwurf")).toBeVisible();
       expect(screen.getByRole("button", { name: "Finalisieren" })).toBeEnabled();
@@ -1074,4 +1075,103 @@ it('shows the frozen owner vacancy result directly without deriving a remainder'
   expect(section).toHaveTextContent('59 Personentage');
   expect(section).toHaveTextContent('56,34');
   expect(section).toHaveTextContent('€');
+});
+
+it("keeps the departing tenant's saved share and evidence together and returns focus to the charge", async () => {
+  const line: SettlementLine = { id: "insurance-line", cost_entry_id: "insurance", line_type: "COST", cost_category_code: null,
+    label: "Versicherung", distribution_key: "WOHNFLAECHE", total_amount: "3650.00", distribution_base_total: "100", distribution_base_share: "100",
+    time_share_days: 273, time_share_total_days: 365, amount: "2730.00", sort_order: 1, note: null };
+  const draft: SettlementRun = { ...finalized, status: "draft", period_start: "2025-01-01", period_end: "2025-09-30", total_cost: "2730.00", balance: "2730.00", lines: [line] };
+  const longName = "Wohnanlage mit sehr langem Namen an der südlichen Grundstücksgrenze";
+  vi.mocked(api.getSettlement).mockResolvedValue(draft);
+  vi.mocked(api.listProperties).mockResolvedValue([{ id: draft.property_id, name: longName }] as never);
+  vi.mocked(api.listUnits).mockResolvedValue([{ id: "unit-1", number: "Wohnung 1", property_id: draft.property_id }] as never);
+  vi.mocked(api.listLeases).mockResolvedValue([{ ...originalLease, valid_to: "2025-09-30" }, { ...originalLease, id: "lease-2", tenant_profile_id: "tenant-2", valid_from: "2025-10-01" }]);
+  vi.mocked(api.listTenantProfiles).mockResolvedValue([{ id: "tenant-1", person_id: "person-1" }, { id: "tenant-2", person_id: "person-2" }] as never);
+  vi.mocked(api.listPersons).mockResolvedValue([{ id: "person-1", first_name: "Anna", last_name: "Beispiel" }, { id: "person-2", first_name: "Anne", last_name: "Beispiel" }] as never);
+  const cost = createCostEntry({ id: "insurance", gross_amount: "3650.00" });
+  vi.mocked(api.listCostEntries).mockResolvedValue([cost]);
+  vi.spyOn(api, "getCostEntry").mockResolvedValue(cost);
+  vi.spyOn(api, "listInvoiceDocuments").mockResolvedValue([{ id: "document", cost_entry_id: cost.id, original_filename: "Versicherung-2025.pdf", version: 1, status: "active" }] as never);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  vi.mocked(api.finalizeSettlement).mockClear().mockResolvedValue({ ...draft, status: "finalized" });
+  const view = showProposal();
+  const context = await screen.findByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Anna Beispiel"); expect(context).not.toHaveTextContent("Anne Beispiel");
+  expect(context).toHaveTextContent(longName); expect(context).toHaveTextContent("Wohnung 1");
+  expect(context).toHaveTextContent("01.01.2025 bis 30.09.2025");
+  const saved = screen.getByRole("region", { name: "Gespeicherte Berechnung" });
+  expect(saved).toHaveTextContent("3.650,00 €"); expect(saved).toHaveTextContent("273 / 365 Tage"); expect(saved).toHaveTextContent("2.730,00 €");
+  const trigger = within(saved).getByRole("button", { name: "Kostenposition und Beleg ansehen" });
+  fireEvent.click(trigger);
+  const evidence = await screen.findByRole("region", { name: "Kostenposition und Beleg" });
+  expect(await within(evidence).findByText("Versicherung-2025.pdf")).toBeVisible();
+  expect(evidence).toHaveTextContent("3.650,00 €"); expect(evidence).toHaveTextContent("273 / 365 Tage");
+  const back = within(evidence).getByRole("button", { name: "Zurück zur Kostenaufstellung" });
+  fireEvent.click(back); expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  expect(api.finalizeSettlement).not.toHaveBeenCalled(); expect(saved).toHaveTextContent("2.730,00 €");
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  await screen.findByRole("region", { name: "Abrechnungsergebnis" });
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...draft, status: "finalized" });
+  view.unmount(); showProposal();
+  expect(await screen.findByRole("region", { name: "Abrechnungsergebnis" })).toHaveTextContent("2.730,00 €");
+});
+
+it("clears preview and evidence when a different draft opens, including a refused lookup", async () => {
+  const line: SettlementLine = { id: "", cost_entry_id: "old-cost", line_type: "COST", cost_category_code: null,
+    label: "Nur alter Entwurf", distribution_key: "WOHNFLAECHE", total_amount: "25.00", distribution_base_total: "100", distribution_base_share: "100",
+    time_share_days: 273, time_share_total_days: 365, amount: "25.00", sort_order: 1, note: null };
+  const first: SettlementRun = { ...finalized, status: "draft", lines: [] };
+  const next: SettlementRun = { ...first, id: "run-2", tenant_profile_id: "tenant-2", lines: [] };
+  vi.mocked(api.getSettlement).mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.mocked(api.previewSettlement).mockResolvedValue({ ...first, lines: [line] });
+  const source = deferred<CostEntry>();
+  vi.spyOn(api, "getCostEntry").mockReturnValue(source.promise);
+  vi.spyOn(api, "listInvoiceDocuments").mockResolvedValue([]);
+  showProposal();
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschau" }));
+  const preview = await screen.findByRole("region", { name: "Vorschau (nicht gespeichert)" });
+  fireEvent.click(within(preview).getByRole("button", { name: "Kostenposition und Beleg ansehen" }));
+  expect(screen.getByRole("region", { name: "Kostenposition und Beleg" })).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Andere Abrechnung" }));
+  await screen.findByRole("region", { name: "Gespeicherte Berechnung" });
+  await act(async () => source.resolve(createCostEntry({ id: "old-cost", document_number: "Alter Beleg" })));
+  expect(screen.queryByText("Nur alter Entwurf")).toBeNull();
+  expect(screen.queryByText("Alter Beleg")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
+  vi.mocked(api.previewSettlement).mockResolvedValue({ ...next, lines: [{ ...line, cost_entry_id: "new-cost", label: "Neuer Entwurf" }] });
+  vi.mocked(api.getCostEntry).mockRejectedValueOnce(new ApiError(403, "Verweigert"));
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Kostenposition und Beleg ansehen" }));
+  const evidence = screen.getByRole("region", { name: "Kostenposition und Beleg" });
+  expect(await within(evidence).findByRole("alert")).toHaveTextContent("konnten nicht geladen werden");
+  expect(within(evidence).queryByRole("link")).toBeNull();
+  expect(within(evidence).queryByText("Alter Beleg")).toBeNull();
+  fireEvent.click(within(evidence).getByRole("button", { name: "Zurück zur Kostenaufstellung" }));
+  expect(screen.getByRole("button", { name: "Kostenposition und Beleg ansehen" })).toHaveFocus();
+});
+
+it.each(["user_id", "organization_id", "role"] as const)("drops the preview when %s changes on the same route", async field => {
+  const draft = { ...finalized, status: "draft" as const, lines: [] };
+  vi.mocked(api.getSettlement).mockResolvedValue(draft);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.mocked(api.previewSettlement).mockResolvedValue(draft);
+  const initial = auth("OWNER_ADMIN");
+  const page = (identity: typeof initial) => (
+    <AuthCtx.Provider value={identity}>
+      <MemoryRouter initialEntries={["/abrechnungen/run-1"]}>
+        <Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes>
+      </MemoryRouter>
+    </AuthCtx.Provider>
+  );
+  const view = render(page(initial));
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschau" }));
+  await screen.findByRole("region", { name: "Vorschau (nicht gespeichert)" });
+  view.rerender(page({ ...initial, session: { ...initial.session, [field]: field === "role" ? "CLERK" : "another" } }));
+  await screen.findByRole("region", { name: "Abrechnungskontext" });
+  expect(screen.queryByRole("region", { name: "Vorschau (nicht gespeichert)" })).toBeNull();
 });
