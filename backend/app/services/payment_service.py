@@ -1067,7 +1067,7 @@ class PaymentService:
         written. A unit of another organization, or one outside the selected accounting scope, is not found (404).
 
         `frozen_charges` replace the matching Hausgeld Soll positions of the plan: the re-read of a dunning draft at issue keeps
-        their frozen amounts and due dates (#1065, #1127). Other months of the finalized plan keep their live Soll to determine
+        their frozen amounts and due dates (#1065, #1127). Other months of the finalized plan stored with the draft keep their live Soll to determine
         which assigned payments supply refund surplus (#1439). Payments, levies and owners are read again.
         """
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)

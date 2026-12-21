@@ -49,13 +49,6 @@ class Rehearsal:
         self.operations = Operations.context(MigrationContext.configure(self.connection))
         self.operations.__enter__()
         self.migration = importlib.import_module(self.module)
-        if self.module == MIGRATION:
-            # Newest first: 0246 moves the edge of the owners of a unit notice into the loop, and the downgrade of 0230 looks for
-            # it where 0230 wrote it.
-            importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
-            importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
-            importlib.import_module(RETENTION_EDGES).downgrade()
-            importlib.import_module(NEWER).downgrade()
         # Notices of earlier tests of the session: the rehearsal looks at its own rows only.
         # Quarantine dispositions of earlier tests reference notices; the contexts and the dispositions go with them.
         for table in ("dunning_notice", "dunning_scope_context", "dunning_quarantine_disposition"):
@@ -67,6 +60,15 @@ class Rehearsal:
         self.connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         for table in ("dunning_notice", "dunning_scope_context", "dunning_quarantine_disposition"):
             self.connection.execute(text(f"ALTER TABLE public.{table} ENABLE TRIGGER USER"))
+        if self.module == MIGRATION:
+            # Newest first: 0249 depends on unit_id and must leave the empty notice table before 0230 drops it.
+            importlib.import_module("migrations.versions.0249_dunning_notice_plan").downgrade()
+            # 0246 moves the edge of the owners of a unit notice into the loop, and the downgrade of 0230 looks for
+            # it where 0230 wrote it.
+            importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
+            importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()
+            importlib.import_module(RETENTION_EDGES).downgrade()
+            importlib.import_module(NEWER).downgrade()
         return self
 
     def __exit__(self, *exc):

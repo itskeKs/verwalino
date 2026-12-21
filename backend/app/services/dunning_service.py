@@ -175,7 +175,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
-            **self._unscoped_period_columns(sphere, period_start, period_end),
+            **self._unscoped_columns(sphere, period_start, period_end),
         )
         await context.attach(notice, sphere, period_start, period_end, lease_id=lease_agreement_id)
         notice = await self._repo.create(notice)
@@ -367,7 +367,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
-            **self._unscoped_period_columns(sphere, period_start, period_end),
+            **self._unscoped_columns(sphere, period_start, period_end, economic_plan_id),
         )
         await context.attach(notice, sphere, period_start, period_end, plan_id=economic_plan_id, levy_ids=levies)
         notice = await self._repo.create(notice)
@@ -393,9 +393,11 @@ class DunningService:
         return notice
 
     @staticmethod
-    def _unscoped_period_columns(sphere, period_start: date, period_end: date) -> dict:
-        """The period a draft without an Abrechnungskreis stores (#1070); a draft in one keeps it in its scope context."""
-        return {} if sphere is not None else {"period_start": period_start, "period_end": period_end}
+    def _unscoped_columns(sphere, period_start: date, period_end: date, plan_id: uuid.UUID | None = None) -> dict:
+        """The period and plan of an unscoped draft; a scoped draft keeps both in its scope context."""
+        return {} if sphere is not None else {
+            "period_start": period_start, "period_end": period_end, "economic_plan_id": plan_id,
+        }
 
     # ------------------------------------------------------------------
     # The debtors of a unit notice (#1127)
@@ -681,7 +683,7 @@ class DunningService:
         The open principal of every item (`open_principal`, the rule `find_overdue_items` made the draft with) is
         compared with the one the account holds for that item now: the lease's account for a tenant draft, as of the
         draft's issue date, and for a unit draft the account of the unit (`account`, `_unit_account_now`), in which the
-        Hausgeld Soll of an item stays the one the draft froze, with the other months of a selected plan available for refund
+        Hausgeld Soll of an item stays the one the draft froze, with the other months of its stored plan available for refund
         allocation, and the payments, levies and owners are read again.
         Any difference refuses the issue, whatever its direction and whatever caused it (a payment, a refund, a Storno,
         and for a tenant a rent change or a lease that ends): the draft is what the user saw, and issuing it would
@@ -757,7 +759,8 @@ class DunningService:
         item (`frozen_soll_charges`), the other months of a selected plan for refund allocation, and the Soll of a special levy
         read from the live allocations of the unit; the credits
         of the unit's payments are read now (`PaymentService.unit_account`, the selection of the creation): a scoped draft
-        reads the period of its scope context and its plan, an unscoped one the period it stored (`_unscoped_period`). A
+        reads the period and plan of its scope context, an unscoped one the period it stored (`_unscoped_period`) and its
+        stored plan. A null plan means a plan-less read, including drafts made before revision 0249. A
         refusal of the read is told by its structure, never by its sentence: a code that names unclassified inputs is
         passed on as it is; any other refusal of an unscoped draft cannot be undone by an assignment, the draft is made
         anew; any other refusal of a scoped one leaves the paid amounts unknown until what it forbids is done.
@@ -767,7 +770,7 @@ class DunningService:
             start, end, scope_id, plan_id = (scope_context.period_start, scope_context.period_end, scope_context.scope_id,
                                              scope_context.economic_plan_id)
         else:
-            (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, None
+            (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, notice.economic_plan_id
         try:
             return await PaymentService(self._session, self._org_id, self._user_id).unit_account(
                 unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items),

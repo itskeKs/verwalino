@@ -261,9 +261,8 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
 def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUID | None = None) -> list[ExpectedCharge]:
     """The Soll an owner draft keeps when its account is read again at issue: what the draft froze (#1065, #1127).
 
-    An owner draft stores no plan or levy ids that could derive the Soll once more (a draft in an accounting scope
-    stores them in its scope context, one without stores only its period), so the Soll of every item stays the one the
-    draft froze. One charge per item, with the due date the draft froze. Other months of a selected plan retain their live Soll
+    An owner draft keeps its selected plan in its scope context or, for an unscoped draft, its own columns. The Soll of
+    every item stays the one the draft froze. One charge per item, with the due date the draft froze. Other months of a selected plan retain their live Soll
     for refund allocation (`overlay_frozen_charges`). An item that has no Soll is no
     charge (a refund without a claim is made by its payment alone), and neither is an item that its due date tells apart
     (`item_key`: a special levy): its Soll is read from the live allocations, so that a month with several levies
