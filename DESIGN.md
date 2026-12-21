@@ -708,11 +708,12 @@ confirmation identifies the transaction and links the returned payment amounts
 with their recorded state. On desktop, focus moves to the confirmation. The
 list reloads under the same account and filter.
 
-The captures use synthetic Sparkasse data on the test database at 1440 × 900 and 360 × 780.
-The split captures show the dialog on “Miete April” after a refused booking of
-650,01 € and 150,00 € (“Restbetrag: -0,01 €”), scrolled to the remaining amount and the
-actions because the dialog does not fit the viewport; the receipt captures show the
-confirmation after booking 650,00 € and 150,00 €. The split-dialog, status-filter, cost-assignment
+The captures use synthetic Sparkasse data on the test database at 1440 × 900 and 360 × 780,
+except the split captures at 1440 × 1500 and 360 × 2440. The split captures show the dialog on
+“Miete April” after a refused booking of 650,01 € and 150,00 € with the refusal message, the amount
+650,01 € and “Restbetrag: -0,01 €” in the frame; a 360 px dialog is 2193 px tall, so the viewport
+is raised until the dialog fits. The receipt captures show the confirmation after booking
+650,00 € and 150,00 €. The split-dialog, status-filter, cost-assignment
 and reserve payout captures linked below show the same dialogs on this page.
 
 | Synthetic browser capture | 1440 × 900 | 360 px |
