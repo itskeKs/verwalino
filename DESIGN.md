@@ -705,7 +705,7 @@ typed rows; “Abbrechen” returns to the selected open transaction without a
 write. The booking action explains whether it books payments, assigns the
 existing cost or takes a reserve withdrawal as a draft. After success the
 confirmation identifies the transaction and links the returned payment amounts
-with their recorded state. On desktop, focus moves to the confirmation. The
+with their recorded state. Focus moves to the confirmation at every width. The
 list reloads under the same account and filter.
 
 The captures use synthetic Sparkasse data on the test database at 1440 × 900 and 360 × 780,
