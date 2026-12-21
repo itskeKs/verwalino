@@ -1,7 +1,7 @@
 .dunning-journey { padding-block: 16px 24px; }
 .dunning-journey .card { min-width: 0; border-color: var(--today-line); border-radius: 0; background: var(--today-base); }
 .dunning-journey .dunning-context { background: var(--today-panel); }
-.dunning-journey .form-grid :is(input, select) { min-width: 0; max-width: 100%; min-height: 44px; border-radius: 0; }
+.dunning-journey .form-grid :is(input:not([type="checkbox"]):not([type="radio"]), select) { min-width: 0; max-width: 100%; min-height: 44px; border-radius: 0; }
 .dunning-journey .form-grid > * { min-width: 0; }
 .dunning-journey .info-table { table-layout: fixed; width: 100%; }
 .dunning-journey .info-table td { overflow-wrap: anywhere; }
@@ -11,4 +11,11 @@
 .dunning-journey .dunning-context dd { margin: 0; font-weight: 600; }
 @media (max-width: 1023px) {
   .dunning-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .dunning-journey .dunning-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .dunning-journey .dunning-context dd + dt { margin-top: 8px; }
+  .dunning-journey .info-table, .dunning-journey .info-table :is(tbody, tr, td) { display: block; }
+  .dunning-journey .info-table td:first-child { width: auto; padding-bottom: 0; border-bottom: 0; }
+  .dunning-journey .info-table td + td { padding-top: 0.15rem; }
 }

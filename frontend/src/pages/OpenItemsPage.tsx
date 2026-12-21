@@ -29,7 +29,7 @@ import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { AuthCtx } from "../auth/useAuth";
 import { DunningBatch } from "../components/DunningBatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
-import { getOpenItemsContext, openItemsActionId, openItemsSessionKey, type OpenItemsContext } from "../lib/openItemsNavigation";
+import { getOpenItemsContext, getOpenItemsQuery, openItemsActionId, openItemsSessionKey, type OpenItemsContext } from "../lib/openItemsNavigation";
 import "./DunningJourney.css";
 
 interface LeaseOpenItems {
@@ -45,9 +45,14 @@ export function OpenItemsPage() {
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const location = useLocation();
   const navigate = useNavigate();
-  const restored = getOpenItemsContext(location.state, session);
+  const restored = getOpenItemsQuery(location.state, session);
   const restoreQuery = useRef(!!restored);
-  const restoreFocus = useRef(restored);
+  const restoreFocus = useRef(getOpenItemsContext(location.state, session));
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
@@ -146,7 +151,9 @@ export function OpenItemsPage() {
       });
       // Sort by total open amount (largest debt first)
       allResults.sort((a, b) => (b.totalOpen > a.totalOpen ? 1 : b.totalOpen < a.totalOpen ? -1 : 0));
+      if (!mounted.current) return;
       setResults(allResults);
+      return true;
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -157,6 +164,13 @@ export function OpenItemsPage() {
       setQuerying(false);
     }
   }, [leases, periodStart, periodEnd, scopeId]);
+
+  async function loadAndRemember() {
+    if (await handleLoadAll()) {
+      // A manual load replaces the previous row selection only after it succeeds.
+      navigate(location.pathname, { replace: true, state: { openItems: { sessionKey, periodStart, periodEnd, scopeId } } });
+    }
+  }
 
   useEffect(() => {
     if (loading || !restoreQuery.current) return;
@@ -217,7 +231,7 @@ export function OpenItemsPage() {
           <div className="form-actions">
             <button
               className="btn btn--primary"
-              onClick={handleLoadAll}
+              onClick={loadAndRemember}
               disabled={querying}
             >
               {querying ? "Laden…" : "Offene Posten laden"}
@@ -229,7 +243,7 @@ export function OpenItemsPage() {
       {auth && <DunningBatch periodStart={periodStart} periodEnd={periodEnd} properties={properties} />}
 
       {/* Results */}
-      {results !== null && <p className="muted">Zeitraum: {formatDate(periodStart)} – {formatDate(periodEnd)}. Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge. Fälligkeit und Rückstand können Sie im Mietkonto prüfen.</p>}
+      {results !== null && <p className="muted my-4">Zeitraum: {formatDate(periodStart)} – {formatDate(periodEnd)}. Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge. Fälligkeit und Rückstand können Sie im Mietkonto prüfen.</p>}
       {results !== null && results.length === 0 && !querying && !error && (
         <p className="empty-hint">
           Keine offenen Posten im abgefragten Bereich und Zeitraum.
@@ -282,11 +296,11 @@ export function OpenItemsPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Periode</th>
-                  <th>Typ</th>
+                  <th style={{ textAlign: "right" }}>Offen</th>
                   <th style={{ textAlign: "right" }}>Soll</th>
                   <th style={{ textAlign: "right" }}>Ist</th>
-                  <th style={{ textAlign: "right" }}>Offen</th>
+                  <th>Periode</th>
+                  <th>Typ</th>
                 </tr>
               </thead>
               <tbody>
@@ -294,31 +308,8 @@ export function OpenItemsPage() {
                   const openVal = parseFloat(item.open_amount);
                   return (
                     <tr key={idx}>
-                      <td>
-                        {item.period_year
-                          ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "—"}
-                      </td>
-                      <td>
-                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
-                      </td>
                       <td
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.soll))}
-                      </td>
-                      <td
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.ist))}
-                      </td>
-                      <td
+                        className="whitespace-nowrap"
                         style={{
                           textAlign: "right",
                           fontFamily: "var(--mono)",
@@ -327,6 +318,32 @@ export function OpenItemsPage() {
                         }}
                       >
                         {formatMoney(centsFromDecimal(item.open_amount))}
+                      </td>
+                      <td
+                        className="whitespace-nowrap"
+                        style={{
+                          textAlign: "right",
+                          fontFamily: "var(--mono)",
+                        }}
+                      >
+                        {formatMoney(centsFromDecimal(item.soll))}
+                      </td>
+                      <td
+                        className="whitespace-nowrap"
+                        style={{
+                          textAlign: "right",
+                          fontFamily: "var(--mono)",
+                        }}
+                      >
+                        {formatMoney(centsFromDecimal(item.ist))}
+                      </td>
+                      <td>
+                        {item.period_year
+                          ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
+                          : "—"}
+                      </td>
+                      <td>
+                        {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
                       </td>
                     </tr>
                   );

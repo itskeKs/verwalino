@@ -74,6 +74,50 @@ it("keeps a tenant creation refusal clear of the viewport edge", async () => {
   expect(alert).toHaveClass("scroll-mt-2");
 });
 
+it("returns focus to Neue Mahnung when a standalone form is cancelled", async () => {
+  render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  await screen.findByText("Keine Mahnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
+  expect(screen.getByRole("heading", { name: "Neue Mahnung anlegen" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  expect(screen.getByRole("button", { name: "+ Neue Mahnung" })).toHaveFocus();
+});
+
+it("shows the complete selected tenant option below the selector without changing its accessible name", async () => {
+  render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease"]}><DunningNoticesPage /></MemoryRouter>);
+  const tenantSelect = await screen.findByRole("combobox", { name: "Mieter *" });
+  await waitFor(() => expect(tenantSelect).toHaveValue("tenant"));
+  const option = within(tenantSelect).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ });
+  expect(option).toHaveTextContent("01.01.2025 / Sonnenhof · Einheit 1 · Vertrag ab 01.02.2025");
+  expect(within(tenantSelect.closest("label")!.parentElement!).getByText(option.textContent!, { selector: "p" })).toBeVisible();
+});
+
+it("drops the original open-items return link when a different tenant's draft is created", async () => {
+  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }, { id: "tenant-2", person_id: "person-2" }] as never);
+  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person", first_name: "Test", last_name: "Person" }, { id: "person-2", first_name: "Andere", last_name: "Person" }] as never);
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2025-01-01" }, { id: "other", tenant_profile_id: "tenant-2", unit_id: "unit-2", valid_from: "2025-01-01" }] as never);
+  const created = { ...notice, organization_id: "org", tenant_profile_id: "tenant-2", issue_date: "2026-04-15", due_date: "2026-04-30" };
+  vi.mocked(endpoints.createDunningForTenant).mockResolvedValue(created as never);
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue(created as never);
+  render(<MemoryRouter initialEntries={[{
+    pathname: "/mahnungen", search: "?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&period_start=2026-04-01&period_end=2026-04-30&accounting_scope_id=scope",
+    state: { openItems: { sessionKey: "org:user:CLERK", leaseId: "lease", tenantId: "tenant", periodStart: "2026-04-01", periodEnd: "2026-04-30", scopeId: "scope", periodBalance: "100,00 €", focus: "draft" } },
+  }]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByRole("region", { name: "Auswahl aus den offenen Posten" });
+  await waitFor(() => expect(screen.getByLabelText("Mieter *")).toHaveValue("tenant"));
+  fireEvent.change(screen.getByLabelText("Mieter *"), { target: { value: "tenant-2" } });
+  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
+  await screen.findByRole("option", { name: /Mietkreis/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  const submit = screen.getByRole("button", { name: "Entwurf anlegen" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
+  expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ tenant_profile_id: "tenant-2", lease_agreement_id: "other" }));
+  expect(screen.queryByRole("link", { name: /Zurück zu den offenen Posten/ })).toBeNull();
+  expect(screen.getByText("Auswahl beim Anlegen")).toBeVisible();
+});
+
 it.each([
   { approve: false, prepare: false },
   { approve: false, prepare: true },
@@ -325,4 +369,20 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   expect(screen.getByText("Mietkreis")).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: /Zurück zu den offenen Posten/ }));
   await waitFor(async () => expect(await restored()).toHaveFocus());
+  fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-05-01" } });
+  fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-05-31" } });
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  await restored();
+  expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
+  fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
+  const mayLink = await restored();
+  expect.soft(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-05-01");
+  expect.soft(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-05-31");
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect.soft(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
+  expect.soft(mayLink).not.toHaveFocus();
+  expect.soft(screen.getByText(/Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge/)).toHaveClass("my-4");
+  const table = within(mayLink.closest(".card")! as HTMLElement).getByRole("table");
+  expect.soft(within(table).getAllByRole("columnheader")[0]).toHaveTextContent("Offen");
+  for (const cell of within(table).getAllByRole("cell").slice(0, 3)) expect.soft(cell).toHaveClass("whitespace-nowrap");
 });

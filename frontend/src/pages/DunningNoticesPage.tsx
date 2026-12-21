@@ -112,6 +112,8 @@ export function DunningNoticesPage() {
   const location = useLocation();
   const source = getOpenItemsContext(location.state, session);
   const creationHeading = useRef<HTMLHeadingElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const restoreCreateFocus = useRef(false);
   const [notices, setNotices] = useState<DunningNotice[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
@@ -146,6 +148,10 @@ export function DunningNoticesPage() {
 
   useEffect(() => {
     if (creationFormOpen) creationHeading.current?.focus();
+    else if (restoreCreateFocus.current) {
+      restoreCreateFocus.current = false;
+      createButton.current?.focus();
+    }
   }, [creationFormOpen]);
 
   const statusFilter = searchParams.get("status") ?? "";
@@ -318,6 +324,15 @@ export function DunningNoticesPage() {
     setError(null);
   }
 
+  function cancelCreate() {
+    if (source) {
+      navigate(-1);
+      return;
+    }
+    restoreCreateFocus.current = true;
+    setShowForm(false);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canWrite || savingRef.current || !scopeValid || loading || (recipientType === "tenant" && !tenantSelectionValid) || (recipientType === "owner" && !ownerForm.economic_plan_id && (!ownerPropertyId || !ownerForm.accounting_scope_id))) return;
@@ -347,7 +362,7 @@ export function DunningNoticesPage() {
         scopeId: tenantForm.accounting_scope_id ?? null, periodStart: tenantForm.period_start, periodEnd: tenantForm.period_end,
         referenceDate: tenantForm.reference_date ?? null,
       } : undefined;
-      navigate(`/mahnungen/${created.id}`, { replace: !!source, state: { openItems: source, draftSelection } });
+      navigate(`/mahnungen/${created.id}`, { replace: !!source, state: { openItems: sourceMatches ? source : undefined, draftSelection } });
     } catch (err) {
       if (!mounted.current || activeSession.current !== submittedSession) return;
       if (err instanceof ApiError) {
@@ -379,7 +394,7 @@ export function DunningNoticesPage() {
         }}
       >
         <h1 style={{ margin: 0 }}>Mahnungen</h1>
-        {canWrite && !creationFormOpen && <button className="btn btn--primary" disabled={saving} onClick={openCreate}>
+        {canWrite && !creationFormOpen && <button ref={createButton} className="btn btn--primary" disabled={saving} onClick={openCreate}>
           + Neue Mahnung
         </button>}
       </div>
@@ -468,28 +483,31 @@ export function DunningNoticesPage() {
 
             {recipientType === "tenant" ? (
               <>
-                <label>
-                  Mieter *
-                  <select
-                    required
-                    value={tenantForm.tenant_profile_id}
-                    onChange={(e) =>
-                      setTenantForm({
-                        ...tenantForm,
-                        tenant_profile_id: e.target.value,
-                        lease_agreement_id: "",
-                        accounting_scope_id: null,
-                      })
-                    }
-                  >
-                    <option value="">-- Mieter wählen --</option>
-                    {tenantProfiles.map((tp) => (
-                      <option key={tp.id} value={tp.id}>
-                        {tenantOption(tp)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div>
+                  <label>
+                    Mieter *
+                    <select
+                      required
+                      value={tenantForm.tenant_profile_id}
+                      onChange={(e) =>
+                        setTenantForm({
+                          ...tenantForm,
+                          tenant_profile_id: e.target.value,
+                          lease_agreement_id: "",
+                          accounting_scope_id: null,
+                        })
+                      }
+                    >
+                      <option value="">-- Mieter wählen --</option>
+                      {tenantProfiles.map((tp) => (
+                        <option key={tp.id} value={tp.id}>
+                          {tenantOption(tp)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedTenant && <p className="muted mt-1">{tenantOption(selectedTenant)}</p>}
+                </div>
                 <label>
                   Mietvertrag *
                   <select
@@ -717,7 +735,7 @@ export function DunningNoticesPage() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => source ? navigate(-1) : setShowForm(false)}
+                onClick={cancelCreate}
               >
                 Abbrechen
               </button>

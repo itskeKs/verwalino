@@ -738,9 +738,12 @@ are overdue. „Entwurf anlegen“ opens the saved draft, where „Hauptforderun
 (Rückstand)“ and „Verzugszinsen“ show the calculated amounts separately.
 „Mahnung ausgeben“ is a separate action from saving the draft or sending mail.
 
-Browser Back and „Abbrechen“ restore the filtered list and keyboard focus
-on the originating action. The newly saved draft offers „Zurück zu den
-offenen Posten“ on the same history entry, including after reload.
+When the form opens from the list, Browser Back and „Abbrechen“ restore
+the last loaded filters and focus the originating action. The saved draft
+offers „Zurück zu den offenen Posten“ on the same history entry, including
+after reload, only if the submitted tenant, lease, period and accounting
+scope still match the list selection. When „+ Neue Mahnung“ opens the form,
+„Abbrechen“ returns focus to that button.
 „Auswahl beim Anlegen“ identifies the submitted lease, period and optional
 cutoff for the matching tenant draft. The selection comes from browser
 history for the current user, role and organization. The detail resolves
