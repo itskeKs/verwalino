@@ -72,12 +72,13 @@ async def owner_scopes(migrator_session, scope_seed, request):
     """One owner paying 100.00 Hausgeld a month of 2025 (a finalized plan of 1200.00 bound to the first of two WEG
     scopes of the property); the clerk prepares and issues in both scopes, and another owner profile exists."""
     year = getattr(request, 'param', 2025)
+    year, monthly = year if isinstance(year, tuple) else (year, 100)
     ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True, scope_end=date(2027 if year == 2026 else year, 12, 31))
     for scope in ('scope', 'second_scope'):
         await give(ids, 'clerk', scope, PREPARE_AND_ISSUE)
     ids['plan'], ids['other_owner'] = uuid.uuid4(), uuid.uuid4()
     await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,:year,:start,:end,'draft','fixture')"), {**ids, 'year': year, 'start': date(year, 1, 1), 'end': date(year, 12, 31)})
-    await mutate(text("INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,unit_id,owner_profile_id,label,planned_amount,monthly_amount,sort_order) VALUES (:org,:plan,'OWNER_ADVANCE',:unit,:profile,'Plan source',1200,100,1)"), ids)
+    await mutate(text("INSERT INTO economic_plan_line(organization_id,economic_plan_id,line_type,unit_id,owner_profile_id,label,planned_amount,monthly_amount,sort_order) VALUES (:org,:plan,'OWNER_ADVANCE',:unit,:profile,'Plan source',:annual,:monthly,1)"), {**ids, 'annual': monthly * 12, 'monthly': monthly})
     await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,economic_plan_id,origin,reason,reviewed_by) VALUES (:org,:property,:scope,:plan,'REVIEWED','Plan fixture',:actor)"), ids)
     await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),finalized_by=:actor,snapshot_payload='{}',snapshot_sha256=:sha WHERE id=:plan"), {**ids, 'sha': 'd' * 64})
     await mutate(text('INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:other_owner,:org,:person)'), ids)
@@ -923,3 +924,36 @@ async def test_a_yearless_owner_refund_repaid_after_the_reference_date_refuses_a
         assert fresh.json()['detail'] == (
             'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.')
         assert stale.json()['detail']['code'] == 'dunning_principal_changed'
+
+
+@pytest.mark.parametrize('owner_scopes', [(2026, 400)], indirect=True)
+@pytest.mark.parametrize('september_paid,change,now', [
+    (True, None, None),
+    (False, None, None),
+    (True, 'repayment', '0,00'),
+    (True, 'reverse surplus', '100,00'),
+], ids=['refund only', 'refund and unpaid September', 'refund repaid', 'surplus reversed'])
+async def test_a_plan_draft_rechecks_refund_surplus_from_months_outside_its_items(owner_scopes, september_paid, change, now):
+    ids = owner_scopes
+    booked = {}
+    payments = [{**pay('450.00' if month == 3 else '400.00', month=month, label='march' if month == 3 else None),
+                 'year': 2026, 'value_date': date(2026, month, 10)}
+                for month in range(1, 10 if september_paid else 9)]
+    payments.append({**pay('100.00', direction='OUT'), 'year': None, 'month': None, 'value_date': date(2026, 5, 15)})
+    await book(ids, payments, booked)
+    async with client(ids) as api:
+        draft = await prepare(api, ids, period=('2026-01-01', '2026-09-30'), reference='2026-10-01')
+        principal = '50.00' if september_paid else '450.00'
+        assert draft['principal_amount'] == principal
+        assert [(row['period_month'], row['open_amount']) for row in draft['included_items']] == (
+            [(None, '50.00')] if september_paid else [(None, '50.00'), (9, '400.00')])
+        if change == 'repayment':
+            await book(ids, [{**pay('50.00'), 'year': None, 'month': None, 'value_date': date(2026, 9, 15)}], booked)
+        elif change == 'reverse surplus':
+            await book(ids, [reverse('march'), {**pay('400.00', month=3), 'year': 2026,
+                                               'value_date': date(2026, 3, 10)}], booked)
+        if now is None:
+            issued = await issue(api, draft)
+            assert (issued['principal_amount'], issued['included_items']) == (principal, draft['included_items'])
+        else:
+            assert await refused(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 15.05.2026)', '50,00', now)

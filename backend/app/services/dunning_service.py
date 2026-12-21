@@ -681,7 +681,8 @@ class DunningService:
         The open principal of every item (`open_principal`, the rule `find_overdue_items` made the draft with) is
         compared with the one the account holds for that item now: the lease's account for a tenant draft, as of the
         draft's issue date, and for a unit draft the account of the unit (`account`, `_unit_account_now`), in which the
-        Hausgeld Soll of an item stays the one the draft froze and only what was paid, the levies and the owners are read again.
+        Hausgeld Soll of an item stays the one the draft froze, with the other months of a selected plan available for refund
+        allocation, and the payments, levies and owners are read again.
         Any difference refuses the issue, whatever its direction and whatever caused it (a payment, a refund, a Storno,
         and for a tenant a rent change or a lease that ends): the draft is what the user saw, and issuing it would
         freeze a demand that is no longer right. Fees and interest are not looked at again, and an item whose due date
@@ -753,7 +754,8 @@ class DunningService:
         """The account of the notice's unit as it stands now, for the re-read of a unit draft at issue (#1065, #1127).
 
         The account is read the way `create_dunning_for_unit` made it, with the Hausgeld Soll the draft froze for every
-        item (`frozen_soll_charges`) and the Soll of a special levy read from the live allocations of the unit; the credits
+        item (`frozen_soll_charges`), the other months of a selected plan for refund allocation, and the Soll of a special levy
+        read from the live allocations of the unit; the credits
         of the unit's payments are read now (`PaymentService.unit_account`, the selection of the creation): a scoped draft
         reads the period of its scope context and its plan, an unscoped one the period it stored (`_unscoped_period`). A
         refusal of the read is told by its structure, never by its sentence: a code that names unclassified inputs is

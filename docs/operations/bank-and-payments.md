@@ -516,9 +516,12 @@ notice is frozen):
 
 3. The open principal of an owner draft, with or without an accounting scope (#1065). The owner's account of the
    notice's property is read again and the same `open_principal` is compared with the one the draft demanded, item by
-   item. The Soll of an item stays the one the draft froze: an owner draft stores no plan (a draft in an
-   accounting scope stores it, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
-   paid is read again, from the owner's booked payments of that property (a Storno or a reversed booking counts
+   item. The Hausgeld Soll and due date of an item stay the ones the draft froze. A draft in an accounting scope
+   stores its selected plan (its Hausgeld has its own check, 409 `dunning_hausgeld_moved`). Other months of that
+   finalized plan supply their live Soll for refund allocation, so assigned payments contribute only their surplus
+   above a known charge. Without an accounting scope the draft stores no plan ID. The recheck then knows only
+   the frozen Hausgeld items and cannot count surplus from other months of a plan selected at creation.
+   The owner's booked payments of that property are read again (a Storno or a reversed booking counts
    nothing and a refund counts negative). Only credits for the same unit, debtor group, scope and payment type
    can settle the claim. A credit weighed by an open levy counts against that levy even when its booking
    names another month. The Soll of a special levy is the

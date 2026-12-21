@@ -263,7 +263,8 @@ def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUI
 
     An owner draft stores no plan or levy ids that could derive the Soll once more (a draft in an accounting scope
     stores them in its scope context, one without stores only its period), so the Soll of every item stays the one the
-    draft froze and only what was paid is read again. One charge per item, with the due date the draft froze. An item that has no Soll is no
+    draft froze. One charge per item, with the due date the draft froze. Other months of a selected plan retain their live Soll
+    for refund allocation (`overlay_frozen_charges`). An item that has no Soll is no
     charge (a refund without a claim is made by its payment alone), and neither is an item that its due date tells apart
     (`item_key`: a special levy): its Soll is read from the live allocations, so that a month with several levies
     still splits what was paid oldest due first, and a levy that moved shows as the difference it is. The Soll of a unit
@@ -274,6 +275,18 @@ def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUI
                        amount=item.soll, owner_profile_id=owner_profile_id, due_date=item.due_date)
         for item in items if item.soll and "due_date" not in item_key(item)
     ]
+
+
+def overlay_frozen_charges(charges: list[ExpectedCharge], frozen_charges: list[ExpectedCharge]) -> list[ExpectedCharge]:
+    """Keep the frozen recurring claims and the live plan's other months for refund allocation (#1439).
+
+    An assigned receipt is available to settle a refund only above its known charge. The due date is part of the frozen
+    claim, so replace the recurring position by year, month and type, without matching on its due date. Special levies are
+    added independently from live allocations by the unit account.
+    """
+    frozen_keys = {(charge.period_year, charge.period_month, charge.payment_type) for charge in frozen_charges}
+    return [charge for charge in charges
+            if (charge.period_year, charge.period_month, charge.payment_type) not in frozen_keys] + frozen_charges
 
 
 # ---------------------------------------------------------------------------

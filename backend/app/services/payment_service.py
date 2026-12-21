@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.booking_day import booking_date
-from app.engine.dunning import dunning_account, select_dunning_period
+from app.engine.dunning import dunning_account, overlay_frozen_charges, select_dunning_period
 from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
     HAUSGELD, RESERVE, net_received_in_period as transition_net_received, own_cash_credited,
@@ -1066,9 +1066,9 @@ class PaymentService:
         `credit_to_units` gives the unit; the claims are grouped by their debtors (`unit_account` of the engine). Nothing is
         written. A unit of another organization, or one outside the selected accounting scope, is not found (404).
 
-        `frozen_charges` replace the Hausgeld Soll of the plan: the re-read of a dunning draft at issue keeps the Soll the draft
-        froze and reads only what was paid, the levies and the owners again (#1065, #1127). The plan is still selected, for the
-        scope and the period it fixes.
+        `frozen_charges` replace the matching Hausgeld Soll positions of the plan: the re-read of a dunning draft at issue keeps
+        their frozen amounts and due dates (#1065, #1127). Other months of the finalized plan keep their live Soll to determine
+        which assigned payments supply refund surplus (#1439). Payments, levies and owners are read again.
         """
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
@@ -1081,7 +1081,7 @@ class PaymentService:
             await context.enter(inherited_plan, computation=True)
         sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
         plan = None
-        charges: list[ExpectedCharge] = list(frozen_charges or ())
+        charges: list[ExpectedCharge] = []
         if economic_plan_id is not None:
             # Read after the scope is selected: a plan of another scope is hidden from it and not found.
             plan = await self._plans.get_by_id(economic_plan_id)
@@ -1093,9 +1093,11 @@ class PaymentService:
             sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
             if sphere is not None and (period_start < plan.period_start or period_end > plan.period_end):
                 raise HTTPException(422, 'Report period is outside economic plan')
-            if plan.status == "finalized" and frozen_charges is None:
+            if plan.status == "finalized":
                 charges = await self.unit_plan_charges(plan, unit.id, plan.period_start if for_dunning else period_start,
                                                        plan.period_end if for_dunning else period_end)
+        if frozen_charges is not None:
+            charges = overlay_frozen_charges(charges, frozen_charges)
 
         basis = await self._property_credits(unit.property_id, sphere, plan)
         account, credits = self._unit_account_of(
