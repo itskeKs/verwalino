@@ -746,17 +746,20 @@ shows which pages each selected document can contribute to extraction and which 
 „Vorgeschlagener Abrechnungskreis“ labels the proposed destination. A confirmed receipt lists „Bestätigte Kosten“
 and links to the retained document under „Übernommene Zuordnung“.
 
-The captures below predate the review changes to labels, coverage and focus. They use synthetic data on the test database: property „Musterhaus“ and the four-page scan
-`eingang-vier-seiten.pdf` (pages 1–2 an insurance invoice, pages 3–4 a water bill) handed in as one batch that
-waits for its division, with the ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is
-1440 px or 360 px wide and as tall as the page, 1024 px for the two-column breakpoint. „Before“ is `main`, which
-has the earlier shell, against the same data and before the split was saved. The source captures show the
-consequence text („Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die
-Aufteilung gespeichert haben …“) above the boundary selection. The refusal captures tick only „Seiten 1–2“ with a
-reason and the acknowledgement: „Seite 3: fehlt“ and „Seite 4: fehlt“ are named and „Aufteilung speichern“ stays
-disabled. The return captures show the focus ring on „Originalseiten ansehen“ after a keyboard return from
-„Zurück zur Aufteilung“, with „Beleg 3“ selected and the draft unchanged. The saved captures show „Aufteilung als
-Version 1 gespeichert.“ for pages 1–2 and 3–4; the 360 px capture is the same page resized after the save.
+The captures use synthetic data on the test database: property „Musterhaus“ and the four-page scan
+`eingang-vier-seiten.pdf` (pages 1–2 an insurance invoice, pages 3–4 a water bill) handed in as one batch, with the
+ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is 1440 px or 360 px wide and as
+tall as the page, 1024 px for the two-column breakpoint. „Before“ is `main`, which has the earlier shell, against the
+same data while the batch waits for its division. The after captures were taken once pages 1–2 and 3–4 were saved
+as „Version 1“, so they show a new draft above the saved version. The source captures show the sentence („Ein Original
+mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben …“) above
+the boundary selection and, below the selection, what saving would send („Beleg 1 (Seiten 1–4) wird nicht
+ausgewertet.“, „Beleg 2 umfasst die Seiten 1–2.“, „Beleg 3 umfasst die Seiten 3–4.“). The refusal captures tick only
+„Seiten 1–2“ with a reason and the acknowledgement: „Seiten 3–4: fehlen“ is named in one line and „Aufteilung
+speichern“ stays disabled. The return captures show the focus ring on „Originalseiten ansehen“ after a keyboard return
+from „Zurück zur Aufteilung“, with „Beleg 3“ selected and that refused draft unchanged. The saved captures show
+„Aufteilung als Version 2 gespeichert.“ for pages 1–2 and 3–4 over version 1, with „Beleg 1“ selected; the 360 px
+capture is the same page resized after the save.
 
 | Synthetic browser capture | 1440 px | 360 px |
 | --- | --- | --- |
