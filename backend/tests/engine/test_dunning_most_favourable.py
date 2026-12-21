@@ -250,6 +250,20 @@ def _ledgers():
     add("receipt after D pays due rent in part", rent_year(2026, months=range(1, 7)),
         paid(2026, range(1, 6)) + [yl(D(2026, 6, 20), 300)], D(2026, 6, 15), "lease",
         {None: dict([rent(2026, 6, "200.00", "1.03")])}, "new (as main)")
+    october = rent_year(2026, months=range(1, 11))
+    november = paid(2026, range(1, 10)) + paid(2026, [11])
+    as_of = D(2026, 12, 1)
+    nk = yl(D(2026, 6, 1), -10, NK)
+    add("P0", october, november, as_of, "lease", {None: {}}, "#806")
+    add("P1", october, november + [nk], as_of, "lease",
+        {None: dict([refund(nk.value_date, "10.00", "0.31", NK)])}, "#806")
+    add("P2", october, november + [yl(D(2026, 12, 2), -50)], as_of, "lease", {None: {}}, "#806")
+    june = rent_year(2026, months=range(1, 7))
+    add("P3", june, paid(2026, range(1, 6)) + [Pay(R, Decimal(500), D(2026, 6, 3), 2026, 7),
+        yl(D(2026, 7, 1), -50), yl(D(2026, 7, 15), 50)], D(2026, 8, 1), "lease", {None: {}}, "#806")
+    annual = [Pay(R, Decimal(3000), D(2026, 1, 5), 2026)]
+    add("L0", june, annual, D(2026, 7, 1), "lease", {None: {}}, "#806")
+    add("L1", june, annual + [nk, yl(D(2026, 6, 2), 10, NK)], D(2026, 7, 1), "lease", {None: {}}, "#806")
     return out
 
 
@@ -281,15 +295,16 @@ def extract(charges, pays, ref, mode):
             gap = soll.get(k, Z) - paid.get(k, Z)
             if gap > 0 and due[k] <= ref:
                 claims.append(dict(id=("pos", ptype, k[0], k[1]), kind=0, year=k[0], month=k[1], due=due[k], q=gap))
-            elif soll.get(k, Z) > 0 and gap < 0:
-                # Only positive charges supply money: max(0, paid to date - charge).
+            elif gap < 0:
+                # A missing charge allows annual set-off only.
                 running, excess = Z, Z
                 for day in sorted({d for d, _ in dated[k]}):
                     running += sum((a for d, a in dated[k] if d == day), Z)
-                    step = max(Z, running - soll[k]) - excess
+                    step = max(Z, running - soll.get(k, Z)) - excess
                     assert step >= 0, "generator makes no assigned OUT"
                     if step:
-                        lots.append(dict(id=("pos", ptype, k[0], k[1], day), year=k[0], day=day, amount=step))
+                        lots.append(dict(id=("pos", ptype, k[0], k[1], day), year=k[0], day=day, amount=step,
+                                         annual_only=soll.get(k, Z) <= 0))
                     excess += step
         for (mkey, day), net in day_net.items():
             if net > 0:
@@ -299,13 +314,15 @@ def extract(charges, pays, ref, mode):
         claims.sort(key=lambda c: (c["due"], c["kind"], (c["year"] or 0, c["month"] or 0) if c["kind"] == 0
                                    else (0, c["month"] or 0)))
         lots.sort(key=lambda lot: (lot["day"], lot["id"][0] != "yl", lot["year"],
-                                   lot["id"][3] if lot["id"][0] == "pos" else (lot["id"][2] or 0)))
+                                   (lot["id"][3] or 0) if lot["id"][0] == "pos" else (lot["id"][2] or 0)))
         out[ptype] = (claims, lots, mode == "lease" and ptype in SETOFF)
     return out
 
 
 def allowed(claim, lot, rent_edges) -> bool:
-    return claim["kind"] == 1 or (rent_edges and lot["year"] == claim["year"])
+    if claim["kind"] == 1:
+        return not lot.get("annual_only")
+    return rent_edges and lot["year"] == claim["year"]
 
 
 # ------------------------------------------------------------------------------------------- max-flow oracle
@@ -358,14 +375,14 @@ def oracle(claims, lots, rent_edges):
     g = Flow()
     groups = {}
     for lot in lots:
-        node = ("year", lot["year"]) if rent_edges else ("all",)
+        node = ("annual" if lot.get("annual_only") else "shared", lot["year"])
         groups[node] = groups.get(node, 0) + cents(lot["amount"])
     for node, amount in groups.items():
         g.edge("S", node, amount)
     share = {}
     for c in claims:
         for node in groups:
-            if c["kind"] == 1 or (rent_edges and node == ("year", c["year"])):
+            if allowed(c, {"annual_only": node[0] == "annual", "year": node[1]}, rent_edges):
                 g.edge(node, c["id"], 10 ** 12)
         g.edge(c["id"], "T", cents(c["q"]))
         share[c["id"]] = g.augment("S", "T")
@@ -777,12 +794,44 @@ def random_ledgers(seed):
             yield gen(rng, style=style, **options)
 
 
+def assert_unrelated_refunds(charges, pays, ref, rows):
+    # A fresh month key avoids netting against an existing receipt. Repay in
+    # a later year with no rent so the receipt cannot itself settle rent.
+    day = ref - timedelta(days=1)
+    other = "HK_VORAUSZAHLUNG"
+    for extra in (
+        [yl(ref + timedelta(days=1), -50, mkey=11)],
+        [yl(day, -50, mkey=11), yl(D(ref.year + 2, 1, 1), 50, mkey=11)],
+        [yl(day, -50, mkey=11), yl(day, 50, mkey=11)],
+        [yl(day, -50, other)],
+    ):
+        actual = notice_rows(allocate((charges, pays + extra, ref, "lease")), ref)
+        assert {k: v for k, v in actual.items() if k[1] is not None} == rows
+
+
+def test_chargeless_assignments_match_flow_and_annual_set_off():
+    rng = random.Random(14395)
+    for i in range(600):
+        charges, pays, ref, mode = gen(rng, style="free" if i < 300 else "repay", types=(R, NK))
+        # Remove the first month's charges, leaving assigned payments before
+        # the lease starts. Also book a payment for a year without a month.
+        first = charges[0]
+        charges = [c for c in charges if (c.year, c.month) != (first.year, first.month)]
+        pays.append(Pay(rng.choice((R, NK)), Decimal(rng.choice((50, 250, 500))), first.due, ref.year))
+        ledger = charges, pays, ref, mode
+        account = allocate(ledger)
+        rows = assert_optimum(ledger, account, exhaustive=False)
+        assert_invariants(ledger, account, rows)
+
+
 def assert_invariants(ledger, account, rows):
     charges, pays, ref, mode = ledger
     if not has_refund(pays):
         ordinary = account_statement(*inputs(charges, pays), as_of=ref, set_off_surplus=mode == "lease",
                                      include_payment_dates=True)
         assert rows == notice_rows(ordinary, ref)
+        if mode == "lease":
+            assert_unrelated_refunds(charges, pays, ref, rows)
     # Splitting and shuffling a payment preserve the complete notice.
     shuffled = list(pays)
     random.Random(len(pays)).shuffle(shuffled)

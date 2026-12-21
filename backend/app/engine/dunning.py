@@ -393,7 +393,6 @@ class _Lot:
 
 def _split_yearless(item: OpenItem, as_of: date) -> Iterable[OpenItem]:
     """The statement already nets per type, month key and day. Keep zero days for draft rechecks."""
-    zero = Decimal("0.00")
     undated = item.ist
     receipts = []
     for day, net in item.payment_changes:
@@ -414,41 +413,63 @@ def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
     zero = Decimal("0.00")
     lots = []
     claims = []
-    available: dict[int, Decimal] = {}
+    annual_only: dict[int | None, Decimal] = {}
+    shared_surplus: dict[int | None, Decimal] = {}
+    restricted_sources: set[int] = set()
     for index, item in enumerate(items):
-        # A plan or frozen draft may omit the charge for an assigned payment.
-        if item.is_credit and (item.period_year is None or item.soll > zero):
+        if item.is_credit:
+            # Assigned receipts without a charge are available for annual lease
+            # set-off, but never constitute surplus for paying a refund.
+            restricted = item.period_year is not None and item.soll <= zero
+            if restricted:
+                if not annual:
+                    continue
+                restricted_sources.add(index)
+            available = annual_only if restricted else shared_surplus
             for day, amount in _surplus_lots(item):
                 year = item.period_year if item.period_year is not None else day.year if day else None
                 lots.append(_Lot(day, year, index, amount))
-                if annual and year is not None:
-                    available[year] = available.get(year, zero) + amount
-        elif item.is_arrears and item.is_due and due_day(item) is not None:
+                available[year] = available.get(year, zero) + amount
+        elif (item.is_arrears and item.is_due and due_day(item) is not None
+              and (annual or item.period_year is None)):
             claims.append(index)
 
-    # First fix each share. Only positions consume the annual limit. A refund consumes
-    # the common total but can still switch years to leave a younger position its share.
+    # Fix the oldest-first shares. Reserving annual-only money first minimizes
+    # the shared money each position needs, leaving as much as possible for
+    # refunds. Refunds consume the shared total without committing to a year.
     claims.sort(key=lambda i: (due_day(items[i]), items[i].period_year is None,
                                items[i].period_year or 0, items[i].period_month or 0))
-    remaining = sum((lot.left for lot in lots), zero)
+    shared_slack = sum(shared_surplus.values(), zero)
+    required_shared: dict[int, Decimal] = {}
     shares = {}
     for index in claims:
         item = items[index]
-        paid = min(item.open_amount, remaining)
-        if item.period_year is not None:
-            paid = min(paid, available.get(item.period_year, zero))
-            if paid:
-                available[item.period_year] -= paid
+        year = item.period_year
+        if year is None:
+            paid = min(item.open_amount, shared_slack)
+            shared_slack -= paid
+        else:
+            restricted_paid = min(item.open_amount, annual_only.get(year, zero))
+            annual_only[year] = annual_only.get(year, zero) - restricted_paid
+            shared_paid = min(item.open_amount - restricted_paid, shared_slack, shared_surplus.get(year, zero))
+            if shared_paid:
+                required_shared[year] = required_shared.get(year, zero) + shared_paid
+                shared_surplus[year] -= shared_paid
+            shared_slack -= shared_paid
+            paid = restricted_paid + shared_paid
         shares[index] = paid
-        remaining -= paid
 
-    # What remains of each annual limit is the most refunds may take from that year.
-    # Both queues reference the same lots. The statement lists yearless keys first,
-    # then positions in year/month order, which breaks ties on the same value date.
-    all_lots = deque(sorted(lots, key=lambda lot: (lot.day or date.min, lot.source)))
+    # Choose the oldest feasible lots without changing any share. Refunds can
+    # use a year's shared surplus beyond its required annual payments. Annual
+    # positions may use their required shared money plus the uncommitted global
+    # slack, even when restricted money could have paid them instead.
+    # The queues reference the same lots. The statement's row order breaks ties.
+    all_lots: deque[_Lot] = deque()
     by_year: dict[int, deque[_Lot]] = {}
-    for lot in all_lots:
-        if lot.year in available:
+    for lot in sorted(lots, key=lambda lot: (lot.day or date.min, lot.source)):
+        if lot.source not in restricted_sources:
+            all_lots.append(lot)
+        if annual and lot.year is not None:
             by_year.setdefault(lot.year, deque()).append(lot)
 
     moved = [zero] * len(items)
@@ -461,9 +482,16 @@ def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
         while need:
             lot = pool[0]
             take = min(need, lot.left)
-            if year is None and lot.year in available:
-                take = min(take, available[lot.year])
-                available[lot.year] -= take
+            if year is None:
+                take = min(take, shared_surplus[lot.year])
+                shared_surplus[lot.year] -= take
+            elif lot.source not in restricted_sources:
+                required = required_shared.get(year, zero)
+                take = min(take, required + shared_slack)
+                required_shared[year] = max(required - take, zero)
+                extra = max(take - required, zero)
+                shared_surplus[year] -= extra
+                shared_slack -= extra
             if not take:
                 pool.popleft()
                 continue

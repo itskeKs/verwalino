@@ -1101,13 +1101,10 @@ class PaymentService:
         account, credits = self._unit_account_of(
             unit, basis, charges, period_start, period_end, as_of or booking_date(datetime.now(timezone.utc)),
             include_payment_dates, for_dunning=for_dunning)
-        # Dunning may allocate other debtor groups outside the notice period. Only the groups
-        # it shows (including settled claims for draft checks) and the ownership it names need access.
-        owners = {h.owner_profile_id for h in account.owners}
+        # Period selection can hide a payer's credit after the account has counted it.
+        owners = {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits}
         if for_dunning:
             owners.update(owner for entry in account.items for owner in entry.debtors or ())
-        else:
-            owners.update(c.owner_profile_id for c in credits)
         await self._require_owner_profiles_readable(owners)
         return account
 

@@ -386,9 +386,11 @@ date. A net payout is a refund due that day. A later refund takes nothing until 
 
 Count every booked receipt, even one valued after the reference date. A net receipt without a year
 belongs to its value date's year. An assigned overpayment supplies only the excess, in the position's
-year. When allocating refunds, leave assigned payments on their position if the input contains
-no positive charge for it. Rent and lease advances can use money of their own year only (#806).
-WEG positions and other types keep only their assigned payments. A refund can use any money of its type, across years and
+year. Rent and lease advances can use money of their own year and type only (#806). This includes
+payments assigned to a year without a month or to a month with no charge in the calculation,
+such as a month before the lease starts or after it ends. These payments never settle a refund.
+WEG positions and other types keep only their assigned payments. A refund can use net yearless
+receipts and the surplus above a known positive charge of its type, across years and
 month keys, before or after its value date.
 
 Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
