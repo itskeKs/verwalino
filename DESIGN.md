@@ -732,7 +732,8 @@ context and offer „Zum Posteingang“. „Beleg auswählen“ identifies a doc
 
 From 1024 px „Originalseiten“ sits beside the boundary selection. Below that width the sections stack and
 „Originalseiten ansehen“ temporarily hides the selection. At either width this button moves focus to the
-„Originalseiten“ heading. The numbered list marks the selected document’s pages. It renders no page images.
+„Originalseiten“ heading and hides itself until the reviewer returns. From 1024 px the selection stays visible.
+The numbered list marks the selected document’s pages. It renders no page images.
 With export permission, „Original zur Prüfung öffnen“ downloads the original file. „Zurück zur Aufteilung“
 returns focus to „Originalseiten ansehen“. Long filenames wrap within the card and amounts stay on one line.
 
@@ -741,8 +742,10 @@ user, organization and role across reload. A reload always requires a fresh ackn
 save preserves the draft. A changed base version requires an explicit reset before saving.
 
 „Seiten 3–4: fehlen“ and „Seiten 1–2: mehrfach enthalten“ group adjacent coverage problems. Saving requires
-exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restores the saved selection. The draft
-shows which pages each selected document can contribute to extraction and which candidates are excluded.
+exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restores the saved selection. Below the
+checkboxes, a complete draft lists each selected range or the entire XML document and identifies excluded candidates.
+Only originals with more than one known page show the provider notice above the grid and the sentence about possible
+extraction after saving below the checkboxes, before the list.
 „Vorgeschlagener Abrechnungskreis“ labels the proposed destination. A confirmed receipt lists „Bestätigte Kosten“
 and links to the retained document under „Übernommene Zuordnung“.
 
@@ -751,10 +754,11 @@ The captures use synthetic data on the test database: property „Musterhaus“ 
 ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is 1440 px or 360 px wide and as
 tall as the page, 1024 px for the two-column breakpoint. „Before“ is `main`, which has the earlier shell, against the
 same data while the batch waits for its division. The after captures were taken once pages 1–2 and 3–4 were saved
-as „Version 1“, so they show a new draft above the saved version. The source captures show the sentence („Ein Original
+as „Version 1“, so they show a new draft below the saved version. The source captures show the sentence („Ein Original
 mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben …“) above
-the boundary selection and, below the selection, what saving would send („Beleg 1 (Seiten 1–4) wird nicht
-ausgewertet.“, „Beleg 2 umfasst die Seiten 1–2.“, „Beleg 3 umfasst die Seiten 3–4.“). The refusal captures tick only
+the boundary selection and, below the selection, the draft ranges and exclusions („Beleg 1 (Seiten 1–4) wird nicht
+ausgewertet.“, „Beleg 2 umfasst die Seiten 1–2.“, „Beleg 3 umfasst die Seiten 3–4.“). The source and saved captures
+still include the earlier second sentence about evaluating each document separately. The refusal captures tick only
 „Seiten 1–2“ with a reason and the acknowledgement: „Seiten 3–4: fehlen“ is named in one line and „Aufteilung
 speichern“ stays disabled. The return captures show the focus ring on „Originalseiten ansehen“ after a keyboard return
 from „Zurück zur Aufteilung“, with „Beleg 3“ selected and that refused draft unchanged. The saved captures show

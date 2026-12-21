@@ -102,9 +102,14 @@ Belegen zusammenstellen“, „Aufteilung speichern“); the partition that list
 "this is one document". Until then nothing of the original is requested from a provider.
 
 Open the batch and choose „Belege und Vorschläge ansehen“ beside the file. Compare each range with the original
-through „Original zur Prüfung öffnen“ where export is allowed. Creating a range adds a candidate. Only tick the
+through „Original zur Prüfung öffnen“ where export is allowed. „Originalseiten ansehen“ focuses the numbered
+page list’s heading and hides the selection below 1024 px. „Zurück zur Aufteilung“ returns focus to the button.
+Creating a range adds a candidate. Only tick the
 candidates that together cover each page once. The review groups consecutive missing or overlapping pages.
-Before saving, compare the selected documents and their pages with the list of excluded candidates.
+For example, selecting only pages 1–2 of four shows „Seiten 3–4: fehlen“. Once coverage is exact, check the list
+below the selection for included ranges and excluded candidates. Saving allows extraction of eligible ranges.
+A PDF with an embedded e-invoice requires review of partial ranges instead of separate extraction. The partition
+response does not identify such PDFs. Single-page and XML originals do not need a saved division for extraction.
 If the response is lost, reload to recover the choices and reason. Check the original again before acknowledging.
 A queued range can be claimed for local inspection. For a multipage source the worker checks membership in
 the latest saved division before creating a provider. An excluded range shows „Nicht Teil der Aufteilung“.

@@ -55,6 +55,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
   const stale = conflict || !!state && !!draft && (state.current?.id ?? null) !== draft.expected;
   const selected = documents.filter(item => draft?.selected.includes(item.id));
   const pages = documents[0]?.verified_page_count;
+  const needsDivision = pages != null && pages > 1;
   const coverage = pages === null ? [] : Array.from({ length: pages }, (_, index) => {
     const page = index + 1;
     const count = selected.filter(item => item.page_start !== null && item.page_end !== null && item.page_start <= page && item.page_end >= page).length;
@@ -97,7 +98,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
     <div className="flex flex-wrap justify-between gap-3"><h2>Seiten zu Belegen zusammenstellen</h2>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); refresh(); }}>Aufteilung aktualisieren</button></div>
     <p>Ordnen Sie jede sichtbare Seite genau einem Beleg zu. Prüfen Sie die Grenzen anhand des Originals. Eingebettete XML-Daten und Anlagen werden hier nicht bewertet; Feldwerte und Kosten bleiben ungeprüft.</p>
-    <p>Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben, und dann jeder Beleg nur mit seinen eigenen Seiten. Wählen Sie nur den Beleg mit allen Seiten, um das Original als einen Beleg zu bestätigen.</p>
+    {needsDivision && <p>Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die Aufteilung gespeichert haben, und dann jeder Beleg nur mit seinen eigenen Seiten. Wählen Sie nur den Beleg mit allen Seiten, um das Original als einen Beleg zu bestätigen.</p>}
     {busy && <p role="status">Lade geprüfte Aufteilung…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {saved !== null && <p role="status">Aufteilung als Version {saved} gespeichert.</p>}
@@ -140,7 +141,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
             {problems.map(({ first, last, missing }) => <li key={first}>{first === last ? `Seite ${first}` : `Seiten ${first}–${last}`}: {missing ? first === last ? 'fehlt' : 'fehlen' : 'mehrfach enthalten'}</li>)}
           </ul>}
           {complete && <div className="space-y-2">
-            <p>Nach dem Speichern können die ausgewählten Belege ausgewertet werden. Jeder Beleg wird dabei nur mit seinen eigenen Seiten ausgewertet.</p>
+            {needsDivision && <p>Nach dem Speichern können die ausgewählten Belege ausgewertet werden.</p>}
             <ul className="space-y-1">{documents.map((item, index) => <li key={item.id}>{draft.selected.includes(item.id)
               ? `Beleg ${index + 1} umfasst ${item.page_start === null ? 'das gesamte XML-Dokument' : item.page_start === item.page_end ? `die Seite ${item.page_start}` : `die Seiten ${item.page_start}–${item.page_end}`}.`
               : `Beleg ${index + 1} (${range(item)}) wird nicht ausgewertet.`}</li>)}</ul>

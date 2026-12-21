@@ -169,7 +169,8 @@ it('identifies uncovered and overlapping original pages, and cancelling restores
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
-  expect(screen.getByText('Nach dem Speichern können die ausgewählten Belege ausgewertet werden. Jeder Beleg wird dabei nur mit seinen eigenen Seiten ausgewertet.')).toBeVisible();
+  expect(screen.getByText(/Ein Original mit mehreren Seiten wird erst/)).toBeVisible();
+  expect(screen.getByText('Nach dem Speichern können die ausgewählten Belege ausgewertet werden.')).toBeVisible();
   expect(screen.getByText('Beleg 2 umfasst die Seiten 1–2.')).toBeVisible();
   expect(screen.getByText('Beleg 3 umfasst die Seiten 3–4.')).toBeVisible();
   expect(screen.getByText('Beleg 1 (Seiten 1–4) wird nicht ausgewertet.')).toBeVisible();
@@ -218,4 +219,48 @@ it('groups missing and overlapping ranges in a 200-page original and requires ex
   expect(screen.queryByRole('list', { name: 'Seiten mit fehlender oder mehrfacher Zuordnung' })).not.toBeInTheDocument();
   expect(screen.getByText('Jede sichtbare Seite ist genau einmal enthalten.')).toBeVisible();
   expect(screen.getByText('Seite 200 · Beleg 1')).toBeVisible();
+});
+
+function restoreDraft(documents: LogicalDocument[], selected = documents.map(item => item.id)) {
+  vi.stubGlobal('fetch', async (url: string) => respond(url));
+  const initialDraft = { expected: null, selected, reason: 'Reviewed', pendingKey: 'pending', acknowledged: true };
+  const onDraftChange = vi.fn();
+  render(<SourcePartitionPanel refId="ref" documents={documents} initialDraft={initialDraft} onDraftChange={onDraftChange}
+    parentBusy={false} parentGeneration={0} onDenied={vi.fn()} onCreated={vi.fn()} />);
+  return onDraftChange;
+}
+
+it.each([
+  ['XML', { ...whole, page_start: null, page_end: null, verified_page_count: null }, 'Beleg 1 umfasst das gesamte XML-Dokument.'],
+  ['single-page', { ...whole, page_end: 1, verified_page_count: 1 }, 'Beleg 1 umfasst die Seite 1.'],
+] as const)('does not tie extraction to saving a split for an original of type %s', async (_, document, description) => {
+  restoreDraft([document]);
+  expect(await screen.findByText(description)).toBeVisible();
+  expect(screen.queryAllByText(/Nach dem Speichern|eigenen Seiten|Ein Original mit mehreren Seiten/)).toHaveLength(0);
+});
+
+it('requires fresh acknowledgement even when stored history contains a checked acknowledgement', async () => {
+  restoreDraft([whole]);
+  expect(await screen.findByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+});
+
+it.each(['selection', 'reason'])('drops the pending command key when the restored %s changes', async field => {
+  const changed = restoreDraft([whole]);
+  const reason = await screen.findByLabelText('Begründung der Aufteilung');
+  if (field === 'selection') fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
+  else fireEvent.change(reason, { target: { value: 'Revised' } });
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ pendingKey: undefined }));
+});
+
+it.each([
+  { pages: 3, ranges: [[1, 2]], messages: ['Seite 3: fehlt'] },
+  { pages: 5, ranges: [[1, 2], [4, 4]], messages: ['Seite 3: fehlt', 'Seite 5: fehlt'] },
+  { pages: 3, ranges: [[1, 2], [2, 2]], messages: ['Seite 2: mehrfach enthalten', 'Seite 3: fehlt'] },
+])('reports distinct coverage problems for $ranges', async ({ pages, ranges, messages }) => {
+  restoreDraft(ranges.map(([start, end], index) => ({
+    ...whole, id: String(index), verified_page_count: pages, page_start: start, page_end: end,
+  })));
+  const problems = await screen.findByRole('list', { name: 'Seiten mit fehlender oder mehrfacher Zuordnung' });
+  expect(Array.from(problems.children, item => item.textContent)).toEqual(messages);
 });
