@@ -44,7 +44,7 @@ it("classifies unit balances at the selected cutoff and displays the resolved du
       soll: "600.00", ist: "0.00", open_amount: "600.00", due_date: "2026-07-03", is_due: false,
     }],
   });
-  const user = userEvent.setup(); render(<MietkontoPage />);
+  const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
   await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
   await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   fireEvent.change(screen.getByLabelText("Fällig am *"), { target: { value: "2026-07-02" } });

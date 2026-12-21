@@ -243,7 +243,7 @@ async def form_offers_units(browser_world):
 @browser_step
 async def create_in_form(browser_world):
     world = browser_world.world
-    notice = await submit(browser_world, "Mahnung erstellen", "/api/dunning/owner")
+    notice = await submit(browser_world, "Entwurf anlegen", "/api/dunning/owner")
     world.data["notice"] = notice
     await expect(button(browser_world.page, "Mahnung ausgeben")).to_be_visible()
 
@@ -295,11 +295,11 @@ async def create_for_different_addresses(browser_world):
     page, world = browser_world.page, browser_world.world
     if os.environ.get("VERWALINO_CAPTURE_STATE") == "before":
         # The state before #1134: the notice is refused, the sentence stands above the form.
-        await button(page, "Mahnung erstellen").click()
+        await button(page, "Entwurf anlegen").click()
         await expect(page.get_by_role("alert")).to_contain_text("haben verschiedene Anschriften")
         await capture(page, "before-refusal")
         raise AssertionError("A notice for owners at different postal addresses is refused (the state before #1134)")
-    world.data["notice"] = await submit(browser_world, "Mahnung erstellen", "/api/dunning/owner")
+    world.data["notice"] = await submit(browser_world, "Entwurf anlegen", "/api/dunning/owner")
     await expect(button(page, "Mahnung ausgeben")).to_be_visible()
 
 

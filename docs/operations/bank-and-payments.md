@@ -318,6 +318,26 @@ filter changes, and late responses cannot trigger a stale file.
 `scripts/acceptance/t40_csv_exports_browser.cjs` verifies real downloads with
 a payment list balance of 650 EUR and a cost gross total of 125 EUR including exclusion cases.
 
+## From an open rent item to a draft
+
+Choose the rental accounting scope and dates in **Offene Posten** and select
+„Offene Posten laden“. „Zeitraumsaldo“ sums the open amounts in that period,
+including rent due later. Use „Zum Mietkonto“ and „Fällig am“ to distinguish
+„davon fällig“ from „noch nicht fällig“. Readers can inspect the account.
+
+For a positive balance, writers with preparation access can choose
+„Mahnentwurf vorbereiten“. Check
+the tenant, property, unit, lease dates, reporting period and accounting scope.
+Set „Stichtag“ for the overdue calculation. „Abbrechen“ returns to the filtered
+list without creating a draft. „Entwurf anlegen“ saves the draft and opens it.
+Read „Hauptforderung (Rückstand)“ and „Verzugszinsen“ separately. Use
+„Zurück zu den offenen Posten“ to revisit the original item. The return link
+and the selection shown under „Auswahl beim Anlegen“ belong to this browser
+history entry and survive a reload. Opening a notice via the notice list
+does not reconstruct those inputs. In a selected scope, discarding a draft
+requires preparation access. „Mahnung ausgeben“ requires approval access
+and makes the notice immutable. Mail transport is separate and does not prove delivery.
+
 ## Default interest on dunning notices (Verzugszinsen)
 
 Creating an individual tenant or owner notice opens its saved draft immediately.

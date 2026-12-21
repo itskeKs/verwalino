@@ -92,3 +92,19 @@ Feature: Readable issued dunning notice
       | width |
       | 1280  |
       | 360   |
+
+  Scenario Outline: Anna's April balance leads to one saved draft for the right tenancy
+    Given Anna Beispiel paid 800 EUR of 900 EUR for April 2026 at Musterhaus
+    And the organization enables automatic dunning interest
+    When the manager reviews Anna's April open items at <width> px
+    Then the period balance is 100 EUR and cancelling preparation restores the filtered item
+    When the manager prepares Anna's April draft as of 1 November 2026
+    Then the saved draft shows 100 EUR overdue principal separately from interest after reload
+    And the manager can return to Anna's April item
+    And Anna has only one reminder draft
+
+    Examples:
+      | width |
+      | 1440  |
+      | 1024  |
+      | 360   |

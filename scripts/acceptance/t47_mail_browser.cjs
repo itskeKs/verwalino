@@ -314,7 +314,7 @@ let browser;
   for (const value of ['', 'keine-zahl']) {
     await basis.fill(value);
     const writes = actualWrites.length;
-    const submit = button(page, 'Mahnung erstellen');
+    const submit = button(page, 'Entwurf anlegen');
     if (await submit.isEnabled()) await submit.click();
     else assert.equal(await submit.isDisabled(), true);
     await page.waitForTimeout(300);
@@ -324,7 +324,7 @@ let browser;
   }
   await basis.fill('2,50');
   const { json: notice, payload } = await uiWrite('POST', '/api/dunning/tenant',
-    () => button(page, 'Mahnung erstellen').click());
+    () => button(page, 'Entwurf anlegen').click());
   assert.equal(payload.tenant_profile_id, tenant.id);
   assert.equal(payload.lease_agreement_id, lease.id);
   assert.equal(payload.accounting_scope_id, scope.id);

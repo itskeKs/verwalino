@@ -219,7 +219,15 @@ The remaining assignment checks still require blind acceptance.
 ## Journey 3: Dunning letter to Anna
 
 **Goal:** Sabine asks Anna in writing for the missing 100.00 € of April.
-**She does:** enables automatic interest in **Mahneinstellungen** as an administrator, creates a dunning letter („Mahnung“) for Anna, and opens the issued PDF.
+**She does:** enables automatic interest in **Mahneinstellungen** as an administrator.
+In **Offene Posten**, select the Musterhaus rental scope and 01.04.–30.04.2026.
+Anna Beispiel paid 800.00 € of 900.00 € on 07.04.2026. Check the „Zeitraumsaldo“ of 100.00 €.
+Use „Mahnentwurf vorbereiten“ and check Anna, the unit, tenancy, scope and both dates.
+Set „Stichtag“ to 01.11.2026 and choose „Abbrechen“. Check that the same filtered item
+has keyboard focus, including on the phone. Reopen it, set the same cutoff and choose
+„Entwurf anlegen“. Reload the saved draft, check principal and interest separately and
+return via „Zurück zu den offenen Posten“. Reopen the saved draft under **Mahnungen**,
+choose „Mahnung ausgeben“ and open the issued PDF. Issuing alone proves no delivery.
 **Expected:**
 - **Due date:** third working day of the month (§ 556b BGB). In April 2026 the 03.04. (Good
   Friday) and the 06.04. (Easter Monday) are public holidays, and Saturday does not count.
@@ -258,7 +266,9 @@ advances remain 7,200.00 € and 600.00 € at desktop and 360 px.
 **Checked by:** agent
 **Also at 360 px:** the dunning letter
 **Automated:** [readable issued notice](../../features/journeys/dunning_notice.feature)
-checks the first detail response for both drafts of unit 2 (January to June, July to December, addressed to Karl Weiß and
+checks the April handoff at 1440, 1024 and 360 px, including browser Back, cancel, keyboard focus,
+the saved principal and interest after reload and the return to the same filtered item.
+It checks the first detail response for both drafts of unit 2 (January to June, July to December, addressed to Karl Weiß and
 Lena Roth) and an ordinary tenant draft, with no reload and no duplicate. The tenant and owner fee checks set the
 standard first fee to 2.50 EUR and enter `0,00` in each form at 1280 and 360 px. The
 saved fee is zero; principal and total match with interest off. Unit drafts show their six months at

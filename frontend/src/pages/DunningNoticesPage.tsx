@@ -7,8 +7,8 @@
  * Supports dunning for tenants (Mieter) and owners (Eigentümer).
  */
 
-import { useEffect, useState, useCallback, useRef } from "react";
-import { Link, useSearchParams, useNavigate } from "react-router-dom";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import {
   listDunningNotices,
   createDunningForTenant,
@@ -39,6 +39,8 @@ import { DunningSettingsForm } from "../components/DunningSettingsForm";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
+import { getOpenItemsContext, openItemsSessionKey } from "../lib/openItemsNavigation";
+import "./DunningJourney.css";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -102,11 +104,16 @@ function makeEmptyOwnerForm(): DunningCreateOwner {
 export function DunningNoticesPage() {
   const { session } = useAuth();
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
-  const sessionKey = `${session?.organization_id}:${session?.user_id}:${session?.role}`;
+  const sessionKey = openItemsSessionKey(session);
   const activeSession = useRef(sessionKey);
   useEffect(() => { activeSession.current = sessionKey; }, [sessionKey]);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const source = getOpenItemsContext(location.state, session);
+  const creationHeading = useRef<HTMLHeadingElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const restoreCreateFocus = useRef(false);
   const [notices, setNotices] = useState<DunningNotice[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
@@ -139,6 +146,14 @@ export function DunningNoticesPage() {
     if (error) creationErrorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
 
+  useEffect(() => {
+    if (creationFormOpen) creationHeading.current?.focus();
+    else if (restoreCreateFocus.current) {
+      restoreCreateFocus.current = false;
+      createButton.current?.focus();
+    }
+  }, [creationFormOpen]);
+
   const statusFilter = searchParams.get("status") ?? "";
   const levelFilter = searchParams.get("level") ?? "";
 
@@ -160,7 +175,8 @@ export function DunningNoticesPage() {
         period_end: prefillEnd,
       });
       setShowForm(true);
-      // Clean up URL params so they don't persist on reload
+      // A linked selection can be reloaded until a draft is created or the user cancels.
+      if (source) return;
       const next = new URLSearchParams(searchParams);
       next.delete("accounting_scope_id");
       next.delete("create");
@@ -168,7 +184,7 @@ export function DunningNoticesPage() {
       next.delete("lease_agreement_id");
       next.delete("period_start");
       next.delete("period_end");
-      setSearchParams(next, { replace: true });
+      setSearchParams(next, { replace: true, state: location.state });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -262,13 +278,40 @@ export function DunningNoticesPage() {
     : leases;
 
   const selectedLease = leases.find(item => item.id === tenantForm.lease_agreement_id);
+  const selectedTenant = tenantProfiles.find(item => item.id === tenantForm.tenant_profile_id);
+  const selectedUnit = units.find(item => item.id === selectedLease?.unit_id);
+  const tenantSelectionValid = !!selectedTenant && !!selectedLease && selectedLease.tenant_profile_id === selectedTenant.id && !!selectedUnit;
+  const sourceMatches = source && recipientType === "tenant" && tenantForm.lease_agreement_id === source.leaseId &&
+    tenantForm.tenant_profile_id === source.tenantId && tenantForm.period_start === source.periodStart && tenantForm.period_end === source.periodEnd &&
+    (tenantForm.accounting_scope_id ?? null) === source.scopeId;
+
+  const { leaseContexts, tenantContexts } = useMemo(() => {
+    const unitById = new Map(units.map(unit => [unit.id, unit]));
+    const propertyById = new Map(properties.map(property => [property.id, property]));
+    const leaseContexts = new Map<string, string>();
+    const tenantContexts = new Map<string, string[]>();
+    for (const lease of leases) {
+      const unit = unitById.get(lease.unit_id);
+      const property = unit && propertyById.get(unit.property_id);
+      const context = `${property?.name ?? "—"} · Einheit ${unit?.number ?? "—"}${unit?.location ? ` · ${unit.location}` : ""} · Vertrag ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : ""}`;
+      leaseContexts.set(lease.id, context);
+      const related = tenantContexts.get(lease.tenant_profile_id) ?? [];
+      related.push(context);
+      tenantContexts.set(lease.tenant_profile_id, related);
+    }
+    return { leaseContexts, tenantContexts };
+  }, [leases, properties, units]);
+  const tenantOption = (tp: TenantProfile) => {
+    const related = tenantContexts.get(tp.id);
+    return `${getPersonName(tp.person_id)}${related?.length ? ` · ${related.join(" / ")}` : ""}`;
+  };
   const selectedPlan = economicPlans.find(item => item.id === ownerForm.economic_plan_id);
   const ownerProperty = selectedPlan?.property_id || ownerPropertyId;
   const ownerUnits = units
     .filter(item => item.property_id === ownerProperty)
     .sort((a, b) => a.number.localeCompare(b.number, "de", { numeric: true }));
   const creationProperty = recipientType === "tenant"
-    ? units.find(item => item.id === selectedLease?.unit_id)?.property_id
+    ? selectedUnit?.property_id
     : ownerProperty || undefined;
 
   function openCreate() {
@@ -281,9 +324,18 @@ export function DunningNoticesPage() {
     setError(null);
   }
 
+  function cancelCreate() {
+    if (source) {
+      navigate(-1);
+      return;
+    }
+    restoreCreateFocus.current = true;
+    setShowForm(false);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canWrite || savingRef.current || !scopeValid || (recipientType === "owner" && !ownerForm.economic_plan_id && (!ownerPropertyId || !ownerForm.accounting_scope_id))) return;
+    if (!canWrite || savingRef.current || !scopeValid || loading || (recipientType === "tenant" && !tenantSelectionValid) || (recipientType === "owner" && !ownerForm.economic_plan_id && (!ownerPropertyId || !ownerForm.accounting_scope_id))) return;
     const feeInput = (recipientType === "tenant" ? tenantForm : ownerForm).override_fee?.trim() ?? null;
     // Require a decimal comma for grouping; never read a dotted decimal as a larger fee.
     const override_fee = feeInput !== null && (feeInput.includes(",") || /^-?\d+(?:\.\d{1,2})?$/.test(feeInput))
@@ -305,7 +357,12 @@ export function DunningNoticesPage() {
       }
       if (!mounted.current || activeSession.current !== submittedSession) return;
       setShowForm(false);
-      navigate(`/mahnungen/${created.id}`);
+      const draftSelection = recipientType === "tenant" && selectedLease ? {
+        noticeId: created.id, sessionKey, leaseId: selectedLease.id, tenantId: tenantForm.tenant_profile_id,
+        scopeId: tenantForm.accounting_scope_id ?? null, periodStart: tenantForm.period_start, periodEnd: tenantForm.period_end,
+        referenceDate: tenantForm.reference_date ?? null,
+      } : undefined;
+      navigate(`/mahnungen/${created.id}`, { replace: !!source, state: { openItems: sourceMatches ? source : undefined, draftSelection } });
     } catch (err) {
       if (!mounted.current || activeSession.current !== submittedSession) return;
       if (err instanceof ApiError) {
@@ -325,7 +382,7 @@ export function DunningNoticesPage() {
   }
 
   return (
-    <div>
+    <div className="today dunning-journey">
       <div
         style={{
           display: "flex",
@@ -337,15 +394,15 @@ export function DunningNoticesPage() {
         }}
       >
         <h1 style={{ margin: 0 }}>Mahnungen</h1>
-        {canWrite && <button className="btn btn--primary" disabled={saving} onClick={openCreate}>
+        {canWrite && !creationFormOpen && <button ref={createButton} className="btn btn--primary" disabled={saving} onClick={openCreate}>
           + Neue Mahnung
         </button>}
       </div>
 
-      <DunningSettingsForm key={sessionKey} editable={session?.role === "OWNER_ADMIN"} />
+      {(!source || !creationFormOpen) && <DunningSettingsForm key={sessionKey} editable={session?.role === "OWNER_ADMIN"} />}
 
       {/* Filters */}
-      <div
+      {(!source || !creationFormOpen) && <div
         style={{
           display: "flex",
           gap: "0.75rem",
@@ -375,13 +432,14 @@ export function DunningNoticesPage() {
             </option>
           ))}
         </select>
-      </div>
+      </div>}
 
+      {source && creationFormOpen && listError && <p role="alert" className="error-text">Auswahl nicht verfügbar: {listError} <button className="btn" onClick={reload}>Erneut laden</button></p>}
       {error && (
         <p
           ref={creationFormOpen ? creationErrorRef : undefined}
           role={creationFormOpen ? "alert" : undefined}
-          className={creationFormOpen && recipientType === "owner" ? "error-text scroll-mt-2" : "error-text"}
+          className={creationFormOpen ? "error-text scroll-mt-2" : "error-text"}
         >
           {error}
         </p>
@@ -389,11 +447,18 @@ export function DunningNoticesPage() {
 
       {creationFormOpen && (
         <div className="card" style={{ marginBottom: "1rem" }}>
-          <h2>Neue Mahnung anlegen</h2>
+          <h2 ref={creationHeading} tabIndex={-1}>Neue Mahnung anlegen</h2>
+          {sourceMatches && <section className="card dunning-context" aria-label="Auswahl aus den offenen Posten">
+            <h3>Auswahl aus den offenen Posten</h3>
+            {selectedTenant && selectedLease && <p><strong>{getPersonName(selectedTenant.person_id)}</strong> · {leaseContexts.get(selectedLease.id)}</p>}
+            <p>Zeitraum: {formatDate(source.periodStart)} – {formatDate(source.periodEnd)}</p>
+            <p><strong>Zeitraumsaldo: {source.periodBalance}</strong></p>
+            <p>Der Zeitraumsaldo enthält auch noch nicht fällige Beträge. Die Hauptforderung und mögliche Verzugszinsen werden beim Anlegen zum gewählten Stichtag ermittelt.</p>
+            <p>Die Fälligkeit einzelner Posten können Sie im Mietkonto prüfen.</p>
+          </section>}
           <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "1rem" }}>
-            Wählen Sie den Empfänger und den Zeitraum. Die überfälligen Posten
-            werden automatisch ermittelt. Gibt es keine offenen Posten, wird eine
-            entsprechende Meldung angezeigt.
+            Beim Anlegen werden die überfälligen Posten und gegebenenfalls Verzugszinsen ermittelt.
+            Es entsteht ein Entwurf, der separat ausgegeben werden kann. Der E-Mail-Versand ist erst nach der Ausgabe möglich.
           </p>
           <form onSubmit={handleSubmit}>
             <fieldset disabled={saving} className="form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -418,28 +483,31 @@ export function DunningNoticesPage() {
 
             {recipientType === "tenant" ? (
               <>
-                <label>
-                  Mieter *
-                  <select
-                    required
-                    value={tenantForm.tenant_profile_id}
-                    onChange={(e) =>
-                      setTenantForm({
-                        ...tenantForm,
-                        tenant_profile_id: e.target.value,
-                        lease_agreement_id: "",
-                        accounting_scope_id: null,
-                      })
-                    }
-                  >
-                    <option value="">-- Mieter wählen --</option>
-                    {tenantProfiles.map((tp) => (
-                      <option key={tp.id} value={tp.id}>
-                        {getPersonName(tp.person_id)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div>
+                  <label>
+                    Mieter *
+                    <select
+                      required
+                      value={tenantForm.tenant_profile_id}
+                      onChange={(e) =>
+                        setTenantForm({
+                          ...tenantForm,
+                          tenant_profile_id: e.target.value,
+                          lease_agreement_id: "",
+                          accounting_scope_id: null,
+                        })
+                      }
+                    >
+                      <option value="">-- Mieter wählen --</option>
+                      {tenantProfiles.map((tp) => (
+                        <option key={tp.id} value={tp.id}>
+                          {tenantOption(tp)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedTenant && <p className="muted mt-1">{tenantOption(selectedTenant)}</p>}
+                </div>
                 <label>
                   Mietvertrag *
                   <select
@@ -458,13 +526,13 @@ export function DunningNoticesPage() {
                         : "";
                       return (
                         <option key={l.id} value={l.id}>
-                          {tenantName} ab {formatDate(l.valid_from)}
-                          {l.valid_to ? ` bis ${formatDate(l.valid_to)}` : " (laufend)"}
+                          {tenantName} · {leaseContexts.get(l.id)}
                         </option>
                       );
                     })}
                   </select>
                 </label>
+                {selectedTenant && selectedLease && <p className="muted col-span-full">{getPersonName(selectedTenant.person_id)} · {leaseContexts.get(selectedLease.id)}</p>}
                 <label>
                   Zeitraum von *
                   <input
@@ -660,14 +728,14 @@ export function DunningNoticesPage() {
               <button
                 type="submit"
                 className="btn btn--primary"
-                disabled={saving || !scopeValid || (recipientType === "owner" && !ownerForm.economic_plan_id && (!ownerPropertyId || !ownerForm.accounting_scope_id))}
+                disabled={saving || loading || !scopeValid || (recipientType === "tenant" && !tenantSelectionValid) || (recipientType === "owner" && !ownerForm.economic_plan_id && (!ownerPropertyId || !ownerForm.accounting_scope_id))}
               >
-                {saving ? "Erstellen..." : "Mahnung erstellen"}
+                {saving ? "Anlegen…" : "Entwurf anlegen"}
               </button>
               <button
                 type="button"
                 className="btn"
-                onClick={() => setShowForm(false)}
+                onClick={cancelCreate}
               >
                 Abbrechen
               </button>
@@ -677,8 +745,8 @@ export function DunningNoticesPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade...</p>
+      {(!source || !creationFormOpen) && (loading ? (
+        <p>Lade…</p>
       ) : listError ? (
         <p role="alert" className="error-text">Mahnungen nicht verfügbar: {listError} <button className="btn" onClick={reload}>Erneut laden</button></p>
       ) : notices.length === 0 ? (
@@ -756,7 +824,7 @@ export function DunningNoticesPage() {
             </table>
           </div>
         </div>
-      )}
+      ))}
     </div>
   );
 }

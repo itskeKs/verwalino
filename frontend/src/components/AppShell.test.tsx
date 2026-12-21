@@ -260,3 +260,9 @@ it("closes Heute's desktop disclosure on Escape and returns focus to its summary
   expect(summary.closest("details")!.open).toBe(false);
   expect(summary).toHaveFocus();
 });
+
+
+it.each(["/offene-posten", "/mahnungen", "/mahnungen/draft", "/mietkonto"])("uses the Heute work layout for the dunning journey at %s", path => {
+  shell(true, path, "warm");
+  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
+});

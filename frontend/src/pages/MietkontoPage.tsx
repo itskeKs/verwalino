@@ -5,8 +5,8 @@
  * then view the account statement. Only the due balance is labelled as arrears.
  */
 
-import { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState, useCallback, useContext, useRef } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import {
   listLeases,
@@ -33,12 +33,20 @@ import type {
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { ApiError } from "../api/client";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { AuthCtx } from "../auth/useAuth";
+import { getOpenItemsContext } from "../lib/openItemsNavigation";
+import "./DunningJourney.css";
+import { OpenItemsBackLink } from "../components/OpenItemsBackLink";
 import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel, regularHausgeldDueDate } from "../lib/hausgeldDueDate";
 
 type ViewMode = "lease" | "unit";
 type StatementItem = (UnitMietkontoResult | TenantMietkontoResult)["open_items"][number];
 
 export function MietkontoPage() {
+  const auth = useContext(AuthCtx);
+  const location = useLocation();
+  const source = getOpenItemsContext(location.state, auth?.session);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
@@ -51,18 +59,18 @@ export function MietkontoPage() {
 
   // Selection
   const [viewMode, setViewMode] = useState<ViewMode>("lease");
-  const [selectedLeaseId, setSelectedLeaseId] = useState("");
+  const [selectedLeaseId, setSelectedLeaseId] = useState(source?.leaseId ?? "");
   const [selectedUnitId, setSelectedUnitId] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState("");
-  const [scopeId, setScopeId] = useState<string | null>(null);
+  const [scopeId, setScopeId] = useState<string | null>(source?.scopeId ?? null);
   const selectedUnit = units.find(unit => unit.id === selectedUnitId);
   const scopePropertyId = viewMode === "lease"
     ? units.find(unit => unit.id === leases.find(lease => lease.id === selectedLeaseId)?.unit_id)?.property_id
     : selectedUnit?.property_id;
   const selectedPlan = viewMode === "unit" ? economicPlans.find(plan => plan.id === selectedPlanId) : undefined;
   const currentYear = new Date().getFullYear();
-  const [periodStart, setPeriodStart] = useState(`${currentYear}-01-01`);
-  const [periodEnd, setPeriodEnd] = useState(`${currentYear}-12-31`);
+  const [periodStart, setPeriodStart] = useState(source?.periodStart ?? `${currentYear}-01-01`);
+  const [periodEnd, setPeriodEnd] = useState(source?.periodEnd ?? `${currentYear}-12-31`);
   const [asOf, setAsOf] = useState(() => {
     const today = new Date();
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -107,6 +115,8 @@ export function MietkontoPage() {
   useEffect(() => {
     loadLookups();
   }, [loadLookups]);
+
+  useEffect(() => { if (!loading && source) headingRef.current?.focus(); }, [loading, source]);
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
@@ -231,8 +241,9 @@ export function MietkontoPage() {
   if (loading) return <p>Lade…</p>;
 
   return (
-    <div>
-      <h1>Mietkonto</h1>
+    <div className="today dunning-journey">
+      {source && <p><OpenItemsBackLink source={source} /></p>}
+      <h1 ref={headingRef} tabIndex={-1}>Mietkonto</h1>
 
       {error && <p className="error-text">{error}</p>}
 
