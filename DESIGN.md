@@ -741,6 +741,30 @@ exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restore
 explains that extraction uses each confirmed document’s own pages. Destination proposals, adopted assignments
 and confirmed costs remain separate from this decision.
 
+The captures use synthetic data on the test database: property „Musterhaus“ and the four-page scan
+`eingang-vier-seiten.pdf` (pages 1–2 an insurance invoice, pages 3–4 a water bill) handed in as one batch that
+waits for its division, with the ranges „Seiten 1–2“ and „Seiten 3–4“ created beside „Seiten 1–4“. The viewport is
+1440 px or 360 px wide and as tall as the page, 1024 px for the two-column breakpoint. „Before“ is `main`, which
+has the earlier shell, against the same data and before the split was saved. The source captures show the
+consequence text („Ein Original mit mehreren Seiten wird erst an einen KI-Anbieter übermittelt, wenn Sie die
+Aufteilung gespeichert haben …“) above the boundary selection. The refusal captures tick only „Seiten 1–2“ with a
+reason and the acknowledgement: „Seite 3: fehlt“ and „Seite 4: fehlt“ are named and „Aufteilung speichern“ stays
+disabled. The return captures show the focus ring on „Originalseiten ansehen“ after a keyboard return from
+„Zurück zur Aufteilung“, with „Beleg 3“ selected and the draft unchanged. The saved captures show „Aufteilung als
+Version 1 gespeichert.“ for pages 1–2 and 3–4; the 360 px capture is the same page resized after the save.
+
+| Synthetic browser capture | 1440 px | 360 px |
+| --- | --- | --- |
+| Before, „Posteingang“ with the batch | [Inbox](docs/assets/design/inbox-page-split/before-inbox-1440.png) | [Inbox](docs/assets/design/inbox-page-split/before-inbox-360.png) |
+| After | [Inbox](docs/assets/design/inbox-page-split/after-inbox-1440.png) | [Inbox](docs/assets/design/inbox-page-split/after-inbox-360.png) |
+| Before, „Dokumentenstapel“ | [Batch](docs/assets/design/inbox-page-split/before-batch-1440.png) | [Batch](docs/assets/design/inbox-page-split/before-batch-360.png) |
+| After | [Batch](docs/assets/design/inbox-page-split/after-batch-1440.png) | [Batch](docs/assets/design/inbox-page-split/after-batch-360.png) |
+| Before, „Belege und Vorschläge“ | [Source](docs/assets/design/inbox-page-split/before-source-1440.png) | [Source](docs/assets/design/inbox-page-split/before-source-360.png) |
+| After | [Source](docs/assets/design/inbox-page-split/after-source-1440.png) · [at 1024 px](docs/assets/design/inbox-page-split/after-source-1024.png) | [Source](docs/assets/design/inbox-page-split/after-source-360.png) |
+| Refused split | [Refusal](docs/assets/design/inbox-page-split/after-refusal-1440.png) | [Refusal](docs/assets/design/inbox-page-split/after-refusal-360.png) |
+| Back from the original | [Return](docs/assets/design/inbox-page-split/after-return-1440.png) | [Return](docs/assets/design/inbox-page-split/after-return-360.png) |
+| Saved split | [Saved](docs/assets/design/inbox-page-split/after-saved-1440.png) | [Saved](docs/assets/design/inbox-page-split/after-saved-360.png) |
+
 ### From open rent items to a reminder draft (#1403)
 
 „Offene Posten“, „Mietkonto“, „Mahnungen“ and the notice detail use the
