@@ -833,11 +833,15 @@ keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
 
 „Abrechnungen“ and „Betriebskostenabrechnung“ use the Heute shell, Source Sans 3
 and mobile navigation. The form has two columns from 1024 px and one below.
-At 360 px each table record stacks with its labels. Names wrap at spaces, amounts
-stay on one line and controls have a minimum height of 44 px.
+At 360 px each table record stacks with its labels. Names and document numbers
+wrap at spaces when possible and within a long unbroken value when necessary,
+including linked property names, filenames and checkbox labels. Amounts, type
+codes and individual button words stay intact. Controls have a minimum height
+of 44 px.
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
-and „Abrechnungszeitraum“ on the creation form and the statement. A lease reads
+and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
+widths, each label aligns with the first line of its value. A lease reads
 „ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
 use „—“. The selected billing dates can cover only part of the lease.
 „Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
@@ -864,8 +868,11 @@ Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
 „Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
 button. A new calculation closes the evidence and focuses „Kostenaufstellung“
 of the new result, with the saved-result heading as fallback while no costs
-exist. Focus uses a solid forest outline, and long receipt numbers wrap within
-their available width. Deletion confirmations, notices and structured inputs use the same unit
+exist. Focus uses a solid 3 px outline in the `ring` token with a 2 px offset.
+Primary buttons also show a 2 px inner stripe in the Heute canvas colour.
+The evidence heading and
+its originating button have clearance above and below for the focus outline.
+Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
 The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht

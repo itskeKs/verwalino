@@ -1,24 +1,30 @@
-.settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: break-word; }
-.today.settlement-journey :is(h1, h2, h3, p, a, dt, dd, li, small, strong, label, button, span) { overflow-wrap: break-word; }
+.settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: anywhere; }
 .settlement-journey .card { min-width: 0; border-color: var(--today-line); border-radius: 0; background: var(--today-base); }
 .settlement-journey .settlement-context { background: var(--today-panel); }
-.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 12px; margin: 0; align-items: center; }
+.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 12px; margin: 0; align-items: start; }
 .settlement-context dd { font-weight: 600; margin: 0; }
+.settlement-context dd a { align-items: flex-start; }
 .settlement-form-context { grid-column: 1 / -1; }
 .settlement-journey .settlement-state { margin: 0.75rem 0 1rem; }
 .settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
 .settlement-context h4 { margin-top: 1rem; }
 .settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; gap: .35rem; margin-block: .75rem; }
-.today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid var(--today-forest); outline-offset: 2px; box-shadow: none; }
+.today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
+.today.settlement-journey .btn--primary:focus-visible { box-shadow: inset 0 0 0 2px var(--today-base); }
 .settlement-journey :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-width: 0; max-width: 100%; min-height: 44px; border-radius: 0; }
 .settlement-journey input:is([type="checkbox"], [type="radio"]) { flex-shrink: 0; width: 44px; height: 44px; vertical-align: middle; }
+.settlement-journey fieldset { min-width: 0; }
+.settlement-journey legend { max-width: 100%; }
 .settlement-journey label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; flex-direction: row; align-items: center; gap: .5rem; min-width: 0; }
 .settlement-journey :is(button, .btn, a) { max-width: 100%; min-height: 44px; white-space: normal; }
-.settlement-journey a { display: inline-flex; align-items: center; }
+.settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
+.today.settlement-journey :is(button, .btn) { overflow-wrap: normal; }
+.settlement-journey .btn { height: auto; padding-block: .35rem; }
+.settlement-journey .settlement-cost-table button[aria-expanded] { margin-block: 6px; }
+.settlement-journey .settlement-context h3[tabindex="-1"] { margin-block: 6px 12px; }
 .settlement-journey .form-actions { flex-wrap: wrap; }
 .settlement-journey .settlement-money { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .settlement-journey .data-table { width: 100%; table-layout: auto; }
-.today.settlement-journey .data-table :is(td, th) { overflow-wrap: break-word; }
 .today.settlement-journey td[data-label="Typ"], .today.settlement-journey td[data-label="Aktion"] .btn { white-space: nowrap; overflow-wrap: normal; }
 .settlement-journey .settlement-cost-table td:first-child { min-width: 10rem; }
 .today.settlement-journey .settlement-receipt-number { overflow-wrap: anywhere; }
@@ -29,7 +35,7 @@
   .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
-  .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; align-items: start; }
+  .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .settlement-context dd + dt { margin-top: 8px; }
   .settlement-journey :is(.data-table, .info-table), .settlement-journey :is(.data-table, .info-table) :is(tbody, tr, td) { display: block; width: 100%; }
   .settlement-journey .data-table thead { display: none; }

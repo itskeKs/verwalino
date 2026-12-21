@@ -9,6 +9,7 @@ from tests.settlement_period_support import period_data_cleanup as period_data_c
 from tests.financial_coverage_helpers import attest_fixture
 from tests.bdd.steps.browser_common import browser_step, submit
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
+from tests.declaration_fixtures import make_text_pdf
 
 
 @given("a mixed property with a tenancy and an April settlement start")
@@ -154,7 +155,9 @@ def outside_lease_error(world):
     }
 
 
-REVIEW_PROPERTY = "Wohnanlage am alten Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße"
+REVIEW_PROPERTY = ("Wohnanlage am alten Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße "
+                   + "Wohnanlage" * 8)
+REVIEW_RECEIPT = "W" * 80 + ".pdf"
 
 
 @given("the property has a long name for draft review")
@@ -162,6 +165,7 @@ def name_review_property(world):
     prop = world.data["successive_tenants"]["A"]["property"]
     answer = world.act("PUT", f"/api/properties/{prop['id']}", json={"name": REVIEW_PROPERTY})
     assert answer.status_code == 200, world.describe_response()
+    world.data["review_receipt"] = REVIEW_RECEIPT
 
 
 @when("the manager opens the statement picker for tenant A")
@@ -289,6 +293,7 @@ async def inspect_charge(browser_world):
     await expect(evidence.get_by_role("heading", name="Kostenposition und Beleg", exact=True)).to_be_focused()
     for value in ("01.01.2025 bis 31.12.2025", "3.650,00 €", "273 / 365 Tage", "2.730,00 €"):
         await expect(evidence).to_contain_text(value)
+    await expect(evidence.get_by_role("link", name=REVIEW_RECEIPT, exact=True)).to_be_visible()
     await check_tenant_context(page)
     await check_review_layout(page)
 
@@ -368,13 +373,18 @@ def annual_operating_cost(world):
     categories = world.act("GET", "/api/cost-categories")
     assert categories.status_code == 200, world.describe_response()
     category = next(c for c in categories.json() if c["code"] == "GRUNDSTEUER")
+    prop = world.data["successive_tenants"]["A"]["property"]
     entry = world.run(create(world.actor, "/api/cost-entries", {
-        "property_id": world.data["successive_tenants"]["A"]["property"]["id"],
+        "property_id": prop["id"],
         "cost_category_id": category["id"], "invoice_date": "2025-01-01",
         "service_period_from": "2025-01-01", "service_period_to": "2025-12-31",
         "gross_amount": "3650.00", "tenant_distribution_key": "WOHNFLAECHE",
         "tenant_apportionable": "UMLAGEFAEHIG",
     }))
+    if filename := world.data.get("review_receipt"):
+        answer = world.act("POST", "/api/invoice-documents/upload", data={"cost_entry_id": entry["id"]},
+                           files={"file": (filename, make_text_pdf("Grundsteuer 3650,00 EUR"), "application/pdf")})
+        assert answer.status_code == 201, world.describe_response()
     answer = world.act("POST", f"/api/cost-entries/{entry['id']}/confirm")
     assert answer.status_code == 200, world.describe_response()
 

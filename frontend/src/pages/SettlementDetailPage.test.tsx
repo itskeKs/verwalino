@@ -934,7 +934,8 @@ describe("T31 meter consumption prefill", () => {
   it("prefills every authorized unit and explains the actual reading basis", async () => {
     const first = await showConsumption();
     await waitFor(() => expect(first).toHaveValue("30.0000"));
-    expect(screen.getByLabelText(/^Verbrauch \(2/)).toHaveValue("70.0000");
+    expect(screen.getByLabelText("Verbrauch (1 EG)")).toBe(first);
+    expect(screen.getByLabelText("Verbrauch (2 OG)")).toHaveValue("70.0000");
     expect(screen.getAllByText(/Zählerbasis:/)).toHaveLength(2);
     expect(api.getConsumptionSuggestions).toHaveBeenCalledWith("run-1");
   });
@@ -1034,10 +1035,14 @@ describe("T31 meter consumption prefill", () => {
     else expect(link).toBeNull();
   });
 
-  it("links unclassified inputs to Bestand prüfen", async () => {
+  it.each(["OWNER_ADMIN", "CLERK"])("offers Bestand prüfen only to the administrator (%s)", async role => {
     vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(409, "Bestand unvollständig", "SCOPE_INPUTS_UNCLASSIFIED"));
-    showProposal();
-    expect(within(await screen.findByRole("alert")).getByRole("link", { name: "Bestand prüfen" })).toHaveAttribute("href", "/berechtigungen/bestand");
+    showProposal(role);
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Bestand unvollständig");
+    const link = within(notice).queryByRole("link", { name: "Bestand prüfen" });
+    if (role === "OWNER_ADMIN") expect(link).toHaveAttribute("href", "/berechtigungen/bestand");
+    else expect(link).toBeNull();
   });
 
   it("focuses the review basis field for incomplete financial inputs", async () => {
