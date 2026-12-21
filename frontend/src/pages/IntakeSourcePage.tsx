@@ -1,12 +1,15 @@
 import { formatDate, formatDateTime, formatDecimalMoney, formatPercent, shown } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AssignmentPanel } from '../components/intake/AssignmentPanel';
 import { IntakeModelUsage } from '../components/intake/IntakeModelUsage';
 import { SourcePartitionPanel } from '../components/intake/SourcePartitionPanel';
 import { ApiError } from '../api/client';
 import { listCostCategories } from '../api/endpoints';
 import { extractionApi, type ExtractionRevision, type ExtractionStatus, type FieldEvidence, type LogicalDocument } from '../api/intake';
+import { useAuth } from '../auth/useAuth';
+import { intakeReviewContext, intakeSessionKey, type IntakeReviewContext, type PartitionDraft } from '../lib/intakeNavigation';
+import './IntakeJourney.css';
 import { invoiceProcessingMessage } from '../lib/invoiceProcessing';
 
 const fieldLabels: Record<string, string> = { vendor_name: 'Aussteller', document_number: 'Belegnummer', invoice_date: 'Rechnungsdatum',
@@ -133,7 +136,8 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
         <Outcome status={revision.status} code={revision.error_code} />
         {!revision.fields.length && <p>Dieser Versuch enthält keine Feldvorschläge. Frühere Ergebnisse bleiben in der Historie erhalten.</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => <article key={field.field_name} className="min-w-0 rounded-md border border-input p-3 space-y-2">
-          <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3><p className="break-words font-semibold">{displayed(field)}</p>
+          <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3><p className={field.field_name === 'gross_amount' || field.field_name === 'vat_amount'
+            ? 'font-semibold whitespace-nowrap overflow-x-auto' : 'break-words font-semibold'}>{displayed(field)}</p>
           {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}
           <Location field={field} byModel={revision.processor_version === MODEL_RESULT} />
         </article>)}</div>
@@ -149,17 +153,40 @@ export function IntakeSourcePage() {
   const { documentRefId = '' } = useParams();
   const [params] = useSearchParams();
   const logical = params.get('logical_document_id') ?? ''; const extraction = params.get('extraction_revision_id') ?? '';
-  return <Source key={`${documentRefId}:${logical}:${extraction}`} refId={documentRefId} initialLogical={logical} focusExtraction={extraction} />;
+  const { session } = useAuth();
+  return <Source key={`${intakeSessionKey(session)}:${documentRefId}:${logical}:${extraction}`} refId={documentRefId} initialLogical={logical} focusExtraction={extraction} />;
 }
 
 function Source({ refId, initialLogical, focusExtraction }: { refId: string; initialLogical: string; focusExtraction: string }) {
   const [, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { session } = useAuth();
+  const context = intakeReviewContext(location.state, session);
+  const review = context?.refId === refId ? context : undefined;
+  const [reading, setReading] = useState<IntakeReviewContext>(review ?? { refId, sessionKey: intakeSessionKey(session) });
+  const replaceReview = useCallback((state: { intakeReview: IntakeReviewContext } | null) => {
+    try {
+      // The local editor and API commands stay usable if the browser refuses a history write.
+      void Promise.resolve(navigate(location.pathname + location.search, { replace: true, state, preventScrollReset: true })).catch(() => undefined);
+    } catch { /* The in-memory context still supports explicit return. */ }
+  }, [navigate, location.pathname, location.search]);
+  function persist(change: Partial<IntakeReviewContext>) {
+    const next = { ...reading, ...change };
+    setReading(next);
+    replaceReview({ intakeReview: next });
+  }
+  function changeDraft(draft: PartitionDraft | null) { persist({ draft }); }
   const [documents, setDocuments] = useState<LogicalDocument[] | null>(null);
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(initialLogical || review?.selected || '');
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const onDenied = useCallback(() => { setDocuments(null); setError('Das Original ist nicht mehr zugänglich. Bitte Berechtigung und Verbindung prüfen.'); }, []);
+  const onDenied = useCallback(() => {
+    setReading(previous => ({ refId, sessionKey: previous.sessionKey }));
+    replaceReview(null);
+    setDocuments(null); setError('Das Original ist nicht mehr zugänglich. Bitte Berechtigung und Verbindung prüfen.');
+  }, [refId, replaceReview]);
   useEffect(() => {
     const controller = new AbortController(); setBusy(true); setError(null);
     extractionApi.children(refId, controller.signal).then(result => { if (!controller.signal.aborted) {
@@ -171,20 +198,29 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
   }, [refId, generation, initialLogical]);
   const refresh = useCallback(() => setGeneration(value => value + 1), []);
   const document = documents?.find(item => item.id === selected);
-  return <div className="min-w-0 space-y-5">
-    <Link to="/posteingang">Zum Posteingang</Link>
+  return <div className="intake-journey min-w-0 space-y-5">
+    {review?.batch && !error ? <Link to={`/posteingang/${review.batch.id}`} state={{ intakeReview: reading }}>Zum Dokumentenstapel</Link>
+      : <Link to="/posteingang">Zum Posteingang</Link>}
     <header className="flex flex-wrap justify-between gap-3"><div><h1>Belege und Vorschläge</h1>
       <p>Aus dem Original erkannte Werte und ihre Fundstellen.</p></div><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Belege aktualisieren</button></header>
+    {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel {review.batch.id} · Datei {review.batch.position} · {review.batch.filename}</p>}
     <p>Alle Vorschläge sind ungeprüft. Fundstellen helfen bei der Sichtung; sie bestätigen keine Kosten, Zuordnung oder Vollständigkeit.</p>
     {error && <p role="alert" className="error-text">{error}</p>}
     {busy && <p role="status">Lade Belege…</p>}
     {documents?.length === 0 && <p>Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden.</p>}
     <div hidden={busy || !!error} className="space-y-5">
     {!!documents?.length && <div className="max-w-xl space-y-2"><label htmlFor="logical-source">Beleg auswählen</label>
-      <select id="logical-source" className={inputClass} value={selected} disabled={busy} onChange={event => { if (initialLogical || focusExtraction) setParams({ logical_document_id: event.target.value }); else setSelected(event.target.value); }}>
-        {documents.map(item => <option key={item.id} value={item.id}>{range(item)} · {item.origin === 'inspection' ? 'Gesamtbeleg vorgeschlagen' : 'Manuell abgegrenzt'}</option>)}
-      </select></div>}
-    {!!documents?.length && <SourcePartitionPanel refId={refId} documents={documents} parentBusy={busy || !!error} parentGeneration={generation} onDenied={onDenied} onCreated={refresh} />}
+      <select id="logical-source" className={inputClass} value={selected} disabled={busy} onChange={event => {
+        const value = event.target.value;
+        if (initialLogical || focusExtraction) {
+          const next = { ...reading, selected: value };
+          setParams({ logical_document_id: value }, { state: { intakeReview: next }, preventScrollReset: true });
+        } else { setSelected(value); persist({ selected: value }); }
+      }}>
+        {documents.map((item, index) => <option key={item.id} value={item.id}>Beleg {index + 1} · {range(item)}</option>)}
+      </select>
+      {document && <p>{document.origin === 'inspection' ? 'Gesamtbeleg vorgeschlagen' : 'Manuell abgegrenzt'}</p>}</div>}
+    {!!documents?.length && <SourcePartitionPanel refId={refId} documents={documents} parentBusy={busy || !!error} parentGeneration={generation} onDenied={onDenied} onCreated={refresh} selectedDocument={document} initialDraft={review?.draft} onDraftChange={changeDraft} />}
     {document && <Proposals key={document.id} document={document} focusExtraction={focusExtraction || undefined} onDenied={onDenied} parentBusy={busy || !!error} parentGeneration={generation} />}
     </div>
   </div>;

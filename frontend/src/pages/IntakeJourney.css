@@ -1,0 +1,91 @@
+.intake-journey {
+  padding-block: 16px 24px;
+  overflow-wrap: anywhere;
+}
+.intake-journey .card {
+  min-width: 0;
+  border-color: var(--today-line);
+  border-radius: 0;
+  background: var(--today-base);
+}
+.intake-journey a:not(.btn) {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  min-height: 44px;
+}
+.intake-journey .intake-filename {
+  max-width: 100%;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+.intake-journey .intake-context,
+.intake-source-pane {
+  padding: 12px;
+  background: var(--today-panel);
+}
+.intake-journey :is(.btn, select, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  border-radius: 0;
+}
+.intake-journey .btn {
+  height: auto;
+  white-space: normal;
+  text-align: center;
+}
+.intake-journey summary {
+  align-content: center;
+}
+.intake-journey :is(fieldset, select, textarea, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.intake-journey .grid > * { min-width: 0; }
+.intake-review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.intake-review-grid > * { min-width: 0; }
+.intake-coverage {
+  max-height: 12rem;
+  overflow: auto;
+  color: var(--today-red);
+}
+@media (min-width: 1024px) {
+  .intake-review-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@media (max-width: 1023px) {
+  .intake-journey .grid:not([aria-label="Verarbeitungsstand"]) { grid-template-columns: minmax(0, 1fr); }
+  .intake-review-grid[data-inspecting="true"] .intake-boundaries { display: none; }
+}
+@media (max-width: 640px) {
+  .intake-journey .info-table, .intake-journey .info-table :is(tbody, tr, td) { display: block; }
+  .intake-journey .info-table td:first-child { width: auto; padding-bottom: 0; border-bottom: 0; }
+  .intake-journey .info-table td + td { padding-top: 0.15rem; }
+}
+.intake-page-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 12rem;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+.intake-page-numbers li {
+  border: 1px solid var(--today-line);
+  background: var(--today-base);
+  padding: 4px 10px;
+}
+.intake-page-numbers .intake-page-member {
+  background: var(--today-selection);
+  border-color: var(--today-forest);
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .intake-journey [aria-label="Verarbeitungsstand"] .card { padding: 12px; }
+}

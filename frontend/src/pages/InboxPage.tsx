@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { fileDigest, intakeApi, intakeMime, type IntakeCreate, type IntakeHeader } from '../api/intake';
+import './IntakeJourney.css';
 import { SearchChoice } from '../components/SearchChoice';
 
 function NewIntake() {
@@ -65,6 +66,7 @@ function NewIntake() {
       </label>
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />
+      {scope && <p>{scope.label}</p>}
     </fieldset>
     <p className="text-sm text-muted-foreground">Der Hinweis ordnet keine Kosten zu und erteilt keine Freigabe. Der Eingang bleibt Ihnen mit Ihren aktuellen Rechten zugeordnet.</p>
     {files.length > 0 && <p>{files.length} Datei(en) ausgewählt</p>}
@@ -101,7 +103,7 @@ export function InboxPage() {
     catch { setError('Weitere Eingänge konnten nicht geladen werden.'); }
     finally { setBusy(false); }
   }
-  return <div className="min-w-0 space-y-5">
+  return <div className="intake-journey min-w-0 space-y-5">
     <header><h1>Posteingang</h1><p>Eigene Dokumentenstapel einreichen und ihren Verarbeitungsstand wieder aufrufen.</p></header>
     <Link className="btn" to="/klaerungsfaelle">Klärungsfälle öffnen</Link>
     {canWrite && <NewIntake />}
@@ -110,7 +112,7 @@ export function InboxPage() {
       {error && <p role="alert" className="error-text">{error}</p>}
       {!busy && !error && !rows.length && <p>Noch keine zugänglichen Eingänge vorhanden.</p>}
       {rows.map(row => <article className="card flex flex-wrap items-center justify-between gap-3" key={row.id}>
-        <div><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p></div>
+        <div className="min-w-0"><h3>{row.item_count} Datei(en)</h3><p>{formatDateTime(row.created_at)}</p><p className="intake-context">Stapel {row.id}</p></div>
         <Link className="btn" to={`/posteingang/${row.id}`}>Stapel öffnen</Link>
       </article>)}
       {busy && <p role="status">Lade Eingänge…</p>}

@@ -62,6 +62,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
     {canRead ? <>
       <fieldset disabled={sending || !!pending || withdrawPending || !canPublish} className="space-y-3">
         <SearchChoice endpoint="/api/accounting-scopes/page?capability=approve" value={scope} onChange={value => { setScope(value); setError(null); setReason(''); setAck(false); setOpened(false); }} label="Zielbereich der Freigabe" display={item => `${item.label} · ${item.scope_type}`} />
+        {scope && <p className="break-words">{scope.label} · {scope.scope_type}</p>}
         {scope && target && <a className="underline" href={visualExtractApi.content(artifact.id)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>Genau diesen Auszug für den Zielbereich öffnen</a>}
         <label className="block">Begründung der Offenlegung<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} disabled={!opened || !target} onChange={event => setAck(event.target.checked)} />Alle sichtbaren Inhalte dieses Auszugs für den ausgewählten Zielbereich geprüft und zur Offenlegung freigegeben.</label>
@@ -69,7 +70,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
       {loading && <p role="status">Prüfe aktuellen Freigabestand…</p>}
       {alreadyPublished && <p>Dieser Auszug ist für den gewählten Bereich bereits freigegeben.</p>}
       {!canPublish && <p>Neue Freigaben sind mit den aktuellen Quellrechten nicht möglich. Bestehende Freigaben können Sie unten prüfen.</p>}
-      <button className="btn" disabled={sending || withdrawPending || !canPublish || (!pending && (!valid || loading))} onClick={() => void publish()}>{pending ? 'Dieselbe Freigabe erneut senden' : 'Geprüften Auszug freigeben'}</button>
+      {canPublish && <button className="btn" disabled={sending || withdrawPending || (!pending && (!valid || loading))} onClick={() => void publish()}>{pending ? 'Dieselbe Freigabe erneut senden' : 'Geprüften Auszug freigeben'}</button>}
       <button className="btn" disabled={sending || withdrawPending} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Freigabegrundlage neu prüfen</button>
       {error && <p role="alert" className="error-text">{error}</p>}
       {receipt && <p role="status">Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</p>}

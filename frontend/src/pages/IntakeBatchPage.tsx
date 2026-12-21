@@ -1,6 +1,9 @@
 import { formatDateTime } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from '../auth/useAuth';
+import { intakeReviewContext, intakeSessionKey } from '../lib/intakeNavigation';
+import './IntakeJourney.css';
 import { ApiError } from '../api/client';
 import { fileDigest, intakeApi, type IntakeBatch, type IntakeItem, type IntakeStatus } from '../api/intake';
 import { AWAITS_SETUP, invoiceProcessingMessage } from '../lib/invoiceProcessing';
@@ -85,8 +88,15 @@ export function IntakeBatchPage() {
 }
 
 function BatchDetail({ batchId }: { batchId: string }) {
+  const { session } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const context = intakeReviewContext(location.state, session);
+  const returning = context?.batch?.id === batchId ? context : undefined;
+  const returnFocus = useRef<HTMLAnchorElement>(null);
+  const focused = useRef(false);
   const [batch, setBatch] = useState<IntakeBatch | null>(null);
-  const [limit, setLimit] = useState(50);
+  const [limit, setLimit] = useState(Math.min(200, Math.max(50, Math.ceil((returning?.batch?.position ?? 1) / 50) * 50)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -108,7 +118,16 @@ function BatchDetail({ batchId }: { batchId: string }) {
     return () => window.clearTimeout(timer);
   }, [active, batch?.revision, generation, refresh, error, busy]);
   const counts = batch ? countsOf(batch) : null;
-  return <div className="min-w-0 space-y-5">
+  function sourceContext(item: IntakeItem) {
+    return { intakeReview: { ...(returning?.refId === item.document_ref_id ? returning : {}), refId: item.document_ref_id!,
+      sessionKey: intakeSessionKey(session), batch: { id: batchId, position: item.position, filename: item.filename } } };
+  }
+  useEffect(() => {
+    if (!busy && !error && returning && !focused.current && returnFocus.current) {
+      returnFocus.current.focus(); focused.current = true;
+    }
+  }, [busy, error, returning]);
+  return <div className="intake-journey min-w-0 space-y-5">
     <Link to="/posteingang">Zum Posteingang</Link>
     <header className="flex flex-wrap items-start justify-between gap-3"><div><h1>Dokumentenstapel</h1>
       <p>Der gespeicherte Stand bleibt auch nach dem Schließen dieses Tabs erhalten.</p></div>
@@ -120,13 +139,19 @@ function BatchDetail({ batchId }: { batchId: string }) {
         {(Object.keys(labels) as IntakeStatus[]).map(status => <div className="card min-w-0" key={status}><p className="text-2xl font-semibold">{counts[status]}</p><p>{labels[status]}</p></div>)}
       </section>
       <p>Nach der Dateiprüfung werden die Belege vorbereitet und ausgelesen; ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist. „Zur Sichtung“ zeigt ungeprüfte Vorschläge und bestätigt keine Kosten, Zuordnung oder Abrechnung.</p>
-      <p>{batch.item_count} Datei(en) · Eingang vom {formatDateTime(batch.created_at)}</p>
+      <p className="intake-context">Stapel {batch.id} · {batch.item_count} Datei(en) · Eingang vom {formatDateTime(batch.created_at)}</p>
       <div className="space-y-3">{batch.items.map(item => <article className="card min-w-0 space-y-3" key={item.id}>
-        <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="min-w-0 break-all">{item.filename}</h2><span className="badge">{labels[groupOf(item)]}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename">{item.filename}</h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
         <p className="text-sm">{(item.content_byte_size / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 })} KiB · {item.mime_type}</p>
         {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <p className="break-words max-w-prose">{explain(item)}</p>}
-        {!busy && !error && item.document_ref_id && <Link className="btn" to={`/posteingang/belege/${item.document_ref_id}`}>Belege und Vorschläge ansehen</Link>}
+        {!busy && !error && item.document_ref_id && <Link className="btn" ref={returning?.refId === item.document_ref_id ? returnFocus : undefined} to={`/posteingang/belege/${item.document_ref_id}`} state={sourceContext(item)} onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          try {
+            // Remember the originating file on this history entry for Browser Back.
+            void Promise.resolve(navigate(location.pathname + location.search, { replace: true, state: sourceContext(item), preventScrollReset: true })).catch(() => undefined);
+          } catch { /* Opening the source still works. */ }
+        }}>Belege und Vorschläge ansehen</Link>}
         <ItemActions key={`${item.id}:${item.fence ?? 'waiting'}`} item={item} batchId={batchId} refresh={refresh} disabled={busy || !!error} />
       </article>)}</div>
       {batch.next_cursor && <button className="btn" disabled={busy} onClick={() => setLimit(value => Math.min(200, value + 50))}>Weitere Dateien</button>}

@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { IntakeSourcePage } from './IntakeSourcePage';
+import { IntakeBatchPage } from './IntakeBatchPage';
+
+vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' } }) }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const child = { id: 'logical-1', document_ref_id: 'ref-1', page_start: 2, page_end: 2, verified_page_count: 3, origin: 'manual', review_state: 'unreviewed', reason: 'Candidate' };
@@ -324,4 +327,71 @@ it('says that a document waits for the division, offers no retry and names where
   expect(screen.getAllByText(/Das Original hat mehr als eine Seite und wird erst ausgewertet.*Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).not.toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Seiten zu Belegen zusammenstellen' })).toBeInTheDocument();
+});
+
+it('retains the unsaved four-page split and the selected source through inspection and a reload', async () => {
+  const whole = { ...child, id: 'whole', page_start: 1, page_end: 4, verified_page_count: 4 };
+  const first = { ...whole, id: 'first', page_end: 2 };
+  const second = { ...whole, id: 'second', page_start: 3 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/logical-documents?') ? json({ items: [whole, first, second] }) : response(url)));
+  const routes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
+  const router = createMemoryRouter(routes, { initialEntries: ['/posteingang/belege/ref-1'] });
+  const view = render(<RouterProvider router={router} />);
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
+  fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
+  fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
+  fireEvent.change(screen.getByLabelText('Beleg auswählen'), { target: { value: 'second' } });
+  const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
+  fireEvent.click(inspect);
+  expect(screen.getByRole('region', { name: 'Originalseiten' })).toHaveTextContent('Seiten 3–4');
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Aufteilung' }));
+  expect(inspect).toHaveFocus();
+  expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
+  const entry = router.state.location;
+  view.unmount();
+  const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
+  render(<RouterProvider router={reloaded} />);
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('second');
+  expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Two invoices');
+});
+
+it('returns from a source to the same batch file, focuses its link and reopens its draft', async () => {
+  const full = { ...child, id: 'whole', page_start: 1, page_end: 4, verified_page_count: 4 };
+  const batch = { id: 'batch-1', created_at: '2026-10-03T12:00:00Z', item_count: 100, revision: 'batch-revision',
+    counts: { waiting: 0, received: 0, processing: 0, review: 1, confirmed: 0, failed: 0 },
+    items: [{ id: 'file-1', position: 51, filename: 'Versicherungsrechnung.pdf', mime_type: 'application/pdf', status: 'review', document_ref_id: 'ref-1', logical_counts: { total: 1 }, content_byte_size: 100 }] };
+  const fetch = vi.fn(async (url: string) => url.startsWith('/api/intake-batches/batch-1')
+    ? json(url.endsWith('limit=50') ? { ...batch, items: [], next_cursor: 'more' } : batch)
+    : url.startsWith('/api/logical-documents?') ? json({ items: [full] }) : response(url));
+  vi.stubGlobal('fetch', fetch);
+  const router = createMemoryRouter([
+    { path: '/posteingang/:batchId', element: <IntakeBatchPage /> },
+    { path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> },
+  ], { initialEntries: ['/posteingang/batch-1'] });
+  render(<RouterProvider router={router} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Weitere Dateien' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' }));
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
+  fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Draft retained' } });
+  await act(async () => { await router.navigate(-1); });
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveFocus());
+  await act(async () => { await router.navigate(1); });
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
+  fireEvent.click(screen.getByRole('link', { name: 'Zum Dokumentenstapel' }));
+  const link = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
+  await waitFor(() => expect(link).toHaveFocus());
+  expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/intake-batches/batch-1')).map(([url]) => url)).toEqual([
+    '/api/intake-batches/batch-1?limit=50', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100',
+  ]);
+  fireEvent.click(link);
+  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
+  expect(screen.getByText('Dokumentenstapel batch-1 · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
 });

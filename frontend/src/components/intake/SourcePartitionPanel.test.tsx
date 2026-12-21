@@ -148,3 +148,47 @@ it('does not offer original opening without export permission', async () => {
   expect(screen.queryByRole('link', { name: 'Original zur Prüfung öffnen' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Begründung der Aufteilung')).not.toBeDisabled();
 });
+
+it('identifies uncovered and overlapping original pages, and cancelling restores the saved split', async () => {
+  const full = { ...whole, page_end: 4, verified_page_count: 4 };
+  const insurance = { ...full, id: 'insurance', page_end: 2 };
+  const water = { ...full, id: 'water', page_start: 3 };
+  const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async url => url.endsWith('/partition')
+    ? json({ current: { ...revision, verified_page_count: 4 }, can_review: true, can_export: true }) : respond(url));
+  vi.stubGlobal('fetch', fetch);
+  render(<SourcePartitionPanel refId="ref" documents={[full, insurance, water]} parentBusy={false} parentGeneration={0} onDenied={vi.fn()} onCreated={vi.fn()} />);
+  await screen.findByText('Geprüfte Aufteilung · Version 1');
+  fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
+  expect(screen.getByText('Seite 1: mehrfach enthalten')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
+  expect(screen.getByText('Seite 3: fehlt')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
+  fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
+  fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
+  expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilung abbrechen' }));
+  expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
+  expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).not.toBeChecked();
+  expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).not.toBeChecked();
+  expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
+  expect(screen.getByText('Prior review')).toBeVisible();
+  expect(fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+});
+
+it('allows a reader to inspect the numbered source without offering an edit or cancel action', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/partition')
+    ? json({ current: revision, can_review: false, can_export: true }) : respond(url)));
+  page();
+  await screen.findByText('Geprüfte Aufteilung · Version 1');
+  const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
+  fireEvent.click(inspect);
+  expect(screen.getByRole('region', { name: 'Originalseiten' })).toHaveTextContent('Seiten 1–3');
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Aufteilung' }));
+  expect(inspect).toHaveFocus();
+  expect(screen.queryByRole('button', { name: 'Aufteilung abbrechen' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Aufteilung speichern' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Privaten Auszug erzeugen' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Beleg für den Auszug')).toBeEnabled();
+});

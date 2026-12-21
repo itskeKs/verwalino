@@ -151,9 +151,18 @@ what Verwalino does not assign by itself.
   - A multipage upload waits. The batch page counts it under „Zur Sichtung“, names the stage „Aufteilung ausstehend“ and says in
     German what Sabine has to do (confirm how the original divides under „Seiten zu Belegen zusammenstellen“, either the
     documents it falls into or the whole original as one document) and that nothing was sent to a provider; the source page
-    says „Wartet auf die Aufteilung“ with the same sentence and offers nothing to retry. Sabine marks pages 1–2 and 3–4 as the
-    two documents („Weiteren Seitenbereich anlegen“), ticks both and saves the division („Aufteilung speichern“). A single-page
-    upload needs none of this and is processed at once.
+    says „Wartet auf die Aufteilung“ with the same sentence and offers nothing to retry. A single-page upload is processed at once.
+  - From „Posteingang“ choose „Stapel öffnen“ and „Belege und Vorschläge ansehen“. Match the batch and file to the scan.
+    On a phone, „Zum Dokumentenstapel“ returns focus to the same file's link. Open it again. Create pages 1–2 and 3–4
+    with „Weiteren Seitenbereich anlegen“. Select only 1–2 and check that pages 3 and 4 are named as missing. Also select
+    1–4 and check that pages 1 and 2 are marked „mehrfach enthalten“. Neither selection can be saved even with a reason and acknowledgement.
+  - Select only 1–2 and 3–4. Inspect both with „Beleg auswählen“ and „Originalseiten ansehen“. Compare the pages with
+    „Original zur Prüfung öffnen“. At 360 px, „Zurück zur Aufteilung“ restores focus and keeps the choices. Reload
+    and check both ranges and the reason. At 1024 px the original and the choices sit side by side. Read which pages will
+    go to extraction, acknowledge the review and choose „Aufteilung speichern“. Deselect 3–4, choose „Aufteilung abbrechen“
+    and reload. Version 1 still includes both documents. Reopen each and check the page numbers against its evidence below.
+  - On an existing adopted allocation follow „Freigegebenes Original zu allen Teilkosten öffnen“ into the retained document.
+    Confirm that „Dokument ansehen“ is available. A proposed destination alone does not establish an adoption or a posted cost.
   - Where an administrator has switched on the AI import (key, a model under „Dokumente einlesen“ and one under „Informationen
     extrahieren“) and confirmed the text that names the inbox, each document is, once the division is saved, read **from its own
     pages only**, each page once: pages 1–2

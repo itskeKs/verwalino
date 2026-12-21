@@ -101,6 +101,14 @@ Seitenbereich anlegen“) and confirms the division with the source partition (`
 Belegen zusammenstellen“, „Aufteilung speichern“); the partition that lists the one document of all pages is the confirmation
 "this is one document". Until then nothing of the original is requested from a provider.
 
+Open the batch and choose „Belege und Vorschläge ansehen“ beside the file. Compare each range with the original
+through „Original zur Prüfung öffnen“ where export is allowed. Creating a range adds a candidate. Only tick the
+candidates that together cover each page once. „fehlt“ names an omitted page and „mehrfach enthalten“ an overlap.
+„Aufteilung abbrechen“ restores the saved selection and clears the draft reason and acknowledgement. It leaves
+created ranges available. If another reviewer saved first, check the current version before starting again.
+Saving decides which pages can be evaluated together. Proposing an accounting scope, adopting an assignment
+and confirming costs each require their own review.
+
 - **Decision.** For a logical document of an original of more than one page the claimed job carries `split_state`
   (`intake_split_state`, migration 0198): `decided` when the latest confirmed partition of the original lists the document,
   `awaiting` while no partition is confirmed, `excluded` when the latest one leaves it out (the unsplit whole after the

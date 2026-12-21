@@ -723,6 +723,24 @@ and reserve payout captures linked below show the same dialogs on this page.
 | Refused split | [Dialog](docs/assets/design/bank-transaction-review/split-1440.png) | [Dialog](docs/assets/design/bank-transaction-review/split-360.png) |
 | Booked | [Receipt](docs/assets/design/bank-transaction-review/receipt-1440.png) | [Receipt](docs/assets/design/bank-transaction-review/receipt-360.png) |
 
+### Reviewing a multi-document scan (#1404)
+
+„Posteingang“, „Dokumentenstapel“ and „Belege und Vorschläge“ use the Heute shell, Source Sans 3 and its mobile
+navigation. Follow „Stapel öffnen“ and „Belege und Vorschläge ansehen“ to carry the batch identifier, file number
+and name into the review. „Zum Dokumentenstapel“ returns focus to that file. Direct source links can lack batch
+context and offer „Zum Posteingang“. „Beleg auswählen“ identifies a document by number and original page range.
+
+From 1024 px „Originalseiten“ sits beside the boundary selection. Below it the sections stack. „Originalseiten ansehen“
+highlights the selected document’s pages in the numbered list. With export permission, „Original zur Prüfung öffnen“
+downloads the original file. „Zurück zur Aufteilung“
+returns focus to that control. Browser history keeps the selected document and draft for the same source, user,
+organization and role across reload. The server supplies the saved version and permissions.
+
+„Seite 3: fehlt“ and „Seite 1: mehrfach enthalten“ identify individual problems before confirmation. Saving needs
+exact coverage, a reason and acknowledgement. „Aufteilung abbrechen“ restores the saved selection. The review
+explains that extraction uses each confirmed document’s own pages. Destination proposals, adopted assignments
+and confirmed costs remain separate from this decision.
+
 ### From open rent items to a reminder draft (#1403)
 
 „Offene Posten“, „Mietkonto“, „Mahnungen“ and the notice detail use the

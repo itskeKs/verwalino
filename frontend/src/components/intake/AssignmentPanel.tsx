@@ -89,6 +89,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
         <fieldset disabled={blocked || submitted || !ready} className="space-y-3 min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
             value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${scope.scope_type}`} />
+          {draft.scope && <p className="break-words">{draft.scope.label} · {draft.scope.scope_type}</p>}
           <label className="block" htmlFor="assignment-reason">Begründung des Zuordnungsvorschlags</label>
           <textarea id="assignment-reason" className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000}
             value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
