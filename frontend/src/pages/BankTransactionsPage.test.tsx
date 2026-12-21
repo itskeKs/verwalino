@@ -333,7 +333,7 @@ it("locks split fields and actions during a double submission and retains inputs
 it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150 NK ohne Vorschlagsmetadaten", async () => {
   const fetchMock = assignmentSetup();
   await screen.findByText("IBAN und Warmmiete passen");
-  expect(screen.getByText(/HIGH/)).toBeInTheDocument();
+  expect(screen.getByText("Anna Muster · hohe Übereinstimmung")).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => url.startsWith("/api/bank-transactions?") && url.includes("bank_account_id=a") && url.includes("status=NEU"))).toBe(true);
   expect(posts(fetchMock)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
@@ -341,6 +341,26 @@ it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150
   expect(posts(fetchMock)).toHaveLength(1);
   expect(posts(fetchMock)[0][0]).toBe("/api/bank-transactions/tx/assign");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [cold, utilities].map(({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id }) => ({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id })) });
+});
+
+it.each([
+  ["850.00", "LOW", "geringe Übereinstimmung"],
+  ["-850.00", "MEDIUM", "mittlere Übereinstimmung"],
+  ["850.00", "HIGH", "hohe Übereinstimmung"],
+] as const)("shows German direction and confidence labels in the dossier and split dialog (%s, %s)", async (amount, confidence, label) => {
+  assignmentSetup({ ...warm, amount, suggestions: [{ ...suggestion, confidence }] });
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  const outgoing = amount.startsWith("-");
+  const direction = outgoing ? "Ausgang" : "Eingang";
+  expect(await within(dossier).findByText(`Anna Muster · ${label}`)).toBeVisible();
+  expect(within(dossier).getByText(`${direction} · Neu`)).toBeVisible();
+  expect(dossier).not.toHaveTextContent(/\b(?:LOW|MEDIUM|HIGH|IN|OUT)\b/);
+  fireEvent.click(within(dossier).getByRole("button", { name: "Aufteilen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
+  expect(dialog).toHaveAccessibleDescription(new RegExp(`· ${direction}\\.`));
+  if (outgoing) fireEvent.change(within(dialog).getByLabelText("Zuordnen als"), { target: { value: "payment" } });
+  expect(await within(dialog).findByText(`Anna Muster · ${label}`)).toBeVisible();
+  expect(dialog).not.toHaveTextContent(/\b(?:LOW|MEDIUM|HIGH|IN|OUT)\b/);
 });
 
 // An owner's suggestion names the unit of each open item (#1125): Bernd pays 60,00 EUR for unit 2 (40,00) and the Stellplatz (20,00).
@@ -911,6 +931,8 @@ it("keeps assignment success and names each affected split payment", async () =>
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
   const outcome = await screen.findByText("Umsatz zugeordnet.");
   const region = outcome.closest('[role="status"]') as HTMLElement;
+  expect(region).not.toHaveClass("sticky");
+  expect(region).not.toHaveStyle({ position: "sticky" });
   expect(region).toHaveTextContent("Kautionszahlungen gehören auf ein Kautionskonto.");
   expect(region).toHaveTextContent("Rücklagenzahlungen gehören auf ein Rücklagenkonto.");
   expect(within(region).getByRole("link", { name: "Kaution · 700,00 €" })).toHaveAttribute("href", "/zahlungen/deposit");

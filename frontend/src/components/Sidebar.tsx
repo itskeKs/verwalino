@@ -13,9 +13,10 @@ import { GROUPS, PRIMARY_PATHS, type NavItem } from "./navigation";
 interface Props {
   onClose: () => void;
   closeControl?: ReactNode;
+  today?: boolean;
 }
 
-export function Sidebar({ onClose, closeControl }: Props) {
+export function Sidebar({ onClose, closeControl, today = false }: Props) {
   const { session } = useAuth();
   const isAdmin = session?.role === "OWNER_ADMIN";
   return (
@@ -24,12 +25,12 @@ export function Sidebar({ onClose, closeControl }: Props) {
         <span><House aria-hidden="true" /></span>verwalino
         {closeControl}
       </div>
-      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} onClose={onClose} />
+      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} today={today} onClose={onClose} />
     </aside>
   );
 }
 
-function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobile: boolean; onClose: () => void }) {
+function NavigationLinks({ isAdmin, mobile, today, onClose }: { isAdmin: boolean; mobile: boolean; today: boolean; onClose: () => void }) {
   const { pathname } = useLocation();
   const { theme } = useDesignTheme();
   const groups = GROUPS.filter(group => !group.adminOnly || isAdmin);
@@ -50,7 +51,15 @@ function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobil
   return (
     <nav className="app-navigation" aria-label="Hauptnavigation">
       <div className="primary-navigation">{primary.map(link)}</div>
-      <details className="navigation-more" key={pathname} open={(mobile || theme === "klar") && !!activeGroup}>
+      <details className="navigation-more" key={pathname} open={!today && (mobile || theme === "klar") && !!activeGroup}
+        onKeyDown={event => {
+          const disclosure = event.currentTarget;
+          if (today && !mobile && event.key === "Escape" && disclosure.open) {
+            event.preventDefault();
+            disclosure.open = false;
+            disclosure.querySelector("summary")?.focus();
+          }
+        }}>
         <summary>Weitere Bereiche<ChevronDown aria-hidden="true" /></summary>
         <div className="navigation-groups">
           {secondaryGroups.map(group => (

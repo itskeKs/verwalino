@@ -31,6 +31,12 @@ const STATUS_LABELS: Record<BankTransactionStatus, string> = {
   IGNORIERT: "Ignoriert",
 };
 
+const CONFIDENCE_LABELS: Record<BankMatchSuggestion["confidence"], string> = {
+  LOW: "geringe Übereinstimmung",
+  MEDIUM: "mittlere Übereinstimmung",
+  HIGH: "hohe Übereinstimmung",
+};
+
 // Decimal strings are formatted without converting monetary values to floating point.
 function money(amount: string): string {
   return formatMoney(centsFromDecimal(amount));
@@ -398,7 +404,7 @@ function AccountTransactions({ id }: { id: string }) {
         </p>
       )}
       {success && (
-        <div role="status" ref={receipt} tabIndex={!mobile && success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto sticky top-0 z-10 bg-background py-2">
+        <div role="status" ref={receipt} tabIndex={!mobile && success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto bg-background py-2">
           <p>{success.message}</p>
           {success.transactionLabel && <p>{success.transactionLabel}</p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}
@@ -564,7 +570,7 @@ function TransactionContext({ transaction, account, accountError }: { transactio
 
 function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchSuggestion; unitNumbers: Record<string, string> }) {
   return <div>
-    <strong>{suggestion.target_name} · {suggestion.confidence}</strong>
+    <strong>{suggestion.target_name} · {CONFIDENCE_LABELS[suggestion.confidence]}</strong>
     <ul>{suggestion.lines.map((line, index) => <li key={index}>
       {BANK_PAYMENT_TYPE_LABELS[line.payment_type] ?? line.payment_type} · {line.period_month}/{line.period_year}{line.unit_id && unitNumbers[line.unit_id] ? ` · Einheit ${unitNumbers[line.unit_id]}` : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
     </li>)}</ul>
@@ -711,7 +717,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent style={{ width: 'calc(100% - 2rem)', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog max-w-3xl max-h-[90vh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle>Umsatz aufteilen</DialogTitle>
-      <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang (OUT)" : "Eingang (IN)"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
+      <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
       <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
       {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>

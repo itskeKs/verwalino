@@ -88,7 +88,7 @@ function AppFrame({ children }: Props) {
       >
         {desktop ? (
           <div ref={desktopNavRef} className="app-desktop-nav flex min-h-0 shrink-0">
-            <Sidebar onClose={() => setSidebarOpen(false)} />
+            <Sidebar today={today} onClose={() => setSidebarOpen(false)} />
           </div>
         ) : (
           <Dialog.Portal>
@@ -116,6 +116,7 @@ function AppFrame({ children }: Props) {
             >
               <Dialog.Title className="sr-only">Navigation</Dialog.Title>
               <Sidebar
+                today={today}
                 onClose={() => setSidebarOpen(false)}
                 closeControl={(
                   <Dialog.Close
