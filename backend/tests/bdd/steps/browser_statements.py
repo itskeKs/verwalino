@@ -275,9 +275,7 @@ def monitor_weg(browser_world):
 def dashboard_weg(browser_world):
     async def run():
         await browser_world.visit("/")
-        scope = browser_world.page.locator("details.today-scope")
-        if not await scope.evaluate("element => element.open"):
-            await scope.locator("summary").click()
+        # Classified costs make the dashboard open the selector once the deadline context arrives.
         await browser_world.select("Abrechnungskreis", browser_world.world.data["deadline_scopes"]["WEG"]["id"])
     browser_world.run(run())
 

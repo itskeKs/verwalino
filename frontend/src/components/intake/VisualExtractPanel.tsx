@@ -71,16 +71,17 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
         <select id={selectionId} className="w-full rounded-md border p-2" value={logical} onChange={event => {
           setLogical(event.target.value); setReason(''); setSaved(null); setDisclosure(null); setError(null); setItems([]); setCursor(null); setNext(null);
         }}><option value="">Beleg auswählen</option>{documents.filter(row => row.page_start !== null).map(row =>
-          <option key={row.id} value={row.id}>Seiten {row.page_start}–{row.page_end}{memberIds.includes(row.id) ? ' · aktuelle Aufteilung' : ''}</option>)}</select>
-      <label className="block">Grund für den Auszug
+          <option key={row.id} value={row.id}>Seiten {row.page_start}–{row.page_end}</option>)}</select>
+      {logical && memberIds.includes(logical) && <p>Teil der aktuellen Aufteilung.</p>}
+      {canGenerate && <label className="block">Grund für den Auszug
         <input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />
-      </label>
+      </label>}
     </fieldset>
     {logical && !memberIds.includes(logical) && <p>Dieser Beleg gehört nicht zur aktuellen geprüften Aufteilung. Vorhandene Auszüge bleiben im Verlauf.</p>}
     {logical && !supported && <p>Ein Auszug kann höchstens 20 PDF-Seiten umfassen.</p>}
     {!canGenerate && <p>Für die Erstellung sind Bearbeitungs- und Exportrechte auf das Original erforderlich.</p>}
-    <button className="btn" disabled={blocked || !canRead || accessDenied || !canGenerate || (!pending && !valid)} onClick={() => void create()}>
-      {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>
+    {canGenerate && <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
+      {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {saved && canRead && !accessDenied && <p role="status">Auszug gespeichert. <a className="underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></p>}
     {logical && canRead && <div className="space-y-2">

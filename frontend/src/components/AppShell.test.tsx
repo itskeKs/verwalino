@@ -266,3 +266,10 @@ it.each(["/offene-posten", "/mahnungen", "/mahnungen/draft", "/mietkonto"])("use
   shell(true, path, "warm");
   expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
 });
+
+
+it.each(['/posteingang', '/posteingang/batch-1', '/posteingang/belege/ref-1', '/posteingang/belege/ref-1/'])('uses the Heute shell for %s', path => {
+  shell(true, path, 'warm');
+  expect(screen.getByRole('main').closest('.app-layout')).toHaveAttribute('data-page', 'today');
+  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
+});

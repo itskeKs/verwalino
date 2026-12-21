@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AllocationAdoptionPanel } from './AllocationAdoptionPanel';
 import type { AdoptionPreview, AllocationSet } from '../../api/allocationAdoptions';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -103,4 +103,15 @@ it('preserves an unknown correction across parent GET failure and recovers the e
   const retry = await screen.findByRole('button', { name: 'Dieselbe Korrektur erneut senden' });
   await waitFor(() => expect(retry).toBeEnabled()); fireEvent.click(retry);
   await waitFor(() => expect(posts).toHaveLength(2)); expect(posts[1]).toEqual(posts[0]); expect(posts[1].url).toBe('/api/allocation-sets/set/corrections');
+});
+
+
+it.each([
+  ['Übernommene Zuordnung', /Freigegebenes Original/, '/belege/document'],
+  ['Bestätigte Kosten', /Teilkosten 2/, '/kosten/cost-b'],
+] as const)('labels the actual adoption receipt separately as %s', async (heading, linkName, href) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('adoption-preview') ? { ...preview, can_adopt: false } : { item: result })));
+  await renderAdoption();
+  const region = (await screen.findByRole('heading', { name: heading })).closest('section')!;
+  expect(within(region).getByRole('link', { name: linkName })).toHaveAttribute('href', href);
 });

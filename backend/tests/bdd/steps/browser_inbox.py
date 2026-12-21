@@ -149,12 +149,25 @@ async def waits_for_the_division(browser_world):
     await page.set_viewport_size(DESKTOP)
 
 
-@when(parsers.parse("the reviewer divides the original on the source page into pages {a:d} to {b:d} and pages {c:d} to {d:d} and confirms the division"))
+@when(parsers.parse("the reviewer opens the batch from the inbox and marks pages {a:d} to {b:d} and pages {c:d} to {d:d}"))
 @browser_step
-async def divide_and_confirm(browser_world, a, b, c, d):
-    """What the user does: marks the two documents, ticks both in the division, gives the reason and saves it."""
+async def mark_ranges(browser_world, a, b, c, d):
     page = browser_world.page
-    await _open_source(browser_world)
+    await page.set_viewport_size(PHONE)
+    await browser_world.visit("/posteingang")
+    batch = browser_world.world.data["batch"]["id"]
+    await expect(page.get_by_role("link", name="Stapel öffnen", exact=True)).to_have_attribute("href", f"/posteingang/{batch}")
+    await expect(page.get_by_text(batch)).to_have_count(0)
+    await _fits_the_width(page)
+    await page.get_by_role("link", name="Stapel öffnen", exact=True).click()
+    await expect(page.get_by_text("Datei 1 von 1")).to_be_visible()
+    source = page.get_by_role("link", name="Belege und Vorschläge ansehen")
+    await source.click()
+    await expect(page.get_by_text("Dokumentenstapel · Datei 1 · unterlagen.pdf", exact=True)).to_be_visible()
+    await expect(page.get_by_text(batch)).to_have_count(0)
+    await page.get_by_role("link", name="Zum Dokumentenstapel").click()
+    await expect(source).to_be_focused()
+    await source.press("Enter")
     ranges = page.locator("details").filter(has_text="Weiteren Seitenbereich anlegen")
     for first, last in ((a, b), (c, d)):
         if not await ranges.evaluate("details => details.open"):
@@ -164,14 +177,95 @@ async def divide_and_confirm(browser_world, a, b, c, d):
         await ranges.get_by_label("Grund für den Seitenbereich").fill("Zwei Belege in einem Scan")
         await ranges.get_by_role("button", name="Seitenbereich anlegen", exact=True).click()
         await expect(page.get_by_label(f"Seiten {first}–{last} in Aufteilung aufnehmen")).to_be_visible()
-    for first, last in ((a, b), (c, d)):
-        await page.get_by_label(f"Seiten {first}–{last} in Aufteilung aufnehmen").check()
-    await expect(page.get_by_text("Jede sichtbare Seite ist genau einmal enthalten.")).to_be_visible()
+
+
+@then("the review identifies missing and overlapping pages and refuses confirmation")
+@browser_step
+async def refuse_bad_boundaries(browser_world):
+    page = browser_world.page
+    await page.get_by_label("Seiten 1–2 in Aufteilung aufnehmen").check()
     await page.get_by_label("Begründung der Aufteilung").fill("Zwei Belege, Grenzen am Original geprüft")
+    await page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.").check()
+    save = page.get_by_role("button", name="Aufteilung speichern", exact=True)
+    await expect(page.get_by_text("Seiten 3–4: fehlen", exact=True)).to_be_visible()
+    await expect(save).to_be_disabled()
+    whole = page.get_by_label("Seiten 1–4 in Aufteilung aufnehmen")
+    await whole.check()
+    await expect(page.get_by_text("Seiten 1–2: mehrfach enthalten", exact=True)).to_be_visible()
+    await expect(save).to_be_disabled()
+    await whole.uncheck()
+
+
+@when("the reviewer inspects both documents on the phone and returns to the draft")
+@browser_step
+async def inspect_both_documents(browser_world):
+    page = browser_world.page
+    await page.get_by_label("Seiten 3–4 in Aufteilung aufnehmen").check()
+    inspect = page.get_by_role("button", name="Originalseiten ansehen")
+    original = page.get_by_role("region", name="Originalseiten")
+    for pages, members in (("Seiten 1–2", (1, 2)), ("Seiten 3–4", (3, 4))):
+        option = page.locator("#logical-source option").filter(has_text=pages)
+        await page.locator("#logical-source").select_option(await option.get_attribute("value"))
+        await inspect.press("Enter")
+        await expect(original.get_by_role("heading", name="Originalseiten", exact=True)).to_be_focused()
+        await expect(original).to_contain_text(pages)
+        rows = original.get_by_role("listitem")
+        await expect(rows).to_have_count(4)
+        for number in range(1, 5):
+            suffix = r" · Beleg [1-9]\d*" if number in members else ""
+            await expect(rows.nth(number - 1)).to_have_text(re.compile(f"^Seite {number}{suffix}$"))
+        link = original.get_by_role("link", name="Original zur Prüfung öffnen")
+        response = await page.request.get(await link.get_attribute("href"))
+        assert await response.body() == browser_world.world.data["original_bytes"]
+        await _fits_the_width(page)
+        await original.get_by_role("button", name="Zurück zur Aufteilung").press("Enter")
+        await expect(inspect).to_be_focused()
+    await page.reload()
+    await expect(page.get_by_label("Begründung der Aufteilung")).to_have_value("Zwei Belege, Grenzen am Original geprüft")
+    await expect(page.get_by_text("Jede sichtbare Seite ist genau einmal enthalten.")).to_be_visible()
+    await expect(page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.")).not_to_be_checked()
+    await expect(page.get_by_role("button", name="Aufteilung speichern", exact=True)).to_be_disabled()
+    for width in (360, 1024, 1440):
+        await page.set_viewport_size({"width": width, "height": 900})
+        await _fits_the_width(page)
+        source = await original.bounding_box()
+        choices = await page.get_by_role("group", name="Belege für die Aufteilung auswählen").bounding_box()
+        if width >= 1024:
+            assert source["x"] + source["width"] <= choices["x"]
+        else:
+            assert source["y"] + source["height"] <= choices["y"]
+        controls = page.get_by_role("region", name="Geprüfte Seitenaufteilung").locator(
+            'button:visible, a:visible, summary:visible, select:visible, textarea:visible, input[type=number]:visible')
+        assert await controls.evaluate_all("nodes => nodes.every(node => node.getBoundingClientRect().height >= 44)")
+
+
+@when("the reviewer checks the pages for extraction and confirms the corrected division")
+@browser_step
+async def confirm_division(browser_world):
+    page = browser_world.page
+    panel = page.get_by_role("region", name="Geprüfte Seitenaufteilung")
+    await expect(panel).to_contain_text("Nach dem Speichern können die ausgewählten Belege ausgewertet werden.")
+    for sentence in ("Beleg 2 umfasst die Seiten 1–2.", "Beleg 3 umfasst die Seiten 3–4.",
+                     "Beleg 1 (Seiten 1–4) wird nicht ausgewertet."):
+        await expect(panel.get_by_text(sentence, exact=True)).to_be_visible()
     await page.get_by_label("Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.").check()
     await page.get_by_role("button", name="Aufteilung speichern", exact=True).click()
     await expect(page.get_by_text("Aufteilung als Version 1 gespeichert.")).to_be_visible()
-    # The whole is no part of the division the user saved, and the page says so for it once the worker has looked.
+
+
+@when("the reviewer cancels a change and sees the saved division intact")
+@browser_step
+async def cancel_division_change(browser_world):
+    page = browser_world.page
+    second = page.get_by_label("Seiten 3–4 in Aufteilung aufnehmen")
+    await second.uncheck()
+    panel = page.get_by_role("region", name="Geprüfte Seitenaufteilung")
+    await expect(panel.get_by_role("button", name="Aufteilung abbrechen", exact=True)).to_be_visible()
+    await panel.get_by_role("button", name="Aufteilung abbrechen", exact=True).click()
+    await expect(second).to_be_checked()
+    await page.reload()
+    await expect(panel.get_by_text("Geprüfte Aufteilung · Version 1")).to_be_visible()
+    await expect(panel.get_by_text("Seiten 1–2 · Seiten 3–4", exact=True)).to_be_visible()
 
 
 @then(parsers.parse('the source page proposes {amount} EUR with the number {number} from "{vendor}" for pages {first:d} to {last:d} at 1280 and 360 pixels'))

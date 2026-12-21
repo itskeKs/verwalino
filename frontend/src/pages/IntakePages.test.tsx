@@ -201,3 +201,24 @@ it('says that a multipage upload waits for the division, that nothing was sent a
   expect(screen.queryByText(/Grund für die Wiederholung/)).not.toBeInTheDocument();
   expect(screen.getByText(/ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();
 });
+
+
+it('identifies batches by their arrival and file count without displaying the internal id', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/batch-1?') ? json(state) : json({ items: [header], next_cursor: null })));
+  page();
+  const link = await screen.findByRole('link', { name: 'Stapel öffnen' });
+  expect(link.closest('article')).toHaveTextContent('1 Datei(en)');
+  expect(document.body).not.toHaveTextContent(header.id);
+  fireEvent.click(link);
+  expect(await screen.findByText(/Eingang vom .* · 1 Datei\(en\)/)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(header.id);
+});
+
+
+it('wraps a long original filename on the missing-file selection label', async () => {
+  const filename = `${'Versicherungsrechnung'.repeat(10)}.pdf`;
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [{ ...item, filename, can_upload: true }] })));
+  page('/posteingang/batch-1');
+  const input = await screen.findByLabelText(`Fehlende Datei erneut auswählen: ${filename}`);
+  expect(input.closest('label')).toHaveClass('intake-filename');
+});

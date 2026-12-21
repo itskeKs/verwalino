@@ -72,7 +72,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       {!view.items.length && <p>Noch kein lesbarer Zuordnungsvorschlag.</p>}
       {view.items.map((item, index) => <details key={item.id} className="min-w-0 space-y-2" open={index === 0}>
         <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary>
-        <p>{item.scope_label} · {item.scope_type}</p><p className="break-words">{item.reason}</p>
+        <dl><dt className="font-semibold">Vorgeschlagener Abrechnungskreis</dt><dd className="break-words">{item.scope_label} · {item.scope_type}</dd></dl><p className="break-words">{item.reason}</p>
         {item.blockers.map(code => <p key={code}>{blockers[code] ?? 'Dieser Vorschlag benötigt weitere Klärung.'}</p>)}
         {(item.partition_revision_id !== view.partition.current?.id || item.extraction_revision_id !== extractionId) && <p>Dieser Vorschlag bezieht sich auf eine frühere Grundlage. Er wurde nicht automatisch angepasst.</p>}
       </details>)}
@@ -89,6 +89,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
         <fieldset disabled={blocked || submitted || !ready} className="space-y-3 min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
             value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${scope.scope_type}`} />
+          {draft.scope && <p className="break-words">{draft.scope.label} · {draft.scope.scope_type}</p>}
           <label className="block" htmlFor="assignment-reason">Begründung des Zuordnungsvorschlags</label>
           <textarea id="assignment-reason" className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000}
             value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />

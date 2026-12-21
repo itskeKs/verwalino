@@ -103,10 +103,17 @@ async def exact_coverage(browser_world, covered_allocation):
     request = browser_world.page.request
     result = await request.get(f"/api/logical-documents/{proposal['logical_document_id']}/allocation-adoptions")
     assert result.ok
-    costs = (await result.json())['item']['costs']
+    adoption = (await result.json())['item']
+    costs = adoption['costs']
     for cost, expected in zip(costs, ('19.00', '40.00', '0.00'), strict=True):
         response = await request.get(f"/api/cost-entries/{cost['cost_entry_id']}")
         assert response.ok and (await response.json())['bank_open_amount'] == expected
     response = await request.get(f'/api/bank-transactions?bank_account_id={bank}&status=ZUGEORDNET')
     assert response.ok
     assert [(row['id'], row['cost_entry_id']) for row in (await response.json())['items']] == [(debit, original)]
+
+    # The adopted costs still lead to the retained original after a correction.
+    page = browser_world.page
+    await page.get_by_role('link', name='Freigegebenes Original zu allen Teilkosten öffnen').click()
+    await expect(page).to_have_url(f"{browser_world.session.base_url}/belege/{adoption['source_document_id']}")
+    await expect(page.get_by_role('link', name='Dokument ansehen')).to_be_visible()

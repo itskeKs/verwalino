@@ -16,7 +16,11 @@ Feature: The documents of the inbox are read by the organization's models from t
     And the inbox processes the upload
     Then nothing of the inbox document was sent to a provider
     And the batch page and the source page say in German that the upload waits for the division and that nothing was sent at 1280 and 360 pixels
-    When the reviewer divides the original on the source page into pages 1 to 2 and pages 3 to 4 and confirms the division
+    When the reviewer opens the batch from the inbox and marks pages 1 to 2 and pages 3 to 4
+    Then the review identifies missing and overlapping pages and refuses confirmation
+    When the reviewer inspects both documents on the phone and returns to the draft
+    And the reviewer checks the pages for extraction and confirms the corrected division
+    And the reviewer cancels a change and sees the saved division intact
     And the inbox processes the documents
     Then the source page proposes 312,00 EUR with the number RE-2026-0042 from "Mustermann Versicherungen AG" for pages 1 to 2 at 1280 and 360 pixels
     And the source page proposes 99,00 EUR from "Stadtwerke Test GmbH" for pages 3 to 4, read by the reading model, at 1280 and 360 pixels
