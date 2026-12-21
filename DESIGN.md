@@ -708,13 +708,19 @@ confirmation identifies the transaction and links the returned payment amounts
 with their recorded state. On desktop, focus moves to the confirmation. The
 list reloads under the same account and filter.
 
-Pending captures for the browser check use synthetic Sparkasse data at
-1440 × 900 and 360 px in `docs/assets/design/bank-transaction-review/`:
-`before-1440.png`, `before-360.png`, `after-1440.png`, `after-360.png`,
-`akte-360.png`, `split-1440.png`, `split-360.png`, `receipt-1440.png`
-and `receipt-360.png`. Also check the side-by-side layout at 1024 px and
-refresh the split-dialog capture files where the existing captures show the
-changed review context.
+The captures use synthetic Sparkasse data on the test database at 1440 × 900 and 360 × 780.
+The split captures show the dialog on “Miete April” after a refused booking of
+650,01 € and 150,00 € (“Restbetrag: -0,01 €”), scrolled to the remaining amount and the
+actions because the dialog does not fit the viewport; the receipt captures show the
+confirmation after booking 650,00 € and 150,00 €. The split-dialog, status-filter, cost-assignment
+and reserve payout captures linked below show the same dialogs on this page.
+
+| Synthetic browser capture | 1440 × 900 | 360 px |
+| --- | --- | --- |
+| Before (list as on `main`) | [List](docs/assets/design/bank-transaction-review/before-1440.png) | [List](docs/assets/design/bank-transaction-review/before-360.png) |
+| After | [List and file](docs/assets/design/bank-transaction-review/after-1440.png) | [List](docs/assets/design/bank-transaction-review/after-360.png) · [File](docs/assets/design/bank-transaction-review/akte-360.png) |
+| Refused split | [Dialog](docs/assets/design/bank-transaction-review/split-1440.png) | [Dialog](docs/assets/design/bank-transaction-review/split-360.png) |
+| Booked | [Receipt](docs/assets/design/bank-transaction-review/receipt-1440.png) | [Receipt](docs/assets/design/bank-transaction-review/receipt-360.png) |
 
 ### Page patterns
 
@@ -2524,6 +2530,7 @@ synthetic browser-intercepted API responses, without starting a backend or acces
 | Declaration publication | `/teilungserklaerung/import/:id/review`, "Übernahme vorbereiten" | [Desktop](docs/assets/permissions/after-publication-desktop.png) | [Phone](docs/assets/permissions/after-publication-360.png) |
 | Emergency pause | `/berechtigungen` (paused) | [Desktop](docs/assets/permissions/paused-overview-desktop.png) | [Phone](docs/assets/permissions/paused-overview-360.png) |
 | Heute work overview | `/` | [desktop](docs/assets/design/work-overview/after-1440.png) | [phone](docs/assets/design/work-overview/after-360.png) |
+| Bank transaction review | `/bankkonten/:id/umsaetze` | [desktop](docs/assets/design/bank-transaction-review/after-1440.png) | [phone](docs/assets/design/bank-transaction-review/after-360.png) |
 | Dashboard rent KPI selector | `/`, long property option | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
 | Hosted dashboard quota | `/`, free plan at 90% | [`dashboard-quota-1280.png`](docs/assets/design/dashboard-quota-1280.png) | [`dashboard-quota-360.png`](docs/assets/design/dashboard-quota-360.png) |
 | List (Klar) | `/objekte` | [desktop](docs/assets/design/themes-klar-properties-1280.png) | [phone](docs/assets/design/themes-klar-properties-360.png) |
