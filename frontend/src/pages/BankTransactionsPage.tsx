@@ -76,7 +76,6 @@ function AccountTransactions({ id }: { id: string }) {
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   const returnTo = useRef<string | null>(null);
   const listScroll = useRef(0);
-  const savedRowIndex = useRef<number | null>(null);
   const [account, setAccount] = useState<BankAccount | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [items, setItems] = useState<BankTransactionWithSuggestions[]>([]);
@@ -204,8 +203,8 @@ function AccountTransactions({ id }: { id: string }) {
   }, [historyDossierId, dossierId, location, navigate]);
 
   useLayoutEffect(() => {
-    if (!mobile && success?.transactionLabel) receipt.current?.focus();
-  }, [mobile, success]);
+    if (!showingDossier && success?.transactionLabel) receipt.current?.focus();
+  }, [showingDossier, success]);
 
   useLayoutEffect(() => {
     openDossier.current = dossierId;
@@ -221,18 +220,6 @@ function AccountTransactions({ id }: { id: string }) {
       returnTo.current = null;
     }
   }, [showingDossier, dossierId, activeId]);
-
-  useLayoutEffect(() => {
-    if (loading || showingDossier || savedRowIndex.current === null) return;
-    const index = savedRowIndex.current;
-    savedRowIndex.current = null;
-    // The returned row can disappear when its state no longer matches the filter.
-    // Restore a nearby focus target if the refresh removed the focused element.
-    if (document.activeElement === document.body) {
-      const neighbor = items[Math.max(0, Math.min(index, items.length - 1))];
-      (neighbor ? rowButtons.current.get(neighbor.id) ?? statusSelect.current : statusSelect.current)?.focus({ preventScroll: true });
-    }
-  }, [items, loading, showingDossier]);
 
   function selectTransaction(item: BankTransactionWithSuggestions) {
     setSelectedId(item.id);
@@ -327,7 +314,8 @@ function AccountTransactions({ id }: { id: string }) {
         costAssignment: typeof lines === "string",
       });
       if (openDossier.current === item.id) {
-        savedRowIndex.current = items.findIndex(row => row.id === item.id);
+        // A successful action returns to the receipt. Only Back restores the list position.
+        returnTo.current = null;
         navigate(-1);
       }
       setListError(null);
@@ -404,7 +392,7 @@ function AccountTransactions({ id }: { id: string }) {
         </p>
       )}
       {success && (
-        <div role="status" ref={receipt} tabIndex={!mobile && success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto bg-background py-2">
+        <div role="status" ref={receipt} tabIndex={success.transactionLabel ? -1 : undefined} className="max-h-[50dvh] space-y-2 overflow-y-auto bg-background py-2">
           <p>{success.message}</p>
           {success.transactionLabel && <p>{success.transactionLabel}</p>}
           {success.costAssignment && <p>Mit einer bestehenden Kostenposition verknüpft.</p>}
@@ -422,7 +410,7 @@ function AccountTransactions({ id }: { id: string }) {
       {editing && canWrite && <SplitDialog transaction={editing} account={account} busy={mutating} error={mutationError?.item.id === editing.id ? mutationError.message : null}
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
         onReturnFocus={() => {
-          if (!mobile && receipt.current) receipt.current.focus();
+          if (receipt.current) receipt.current.focus();
           else if (splitTrigger.current?.isConnected && !splitTrigger.current.disabled) splitTrigger.current.focus();
         }}
         onSubmit={lines => void mutate(editing, lines)} />}

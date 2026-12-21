@@ -1024,18 +1024,6 @@ it("shows an unavailable account in the mobile review and prevents booking", asy
   expect(posts(fetchMock)).toHaveLength(0);
 });
 
-it("keeps a stable focus target when a mobile booking removes the selected row", async () => {
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  const fetchMock = assignmentSetup();
-  const row = (await screen.findByText("Heizung")).closest("tr")!;
-  fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
-  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
-  fireEvent.click(within(dossier).getByRole("button", { name: "Vorschlag übernehmen" }));
-  await screen.findByText("Keine Umsätze mit Status Neu.");
-  expect(screen.getByLabelText("Status")).toHaveFocus();
-  expect(posts(fetchMock)).toHaveLength(1);
-});
-
 it("uses German receipt labels for every API bank payment type", async () => {
   const expected: Record<BankAssignmentLine["payment_type"], string> = {
     KALTMIETE: "Kaltmiete",
@@ -1059,8 +1047,16 @@ it("uses German receipt labels for every API bank payment type", async () => {
   }
 });
 
-it.each(["Vorschlag übernehmen", "Ignorieren", "Aufteilen"])("focuses the desktop receipt after %s", async action => {
-  assignmentSetup();
+it.each([
+  [false, "Vorschlag übernehmen"], [false, "Ignorieren"], [false, "Aufteilen"],
+  [true, "Vorschlag übernehmen"], [true, "Ignorieren"], [true, "Aufteilen"],
+] as const)("focuses the receipt after the row disappears (mobile: %s, action: %s)", async (mobile, action) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = assignmentSetup();
+  if (mobile) {
+    const row = (await screen.findByText("Heizung")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  }
   const button = await screen.findByRole("button", { name: action });
   button.focus();
   fireEvent.click(button);
@@ -1073,6 +1069,8 @@ it.each(["Vorschlag übernehmen", "Ignorieren", "Aufteilen"])("focuses the deskt
   await screen.findByText("Keine Umsätze mit Status Neu.");
   const receipt = screen.getByRole("status");
   expect(receipt).toHaveTextContent(action === "Ignorieren" ? "Umsatz ignoriert." : "Umsatz zugeordnet.");
+  expect(posts(fetchMock)).toHaveLength(1);
+  expect(receipt).toHaveAttribute("tabindex", "-1");
   await waitFor(() => expect(receipt).toHaveFocus());
 });
 
