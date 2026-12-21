@@ -158,7 +158,7 @@ open_item(person, period, type) = expected(person, period, type)  −  Σ assign
 
 - **Soll** (expected amount) is itself derived (§2): from `lease_agreement`/`economic_plan`, monthly basis. **Ist** (actual) is `Σ amount` of the `booked`, **non-reversed** `payment` rows with the same type/period/person.
 - **Accounting scopes and a lease's Ist (#803):** a rent statement (`PaymentService.tenant_statement_in_current_scope`, which the lease statement, open items, tenant dunning, bank matching and the deadline monitor all call) counts **every** booked payment of the lease for the period, whichever accounting scope's account received it (the payments of the complete calendar years the period touches take part in the set-off of a surplus, see the next point). The selected scope still decides whether the caller may open the lease and the period; it does not decide what the lease owes. The payments the caller cannot read through the scope come from the database function `lease_payments_outside_scope` (0194) as amounts with their type, direction, assigned month and value date, never with id, account, counterparty or text, and are shown as one summed amount (`other_scope_ist`, “davon Zahlungen aus anderen Abrechnungskreisen” in Mietkonto, absent when none counts). They follow the same rules as any payment of the lease: booked, not reversed and not a reversal, no deposit (`KAUTION`), assigned to a month of a calendar year the requested period touches, `OUT` reducing. A booked payment of the lease that belongs to no scope counts the same way. Hausgeld payments belong to owners and never reach a lease. Overlapping rental scopes are not refused. Owner accounts and WEG statements keep their own property's payments (#675). The same rule holds for the other two places that compute an amount of a lease (#805): the **cumulative arrears of the dashboard** (`DashboardKpiService`, which reads the payments of other scopes for all its leases in one query through `PaymentRepository.list_outside_scope_for_leases`, the same function) equal the open items of the same scope and date, and the **advance credit of a Nebenkosten statement** (`PaymentService._nk_advance_inputs`, NK and HK advances) credits an advance booked into another scope's account by the month it is assigned to and is reconciled with what every finalized statement of the lease froze, whichever scope it belongs to (`PaymentService.nk_advance_credits_for_period`, which reads the frozen credits through `lease_frozen_advance_credits`, 0216, as amounts per year and month only), so no advance is credited twice across scopes or left uncredited: not by statements of disjoint periods after a refund, a reversal, a payment booked after the statement froze its month at 0.00 (#995) or a changed lease end, and not by statements of identical bounds, where the second credits only what the first did not freeze (a database guard refuses overlapping, non-identical periods across scopes, 0182). The dashboard's receipts of the month and its unassigned amount remain what the selected scope itself received. A test (`test_every_lease_amount_of_the_services_counts_the_payments_of_every_scope`) fails when a service reads a lease's payments through the selected scope only and does not also ask for those of other scopes. A second test (`test_no_other_code_reads_the_frozen_advance_credits_of_the_snapshots`) fails when code other than the statement that writes the frozen breakdown reads it, which would reconcile a credit with the statements of one scope only.
-- **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22). The deadline monitor and tenant notices first settle yearless refunds across the lease (#1439), so the remaining positions can differ from the ordinary statement. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type. For leases with yearless refunds, `dunning_account` applies the same annual set-off after refund settlement. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
+- **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22). The deadline monitor and tenant notices allocate refunds and rent together across the lease (#1439), so the remaining positions can differ from the ordinary statement. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type. For notices, `dunning_account` reserves annual amounts for rent and advances while allocating refunds across years. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
   - **Which types take part:** only the payment types that have a Soll in the tenant statement, the lease's periodic rent and advance payments: `KALTMIETE`, `NK_VORAUSZAHLUNG` and `HK_VORAUSZAHLUNG` (`TENANT_SOLL_TYPES` in `engine/mietkonto.py`, next to `tenant_expected_charges` that charges exactly these; a test fails when the two differ), each type within itself. A payment of any other type on a lease, a `NACHZAHLUNG` (the balance of a settlement) or a `KAUTION`, has no Soll in the statement: it is no money paid beyond a charge, so it never feeds a surplus, and a refund of such a type is no charge a surplus was meant for, so it is never settled by one. A `NACHZAHLUNG` stays a position of its own (a credit of what was paid); a deposit is not part of the statement at all.
   - **Which year:** the year of a position is the calendar year of its month. A payment without an assigned year counts in the year of its value date (one without a value date in no year and settles nothing). A payment assigned to a year without a month is a credit of that year. A statement reads the complete calendar years its period touches, the positions of the lease as the lease defines them (a lease that begins or ends inside a month shortens it, the edge of the requested period does not), and every booked payment assigned to those years. It computes no other year: the Soll and the payments it works on are those of the years of the period, so the work of a statement grows with the years the period names and not with the age of the lease (the payments of the lease are loaded by the one query they always were, and only filtered in memory).
   - **What is not set off, and what the manager does:** nothing is set off across the year end, between rent and advance payments, or between operating and heating advances. A surplus that is larger than the due debt of its year and type, or that finds no due open position of its type in its year, stays visible as a credit (negative open amount) of the position that holds it, and no position goes below zero by a set-off. Example: December 2025 rent unpaid and 1.000,00 EUR paid for January 2026 (500,00 EUR owed): the 500,00 EUR over stay a credit of January 2026 and a notice over 2025 still demands December's 500,00 EUR; the manager rebooks the payment if it was meant for December (a booked payment is reversed and booked again for the month and type it was meant for), or refunds the credit (a payment with direction `OUT`). The sentence that a notice never demands more than the lease owes therefore holds per calendar year and payment type, not over the lease.
@@ -380,28 +380,39 @@ letters/PDFs are not changed and nothing is sent.
 Notices, draft checks and the deadline monitor use the same allocation (#1439). A lease includes payments
 from every accounting scope (#803). Each WEG unit stays separate by accounting scope and debtor group.
 
-1. Keep assigned payments on their positions. Count every booked payment, even one valued after the reference date.
-2. Within each payment type and month key, net yearless bookings on each value date. Net outgoing money
-   creates a refund due that day. Net incoming money is a receipt.
-3. Settle refunds oldest first. Take earlier receipts of the same year that are free, newest first, then
-   free receipts of previous years, newest first. Next take later receipts from any year, oldest first.
-   Finally take earlier receipts of the same year, newest first, even if this reopens rent. Free money is
-   the remaining receipts above the year's need, recalculated after each withdrawal. For each lease rent or
-   advance type, need is the open Soll due through the reference date less assigned overpayments of that
-   year and type, floored at zero. Units and other types have zero need.
-4. Keep each remaining receipt's value date. The annual lease set-off (#806) uses these receipts and assigned
-   surplus for the oldest due positions of the same year and type. Unused money stays credit of its year.
-5. Select whole claims by due date within the notice period or plan. The lease's own partial months retain
-   their day-accurate charges. Calculate interest per item from its dated payments through the reference date.
-   A partial repayment leaves the balance due on the refund date. A settled claim has zero principal for
-   draft checks and contributes no arrears or level. Ordinary statements keep their existing figures.
+Allocate each payment type separately. Assigned payments cover their own positions first. A position
+claims its shortfall if due by the reference date. Net bookings without a year by month key and value
+date. A net payout is a refund due that day. A later refund takes nothing until its value date.
 
-With 2026 rent fully paid by assigned payments, a yearless 100,00 EUR receipt on 28.12.2026 is free.
-It clears the 100,00 EUR refund on 10.01.2027, leaving nothing to demand.
+Count every booked receipt, even one valued after the reference date. A net receipt without a year
+belongs to its value date's year. An assigned overpayment supplies only the excess, in the position's
+year. When allocating refunds, leave assigned payments on their position if the input contains
+no positive charge for it. Rent and lease advances can use money of their own year only (#806).
+WEG positions and other types keep only their assigned payments. A refund can use any money of its type, across years and
+month keys, before or after its value date.
 
-For 500,00 EUR rent due 03.03.2026, a yearless receipt of 400,00 EUR that day leaves 100,00 EUR open.
-The 100,00 EUR receipt on 15.08.2026 repays the 100,00 EUR refund of 15.05.2026. Only the March
-shortfall accrues interest, 3,64 EUR through 01.10.2026 at 6.27% per year.
+Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
+the same day. Once each share is fixed, give each claim the oldest eligible money in that order,
+preserving the shares of younger claims that need a particular year. Select overdue items by due date
+within the notice period or plan. Interest follows each item's dated payments through the reference
+date. A later payment reduces principal but leaves the interest balance intact through that date.
+With a refund, the notice can name a different item from the account page. Without refunds the
+ordinary allocation and interest are unchanged.
+
+Examples with all other charges paid and annual interest of 6.27% where shown
+
+- **Earlier credit (4).** With all 2026 rent paid by assigned payments, a receipt of 100,00 EUR on
+  28.12.2026 clears a refund of 100,00 EUR on 10.01.2027.
+- **Year end (6).** December rent of 500,00 EUR arrives on 28.12.2026. A refund of 50,00 EUR on
+  20.12.2026 is repaid on 30.12.2026 or 05.01.2027. Either way nothing remains open.
+- **Younger refund (7).** March rent of 500,00 EUR is paid without a year on 03.03.2026. An unpaid
+  refund of 100,00 EUR on 15.05.2026 owes 2,39 EUR interest through 01.10.2026. The same holds if
+  March receives 400,00 EUR on 03.03.2026 and the last 100,00 EUR on 15.08.2026.
+- **Assigned surplus (8).** A payment of 600,00 EUR assigned to December 2026 covers rent of 500,00 EUR
+  and clears the refund of 100,00 EUR on 10.01.2027.
+- **Older refund (9).** A receipt without a year of 500,00 EUR on 05.01.2027 first pays the refund of
+  50,00 EUR from 20.12.2026. January rent of 500,00 EUR due 03.01.2027 remains 50,00 EUR short with
+  0,14 EUR interest through 10.01.2027.
 
 The level counts per item. For each item that is overdue now, the service counts the
 already-issued notices of the same person -- for tenants restricted to the same lease, whichever

@@ -401,34 +401,46 @@ the same interest) on every day of the year, also across New Year.
   it; the item stores no year at all (`period_year` null, `is_dated_yearless`), where an item of an earlier notice stores the
   year 0 and the first of January of the year it was made in. The debtors of such a claim are the owners of the unit on its value date, so a refund valued on a day on which the unit
   had no owner is refused like any item of a period whose owners are unknown or changed (422 when the notice is made, 409 at
-  issue). Receipts without a year (a refund the other way) settle the oldest of these claims first; the sum of the items is
-  what the merged position was. The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
+  issue). The item key (`item_key`) carries the value date for such an item, so a refund counts as demanded
   per day, and two refunds of two days are never one item that the second raises to a higher level. A tenant statement
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
 - **Repayment across years (#1439).** Notices, draft checks and the deadline monitor use the entire lease
   across accounting scopes (#803), or one WEG unit within one scope and debtor group. Annual statements are unchanged.
 
-  1. Count all booked payments, even after the reference date. Leave assigned payments on their positions.
-  2. Net bookings without a year by type, month key and value date. A net payout is a refund due that day.
-     A net inflow is a receipt.
-  3. Start with the oldest refund. Use free receipts dated before it in its own year, then free receipts
-     from earlier years, newest first in each group. Next use later receipts of any year, earliest first.
-     Last, use earlier receipts in the same year, newest first, even if rent reopens. After each use, only
-     receipts left above the year's need are free. For lease rent and advances, subtract assigned overpayments
-     from open charges due through the reference date within each year and type, with a minimum need of zero.
-     Units and other types need no reserve.
-  4. Apply the usual annual lease set-off to remaining receipts on their original dates and assigned surplus.
-     Any unused amount stays credit of its year and type.
-  5. Show whole claims by due date within the selected period or plan. A December notice counts a January
-     repayment. Interest follows each item's dated payments up to the reference date.
+  Allocate each payment type separately. Assigned payments cover their own positions first. A position
+  claims its shortfall if due by the reference date. Net bookings without a year by month key and value
+  date. A net payout is a refund due that day. A later refund takes nothing until its value date.
 
-  If assigned payments cover all 2026 rent, a yearless receipt of 100,00 EUR on 28.12.2026 clears a refund
-  of 100,00 EUR on 10.01.2027. Nothing is overdue.
+  Count every booked receipt, even one valued after the reference date. A net receipt without a year
+  belongs to its value date's year. An assigned overpayment supplies only the excess, in the position's
+  year. Rent and lease advances can use money of their own year only (#806). WEG positions and other
+  types keep only their assigned payments. A refund can use any money of its type, across years and
+  month keys, before or after its value date.
 
-  If 500,00 EUR falls due on 03.03.2026 and a yearless receipt covers 400,00 EUR that day, March remains
-  100,00 EUR short. A refund of 100,00 EUR on 15.05.2026 is repaid by the receipt of 100,00 EUR on 15.08.2026.
-  At 6.27% per year, March interest through 01.10.2026 is 3,64 EUR.
+  Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
+  the same day. Once each share is fixed, give each claim the oldest eligible money in that order,
+  preserving the shares of younger claims that need a particular year. Select overdue items by due date
+  within the notice period or plan. Interest follows each item's dated payments through the reference
+  date. A later payment reduces principal but leaves the interest balance intact through that date.
+  With a refund, the notice can name a different item from the account page. Without refunds the
+  ordinary allocation and interest are unchanged.
+
+  Examples with all other charges paid and annual interest of 6.27% where shown
+
+  - **Earlier credit (4).** With all 2026 rent paid by assigned payments, a receipt of 100,00 EUR on
+    28.12.2026 clears a refund of 100,00 EUR on 10.01.2027.
+  - **Year end (6).** December rent of 500,00 EUR arrives on 28.12.2026. A refund of 50,00 EUR on
+    20.12.2026 is repaid on 30.12.2026 or 05.01.2027. Either way nothing remains open.
+  - **Younger refund (7).** March rent of 500,00 EUR is paid without a year on 03.03.2026. An unpaid
+    refund of 100,00 EUR on 15.05.2026 owes 2,39 EUR interest through 01.10.2026. The same holds if
+    March receives 400,00 EUR on 03.03.2026 and the last 100,00 EUR on 15.08.2026.
+  - **Assigned surplus (8).** A payment of 600,00 EUR assigned to December 2026 covers rent of 500,00 EUR
+    and clears the refund of 100,00 EUR on 10.01.2027.
+  - **Older refund (9).** A receipt without a year of 500,00 EUR on 05.01.2027 first pays the refund of
+    50,00 EUR from 20.12.2026. January rent of 500,00 EUR due 03.01.2027 remains 50,00 EUR short with
+    0,14 EUR interest through 10.01.2027.
+
 - **A refund that is paid back stays an item.** A claim that receipts have settled, also on its own day, stays listed with 0,00
   open: a draft that demanded it is refused at issue for its amount (409 `dunning_principal_changed`, the account holds 0,00
   open) and never as a position the account does not hold; it is no item of a new notice and the deadline monitor does not

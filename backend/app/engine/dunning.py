@@ -33,6 +33,7 @@ Money is ALWAYS Decimal, never float.
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -42,7 +43,7 @@ from app.engine.rounding import round_money
 
 from app.engine.mietkonto import (
     PT_SONDERZAHLUNG, TENANT_SOLL_TYPES, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput,
-    _set_off_surplus, _unassigned_groups, account_statement,
+    _surplus_lots, account_statement,
 )
 
 # ---------------------------------------------------------------------------
@@ -382,131 +383,131 @@ def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
                 yield from dated_positions(fragment)
 
 
-def _settle_yearless_group(
-    item: OpenItem, receipts: dict[date | None, Decimal], refunds: dict[date | None, Decimal],
-    need: dict[tuple[int, str], Decimal], as_of: date,
-) -> list[OpenItem]:
-    """Settle one type and month key, keeping each refund's dated payments for interest."""
+@dataclass
+class _Lot:
+    day: date | None
+    year: int | None
+    source: int
+    left: Decimal
+
+
+def _split_yearless(item: OpenItem, as_of: date) -> Iterable[OpenItem]:
+    """The statement already nets per type, month key and day. Keep zero days for draft rechecks."""
     zero = Decimal("0.00")
-    # Keep even a fully offset refund date for draft rechecks. Only the day's net can move.
-    for day in refunds.keys() & receipts.keys():
-        offset = min(refunds[day], receipts[day])
-        refunds[day] -= offset
-        receipts[day] -= offset
-
-    days = sorted(day for day, amount in receipts.items() if day is not None and amount)
-    remaining: dict[int, Decimal] = {}
-    for day in days:
-        remaining[day.year] = remaining.get(day.year, zero) + receipts[day]
-
-    result = []
-    for due, outstanding in sorted(refunds.items(), key=lambda entry: entry[0] or date.min):
-        paid: dict[date, Decimal] = {}
-        # Undated unit money comes first. An undated unit claim takes dated receipts oldest first.
-        if None in receipts:
-            take = min(outstanding, receipts[None])
-            receipts[None] -= take
-            outstanding -= take
-
-        def apply(pool: Iterable[date], *, free_only: bool = False) -> None:
-            nonlocal outstanding
-            if not outstanding:
-                return
-            for day in pool:
-                available = receipts[day]
-                if free_only:
-                    reserved = need.get((day.year, item.payment_type), zero)
-                    available = min(available, max(zero, remaining[day.year] - reserved))
-                take = min(outstanding, available)
-                if take:
-                    receipts[day] -= take
-                    remaining[day.year] -= take
-                    outstanding -= take
-                    paid[day] = paid.get(day, zero) + take
-                    if not outstanding:
-                        break
-
-        # In reverse date order, free receipts of this year precede those of earlier years.
-        if due is not None:
-            apply((day for day in reversed(days) if day < due), free_only=True)
-        apply(day for day in days if due is None or day > due)
-        if due is not None:
-            # Only this last step can take back money needed for earlier rent of the refund year.
-            apply(day for day in reversed(days) if day.year == due.year and day < due)
-        result.append(replace(item, soll=zero, ist=-outstanding, open_amount=outstanding, due_date=due,
-                              is_due=due is None or due <= as_of, payment_changes=tuple(sorted(paid.items()))))
-    return result
+    undated = item.ist
+    receipts = []
+    for day, net in item.payment_changes:
+        undated -= net
+        if net > 0:
+            receipts.append((day, net))
+        else:
+            yield replace(item, ist=net, open_amount=-net, due_date=day, is_due=day <= as_of, payment_changes=())
+    if undated:
+        yield replace(item, ist=undated, open_amount=-undated, payment_changes=())
+    if receipts:
+        amount = sum(net for _, net in receipts)
+        yield replace(item, ist=amount, open_amount=-amount, payment_changes=tuple(receipts))
 
 
-def _yearless_before_setoff(
-    items: tuple[OpenItem, ...], payments: list[PaymentInput], *, set_off_surplus: bool, as_of: date,
-) -> list[OpenItem]:
-    """Reserve due lease charges net of assigned surplus before settling yearless refunds (#1439)."""
-    need: dict[tuple[int, str], Decimal] = {}
-    if set_off_surplus:
-        for item in items:
-            if item.period_year is not None and item.payment_type in TENANT_SOLL_TYPES and (
-                    item.is_due or item.open_amount < 0):
-                key = (item.period_year, item.payment_type)
-                need[key] = need.get(key, Decimal("0.00")) + item.open_amount
-        need = {key: max(Decimal("0.00"), amount) for key, amount in need.items()}
+def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
+    """Allocate one payment type. Positions can draw on one year, refunds on every year (#1439)."""
+    zero = Decimal("0.00")
+    lots = []
+    claims = []
+    available: dict[int, Decimal] = {}
+    for index, item in enumerate(items):
+        # A plan or frozen draft may omit the charge for an assigned payment.
+        if item.is_credit and (item.period_year is None or item.soll > zero):
+            for day, amount in _surplus_lots(item):
+                year = item.period_year if item.period_year is not None else day.year if day else None
+                lots.append(_Lot(day, year, index, amount))
+                if annual and year is not None:
+                    available[year] = available.get(year, zero) + amount
+        elif item.is_arrears and item.is_due and due_day(item) is not None:
+            claims.append(index)
 
-    groups: dict[tuple[int | None, str], dict[str, dict[date | None, Decimal]]] = {}
-    for payment in payments:
-        if payment.period_year is not None or not payment.is_booked or payment.is_reversed or payment.is_reversal:
+    # First fix each share. Only positions consume the annual limit. A refund consumes
+    # the common total but can still switch years to leave a younger position its share.
+    claims.sort(key=lambda i: (due_day(items[i]), items[i].period_year is None,
+                               items[i].period_year or 0, items[i].period_month or 0))
+    remaining = sum((lot.left for lot in lots), zero)
+    shares = {}
+    for index in claims:
+        item = items[index]
+        paid = min(item.open_amount, remaining)
+        if item.period_year is not None:
+            paid = min(paid, available.get(item.period_year, zero))
+            if paid:
+                available[item.period_year] -= paid
+        shares[index] = paid
+        remaining -= paid
+
+    # What remains of each annual limit is the most refunds may take from that year.
+    # Both queues reference the same lots. The statement lists yearless keys first,
+    # then positions in year/month order, which breaks ties on the same value date.
+    all_lots = deque(sorted(lots, key=lambda lot: (lot.day or date.min, lot.source)))
+    by_year: dict[int, deque[_Lot]] = {}
+    for lot in all_lots:
+        if lot.year in available:
+            by_year.setdefault(lot.year, deque()).append(lot)
+
+    moved = [zero] * len(items)
+    changes = [dict(item.payment_changes) for item in items]
+    for index, need in shares.items():
+        if not need:
             continue
-        by_direction = groups.setdefault((payment.period_month, payment.payment_type), {"IN": {}, "OUT": {}})
-        by_day = by_direction[payment.direction]
-        by_day[payment.value_date] = by_day.get(payment.value_date, Decimal("0.00")) + payment.amount
+        year = items[index].period_year
+        pool = all_lots if year is None else by_year[year]
+        while need:
+            lot = pool[0]
+            take = min(need, lot.left)
+            if year is None and lot.year in available:
+                take = min(take, available[lot.year])
+                available[lot.year] -= take
+            if not take:
+                pool.popleft()
+                continue
+            lot.left -= take
+            need -= take
+            for row, delta in ((index, take), (lot.source, -take)):
+                moved[row] += delta
+                if lot.day is not None:
+                    changes[row][lot.day] = changes[row].get(lot.day, zero) + delta
 
-    result = []
-    for item in items:
-        group = groups.get((item.period_month, item.payment_type)) if item.period_year is None else None
-        if group is None:
-            result.append(item)
-            continue
-        receipts, refunds = group["IN"], group["OUT"]
-        # The statement's undated tenant bucket cannot participate in a dated allocation.
-        if set_off_surplus:
-            undated = receipts.pop(None, Decimal("0.00")) - refunds.pop(None, Decimal("0.00"))
-            if undated:
-                result.append(replace(item, ist=undated, open_amount=-undated, payment_changes=()))
-        result.extend(_settle_yearless_group(item, receipts, refunds, need, as_of))
-        surplus = sorted(((day, amount) for day, amount in receipts.items() if amount),
-                         key=lambda entry: entry[0] or date.min)
-        if surplus:
-            ist = sum((amount for _, amount in surplus), Decimal("0.00"))
-            dated = [(day, amount) for day, amount in surplus if day is not None]
-            credits = _unassigned_groups(ist, dated, None) if set_off_surplus else [(ist, dated, False)]
-            result.extend(replace(item, ist=held, open_amount=-held, payment_changes=tuple(changes))
-                          for held, changes, _ in credits)
-    return result
+    for index, delta in enumerate(moved):
+        if delta:
+            item = items[index]
+            items[index] = replace(item, ist=item.ist + delta, open_amount=item.open_amount - delta,
+                                   payment_changes=tuple(sorted((d, a) for d, a in changes[index].items() if a)))
+    return items
 
 
 def dunning_account(
     charges: list[ExpectedCharge], payments: list[PaymentInput], *, as_of: date,
     set_off_surplus: bool = False, include_payment_dates: bool = False,
 ) -> MietkontoResult:
-    """Allocate one debtor's account independently of any notice period (#1439).
-
-    Every booked payment counts, including those valued after the reference date. Yearless receipts settle
-    yearless refunds of their type and month key, oldest first across years, before the #806 annual set-off
-    uses any remaining receipts of that year for its assigned dues. All payments of the lease count,
-    including other accounting scopes (#803). Unit callers supply one scope and one debtor group.
-    """
+    """Allocate the entire lease across scopes, or one unit's debtor group, before selecting a period."""
     if not any(p.period_year is None and p.direction == "OUT" and p.is_booked
                and not p.is_reversed and not p.is_reversal for p in payments):
         result = account_statement(charges, payments, as_of=as_of, set_off_surplus=set_off_surplus,
                                    include_payment_dates=include_payment_dates)
         return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
 
-    result = account_statement(charges, payments, as_of=as_of,
-                               include_payment_dates=include_payment_dates or set_off_surplus)
-    items = _yearless_before_setoff(result.open_items, payments, set_off_surplus=set_off_surplus, as_of=as_of)
-    if set_off_surplus:
-        items = _set_off_surplus(items, as_of)
-        if not include_payment_dates:
-            items = [item if item.period_year is None else replace(item, payment_changes=()) for item in items]
+    result = account_statement(charges, payments, as_of=as_of, include_payment_dates=True)
+    groups: dict[str, list[OpenItem]] = {}
+    for item in result.open_items:
+        group = groups.setdefault(item.payment_type, [])
+        if item.period_year is None:
+            group.extend(_split_yearless(item, as_of))
+        else:
+            group.append(item)
+
+    items = []
+    for kind, group in groups.items():
+        for item in _allocate_type(group, set_off_surplus and kind in TENANT_SOLL_TYPES):
+            if not include_payment_dates and item.period_year is not None:
+                item = replace(item, payment_changes=())
+            items.append(item)
     due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
     return replace(result, open_items=tuple(items), due_balance=due_balance,
                    not_yet_due_balance=result.balance - due_balance)
