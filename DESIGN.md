@@ -893,14 +893,26 @@ Sonnenhof mit Vorderhaus und Seitenflügel“ (tenant Ada Synthetisch), whose Gi
 Abrechnungskreis; its captures are taken after „Finalisieren“ was refused. The viewport is
 1440 px or 360 px wide and as tall as the page, 1024 px for the breakpoint. „Before“ is
 `main`, which has the earlier shell, against the same data and API. The creation-form
-captures list only the drafts of the property below the form. „Abrechnung für … finalisieren?“
+captures filter the list by the property and by „Entwurf“ and so show only the drafts of the
+property below the form. The „After“ list captures use the same two filters, because the
+capture database also holds finalised copies of the statement; the „Before“ list captures
+are unfiltered. The preview captures show a draft with a confirmed data basis and no saved
+calculation. „Abrechnung für … finalisieren?“
 is a `window.confirm`, which a browser capture does not show: the „finalize“ captures are
 taken right before the click, with the focus on „Finalisieren“. On `main`, „Kostenposition
 und Beleg ansehen“ is a link to the cost entry, which the „evidence“ captures show; its
 „return“ captures follow the browser Back. The „After“ return captures show the focus ring
 on „Kostenposition und Beleg ansehen“ after a keyboard return from „Zurück zur
 Kostenaufstellung“. The finalised captures are taken after a reload of the finalised
-statement.
+statement. The heating captures have no „Before“ counterpart. They show the draft of
+the successor Ivo Inhaber (from 01.07.2026) of a third property, „Heizhaus am Wasserturm mit
+Vorderhaus und Seitenflügel in der Lindenstraße“, with a confirmed Heizung zentral of
+4.000,00 € for 2026, one meter of type HEIZUNG with two readings and a second unit without a
+meter; „Intern nach HeizkostenV abrechnen“ is ticked, with the consumption share 0,50, the
+base key „Wohnfläche (gespeicherte Einheitsbasis)“ and the meter type HEIZUNG. The table
+„Einheit / Zeitraum“, „Grundmenge“, „Verbrauch“ and „Quelle / Hinweis“ lists three periods
+(two for the unit with the tenant change, one for the unit without a meter) and stacks its
+labelled rows at 360 px.
 
 | Synthetic browser capture | 1440 px | 360 px |
 | --- | --- | --- |
@@ -924,6 +936,7 @@ statement.
 | After, with „Zu den Bankkonten“ | [View](docs/assets/design/settlement-draft-review/after-blocked-1440.png) | [View](docs/assets/design/settlement-draft-review/after-blocked-360.png) |
 | Before, finalised statement after a reload | [View](docs/assets/design/settlement-draft-review/before-final-1440.png) | [View](docs/assets/design/settlement-draft-review/before-final-360.png) |
 | After | [View](docs/assets/design/settlement-draft-review/after-final-1440.png) | [View](docs/assets/design/settlement-draft-review/after-final-360.png) |
+| After, internal heating inputs of a draft | [View](docs/assets/design/settlement-draft-review/after-heating-1440.png) | [View](docs/assets/design/settlement-draft-review/after-heating-360.png) |
 
 ### Page patterns
 
