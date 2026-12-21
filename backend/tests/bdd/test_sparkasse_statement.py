@@ -70,7 +70,7 @@ def split_layout(browser_world, tmp_path):
         assert await dialog.evaluate("e => e.scrollWidth <= e.clientWidth"), "split content overflows horizontally"
         description = page.locator(f'#{await dialog.get_attribute("aria-describedby")}')
         await expect(description).to_have_text(
-            "Anna Beispiel · 800,00 € · Eingang (IN). Splitbeträge immer positiv, z. B. 700,00."
+            "Anna Beispiel · 800,00 € · Eingang. Splitbeträge immer positiv, z. B. 700,00."
         )
         await expect(dialog.locator(".bank-selected-target").first).to_have_text(
             "Anna Beispiel · Einheit Wohnung 1 mit Wintergarten am langen Sonnenhof · ab 01.01.2026 (laufend)"
