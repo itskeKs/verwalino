@@ -763,7 +763,8 @@ still include the earlier second sentence about evaluating each document separat
 speichern“ stays disabled. The return captures show the focus ring on „Originalseiten ansehen“ after a keyboard return
 from „Zurück zur Aufteilung“, with „Beleg 3“ selected and that refused draft unchanged. The saved captures show
 „Aufteilung als Version 2 gespeichert.“ for pages 1–2 and 3–4 over version 1, with „Beleg 1“ selected; the 360 px
-capture is the same page resized after the save.
+capture is the same page resized after the save. The source and saved captures still show the sentence
+„Jeder Beleg wird dabei nur mit seinen eigenen Seiten ausgewertet.“, which the page no longer prints.
 
 | Synthetic browser capture | 1440 px | 360 px |
 | --- | --- | --- |
