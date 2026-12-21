@@ -36,7 +36,7 @@ const deferred = <T,>() => {
 const item: DeadlineItem = { property_id: "property", kind: "BK_ABRECHNUNG", status: "OVERDUE", reference: "Altes Objekt", due_date: "2025-12-31", detail: "Abrechnung fehlt", is_statutory: true, is_provisional: false };
 // The OFFENE_POSTEN rows of GET /api/fristen exactly as backend/app/engine/fristen.py emits them.
 const noOverdueItems: DeadlineItem = { kind: "OFFENE_POSTEN", reference: "Ueberfaellige offene Posten", due_date: null, status: "OK", is_statutory: false, is_provisional: false, property_id: null, detail: "Keine ueberfaelligen offenen Posten." };
-const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "DUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
+const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "OVERDUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
 const overdueCard = () => within(screen.getByRole("link", { name: /^Überfällige Posten/ }));
 const expectNoAllClear = () => {
   expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen ermittelt|Keine fälligen Vorgänge|Keine passenden Vorgänge|Kein Hausgeld im ausgewerteten Zeitraum/i)).toHaveLength(0);
@@ -138,6 +138,14 @@ it("preserves completed deadlines after a successful response", async () => {
   expect(await screen.findByText("Alle fälligen Fristen sind erledigt.")).toBeInTheDocument();
 });
 
+it("shows overdue open items with the overdue badge in the monitor", async () => {
+  vi.mocked(listFristen).mockResolvedValue([overdueItems(33)]);
+  render(<FristenmonitorPage />);
+  const row = within(await screen.findByRole("row", { name: /Überfällige offene Posten/ }));
+  expect(row.getByText("Überfällig", { exact: true })).toBeVisible();
+  expect(row.queryByText("Fällig", { exact: true })).toBeNull();
+});
+
 it("shows 0 and the zero copy on a fresh organization without a scope", async () => {
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
@@ -180,7 +188,7 @@ it("shows 0 again after switching from a WEG scope to a rental scope", async () 
   expect(overdueCard().getByText("0")).toBeInTheDocument();
 });
 
-it("shows the count of a DUE row in a rental and in a WEG scope", async () => {
+it("shows the count of an OVERDUE row in a rental and in a WEG scope", async () => {
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(listFristen).mockResolvedValue([overdueItems(33)]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
@@ -193,7 +201,7 @@ it("shows the count of a DUE row in a rental and in a WEG scope", async () => {
   }
 });
 
-it("reads the count from the text of a DUE row only, never from an OK row", async () => {
+it("reads the count from the text of an OVERDUE row only, never from an OK row", async () => {
   vi.mocked(listFristen).mockResolvedValue([{ ...noOverdueItems, detail: "Keine ueberfaelligen offenen Posten (Stand 2026-12-08)." }]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   await screen.findByText("keine offenen Posten");

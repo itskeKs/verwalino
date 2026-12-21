@@ -169,12 +169,17 @@ def overdue_items(world, weg, day):
     answer = world.act('GET', '/api/fristen', params={'reference_date': day, 'accounting_scope_id': weg['scope']})
     assert answer.status_code == 200, world.describe_response()
     row = next(item for item in answer.json() if item['kind'] == 'OFFENE_POSTEN')
-    return 0 if row['status'] == 'OK' else int(row['detail'].split()[0])
+    if row['status'] == 'OK':
+        return 0
+    assert row['status'] == 'OVERDUE', row
+    return int(row['detail'].split()[0])
 
 
-@given(parsers.parse('the Fristenmonitor of {day} counts its overdue items'), target_fixture='overdue_before')
+@given(parsers.parse('the Fristenmonitor of {day} reports a positive open-item count marked as overdue'), target_fixture='overdue_before')
 def overdue_before(world, weg, day):
-    return overdue_items(world, weg, iso(day))
+    count = overdue_items(world, weg, iso(day))
+    assert count > 0
+    return count
 
 
 @when(parsers.parse('the manager opens the Hausgeld account of unit {unit} from {start} to {end}'), target_fixture='account')

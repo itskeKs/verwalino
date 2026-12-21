@@ -46,7 +46,9 @@ Open **Heute** for open tasks through the next seven Berlin calendar days and du
 or overdue entries from the deadline monitor. **Objekt**, **Meine Aufgaben** and
 **Fristen** narrow the list. The organization-wide **Überfällige offene Posten**
 entry remains visible when you select a property. A positive count calls for action
-under **Fällig**. When deadline results are missing, the counts say so.
+under **Überfällig**, contributes one entry to **Fristen überfällig**, and shows the
+**Überfällig** status in the Fristenmonitor. **Überfällige Posten** displays the
+number of individual overdue items. When deadline results are missing, the counts say so.
 **Vorgänge suchen** matches names, titles and available
 record context, including lease dates in the displayed German date format. The task list has no total, so a count reads “auf dieser Seite” as soon
 as there is more than one page, and “weitere vorhanden” while another page follows.

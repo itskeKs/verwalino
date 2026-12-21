@@ -1,7 +1,7 @@
 /**
  * Fristenmonitor (M9) -- read-only overview of statutory and provisional
  * deadlines: §556 III BK deadline (hard), WEG/Wirtschaftsplan deadlines
- * (provisional [§18]), overdue open items + Beleg retention (informational).
+ * (provisional [§18]), overdue open items (overdue from one item on) + Beleg retention (informational).
  *
  * Sorted by urgency by the backend (OVERDUE -> DUE -> UPCOMING -> INFO -> OK).
  */
