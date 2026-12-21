@@ -33,6 +33,7 @@ Money is ALWAYS Decimal, never float.
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -40,7 +41,10 @@ from decimal import Decimal, localcontext
 
 from app.engine.rounding import round_money
 
-from app.engine.mietkonto import PT_SONDERZAHLUNG, ExpectedCharge, OpenItem
+from app.engine.mietkonto import (
+    PT_SONDERZAHLUNG, TENANT_SOLL_TYPES, ExpectedCharge, MietkontoResult, OpenItem, PaymentInput,
+    _surplus_lots, account_statement,
+)
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional defaults -- must be validated by legal.
@@ -243,12 +247,12 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
     Every position is listed, overdue or not, settled or in credit: the item of a draft may have left the overdue
     list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
     moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A booking without a year is
-    listed as the positions `dated_positions` makes of it, one per value date, as the draft was made. A key that two
+    listed as the positions `_dunning_positions` makes of it, one per value date, as the draft was made. A key that two
     positions share (two bookings without a year of one type and day) does not tell which one an item is, so it holds
     None: no single position, never one of them and never their sum. A key that is not listed is no position of the ledger.
     """
     owed: dict[tuple, Decimal | None] = {}
-    for position in (position for item in open_items for position in dated_positions(item)):
+    for position in _dunning_positions(open_items):
         key = open_item_identity(position)
         owed[key] = None if key in owed else open_principal(position.soll, position.ist)
     return owed
@@ -257,9 +261,9 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
 def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUID | None = None) -> list[ExpectedCharge]:
     """The Soll an owner draft keeps when its account is read again at issue: what the draft froze (#1065, #1127).
 
-    An owner draft stores no plan or levy ids that could derive the Soll once more (a draft in an accounting scope
-    stores them in its scope context, one without stores only its period), so the Soll of every item stays the one the
-    draft froze and only what was paid is read again. One charge per item, with the due date the draft froze. An item that has no Soll is no
+    An owner draft keeps its selected plan in its scope context or, for an unscoped draft, its own columns. The Soll of
+    every item stays the one the draft froze. One charge per item, with the due date the draft froze. Other months of a selected plan retain their live Soll
+    for refund allocation (`overlay_frozen_charges`). An item that has no Soll is no
     charge (a refund without a claim is made by its payment alone), and neither is an item that its due date tells apart
     (`item_key`: a special levy): its Soll is read from the live allocations, so that a month with several levies
     still splits what was paid oldest due first, and a levy that moved shows as the difference it is. The Soll of a unit
@@ -270,6 +274,18 @@ def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUI
                        amount=item.soll, owner_profile_id=owner_profile_id, due_date=item.due_date)
         for item in items if item.soll and "due_date" not in item_key(item)
     ]
+
+
+def overlay_frozen_charges(charges: list[ExpectedCharge], frozen_charges: list[ExpectedCharge]) -> list[ExpectedCharge]:
+    """Keep the frozen recurring claims and the live plan's other months for refund allocation (#1439).
+
+    An assigned receipt is available to settle a refund only above its known charge. The due date is part of the frozen
+    claim, so replace the recurring position by year, month and type, without matching on its due date. Special levies are
+    added independently from live allocations by the unit account.
+    """
+    frozen_keys = {(charge.period_year, charge.period_month, charge.payment_type) for charge in frozen_charges}
+    return [charge for charge in charges
+            if (charge.period_year, charge.period_month, charge.payment_type) not in frozen_keys] + frozen_charges
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +340,14 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
     if not claims:
         return [item]
     money = ([[None, -undated]] if undated < 0 else []) + receipts
+    settled, _ = _settle_refunds(item, claims, money)
+    return settled
+
+
+def _settle_refunds(item: OpenItem, claims: list[list], money: list[list]) -> tuple[list[OpenItem], list[tuple]]:
+    """Apply receipts in value-date order to the oldest refunds, returning both claims and unused receipts."""
     paid_with: list[list[tuple[date, Decimal]]] = [[] for _ in claims]
+    surplus = []
     claim = 0
     for day, amount in money:
         while amount > 0 and claim < len(claims):
@@ -335,11 +358,214 @@ def dated_positions(item: OpenItem) -> list[OpenItem]:
                 paid_with[claim].append((day, take))
             if not claims[claim][1]:
                 claim += 1
+        if amount > 0:
+            surplus.append((day, amount))
     return [
         replace(item, soll=Decimal("0.00"), ist=Decimal("0.00") - left, open_amount=left, due_date=day,
                 payment_changes=tuple(paid_with[index]))
         for index, (day, left) in enumerate(claims)
-    ]
+    ], surplus
+
+
+def _dunning_positions(open_items: Iterable[OpenItem]) -> Iterable[OpenItem]:
+    """Rejoin the dated fragments of a yearless position of one debtor and type for dunning (#1439).
+
+    A tenant statement separates these by calendar year and statement period, then sets off surplus against
+    assigned charges. Here only the remaining money is available to repay yearless refunds, oldest value date first
+    across the year end. Undated rows and already dated items retain their identities. Overlapping dates in separate
+    rows may mean ambiguous identities, so those rows are kept separate, as are rows that contain only credits.
+    """
+    groups: dict[tuple[str, int | None], list[OpenItem]] = {}
+    for item in open_items:
+        if (item.period_year is None and item.due_date is None and not item.soll
+                and item.payment_changes and sum((change for _, change in item.payment_changes), Decimal("0.00")) == item.ist):
+            groups.setdefault((item.payment_type, item.period_month), []).append(item)
+        else:
+            yield from dated_positions(item)
+
+    for fragments in groups.values():
+        changes = tuple(change for fragment in fragments for change in fragment.payment_changes)
+        if (len(fragments) > 1 and len({day for day, _ in changes}) == len(changes)
+                and any(change <= 0 for _, change in changes)):
+            ist = sum((fragment.ist for fragment in fragments), Decimal("0.00"))
+            yield from dated_positions(replace(fragments[0], ist=ist, open_amount=Decimal("0.00") - ist,
+                                               payment_changes=changes))
+        else:
+            for fragment in fragments:
+                yield from dated_positions(fragment)
+
+
+@dataclass
+class _Lot:
+    day: date | None
+    year: int | None
+    source: int
+    left: Decimal
+
+
+def _split_yearless(item: OpenItem, as_of: date) -> Iterable[OpenItem]:
+    """The statement already nets per type, month key and day. Keep zero days for draft rechecks."""
+    undated = item.ist
+    receipts = []
+    for day, net in item.payment_changes:
+        undated -= net
+        if net > 0:
+            receipts.append((day, net))
+        else:
+            yield replace(item, ist=net, open_amount=-net, due_date=day, is_due=day <= as_of, payment_changes=())
+    if undated:
+        yield replace(item, ist=undated, open_amount=-undated, payment_changes=())
+    if receipts:
+        amount = sum(net for _, net in receipts)
+        yield replace(item, ist=amount, open_amount=-amount, payment_changes=tuple(receipts))
+
+
+def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
+    """Allocate one payment type. Positions can draw on one year, refunds on every year (#1439)."""
+    zero = Decimal("0.00")
+    lots = []
+    claims = []
+    annual_only: dict[int | None, Decimal] = {}
+    shared_surplus: dict[int | None, Decimal] = {}
+    restricted_sources: set[int] = set()
+    for index, item in enumerate(items):
+        if item.is_credit:
+            # Assigned receipts without a charge are available for annual lease
+            # set-off, but never constitute surplus for paying a refund.
+            restricted = item.period_year is not None and item.soll <= zero
+            if restricted:
+                if not annual:
+                    continue
+                restricted_sources.add(index)
+            available = annual_only if restricted else shared_surplus
+            for day, amount in _surplus_lots(item):
+                year = item.period_year if item.period_year is not None else day.year if day else None
+                lots.append(_Lot(day, year, index, amount))
+                available[year] = available.get(year, zero) + amount
+        elif (item.is_arrears and item.is_due and due_day(item) is not None
+              and (annual or item.period_year is None)):
+            claims.append(index)
+
+    # Fix the oldest-first shares. Reserving annual-only money first minimizes
+    # the shared money each position needs, leaving as much as possible for
+    # refunds. Refunds consume the shared total without committing to a year.
+    claims.sort(key=lambda i: (due_day(items[i]), items[i].period_year is None,
+                               items[i].period_year or 0, items[i].period_month or 0))
+    shared_slack = sum(shared_surplus.values(), zero)
+    required_shared: dict[int, Decimal] = {}
+    shares = {}
+    for index in claims:
+        item = items[index]
+        year = item.period_year
+        if year is None:
+            paid = min(item.open_amount, shared_slack)
+            shared_slack -= paid
+        else:
+            restricted_paid = min(item.open_amount, annual_only.get(year, zero))
+            annual_only[year] = annual_only.get(year, zero) - restricted_paid
+            shared_paid = min(item.open_amount - restricted_paid, shared_slack, shared_surplus.get(year, zero))
+            if shared_paid:
+                required_shared[year] = required_shared.get(year, zero) + shared_paid
+                shared_surplus[year] -= shared_paid
+            shared_slack -= shared_paid
+            paid = restricted_paid + shared_paid
+        shares[index] = paid
+
+    # Choose the oldest feasible lots without changing any share. Refunds can
+    # use a year's shared surplus beyond its required annual payments. Annual
+    # positions may use their required shared money plus the uncommitted global
+    # slack, even when restricted money could have paid them instead.
+    # The queues reference the same lots. The statement's row order breaks ties.
+    all_lots: deque[_Lot] = deque()
+    by_year: dict[int, deque[_Lot]] = {}
+    for lot in sorted(lots, key=lambda lot: (lot.day or date.min, lot.source)):
+        if lot.source not in restricted_sources:
+            all_lots.append(lot)
+        if annual and lot.year is not None:
+            by_year.setdefault(lot.year, deque()).append(lot)
+
+    moved = [zero] * len(items)
+    changes = [dict(item.payment_changes) for item in items]
+    for index, need in shares.items():
+        if not need:
+            continue
+        year = items[index].period_year
+        pool = all_lots if year is None else by_year[year]
+        while need:
+            lot = pool[0]
+            take = min(need, lot.left)
+            if year is None:
+                take = min(take, shared_surplus[lot.year])
+                shared_surplus[lot.year] -= take
+            elif lot.source not in restricted_sources:
+                required = required_shared.get(year, zero)
+                take = min(take, required + shared_slack)
+                required_shared[year] = max(required - take, zero)
+                extra = max(take - required, zero)
+                shared_surplus[year] -= extra
+                shared_slack -= extra
+            if not take:
+                pool.popleft()
+                continue
+            lot.left -= take
+            need -= take
+            for row, delta in ((index, take), (lot.source, -take)):
+                moved[row] += delta
+                if lot.day is not None:
+                    changes[row][lot.day] = changes[row].get(lot.day, zero) + delta
+
+    for index, delta in enumerate(moved):
+        if delta:
+            item = items[index]
+            items[index] = replace(item, ist=item.ist + delta, open_amount=item.open_amount - delta,
+                                   payment_changes=tuple(sorted((d, a) for d, a in changes[index].items() if a)))
+    return items
+
+
+def dunning_account(
+    charges: list[ExpectedCharge], payments: list[PaymentInput], *, as_of: date,
+    set_off_surplus: bool = False, include_payment_dates: bool = False,
+) -> MietkontoResult:
+    """Allocate the entire lease across scopes, or one unit's debtor group, before selecting a period."""
+    if not any(p.period_year is None and p.direction == "OUT" and p.is_booked
+               and not p.is_reversed and not p.is_reversal for p in payments):
+        result = account_statement(charges, payments, as_of=as_of, set_off_surplus=set_off_surplus,
+                                   include_payment_dates=include_payment_dates)
+        return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
+
+    result = account_statement(charges, payments, as_of=as_of, include_payment_dates=True)
+    groups: dict[str, list[OpenItem]] = {}
+    for item in result.open_items:
+        group = groups.setdefault(item.payment_type, [])
+        if item.period_year is None:
+            group.extend(_split_yearless(item, as_of))
+        else:
+            group.append(item)
+
+    items = []
+    for kind, group in groups.items():
+        for item in _allocate_type(group, set_off_surplus and kind in TENANT_SOLL_TYPES):
+            if not include_payment_dates and item.period_year is not None:
+                item = replace(item, payment_changes=())
+            items.append(item)
+    due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
+    return replace(result, open_items=tuple(items), due_balance=due_balance,
+                   not_yet_due_balance=result.balance - due_balance)
+
+
+def select_dunning_period(result: MietkontoResult, period: tuple[date, date]) -> MietkontoResult:
+    """Select already allocated positions by due date; never change a position's principal.
+
+    Keep settled dated claims for draft rechecks and undated claims for the structured refusal. Totals
+    describe the selected rows of the dunning account, which need not equal the ordinary statement.
+    """
+    items = tuple(item for item in result.open_items if (
+        period[0] <= day <= period[1] if (day := due_day(item)) is not None else item.open_amount > 0))
+    soll = sum((item.soll for item in items), Decimal("0.00"))
+    ist = sum((item.ist for item in items), Decimal("0.00"))
+    due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
+    return replace(result, open_items=items, soll_total=soll, ist_total=ist, balance=soll - ist,
+                   due_balance=due_balance, not_yet_due_balance=soll - ist - due_balance)
 
 
 def find_overdue_items(
@@ -360,7 +586,7 @@ def find_overdue_items(
     """
     overdue: list[OverdueItem] = []
     undated: list[OpenItem] = []
-    for item in (position for open_item in open_items for position in dated_positions(open_item)):
+    for item in _dunning_positions(open_items):
         open_amount = open_principal(item.soll, item.ist)
         if open_amount <= Decimal("0"):
             continue

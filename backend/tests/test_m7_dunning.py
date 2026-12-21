@@ -1753,17 +1753,18 @@ async def test_t35_raw_sql_draft_total_and_provenance_consistency(client_a_admin
 
 @pytest.mark.asyncio
 async def test_t35_aggregated_open_item_overflow_returns_422(client_a_admin, m7_seed, monkeypatch):
-    from types import SimpleNamespace
+    from dataclasses import replace
     from app.engine.mietkonto import OpenItem
     from app.services import payment_service
+    allocate = payment_service.dunning_account
     item = OpenItem(2025, 3, 'KALTMIETE', Decimal('1000000000000.00'), Decimal('0'), Decimal('1000000000000.00'))
     calls = []
 
     def overflowing_statement(*args, **kwargs):
         calls.append(args)
-        return SimpleNamespace(open_items=[item])
+        return replace(allocate(*args, **kwargs), open_items=(item,))
 
-    monkeypatch.setattr(payment_service, 'account_statement', overflowing_statement)
+    monkeypatch.setattr(payment_service, 'dunning_account', overflowing_statement)
     response = await client_a_admin.post('/api/dunning/tenant', json=TestT35Interest.tenant_body(m7_seed))
     assert len(calls) == 1, 'Overflow must be injected into the canonical tenant statement'
     assert response.status_code == 422, response.text
@@ -1922,7 +1923,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0248"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0249"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:

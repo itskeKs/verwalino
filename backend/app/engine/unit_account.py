@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from app.engine.dunning import dunning_account, select_dunning_period
 from app.engine.fristen import FederalState, owner_installment_due_date
 from app.engine.mietkonto import (
     ExpectedCharge, OpenItem, OwnerAdvanceChargeInput, PT_HAUSGELD_VORSCHUSS, PT_SONDERZAHLUNG, PaymentInput,
@@ -356,7 +357,7 @@ def _due(charge: ExpectedCharge) -> date:
 
 def unit_account(
     charges: Sequence[ExpectedCharge], credits: Sequence[PaymentInput], holdings: Sequence[OwnerPeriodInput],
-    *, as_of: date, period: tuple[date, date], include_payment_dates: bool = False,
+    *, as_of: date, period: tuple[date, date], include_payment_dates: bool = False, for_dunning: bool = False,
 ) -> UnitAccount:
     """The account of one unit: `charges` are its claims (due dates set), `credits` what `credit_to_units` credited to it
     (booked payments carrying the payer, the period of each being its `credit_key`), `holdings` its uncorrected ownership rows.
@@ -389,7 +390,12 @@ def unit_account(
     entries: list[UnitItem] = []
     soll = ist = due_balance = not_yet_due = ZERO
     for group in sorted(groups, key=lambda g: (g is None, sorted(map(str, g or ())))):
-        result = account_statement(groups[group][0], groups[group][1], as_of=as_of, include_payment_dates=include_payment_dates)
+        charges, payments = groups[group]
+        if for_dunning:
+            allocated = dunning_account(charges, payments, as_of=as_of, include_payment_dates=include_payment_dates)
+            result = select_dunning_period(allocated, period)
+        else:
+            result = account_statement(charges, payments, as_of=as_of, include_payment_dates=include_payment_dates)
         entries += [UnitItem(item, group) for item in result.open_items]
         soll += result.soll_total
         ist += result.ist_total
