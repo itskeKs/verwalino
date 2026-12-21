@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import {
   getDunningNotice,
   issueDunningNotice,
@@ -17,6 +17,9 @@ import {
   listTenantProfiles,
   listOwnerProfiles,
   listPersons,
+  listLeases,
+  listUnits,
+  listProperties,
 } from "../api/endpoints";
 import type {
   DunningIncludedItem,
@@ -26,9 +29,13 @@ import type {
   Person,
 } from "../api/types";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
-import { ApiError } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { useAuth } from "../auth/useAuth";
+import { getOpenItemsContext, openItemsSessionKey, type DraftSelection } from "../lib/openItemsNavigation";
+import "./DunningJourney.css";
+import { OpenItemsBackLink } from "../components/OpenItemsBackLink";
 
 /**
  * An item without a year at all (null) that has a due date is a refund or payout dated by its value date (#1187). The year 0 is
@@ -102,6 +109,12 @@ function premiumRule(premium: 5 | 9) {
 export function DunningNoticeDetailPage() {
   const { dunningId } = useParams<{ dunningId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { session } = useAuth();
+  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const source = getOpenItemsContext(location.state, session);
+  const submitted = location.state?.draftSelection as DraftSelection | undefined;
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const requestId = useRef(0);
   const [notice, setNotice] = useState<DunningNotice | null>(null);
@@ -117,6 +130,34 @@ export function DunningNoticeDetailPage() {
   const [selectedBankId, setSelectedBankId] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const actionErrorRef = useRef<HTMLDivElement>(null);
+  const selection = submitted && notice && submitted.sessionKey === openItemsSessionKey(session) &&
+    notice.id === submitted.noticeId && notice.organization_id === session?.organization_id &&
+    notice.tenant_profile_id === submitted.tenantId && (notice.accounting_scope_id ?? null) === submitted.scopeId
+    ? submitted : undefined;
+  const [selectionDetails, setSelectionDetails] = useState<{ unit: string; scope: string } | null>(null);
+
+  // The notice response does not return the lease and requested period; show the
+  // verified browser selection only for the matching newly created notice.
+  useEffect(() => {
+    if (!selection) return;
+    let current = true;
+    Promise.all([
+      listLeases(), listUnits(), listProperties(),
+      selection.scopeId ? api.get<{ label: string }>(`/api/accounting-scopes/${encodeURIComponent(selection.scopeId)}?capability=read`) : Promise.resolve(null),
+    ]).then(([leases, units, properties, scope]) => {
+      if (!current) return;
+      const lease = leases.find(item => item.id === selection.leaseId && item.tenant_profile_id === selection.tenantId);
+      const unit = units.find(item => item.id === lease?.unit_id);
+      const property = properties.find(item => item.id === unit?.property_id);
+      setSelectionDetails({
+        unit: lease && unit && property ? `${property.name} · Einheit ${unit.number}${unit.location ? ` · ${unit.location}` : ""} · Vertrag ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : ""}` : "Mietvertrag nicht verfügbar",
+        scope: scope?.label ?? "Kein Abrechnungskreis gewählt",
+      });
+    }).catch(() => { if (current) setSelectionDetails({ unit: "Mietvertrag nicht verfügbar", scope: "Abrechnungskreis nicht verfügbar" }); });
+    return () => { current = false; };
+  }, [selection]);
+
+  useEffect(() => { if (!loading && notice && source) headingRef.current?.focus(); }, [loading, notice, source]);
 
   const reload = useCallback(() => {
     if (!dunningId) return;
@@ -182,11 +223,31 @@ export function DunningNoticeDetailPage() {
 
   const isDraft = notice?.status === "draft";
   const isIssued = notice?.status === "issued";
+  const scopeId = notice?.accounting_scope_id;
+  const grantKey = JSON.stringify([openItemsSessionKey(session), notice?.id, scopeId]);
+  const [scopeGrants, setScopeGrants] = useState<{ key: string; approve: boolean; prepare: boolean; failed: boolean } | null>(null);
+
+  // Approval and preparation are distinct live grants on a scoped draft.
+  useEffect(() => {
+    if (!isDraft || !canWrite || !scopeId) return;
+    let current = true;
+    const check = (capability: "approve" | "prepare") =>
+      api.get<{ id: string }>(`/api/accounting-scopes/${encodeURIComponent(scopeId)}?capability=${capability}`)
+        .then(scope => ({ allowed: scope.id === scopeId, failed: false }))
+        .catch(error => ({ allowed: false, failed: !(error instanceof ApiError && [403, 404].includes(error.status)) }));
+    void Promise.all([check("approve"), check("prepare")]).then(([approve, prepare]) => {
+      if (current) setScopeGrants({ key: grantKey, approve: approve.allowed, prepare: prepare.allowed, failed: approve.failed || prepare.failed });
+    });
+    return () => { current = false; };
+  }, [scopeId, grantKey, isDraft, canWrite]);
+  const grants = scopeGrants?.key === grantKey ? scopeGrants : null;
+  const canIssue = isDraft && canWrite && (!scopeId || grants?.approve);
+  const canDiscard = isDraft && canWrite && (!scopeId || grants?.prepare);
 
   // --- Actions ---
 
   async function handleIssue() {
-    if (!dunningId) return;
+    if (!dunningId || !canIssue) return;
     const confirmed = window.confirm(
       "Mahnung ausgeben? Nach der Ausgabe ist die Mahnung unveränderbar (GoBD). " +
         "Der Entwurf wird endgültig als Mahnung gespeichert. Die Ausstellung weist keine Zustellung nach.",
@@ -234,7 +295,7 @@ export function DunningNoticeDetailPage() {
   }
 
   async function handleDelete() {
-    if (!dunningId) return;
+    if (!dunningId || !canDiscard) return;
     const confirmed = window.confirm(
       notice?.accounting_scope_id
         ? "Entwurf verwerfen? Er bleibt mit seiner Zuordnung nachvollziehbar und kann nicht mehr ausgestellt werden."
@@ -279,7 +340,8 @@ export function DunningNoticeDetailPage() {
   const issuedAt = notice.issued_at ? formatDateTime(notice.issued_at) : null;
 
   return (
-    <div>
+    <div className="today dunning-journey">
+      {source && <p><OpenItemsBackLink source={source} /></p>}
       <p style={{ marginBottom: "0.5rem" }}>
         <Link to="/mahnungen" className="link">
           &larr; Alle Mahnungen
@@ -296,7 +358,7 @@ export function DunningNoticeDetailPage() {
           gap: "0.5rem",
         }}
       >
-        <h1 style={{ margin: 0 }}>
+        <h1 ref={headingRef} tabIndex={-1} style={{ margin: 0 }}>
           {LEVEL_LABELS[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}
@@ -341,6 +403,17 @@ export function DunningNoticeDetailPage() {
         </div>
       )}
 
+      {isDraft && <p className="muted">Dieser Entwurf ist noch nicht ausgestellt. Mit „Mahnung ausgeben“ wird die Mahnung unveränderbar gespeichert. Der E-Mail-Versand ist ein eigener Schritt nach der Ausgabe.</p>}
+      {selection && <section className="card dunning-context">
+        <h2>Auswahl beim Anlegen</h2>
+        <dl>
+          <dt>Mietvertrag</dt><dd>{selectionDetails?.unit ?? "Mietvertrag wird geladen…"}</dd>
+          <dt>Abrechnungskreis</dt><dd>{selectionDetails?.scope ?? "Abrechnungskreis wird geladen…"}</dd>
+          <dt>Zeitraum</dt><dd>{formatDate(selection.periodStart)} – {formatDate(selection.periodEnd)}</dd>
+          {selection.referenceDate && <><dt>Gewählter Stichtag</dt><dd>{formatDate(selection.referenceDate)}</dd></>}
+          {source && source.leaseId === selection.leaseId && source.scopeId === selection.scopeId && source.periodStart === selection.periodStart && source.periodEnd === selection.periodEnd && <><dt>Zeitraumsaldo der Liste</dt><dd>{source.periodBalance}</dd></>}
+        </dl>
+      </section>}
       {/* Detail card */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Übersicht</h2>
@@ -357,7 +430,7 @@ export function DunningNoticeDetailPage() {
               </td>
             </tr>
             <tr>
-              <td>Ausstellungsdatum</td>
+              <td>{isDraft ? "Vorgesehenes Ausstellungsdatum" : "Ausstellungsdatum"}</td>
               <td>{formatDate(notice.issue_date)}</td>
             </tr>
             <tr>
@@ -549,7 +622,7 @@ export function DunningNoticeDetailPage() {
 
       {isIssued && notice.id === dunningId && <MailDispatch kind="dunning" documentId={notice.id} />}
 
-      {isDraft && bankChoices && (
+      {canIssue && bankChoices && (
         <div style={{ marginBottom: "1rem", maxWidth: "32rem" }}>
           <label htmlFor="dunning-bank-account" style={{ display: "block", marginBottom: "0.25rem" }}>
             Zielkonto für die Zahlung
@@ -569,6 +642,9 @@ export function DunningNoticeDetailPage() {
         </div>
       )}
 
+      {isDraft && canWrite && scopeId && !grants && <p role="status">Berechtigungen werden geprüft…</p>}
+      {isDraft && canWrite && grants?.failed && <p role="alert" className="error-text">Berechtigungen konnten nicht vollständig geprüft werden. Laden Sie die Seite erneut.</p>}
+      {isDraft && !canIssue && !canDiscard && (!canWrite || (grants && !grants.failed)) && <p className="muted">Sie können diesen Entwurf einsehen.</p>}
       {/* Action buttons */}
       <div
         style={{
@@ -578,8 +654,7 @@ export function DunningNoticeDetailPage() {
           flexWrap: "wrap",
         }}
       >
-        {isDraft && (
-          <>
+        {canIssue && (
             <button
               className="btn btn--primary"
               onClick={handleIssue}
@@ -587,6 +662,8 @@ export function DunningNoticeDetailPage() {
             >
               {actionLoading ? "Ausgeben…" : "Mahnung ausgeben"}
             </button>
+        )}
+        {canDiscard && (
             <button
               className="btn"
               onClick={handleDelete}
@@ -595,7 +672,6 @@ export function DunningNoticeDetailPage() {
             >
               {notice.accounting_scope_id ? "Entwurf verwerfen" : "Entwurf löschen"}
             </button>
-          </>
         )}
         {isIssued && (
           <button

@@ -21,7 +21,7 @@ const CONTRACT = {
   dunningNew: '+ Neue Mahnung', dunningOwner: 'Eigentümer *',
   dunningProperty: 'WEG-Objekt *', referenceDate: 'Stichtag',
   dunningStart: 'Zeitraum von *', dunningEnd: 'Zeitraum bis *',
-  dunningCreate: 'Mahnung erstellen',
+  dunningCreate: 'Entwurf anlegen',
 };
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 const field = (root, name) => root.getByLabel(name, { exact: true });

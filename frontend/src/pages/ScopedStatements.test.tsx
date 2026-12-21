@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { MietkontoPage } from "./MietkontoPage";
 import { OpenItemsPage } from "./OpenItemsPage";
 import * as endpoints from "../api/endpoints";
+import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
 
 vi.mock("../api/endpoints", () => ({
   listLeases: vi.fn(), listTenantProfiles: vi.fn(), listOwnerProfiles: vi.fn(), listPersons: vi.fn(),
@@ -77,4 +78,38 @@ it("never turns a blocked open-items query into an empty success and can retry t
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2025-12-31" } });
   await waitFor(() => expect(screen.queryByText(/Keine offenen Posten/)).toBeNull());
+});
+
+
+it.each(["READ_ONLY", "CLERK"])("offers %s with only read access the selected rent account and no reminder preparation", async role => {
+  vi.mocked(endpoints.allLeaseOpenItems).mockResolvedValue([{ lease_agreement_id: "lease", items: [{ period_year: 2026, period_month: 4, payment_type: "KALTMIETE", soll: "900.00", ist: "800.00", open_amount: "100.00" }] }] as never);
+  vi.mocked(endpoints.leaseStatement).mockResolvedValue({ ...statement, dunning_notices: [], other_scope_ist: null });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://test");
+    if (url.searchParams.get("capability") === "prepare") return new Response(JSON.stringify({ detail: "Not accessible" }), { status: 404 });
+    const scope = { id: "scope", property_id: "property", label: "Lesebereich", scope_type: "MIET", valid_from: "2025-01-01", valid_to: null };
+    return new Response(JSON.stringify(url.pathname.endsWith("/scope") ? scope : { items: [scope], next_cursor: null }));
+  }));
+  const auth = { loading: false, session: { role, organization_id: "org", user_id: "reader" } } as AuthContextValue;
+  render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/offene-posten"]}><Routes>
+    <Route path="/offene-posten" element={<OpenItemsPage />} />
+    <Route path="/mietkonto" element={<MietkontoPage />} />
+  </Routes></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.change(await screen.findByLabelText("Zeitraum von *"), { target: { value: "2026-04-01" } });
+  fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-04-30" } });
+  await screen.findByRole("option", { name: /Lesebereich/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Zum Mietkonto" }));
+  expect(await screen.findByLabelText("Mietvertrag *")).toHaveValue("lease");
+  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
+  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(endpoints.leaseStatement).toHaveBeenCalledWith("lease", "2026-04-01", "2026-04-30", "scope", expect.any(String));
+  fireEvent.click(screen.getByRole("link", { name: /Zurück zu den offenen Posten/ }));
+  const link = await screen.findByRole("link", { name: "Zum Mietkonto" });
+  await waitFor(() => expect(link).toHaveFocus());
+  expect(screen.queryByRole("link", { name: "Mahnentwurf vorbereiten" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Mahnung erstellen" })).toBeNull();
 });

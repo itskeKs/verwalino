@@ -1,4 +1,5 @@
 """Bind the responsive dunning notice journey to the shared browser steps."""
+import os
 from pathlib import Path
 import re
 
@@ -6,7 +7,7 @@ from playwright.async_api import expect
 from pytest_bdd import scenarios, given, when, then, parsers
 
 from tests.bdd.steps.browser_common import browser_step, button, field, submit
-from tests.bdd.steps.browser_setup import bank_account, create, rental
+from tests.bdd.steps.browser_setup import bank_account, create, rental, sparkasse_rental
 from tests.bdd.test_weg_settlement import create_balance_world
 from tests.bdd.test_weg_settlement import dated_owners as create_dated_owners
 
@@ -21,7 +22,7 @@ def dated_owners(world, seed_data):
 async def create_and_open(browser, kind):
     pattern = re.compile(r'/api/dunning/[0-9a-f-]+$')
     async with browser.page.expect_response(lambda response: response.request.method == 'GET' and pattern.search(response.url)) as first_read:
-        notice = await submit(browser, 'Mahnung erstellen', f'/api/dunning/{kind}')
+        notice = await submit(browser, 'Entwurf anlegen', f'/api/dunning/{kind}')
     response = await first_read.value
     assert response.status == 200, f'First draft detail read: {response.status} {await response.text()}'
     assert (await response.json())['id'] == notice['id']
@@ -104,8 +105,8 @@ def submit_early_owner_notice(browser_world, july_plan, width):
                 await field(b.page, label).fill(value)
         await b.page.get_by_label('Abrechnungskreis suchen', exact=True).fill('WEG Gartenstraße')
         await b.select('Abrechnungskreis', w['scope'])
-        await button(b.page, 'Mahnung erstellen').scroll_into_view_if_needed()
-        return await submit(b, 'Mahnung erstellen', '/api/dunning/owner', status=422)
+        await button(b.page, 'Entwurf anlegen').scroll_into_view_if_needed()
+        return await submit(b, 'Entwurf anlegen', '/api/dunning/owner', status=422)
 
     w['refusal'] = b.run(submit_early())
 
@@ -206,8 +207,8 @@ async def submit_without_scope(browser_world, width):
         'Abrechnungskreis': '',
     }
     await expect(field(b.page, 'Abrechnungskreis')).to_have_value('')
-    await button(b.page, 'Mahnung erstellen').scroll_into_view_if_needed()
-    await submit(b, 'Mahnung erstellen', '/api/dunning/tenant', status=409)
+    await button(b.page, 'Entwurf anlegen').scroll_into_view_if_needed()
+    await submit(b, 'Entwurf anlegen', '/api/dunning/tenant', status=409)
 
 
 @then('the form explains the accounting scope requirement in German and no draft exists')
@@ -242,7 +243,7 @@ async def visible_scope_refusal(browser_world):
 async def retry_with_scope(browser_world):
     await browser_world.scope()
     # June rent of 850 EUR was paid 100 EUR into the first scope's account and 900 EUR into the second one's.
-    await submit(browser_world, 'Mahnung erstellen', '/api/dunning/tenant', status=422)
+    await submit(browser_world, 'Entwurf anlegen', '/api/dunning/tenant', status=422)
 
 
 @then('the form reports that nothing is overdue for June and no draft exists')
@@ -289,14 +290,15 @@ async def submit_fee(browser, kind, fee, tmp_path):
     page = browser.page
     await field(page, "Mahngebühr (Override)").fill(fee)
     async with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/api/dunning/{kind}")) as pending:
-        await button(page, "Mahnung erstellen").click()
+        await button(page, "Entwurf anlegen").click()
     response = await pending.value
     if response.status == 201:
         await browser.row("Mahngebühr", "0,00 €")
         await page.get_by_role("cell", name="Mahngebühr", exact=True).scroll_into_view_if_needed()
     else:
         await expect(page.get_by_role("alert")).to_be_visible()
-    await page.screenshot(path=str(tmp_path / f"fee-{kind}-{page.viewport_size['width']}.png"), full_page=True)
+    if os.environ.get("VERWALINO_CAPTURE_DESIGN") == "1":
+        await page.screenshot(path=str(tmp_path / f"fee-{kind}-{page.viewport_size['width']}.png"), full_page=True)
     assert response.status == 201, await response.text()
     browser.world.data["zero_fee_notice"] = (await response.json())["id"]
 
@@ -428,3 +430,119 @@ def january_and_february_notice(world):
 def combined_notice_is_level_two(world):
     notice = world.data["combined_notice"]
     assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == (2, "2.50", "1402.50")
+
+
+@given("Anna Beispiel paid 800 EUR of 900 EUR for April 2026 at Musterhaus")
+def musterhaus(world, seed_data):
+    sparkasse_rental(world, seed_data, property_name="Musterhaus")
+    for kind, amount in (("KALTMIETE", "650.00"), ("NK_VORAUSZAHLUNG", "150.00")):
+        payment = create(world, "/api/payments", {
+            "accounting_scope_id": world.data["scope"]["id"],
+            "bank_account_id": world.data["account"]["id"], "tenant_profile_id": world.data["tenants"][0]["id"],
+            "lease_agreement_id": world.data["leases"][0]["id"], "amount": amount,
+            "direction": "IN", "value_date": "2026-04-07", "payment_type": kind,
+            "period_year": 2026, "period_month": 4,
+        })
+        assert world.act("POST", f"/api/payments/{payment['id']}/book").status_code == 200
+
+
+@when(parsers.parse("the manager reviews Anna's April open items at {width:d} px"))
+@browser_step
+async def review_april(browser_world, width):
+    page = browser_world.page
+    await page.set_viewport_size({"width": width, "height": 900})
+    await browser_world.visit("/offene-posten")
+    await field(page, "Zeitraum von *").fill("2026-04-01")
+    await field(page, "Zeitraum bis *").fill("2026-04-30")
+    await browser_world.scope()
+    await button(page, "Offene Posten laden").click()
+
+
+async def april_item(browser, *, returned=False):
+    page = browser.page
+    await expect(page.get_by_text("Zeitraumsaldo: 100,00 €", exact=True)).to_be_visible()
+    await expect(page.get_by_role("heading", name=re.compile("Anna Beispiel.*Musterhaus.*Wohnung 1"))).to_be_visible()
+    await expect(field(page, "Zeitraum von *")).to_have_value("2026-04-01")
+    await expect(field(page, "Zeitraum bis *")).to_have_value("2026-04-30")
+    await expect(page.get_by_role("combobox", name="Abrechnungskreis", exact=True)).to_have_value(browser.world.data["scope"]["id"])
+    link = page.get_by_role("link", name="Mahnentwurf vorbereiten")
+    if returned:
+        await expect(link).to_be_focused()
+        await expect(link).to_be_in_viewport()
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    return link
+
+
+@then("the period balance is 100 EUR and cancelling preparation restores the filtered item")
+@browser_step
+async def cancel_april(browser_world):
+    link = await april_item(browser_world)
+    await link.press("Enter")
+    await expect(field(browser_world.page, "Stichtag")).to_be_visible()
+    await expect(browser_world.page.get_by_role("heading", name="Auswahl aus den offenen Posten")).to_be_visible()
+    await browser_world.page.reload()
+    await expect(browser_world.page.get_by_role("combobox", name="Mietvertrag *", exact=True)).to_have_value(browser_world.world.data["leases"][0]["id"])
+    await browser_world.page.go_back()
+    await april_item(browser_world, returned=True)
+    await browser_world.page.keyboard.press("Enter")
+    await field(browser_world.page, "Stichtag").fill("2026-11-01")
+    await button(browser_world.page, "Abbrechen").click()
+    await april_item(browser_world, returned=True)
+
+
+@when("the manager prepares Anna's April draft as of 1 November 2026")
+@browser_step
+async def draft_april(browser_world):
+    page = browser_world.page
+    await page.keyboard.press("Enter")
+    data = browser_world.world.data
+    await expect(page.get_by_role("combobox", name="Mieter *", exact=True)).to_have_value(data["tenants"][0]["id"])
+    await expect(page.get_by_role("combobox", name="Mietvertrag *", exact=True)).to_have_value(data["leases"][0]["id"])
+    await expect(page.get_by_role("combobox", name="Abrechnungskreis", exact=True)).to_have_value(data["scope"]["id"])
+    await expect(field(page, "Zeitraum von *")).to_have_value("2026-04-01")
+    await expect(field(page, "Zeitraum bis *")).to_have_value("2026-04-30")
+    recipient = await page.get_by_role("combobox", name="Empfängertyp *", exact=True).bounding_box()
+    tenant = await page.get_by_role("combobox", name="Mieter *", exact=True).bounding_box()
+    assert recipient and tenant
+    if page.viewport_size["width"] >= 1024:
+        assert recipient["y"] == tenant["y"] and recipient["x"] < tenant["x"], (recipient, tenant)
+    else:
+        assert recipient["x"] == tenant["x"] and recipient["y"] < tenant["y"], (recipient, tenant)
+    await field(page, "Stichtag").fill("2026-11-01")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    notice = await create_and_open(browser_world, "tenant")
+    assert notice["tenant_profile_id"] == data["tenants"][0]["id"]
+    assert notice["accounting_scope_id"] == data["scope"]["id"]
+    assert notice["interest_snapshot"]["reference_date"] == "2026-11-01"
+    data["april_draft"] = notice["id"]
+
+
+@then("the saved draft shows 100 EUR overdue principal separately from interest after reload")
+@browser_step
+async def saved_april(browser_world):
+    page = browser_world.page
+    await page.reload()
+    await expect(page.get_by_role("heading").get_by_text("Entwurf", exact=True)).to_be_visible()
+    await browser_world.row("Hauptforderung (Rückstand)", "100,00 €")
+    await expect(page.get_by_role("row", name=re.compile(r"^Verzugszinsen \d+,\d{2} €"))).to_be_visible()
+    selection = page.locator("section").filter(has=page.get_by_role("heading", name="Auswahl beim Anlegen"))
+    for text in ("Musterhaus", "Wohnung 1", browser_world.world.data["scope"]["label"],
+                 "01.04.2026", "30.04.2026", "01.11.2026"):
+        await expect(selection).to_contain_text(text)
+    await browser_world.row("Empfänger", "Mieter: Anna Beispiel")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@then("the manager can return to Anna's April item")
+@browser_step
+async def return_april(browser_world):
+    await browser_world.page.get_by_role("link", name="Zurück zu den offenen Posten").click()
+    await april_item(browser_world, returned=True)
+
+
+@then("Anna has only one reminder draft")
+def only_april_draft(world):
+    rows = world.act("GET", "/api/dunning", params={"tenant_profile_id": world.data["tenants"][0]["id"]})
+    assert rows.status_code == 200 and [(row["id"], row["status"]) for row in rows.json()] == [
+        (world.data["april_draft"], "draft")
+    ], rows.text

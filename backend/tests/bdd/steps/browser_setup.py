@@ -14,13 +14,13 @@ def create(world, path, payload, *, keyed=False):
     return response.json()
 
 
-def rental(world, seed_data, *, count=1, advance="150.00", deposit=None):
+def rental(world, seed_data, *, count=1, advance="150.00", deposit=None, property_name=None):
     world.actor = world.administrator_of("Verwaltung Alpha")
     world.actor_organization = "Verwaltung Alpha"
     user_id = str(seed_data["user_a_admin_id"])
     # Long but stable names exercise real option labels and table rows.
     suffix = hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8]
-    property_name = f"Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel {suffix}"
+    property_name = property_name or f"Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel {suffix}"
     home = create(world, "/api/properties", {
         "name": property_name, "management_type": "MIET", "street": "Sonnenweg 5", "zip_code": "12345", "city": "Teststadt",
         "data_audience": {"label": property_name, "reason": "Synthetic browser acceptance", "grants": [{"user_id": user_id, "capabilities": ["read", "prepare", "approve", "export"], "reason": "Synthetic browser acceptance"}]},
@@ -78,8 +78,8 @@ def statement_account(world, seed_data):
 
 
 @given("Anna Beispiel's rental account and the January to October Sparkasse statement")
-def sparkasse_rental(world, seed_data):
-    rental(world, seed_data, advance="150.00")
+def sparkasse_rental(world, seed_data, *, property_name=None):
+    rental(world, seed_data, advance="150.00", property_name=property_name)
     person = world.data["people"][0]
     response = world.act("PUT", f"/api/persons/{person.id}", json={
         "first_name": "Anna", "last_name": "Beispiel", "iban": "DE89370400440532013000",

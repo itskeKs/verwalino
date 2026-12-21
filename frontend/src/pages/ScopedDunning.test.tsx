@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
 import { DunningNoticesPage } from "./DunningNoticesPage";
 import { DunningNoticeDetailPage } from "./DunningNoticeDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { OpenItemsPage } from "./OpenItemsPage";
+import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
 
-vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: "CLERK", organization_id: "org" } }) }));
+vi.mock("../auth/useAuth", async importOriginal => ({ ...await importOriginal<typeof import("../auth/useAuth")>(), useAuth: () => ({ session: { role: "CLERK", organization_id: "org", user_id: "user" } }) }));
 vi.mock("../api/endpoints", () => ({
-  getDunningSettings: vi.fn(),
+  getDunningSettings: vi.fn(), allLeaseOpenItems: vi.fn(),
   listDunningNotices: vi.fn(), createDunningForTenant: vi.fn(), createDunningForOwner: vi.fn(),
   listTenantProfiles: vi.fn(), listOwnerProfiles: vi.fn(), listPersons: vi.fn(), listLeases: vi.fn(),
   listProperties: vi.fn(), listUnits: vi.fn(), listEconomicPlans: vi.fn(), getDunningNotice: vi.fn(), issueDunningNotice: vi.fn(),
@@ -31,7 +34,7 @@ beforeEach(() => {
   resolved("listDunningNotices", []);
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const url = new URL(input, "http://test");
-    if (url.pathname.endsWith("/scope")) { expect(url.searchParams.get("capability")).toBe("prepare"); return new Response(JSON.stringify(scope)); }
+    if (url.pathname.endsWith("/scope")) { expect(["prepare", "approve"]).toContain(url.searchParams.get("capability")); return new Response(JSON.stringify(scope)); }
     expect(url.searchParams.get("capability")).toBe("prepare");
     if (url.searchParams.get("property_id") !== "property") return new Response(JSON.stringify({ items: [], next_cursor: null }));
     return new Response(JSON.stringify({ items: [{ ...scope, scope_type: url.searchParams.get("scope_type") }], next_cursor: null }));
@@ -43,21 +46,61 @@ it("preserves and displays the open-items scope, retains it after an error, and 
   render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&period_start=2025-01-01&period_end=2025-12-31&accounting_scope_id=scope"]}><DunningNoticesPage /></MemoryRouter>);
   const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
   await waitFor(() => expect(selector).toHaveValue("scope"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Mahnung erstellen" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
   for (const invalid of ["abc", "2.500"]) {
     fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: invalid } });
-    fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Mahngebühr: Bitte einen Betrag wie 0,00 eingeben.");
     expect(screen.getByLabelText("Mahngebühr (Override)")).toHaveValue(invalid);
     expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
   }
   fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: "0,00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Review history");
   expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", lease_agreement_id: "lease", period_start: "2025-01-01", override_fee: "0.00" }));
   expect(selector).toHaveValue("scope");
   fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
+});
+
+it("keeps a tenant creation refusal clear of the viewport edge", async () => {
+  vi.mocked(endpoints.createDunningForTenant).mockRejectedValue(new ApiError(422, "Abrechnungskreis fehlt"));
+  render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease"]}><DunningNoticesPage /></MemoryRouter>);
+  const submit = await screen.findByRole("button", { name: "Entwurf anlegen" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Abrechnungskreis fehlt");
+  expect(alert).toHaveClass("scroll-mt-2");
+});
+
+it.each([
+  { approve: false, prepare: false },
+  { approve: false, prepare: true },
+  { approve: true, prepare: false },
+  { approve: true, prepare: true },
+])("shows scoped draft actions only for the corresponding live grants ($approve, $prepare)", async grant => {
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue(notice as never);
+  const request = vi.fn(async (input: string) => {
+    const capability = new URL(input, "http://test").searchParams.get("capability");
+    const allowed = capability === "approve" ? grant.approve : capability === "prepare" ? grant.prepare : false;
+    return allowed ? new Response(JSON.stringify(scope)) : new Response(JSON.stringify({ detail: "Not accessible" }), { status: 404 });
+  });
+  vi.stubGlobal("fetch", request);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
+  const issue = () => screen.queryByRole("button", { name: "Mahnung ausgeben" });
+  const discard = () => screen.queryByRole("button", { name: "Entwurf verwerfen" });
+  if (!grant.approve) expect(issue()).toBeNull();
+  if (!grant.prepare) expect(discard()).toBeNull();
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(!!issue()).toBe(grant.approve);
+    expect(!!discard()).toBe(grant.prepare);
+  });
+  expect(request.mock.calls.map(([url]) => new URL(url, "http://test").searchParams.get("capability")).sort()).toEqual(["approve", "prepare"]);
+  expect(endpoints.issueDunningNotice).not.toHaveBeenCalled();
+  expect(endpoints.deleteDunningNotice).not.toHaveBeenCalled();
 });
 
 it("passes the owner plan and WEG scope and announces a refused submission", async () => {
@@ -72,7 +115,7 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   await screen.findByRole("option", { name: /Mietkreis · WEG/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
   fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: "0,00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Plan not finalized");
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", economic_plan_id: "plan", unit_id: "unit", override_fee: "0.00" }));
@@ -105,7 +148,7 @@ it("blocks delayed mismatched prefill and failed scope hydration without silentl
   let finishUnits!: (rows: Awaited<ReturnType<typeof endpoints.listUnits>>) => void;
   vi.mocked(endpoints.listUnits).mockReturnValue(new Promise(resolve => { finishUnits = resolve; }));
   render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&accounting_scope_id=scope"]}><DunningNoticesPage /></MemoryRouter>);
-  const submit = await screen.findByRole("button", { name: "Mahnung erstellen" });
+  const submit = await screen.findByRole("button", { name: "Entwurf anlegen" });
   expect(submit).toBeDisabled();
   await act(async () => finishUnits([{ id: "unit", property_id: "different-property", number: "1" }] as never));
   expect(await screen.findByRole("alert")).toHaveTextContent("passt nicht zur Auswahl");
@@ -122,7 +165,7 @@ it("blocks a read-only inherited scope lacking preparation access and keeps its 
     : new Response(JSON.stringify({ items: [], next_cursor: null }))));
   render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&accounting_scope_id=scope"]}><DunningNoticesPage /></MemoryRouter>);
   expect(await screen.findByRole("alert")).toHaveTextContent("Abrechnungskreis nicht verfügbar");
-  const submit = screen.getByRole("button", { name: "Mahnung erstellen" });
+  const submit = screen.getByRole("button", { name: "Entwurf anlegen" });
   expect(submit).toBeDisabled();
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
   fireEvent.submit(submit.closest("form")!);
@@ -141,7 +184,7 @@ it("creates owner dunning for frozen special levies without an economic plan", a
   fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit" } });
   await screen.findByRole("option", { name: /Mietkreis · WEG/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   await screen.findByText("Prüfung behalten");
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ unit_id: "unit", accounting_scope_id: "scope", economic_plan_id: null }));
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ property_id: expect.anything() }));
@@ -196,7 +239,7 @@ it("shows the sentence of a refused unit notice at creation and at issue verbati
   fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit-2" } });
   await screen.findByRole("option", { name: /Mietkreis · WEG/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(changed);
   expect(screen.getByRole("combobox", { name: "Einheit *" })).toHaveValue("unit-2");
   cleanup();
@@ -208,4 +251,78 @@ it("shows the sentence of a refused unit notice at creation and at issue verbati
   fireEvent.click(await screen.findByRole("button", { name: /ausgeben/i }));
   expect(await screen.findByText(sentence)).toBeVisible();
   cleanup();
+});
+
+
+it("traces the selected same-name debtor from a filtered list to the draft, and restores the list on cancel and Back", async () => {
+  vi.mocked(endpoints.listTenantProfiles).mockResolvedValue([{ id: "tenant", person_id: "person" }, { id: "tenant-2", person_id: "person-2" }] as never);
+  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person", first_name: "Test", last_name: "Person" }, { id: "person-2", first_name: "Test", last_name: "Person" }] as never);
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2025-01-01" }, { id: "other", tenant_profile_id: "tenant-2", unit_id: "unit-2", valid_from: "2025-01-01" }] as never);
+  const item = { period_year: 2026, period_month: 4, payment_type: "KALTMIETE", soll: "900.00", ist: "800.00", open_amount: "100.00" };
+  vi.mocked(endpoints.allLeaseOpenItems).mockResolvedValue([{ lease_agreement_id: "lease", items: [item] }, { lease_agreement_id: "other", items: [{ ...item, open_amount: "150.00" }] }] as never);
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://test");
+    return new Response(JSON.stringify(url.pathname.endsWith("/scope") ? scope : { items: [scope], next_cursor: null }));
+  }));
+  const created = { ...notice, organization_id: "org", principal_amount: "100.00", interest_amount: "0.00", total_amount: "100.00", issue_date: "2026-11-01", due_date: "2026-11-15", included_items: [item], interest_snapshot: null };
+  vi.mocked(endpoints.createDunningForTenant).mockResolvedValue(created as never);
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue(created as never);
+  function HistoryControl() { const navigate = useNavigate(); return <button onClick={() => navigate(-1)}>Browser Back</button>; }
+  const auth = { loading: false, session: { role: "CLERK", organization_id: "org", user_id: "user" } } as AuthContextValue;
+  function Journey() {
+    const [page, setPage] = useState(0);
+    return <><HistoryControl /><button onClick={() => setPage(current => current + 1)}>Reload page</button><Routes key={page}>
+      <Route path="/offene-posten" element={<OpenItemsPage />} />
+      <Route path="/mahnungen" element={<DunningNoticesPage />} />
+      <Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} />
+    </Routes></>;
+  }
+  render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/offene-posten"]}><Journey /></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.change(await screen.findByLabelText("Zeitraum von *"), { target: { value: "2026-04-01" } });
+  fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-04-30" } });
+  await screen.findByRole("option", { name: /Mietkreis/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
+  const row = (await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement;
+  expect(row).toHaveTextContent("Einheit 1");
+  const prepare = within(row).getByRole("link", { name: "Mahnentwurf vorbereiten" });
+  fireEvent.click(prepare);
+  const submit = await screen.findByRole("button", { name: "Entwurf anlegen" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(screen.getByLabelText("Mieter *")).toHaveValue("tenant");
+  expect(within(screen.getByLabelText("Mieter *")).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ })).toHaveValue("tenant");
+  expect(within(screen.getByLabelText("Mieter *")).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 2 · Vertrag ab/ })).toHaveValue("tenant-2");
+  expect(screen.getByLabelText("Mietvertrag *")).toHaveValue("lease");
+  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
+  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
+  expect(screen.getByText(/Zeitraumsaldo.*100,00 €/)).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  const restored = async () => within((await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement).getByRole("link", { name: "Mahnentwurf vorbereiten" });
+  const returnLink = await restored();
+  await waitFor(() => expect(returnLink).toHaveFocus());
+  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
+  fireEvent.click(returnLink);
+  await screen.findByRole("button", { name: "Entwurf anlegen" });
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  fireEvent.click(await restored());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
+  expect(screen.getByLabelText("Mietvertrag *")).toHaveValue("lease");
+  fireEvent.change(screen.getByLabelText("Stichtag"), { target: { value: "2026-11-01" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
+  expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
+  expect(screen.getByText("Auswahl beim Anlegen")).toBeVisible();
+  expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ tenant_profile_id: "tenant", lease_agreement_id: "lease", accounting_scope_id: "scope", period_start: "2026-04-01", period_end: "2026-04-30", reference_date: "2026-11-01" }));
+  expect(endpoints.issueDunningNotice).not.toHaveBeenCalled();
+  expect(screen.queryByRole("heading", { name: "E-Mail-Versand" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
+  expect(await screen.findByText("Auswahl beim Anlegen")).toBeVisible();
+  expect(await screen.findByText("Sonnenhof · Einheit 1 · Vertrag ab 01.01.2025")).toBeVisible();
+  expect(screen.getByText("Mietkreis")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: /Zurück zu den offenen Posten/ }));
+  await waitFor(async () => expect(await restored()).toHaveFocus());
 });

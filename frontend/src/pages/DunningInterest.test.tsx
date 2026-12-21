@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function show() { return render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease"]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>); }
-async function ready() { await screen.findByRole("option", { name: /Ada Test ab/ }); fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" })); }
+async function ready() { await within(screen.getByLabelText("Mietvertrag *")).findByRole("option", { name: /Ada Test · Haus · Einheit 2 · Vertrag ab/ }); fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" })); }
 it("reads organization settings without offering a clerk an edit", async () => {
   show(); await ready();
   expect(await screen.findByLabelText("Mahngebühr Stufe 2 (EUR)")).toHaveValue("2,50");
@@ -57,7 +57,7 @@ it("an administrator saves the three fees as exact decimal text and enables inte
 it("creates the tenant notice without a manual rate", async () => {
   show(); await ready();
   expect(screen.queryByLabelText("Basiszinssatz (%)")).toBeNull();
-  fireEvent.submit(screen.getByRole("button", { name: "Mahnung erstellen" }).closest("form")!);
+  fireEvent.submit(screen.getByRole("button", { name: "Entwurf anlegen" }).closest("form")!);
   await screen.findByText("Verzugszinsen");
   expect(api.post).toHaveBeenCalledWith("/api/dunning/tenant", expect.objectContaining({ accounting_scope_id: "scope" }));
   expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty("base_interest_rate");
@@ -183,7 +183,7 @@ it("posts owner scope without a plan or manual interest rate", async () => {
   fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "property" } });
   fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
   fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" }));
-  const button = screen.getByRole("button", { name: "Mahnung erstellen" });
+  const button = screen.getByRole("button", { name: "Entwurf anlegen" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.submit(button.closest("form")!);
   await screen.findByText("Verzugszinsen");
@@ -269,4 +269,12 @@ it("says in the settings that the organization fees apply to tenants only and wh
   show(); await ready();
   const note = await screen.findByText(/Die Mahngebühren gelten nur für Mieter/);
   expect(note).toHaveTextContent("die die Eigentümer der WEG beschlossen haben und die am Objekt hinterlegt ist, sonst keine Gebühr");
+});
+
+it("allows a reader to inspect a draft's amounts without issuance or deletion controls", async () => {
+  auth.role = "READ_ONLY";
+  showNotice({ ...withoutInterest, status: "draft" });
+  expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mahnung ausgeben" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Entwurf (verwerfen|löschen)/ })).toBeNull();
 });

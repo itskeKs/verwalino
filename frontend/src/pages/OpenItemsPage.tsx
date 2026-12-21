@@ -5,8 +5,8 @@
  * Rückstand (debt) highlighted in red, Guthaben in green.
  */
 
-import { useEffect, useState, useCallback, useContext } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState, useCallback, useContext, useRef, type MouseEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   listLeases,
   listTenantProfiles,
@@ -24,11 +24,13 @@ import type {
   OpenItem,
 } from "../api/types";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
-import { ApiError } from "../api/client";
-import { centsFromDecimal, formatMoney } from "../lib/format";
+import { api, ApiError } from "../api/client";
+import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { AuthCtx } from "../auth/useAuth";
 import { DunningBatch } from "../components/DunningBatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { getOpenItemsContext, openItemsActionId, openItemsSessionKey, type OpenItemsContext } from "../lib/openItemsNavigation";
+import "./DunningJourney.css";
 
 interface LeaseOpenItems {
   lease: LeaseRecord;
@@ -38,6 +40,15 @@ interface LeaseOpenItems {
 
 export function OpenItemsPage() {
   const auth = useContext(AuthCtx);
+  const session = auth?.session;
+  const sessionKey = openItemsSessionKey(session);
+  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const restored = getOpenItemsContext(location.state, session);
+  const restoreQuery = useRef(!!restored);
+  const restoreFocus = useRef(restored);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [persons, setPersons] = useState<Person[]>([]);
@@ -47,12 +58,24 @@ export function OpenItemsPage() {
   const [loading, setLoading] = useState(true);
 
   const currentYear = new Date().getFullYear();
-  const [periodStart, setPeriodStart] = useState(`${currentYear}-01-01`);
-  const [periodEnd, setPeriodEnd] = useState(`${currentYear}-12-31`);
+  const [periodStart, setPeriodStart] = useState(restored?.periodStart ?? `${currentYear}-01-01`);
+  const [periodEnd, setPeriodEnd] = useState(restored?.periodEnd ?? `${currentYear}-12-31`);
 
   const [results, setResults] = useState<LeaseOpenItems[] | null>(null);
-  const [scopeId, setScopeId] = useState<string | null>(null);
+  const [scopeId, setScopeId] = useState<string | null>(restored?.scopeId ?? null);
   const [querying, setQuerying] = useState(false);
+  const [prepareScope, setPrepareScope] = useState<{ id: string; sessionKey: string; allowed: boolean } | null>(null);
+
+  // A read grant alone does not offer a write action for the selected accounting scope.
+  useEffect(() => {
+    if (!scopeId || !canWrite) return;
+    let current = true;
+    api.get<{ id: string }>(`/api/accounting-scopes/${encodeURIComponent(scopeId)}?capability=prepare`)
+      .then(scope => { if (current) setPrepareScope({ id: scopeId, sessionKey, allowed: scope.id === scopeId }); })
+      .catch(() => { if (current) setPrepareScope({ id: scopeId, sessionKey, allowed: false }); });
+    return () => { current = false; };
+  }, [scopeId, canWrite, sessionKey]);
+  const canPrepare = canWrite && (!scopeId || prepareScope?.id === scopeId && prepareScope.sessionKey === sessionKey && prepareScope.allowed);
 
   const loadLookups = useCallback(() => {
     setLoading(true);
@@ -109,7 +132,7 @@ export function OpenItemsPage() {
     return prop ? prop.name : "";
   }
 
-  async function handleLoadAll() {
+  const handleLoadAll = useCallback(async () => {
     if (!periodStart || !periodEnd) return;
     setQuerying(true);
     setError(null);
@@ -133,21 +156,46 @@ export function OpenItemsPage() {
     } finally {
       setQuerying(false);
     }
+  }, [leases, periodStart, periodEnd, scopeId]);
+
+  useEffect(() => {
+    if (loading || !restoreQuery.current) return;
+    restoreQuery.current = false;
+    if (!error) void handleLoadAll();
+  }, [loading, error, handleLoadAll]);
+
+  useEffect(() => {
+    if (querying || !results || !restoreFocus.current) return;
+    const context = restoreFocus.current;
+    // Wait for the scoped write check before restoring focus to a preparation link.
+    if (context.focus === "draft" && scopeId && canWrite && (prepareScope?.id !== scopeId || prepareScope.sessionKey !== sessionKey)) return;
+    restoreFocus.current = undefined;
+    (document.getElementById(openItemsActionId(context)) ?? document.getElementById(openItemsActionId({ ...context, focus: "account" })) ?? headingRef.current)?.focus();
+  }, [results, querying, scopeId, canWrite, sessionKey, prepareScope]);
+
+  function rowContext(row: LeaseOpenItems, focus: OpenItemsContext["focus"]): OpenItemsContext {
+    return { sessionKey, leaseId: row.lease.id, tenantId: row.lease.tenant_profile_id,
+      periodStart, periodEnd, scopeId, periodBalance: formatMoney(row.totalOpen), focus };
+  }
+
+  function rememberReturn(event: MouseEvent<HTMLAnchorElement>, context: OpenItemsContext) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    navigate(location.pathname, { replace: true, state: { openItems: context } });
   }
 
   if (loading) return <p>Lade…</p>;
 
   return (
-    <div>
-      <h1>Offene Posten</h1>
+    <div className="today dunning-journey">
+      <h1 ref={headingRef} tabIndex={-1}>Offene Posten</h1>
 
       {error && <p role="alert" className="error-text">{error}</p>}
 
       {/* Period selection */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Zeitraum wählen</h2>
-        <fieldset disabled={querying} className="form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { setResults(null); setError(null); }}>
-          <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={setScopeId} />
+        <fieldset disabled={querying} className="form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
+          <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
           <label>
             Zeitraum von *
             <input
@@ -181,6 +229,7 @@ export function OpenItemsPage() {
       {auth && <DunningBatch periodStart={periodStart} periodEnd={periodEnd} properties={properties} />}
 
       {/* Results */}
+      {results !== null && <p className="muted">Zeitraum: {formatDate(periodStart)} – {formatDate(periodEnd)}. Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge. Fälligkeit und Rückstand können Sie im Mietkonto prüfen.</p>}
       {results !== null && results.length === 0 && !querying && !error && (
         <p className="empty-hint">
           Keine offenen Posten im abgefragten Bereich und Zeitraum.
@@ -214,7 +263,7 @@ export function OpenItemsPage() {
                 }}
               >
                 {getPropertyName(r.lease.unit_id)} / Einheit{" "}
-                {getUnitLabel(r.lease.unit_id)}
+                {getUnitLabel(r.lease.unit_id)} · Vertrag ab {formatDate(r.lease.valid_from)}{r.lease.valid_to ? ` bis ${formatDate(r.lease.valid_to)}` : ""}
               </span>
             </h2>
             <span
@@ -225,7 +274,7 @@ export function OpenItemsPage() {
                 color: r.totalOpen > 0n ? "#b71c1c" : r.totalOpen < 0n ? "#2e7d32" : undefined,
               }}
             >
-              {formatMoney(r.totalOpen)} offen
+              Zeitraumsaldo: {formatMoney(r.totalOpen)}
             </span>
           </div>
 
@@ -287,16 +336,19 @@ export function OpenItemsPage() {
           </div>
 
           <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <Link to={`/mietkonto`} className="btn btn--small">
+            <Link to="/mietkonto" className="btn btn--small" id={openItemsActionId(rowContext(r, "account"))}
+              state={{ openItems: rowContext(r, "account") }} onClick={event => rememberReturn(event, rowContext(r, "account"))}>
               Zum Mietkonto
             </Link>
-            {r.totalOpen > 0n && (
+            {r.totalOpen > 0n && canPrepare && (
               <Link
                 to={`/mahnungen?create=tenant&tenant_profile_id=${encodeURIComponent(r.lease.tenant_profile_id)}&lease_agreement_id=${encodeURIComponent(r.lease.id)}&period_start=${encodeURIComponent(periodStart)}&period_end=${encodeURIComponent(periodEnd)}${scopeId ? `&accounting_scope_id=${encodeURIComponent(scopeId)}` : ""}`}
-                className="btn btn--small"
-                style={{ color: "#b71c1c" }}
+                className="btn btn--primary btn--small"
+                id={openItemsActionId(rowContext(r, "draft"))}
+                state={{ openItems: rowContext(r, "draft") }}
+                onClick={event => rememberReturn(event, rowContext(r, "draft"))}
               >
-                Mahnung erstellen
+                Mahnentwurf vorbereiten
               </Link>
             )}
           </div>

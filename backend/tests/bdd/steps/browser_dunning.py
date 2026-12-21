@@ -69,7 +69,7 @@ async def _browser_notice(browser_world, period_start, period_end, cutoff):
         await field(page, label).fill(value)
     await browser_world.scope()
     assert await field(page, "Basiszinssatz (%)").count() == 0
-    await submit(browser_world, "Mahnung erstellen", "/api/dunning/tenant")
+    await submit(browser_world, "Entwurf anlegen", "/api/dunning/tenant")
     await expect(button(page, "Mahnung ausgeben")).to_be_visible()
     data["notice_url"] = page.url
 
@@ -202,8 +202,8 @@ async def shortcut(browser_world):
     await browser_world.scope()
     await button(page, "Offene Posten laden").click()
     # 12 x 850,00 € owed, 100,00 € paid into the first scope's account and 900,00 € into the second one's.
-    await expect(page.get_by_text("9.200,00 € offen", exact=True)).to_be_visible()
-    await page.get_by_role("link", name="Mahnung erstellen", exact=True).click()
+    await expect(page.get_by_text("Zeitraumsaldo: 9.200,00 €", exact=True)).to_be_visible()
+    await page.get_by_role("link", name="Mahnentwurf vorbereiten", exact=True).click()
     await expect(page.get_by_role("heading", name="Neue Mahnung anlegen", exact=True)).to_be_visible()
 
 
@@ -213,7 +213,7 @@ async def correct_period(browser_world):
     page = browser_world.page
     await field(page, "Zeitraum von *").fill("2025-01-01")
     await field(page, "Stichtag").fill("2027-01-15")
-    await button(page, "Mahnung erstellen").click()
+    await button(page, "Entwurf anlegen").click()
     await expect(page.get_by_text("Report period is outside accounting scope", exact=True)).to_be_visible()
     await field(page, "Zeitraum von *").fill("2026-01-01")
 
@@ -229,7 +229,7 @@ async def scope_retained(browser_world):
 @browser_step
 async def create_scoped_notice(browser_world):
     await field(browser_world.page, "Mahngebühr (Override)").fill("0")
-    await submit(browser_world, "Mahnung erstellen", "/api/dunning/tenant")
+    await submit(browser_world, "Entwurf anlegen", "/api/dunning/tenant")
     await expect(button(browser_world.page, "Entwurf verwerfen")).to_be_visible()
     browser_world.world.data["notice_url"] = browser_world.page.url
 

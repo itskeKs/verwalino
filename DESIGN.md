@@ -723,6 +723,32 @@ and reserve payout captures linked below show the same dialogs on this page.
 | Refused split | [Dialog](docs/assets/design/bank-transaction-review/split-1440.png) | [Dialog](docs/assets/design/bank-transaction-review/split-360.png) |
 | Booked | [Receipt](docs/assets/design/bank-transaction-review/receipt-1440.png) | [Receipt](docs/assets/design/bank-transaction-review/receipt-360.png) |
 
+### From open rent items to a reminder draft (#1403)
+
+„Offene Posten“, „Mietkonto“, „Mahnungen“ and the notice detail use the
+Heute shell and Source Sans 3. The form grids use two columns from 1024 px
+and one below it. Controls have a minimum height of 44 px.
+Each lease groups its tenant, property, unit and contract dates with the
+„Zeitraumsaldo“ for the chosen period. The balance can include future rent.
+„Zum Mietkonto“ opens the tenancy for inspection, including for readers.
+For a positive balance, „Mahnentwurf vorbereiten“ opens the tenant form
+with the selected lease, tenant, period and accounting scope. The source
+balance describes the list selection. The „Stichtag“ controls which amounts
+are overdue. „Entwurf anlegen“ opens the saved draft, where „Hauptforderung
+(Rückstand)“ and „Verzugszinsen“ show the calculated amounts separately.
+„Mahnung ausgeben“ is a separate action from saving the draft or sending mail.
+
+Browser Back and „Abbrechen“ restore the filtered list and keyboard focus
+on the originating action. The newly saved draft offers „Zurück zu den
+offenen Posten“ on the same history entry, including after reload.
+„Auswahl beim Anlegen“ identifies the submitted lease, period and optional
+cutoff for the matching tenant draft. The selection comes from browser
+history for the current user, role and organization. The detail resolves
+the property, unit and scope labels again. Direct links without this history
+show only the notice data. The API supplies amounts and status in both cases.
+For scoped drafts the page checks approval for „Mahnung ausgeben“ and
+preparation for „Entwurf verwerfen“ separately. Readers see neither action.
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.
