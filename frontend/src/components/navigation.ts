@@ -139,6 +139,16 @@ export const WARM_BAR_MIN_WIDTH = 1100;
 export const TODAY_BAR_MIN_WIDTH = 900;
 export const TODAY_MOBILE_QUERY = `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`;
 
+export function subscribeToWorkLayout(callback: () => void) {
+  const media = window.matchMedia?.(TODAY_MOBILE_QUERY);
+  media?.addEventListener("change", callback);
+  return () => media?.removeEventListener("change", callback);
+}
+
+export function isWorkLayoutMobile() {
+  return window.matchMedia?.(TODAY_MOBILE_QUERY).matches ?? false;
+}
+
 /** The phone shortcut row: the entries with a `shortcutIcon`, in the order of `GROUPS`. */
 export const SHORTCUTS = GROUPS.flatMap(group => group.items)
   .filter((item): item is NavItem & { shortcutIcon: LucideIcon } => !!item.shortcutIcon);

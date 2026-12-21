@@ -121,12 +121,14 @@ fixtures and Mailpit sit in the pytest process's reach.
 
 The `save_lifecycle.feature` browser journey saves units, people, profiles, leases and bank
 accounts and assigns a receipt at desktop and 360 px. It pauses each real post-save read to
-check retained content and scroll, then verifies the new values without a manual reload.
+check retained content and either master-data scroll position or bank confirmation focus,
+then verifies the new values without a manual reload.
 Its delayed-editor examples confirm contact-editor invalidation after a structured access refusal
 and a second bank edit against the last confirmed account data. The
 [`post_import_assignment` journey](journeys/post_import_assignment.feature) imports sixty receipts
-through the UI, assigns a lower row on the import page and requires a viewport-visible receipt
-without changing the statement's scroll position at 1280 and 360 px.
+through the UI, assigns a lower row on the import page and requires a focused, visible confirmation
+under the same filter at 1280 and 360 px. On the phone, returning from review before booking
+restores the row focus and statement position.
 The [`mobile_navigation` feature](mobile_navigation.feature) checks closed-drawer Tab focus,
 Escape, focus containment, route/close/backdrop dismissal, and static desktop navigation across
 767/768 px, including automatic focus after a closed mobile toggle disappears at 768 and 1280 px.

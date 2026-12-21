@@ -672,6 +672,57 @@ so the target is named although the first row is selected on a desktop without a
 | Before | [Overview](docs/assets/design/work-overview/before-1440.png) | [Overview](docs/assets/design/work-overview/before-360.png) |
 | After | [Overview](docs/assets/design/work-overview/after-1440.png) | [Overview](docs/assets/design/work-overview/after-360.png) · [Dossier](docs/assets/design/work-overview/akte-360.png) |
 
+### Bank transaction review (#1402)
+
+The account-specific Umsatzliste uses the Heute shell, Source Sans 3, colors,
+spacing and selected dossier layout. At 900 px and wider the list and the
+“Umsatzakte” share the workspace; the first transaction is selected until another
+row's “Umsatz prüfen” arrow is chosen. Each row lists the booking date,
+counterparty, purpose, signed amount and status. The selected file additionally
+shows the account, direction, value date and counterparty IBAN. On the phone the
+rows stack their contents and selecting one opens the file in place of the list.
+“Zurück zu den Umsätzen” and browser Back restore the filter, page, scroll
+position and row focus. Reloading an open phone file returns to the list. The
+selection uses the same breakpoint as Heute.
+
+An open transaction shows “Vorgeschlagene Zuordnung”, its actual suggested
+lines and any unallocated amount. With no suggestion or multiple suggestions,
+the file says that the transaction can remain open. A booked or otherwise assigned
+transaction instead shows “Zuordnung gespeichert” and a link to the account's
+payments, or identifies the assignment to an existing cost. Ignored transactions have no booking
+actions. The writer's action area names the consequence of accepting a proposal,
+opening the split editor or ignoring a transaction. A direct action in flight
+shows “Bitte warten…” in the file. A refused direct action shows its error next to
+the file's actions while that transaction's file is open, and otherwise in a page
+alert that names the transaction by date, amount and purpose; selecting the
+transaction again clears it. Readers can inspect the file;
+missing account context disables the actions and shows the load or error state.
+
+The split dialog retains the account, booking date, sign and counterparty.
+The full selected tenancy label wraps below its native select, and the actual
+remaining amount is shown before the booking action. A rejected split keeps
+typed rows; “Abbrechen” returns to the selected open transaction without a
+write. The booking action explains whether it books payments, assigns the
+existing cost or takes a reserve withdrawal as a draft. After success the
+confirmation identifies the transaction and links the returned payment amounts
+with their recorded state. Focus moves to the confirmation at every width. The
+list reloads under the same account and filter.
+
+The captures use synthetic Sparkasse data on the test database at 1440 × 900 and 360 × 780,
+except the split captures at 1440 × 1500 and 360 × 2440. The split captures show the dialog on
+“Miete April” after a refused booking of 650,01 € and 150,00 € with the refusal message, the amount
+650,01 € and “Restbetrag: -0,01 €” in the frame; a 360 px dialog is 2193 px tall, so the viewport
+is raised until the dialog fits. The receipt captures show the confirmation after booking
+650,00 € and 150,00 €. The split-dialog, status-filter, cost-assignment
+and reserve payout captures linked below show the same dialogs on this page.
+
+| Synthetic browser capture | 1440 × 900 | 360 px |
+| --- | --- | --- |
+| Before (list as on `main`) | [List](docs/assets/design/bank-transaction-review/before-1440.png) | [List](docs/assets/design/bank-transaction-review/before-360.png) |
+| After | [List and file](docs/assets/design/bank-transaction-review/after-1440.png) | [List](docs/assets/design/bank-transaction-review/after-360.png) · [File](docs/assets/design/bank-transaction-review/akte-360.png) |
+| Refused split | [Dialog](docs/assets/design/bank-transaction-review/split-1440.png) | [Dialog](docs/assets/design/bank-transaction-review/split-360.png) |
+| Booked | [Receipt](docs/assets/design/bank-transaction-review/receipt-1440.png) | [Receipt](docs/assets/design/bank-transaction-review/receipt-360.png) |
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.
@@ -2483,6 +2534,7 @@ synthetic browser-intercepted API responses, without starting a backend or acces
 | Declaration publication | `/teilungserklaerung/import/:id/review`, "Übernahme vorbereiten" | [Desktop](docs/assets/permissions/after-publication-desktop.png) | [Phone](docs/assets/permissions/after-publication-360.png) |
 | Emergency pause | `/berechtigungen` (paused) | [Desktop](docs/assets/permissions/paused-overview-desktop.png) | [Phone](docs/assets/permissions/paused-overview-360.png) |
 | Heute work overview | `/` | [desktop](docs/assets/design/work-overview/after-1440.png) | [phone](docs/assets/design/work-overview/after-360.png) |
+| Bank transaction review | `/bankkonten/:id/umsaetze` | [desktop](docs/assets/design/bank-transaction-review/after-1440.png) | [phone](docs/assets/design/bank-transaction-review/after-360.png) |
 | Dashboard rent KPI selector | `/`, long property option | [`dashboard-kpis-desktop.png`](docs/assets/design/dashboard-kpis-desktop.png) | [`dashboard-kpis-360.png`](docs/assets/design/dashboard-kpis-360.png) |
 | Hosted dashboard quota | `/`, free plan at 90% | [`dashboard-quota-1280.png`](docs/assets/design/dashboard-quota-1280.png) | [`dashboard-quota-360.png`](docs/assets/design/dashboard-quota-360.png) |
 | List (Klar) | `/objekte` | [desktop](docs/assets/design/themes-klar-properties-1280.png) | [phone](docs/assets/design/themes-klar-properties-360.png) |

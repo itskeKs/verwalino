@@ -94,6 +94,17 @@ what Verwalino does not assign by itself.
 **Expected:**
 - The first import holds 31 transactions with counterparty names and IBANs.
   Anna Beispiel's 800.00 € receipt on 07.04.2026 suggests her lease.
+  Select this receipt and review its „Umsatzakte“ with the account, counterparty,
+  dates and amount. With the long dwelling label „Wohnung 1 mit Wintergarten am
+  langen Sonnenhof“, open „Aufteilen“, enter a note, cancel and confirm the
+  receipt stays „Neu“. An over-allocation of 650.01 + 150.00 EUR shows
+  −0.01 EUR remaining and keeps both amounts and the note on rejection.
+  Correct the rent to 650.00 EUR and book once. Confirm the result names the
+  receipt and both booked amounts, then return to the same account and „Neu“
+  filter. Reload and find Anna's receipt under „Zugeordnet“, with exactly two
+  linked booked payments for 650.00 and 150.00 EUR. At 360 px, verify the
+  complete tenancy label, keyboard focus and the return to the selected row;
+  at 1024 px the list and the file share the workspace.
 - Anna: January to October all paid, only in April 800.00 € instead of 900.00 € →
   **100.00 € open**. The payment on 07.04. was **on time** (see journey 3), only too low.
   In “Mietkonto”, keep 01.01.–31.12.2026 and set “Fällig am” to 01.11.2026:
@@ -173,11 +184,13 @@ suggestion, duplicate detection and refusal of a statement for another account i
 [sparkasse_statement.feature](../../features/journeys/sparkasse_statement.feature);
 the January electricity assignment and unchanged yearly expense run at 1280 and 360 px there;
 manual “60,00” cost entry in [money_inputs.feature](../../features/journeys/money_inputs.feature).
-The Sparkasse twin also opens Anna's April split with a long dwelling label at
-1280, 800 and 360 px: the explanation remains complete, labels sit above fields,
+The Sparkasse twin also selects Anna's April receipt and opens its split with a
+long dwelling label at 1440, 1280, 1024, 800 and 360 px: the explanation remains complete, labels sit above fields,
 target and note span the row, and both bottom actions remain reachable. It corrects
 an over-allocation without losing inputs and books 650.00 EUR base rent plus
-150.00 EUR operating advance against her 800.00 EUR receipt. The same twin checks a
+150.00 EUR operating advance against her 800.00 EUR receipt. It checks cancel,
+mobile return and focus, the identified booking receipt, the unchanged filter
+and exactly two linked booked payments after reload. The same twin checks a
 separate synthetic 2,250.00 EUR deposit receipt at 1280 and 360 px: it rejects an
 invalid amount, then books the exact grouped amount to the selected tenancy.
 The full-year account cutoff is automated at 1280 and 360 px in

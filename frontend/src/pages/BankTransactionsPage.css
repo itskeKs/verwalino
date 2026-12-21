@@ -1,0 +1,22 @@
+.bank-review .today-workspace { margin-block: 16px; }
+.bank-review .today-workspace > * { min-width: 0; }
+.bank-review .bank-review-table { width: 100%; table-layout: fixed; }
+.bank-review .bank-review-table th, .bank-review .bank-review-table td { min-width: 0; overflow-wrap: anywhere; padding-inline: 5px; }
+.bank-review .bank-review-table th:last-child { width: 54px; }
+.bank-review .bank-review-table th:nth-child(3) { width: 27%; }
+.bank-review .bank-review-table tr[data-selected="true"] { background: var(--today-selection); box-shadow: inset 3px 0 var(--today-forest); }
+.bank-review .bank-review-table button[aria-current="true"] { color: white; background: var(--today-forest); }
+.bank-review .bank-review-dossier { position: sticky; top: 0; max-height: 80dvh; overflow-y: auto; }
+.bank-review[data-receipt="true"] .bank-review-dossier { position: static; max-height: none; overflow-y: visible; }
+.bank-review .bank-review-dossier h3 { margin-block: 10px 4px; font-size: 1.15rem; font-weight: 600; }
+.bank-review .bank-review-dossier ul { margin-block: 5px; padding-inline-start: 18px; }
+.bank-transaction-context { border-bottom: 1px solid var(--today-line); padding-bottom: 8px; margin-bottom: 8px; }
+.bank-review-actions { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--today-line); }
+.bank-review-actions .btn { width: 100%; }
+.bank-split-dialog .bank-selected-target { overflow-wrap: anywhere; margin-top: -6px; }
+.bank-review[data-layout="mobile"] .bank-review-dossier { position: static; max-height: none; overflow-y: visible; }
+.bank-review[data-layout="mobile"] .bank-review-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bank-review[data-layout="mobile"] .bank-review-table tbody { display: block; }
+.bank-review[data-layout="mobile"] .bank-review-table tr { display: grid; grid-template-columns: minmax(0, 1fr) 44px; padding: 6px 0 6px 8px; border-bottom: 1px solid var(--today-line); }
+.bank-review[data-layout="mobile"] .bank-review-table td { grid-column: 1; padding-block: 1px; border: 0; }
+.bank-review[data-layout="mobile"] .bank-review-table td:last-child { grid-column: 2; grid-row: 1 / span 5; align-self: center; padding: 0; }

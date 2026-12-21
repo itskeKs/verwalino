@@ -1,6 +1,8 @@
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate, type Location, type MemoryRouterProps } from "react-router-dom";
+import type { BankAssignmentLine } from "../api/types";
 import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
 import { BankTransactionsPage } from "./BankTransactionsPage";
 
@@ -331,7 +333,7 @@ it("locks split fields and actions during a double submission and retains inputs
 it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150 NK ohne Vorschlagsmetadaten", async () => {
   const fetchMock = assignmentSetup();
   await screen.findByText("IBAN und Warmmiete passen");
-  expect(screen.getByText(/HIGH/)).toBeInTheDocument();
+  expect(screen.getByText("Anna Muster · hohe Übereinstimmung")).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => url.startsWith("/api/bank-transactions?") && url.includes("bank_account_id=a") && url.includes("status=NEU"))).toBe(true);
   expect(posts(fetchMock)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
@@ -339,6 +341,26 @@ it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150
   expect(posts(fetchMock)).toHaveLength(1);
   expect(posts(fetchMock)[0][0]).toBe("/api/bank-transactions/tx/assign");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [cold, utilities].map(({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id }) => ({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id })) });
+});
+
+it.each([
+  ["850.00", "LOW", "geringe Übereinstimmung"],
+  ["-850.00", "MEDIUM", "mittlere Übereinstimmung"],
+  ["850.00", "HIGH", "hohe Übereinstimmung"],
+] as const)("shows German direction and confidence labels in the dossier and split dialog (%s, %s)", async (amount, confidence, label) => {
+  assignmentSetup({ ...warm, amount, suggestions: [{ ...suggestion, confidence }] });
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  const outgoing = amount.startsWith("-");
+  const direction = outgoing ? "Ausgang" : "Eingang";
+  expect(await within(dossier).findByText(`Anna Muster · ${label}`)).toBeVisible();
+  expect(within(dossier).getByText(`${direction} · Neu`)).toBeVisible();
+  expect(dossier).not.toHaveTextContent(/\b(?:LOW|MEDIUM|HIGH|IN|OUT)\b/);
+  fireEvent.click(within(dossier).getByRole("button", { name: "Aufteilen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
+  expect(dialog).toHaveAccessibleDescription(new RegExp(`· ${direction}\\.`));
+  if (outgoing) fireEvent.change(within(dialog).getByLabelText("Zuordnen als"), { target: { value: "payment" } });
+  expect(await within(dialog).findByText(`Anna Muster · ${label}`)).toBeVisible();
+  expect(dialog).not.toHaveTextContent(/\b(?:LOW|MEDIUM|HIGH|IN|OUT)\b/);
 });
 
 // An owner's suggestion names the unit of each open item (#1125): Bernd pays 60,00 EUR for unit 2 (40,00) and the Stellplatz (20,00).
@@ -788,9 +810,11 @@ async function openRetainedTransactionEditor(status: number, pendingSave = false
     return path in targets ? json(targets[path]) : json({ id: 'a', property_id: 'property', label: 'Hauskonto', iban: 'DE123' });
   }, 'OWNER_ADMIN', '/bankkonten/a/umsaetze');
   await screen.findByText('Privater Umsatz A');
-  fireEvent.click(within(screen.getByText('Privater Umsatz A').closest('tr')!).getByRole('button', { name: 'Ignorieren' }));
+  fireEvent.click(within(screen.getByText('Privater Umsatz A').closest('tr')!).getByRole('button', { name: /Umsatz prüfen/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ignorieren' }));
   await waitFor(() => expect(refresh).toBeTypeOf('function'));
-  fireEvent.click(within(screen.getByText('Privater Umsatz B').closest('tr')!).getByRole('button', { name: 'Aufteilen' }));
+  fireEvent.click(within(screen.getByText('Privater Umsatz B').closest('tr')!).getByRole('button', { name: /Umsatz prüfen/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Aufteilen' }));
   const dialog = await screen.findByRole('dialog', { name: 'Umsatz aufteilen' });
   await within(dialog).findAllByRole('option', { name: /Anna Muster.*01\.01\.2025/ });
   fireEvent.change(within(dialog).getAllByLabelText('Notiz')[0], { target: { value: 'Private Zuordnungsnotiz' } });
@@ -882,9 +906,12 @@ it("shows Nicht aufgeteilt only for a suggestion that leaves an amount open", as
   ], next_offset: null }) : fallback(url), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
   const resolved = (await screen.findByText("Vollständig")).closest("tr")!;
   const unresolved = screen.getByText("Teilweise").closest("tr")!;
-  expect(within(resolved).getByText(/Anna Muster/)).toBeVisible();
-  expect(within(resolved).queryByText(/Nicht aufgeteilt/)).not.toBeInTheDocument();
-  expect(within(unresolved).getByText("Nicht aufgeteilt: 600,00 €")).toBeVisible();
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  fireEvent.click(within(resolved).getByRole("button", { name: /Umsatz prüfen/ }));
+  expect(within(dossier).getByText(/Anna Muster/)).toBeVisible();
+  expect(within(dossier).queryByText(/Nicht aufgeteilt/)).not.toBeInTheDocument();
+  fireEvent.click(within(unresolved).getByRole("button", { name: /Umsatz prüfen/ }));
+  expect(within(dossier).getByText("Nicht aufgeteilt: 600,00 €")).toBeVisible();
 });
 
 it("leaves the server-side permission check out of the Aufteilen dialog text", async () => {
@@ -904,11 +931,14 @@ it("keeps assignment success and names each affected split payment", async () =>
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
   const outcome = await screen.findByText("Umsatz zugeordnet.");
   const region = outcome.closest('[role="status"]') as HTMLElement;
+  expect(region).not.toHaveClass("sticky");
+  expect(region).not.toHaveStyle({ position: "sticky" });
   expect(region).toHaveTextContent("Kautionszahlungen gehören auf ein Kautionskonto.");
   expect(region).toHaveTextContent("Rücklagenzahlungen gehören auf ein Rücklagenkonto.");
   expect(within(region).getByRole("link", { name: "Kaution · 700,00 €" })).toHaveAttribute("href", "/zahlungen/deposit");
   expect(within(region).getByRole("link", { name: "Rücklagenanteil · 100,00 €" })).toHaveAttribute("href", "/zahlungen/reserve");
-  expect(within(region).getAllByRole("link")).toHaveLength(2);
+  expect(within(region).getByRole("link", { name: "Kaltmiete · 50,00 €" })).toHaveAttribute("href", "/zahlungen/rent");
+  expect(within(region).getAllByRole("link")).toHaveLength(3);
 });
 
 it("keeps the assignment confirmation but clears payment amounts when account access is lost", async () => {
@@ -927,4 +957,284 @@ it("keeps the assignment confirmation but clears payment amounts when account ac
   expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
   expect(screen.getByRole("status")).toHaveTextContent("Umsatz zugeordnet.");
   expect(screen.queryByRole("link", { name: "Kaution · 850,00 €" })).not.toBeInTheDocument();
+});
+
+it("selects a single transaction for review and keeps direct booking consequences with its proposals", async () => {
+  const longName = "Wohnungseigentümergemeinschaft Am langen Sonnenhof mit Vorderhaus und Wintergarten";
+  const many = Array.from({ length: 50 }, (_, index) => ({ ...warm, id: `row-${index}`, purpose: `Umsatz ${index}`, counterparty_name: longName }));
+  const fetchMock = setup(async url => isTransactionList(url) ? json({ items: many, next_offset: 50 }) : fallback(url), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+  const row = (await screen.findByText("Umsatz 49")).closest("tr")!;
+  fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  expect(dossier).toHaveTextContent("Umsatz 49");
+  expect(dossier).toHaveTextContent(longName);
+  expect(dossier).toHaveTextContent("Hauskonto");
+  expect(dossier).toHaveTextContent("Vorgeschlagene Zuordnung");
+  expect(dossier).toHaveTextContent("Zahlungen werden gebucht");
+  expect(screen.getAllByRole("button", { name: "Aufteilen" })).toHaveLength(1);
+  expect(posts(fetchMock)).toHaveLength(0);
+});
+
+it("returns a mobile reader to the same filtered transaction with focus and no booking actions", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  setup(async url => isTransactionList(url) ? json({ items: [warm], next_offset: null }) : fallback(url), "READ_ONLY", "/bankkonten/a/umsaetze");
+  const row = (await screen.findByText("Heizung")).closest("tr")!;
+  const review = within(row).getByRole("button", { name: /Umsatz prüfen/ });
+  fireEvent.click(review);
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  expect(dossier).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Aufteilen" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Vorschlag übernehmen" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zu den Umsätzen" }));
+  await waitFor(() => expect(review).toHaveFocus());
+  expect(screen.getByLabelText("Status")).toHaveValue("NEU");
+});
+
+it("cancels the mobile proposal without assigning and returns to the selected transaction", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = assignmentSetup();
+  const row = (await screen.findByText("Heizung")).closest("tr")!;
+  const review = within(row).getByRole("button", { name: /Umsatz prüfen/ });
+  fireEvent.click(review);
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  const split = within(dossier).getByRole("button", { name: "Aufteilen" });
+  fireEvent.click(split);
+  const dialog = screen.getByRole("dialog", { name: "Umsatz aufteilen" });
+  await within(dialog).findAllByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
+  fireEvent.change(within(dialog).getAllByLabelText("Betrag (EUR)")[0], { target: { value: "999,99" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(split).toHaveFocus());
+  expect(dossier).toHaveTextContent("Neu");
+  expect(posts(fetchMock)).toHaveLength(0);
+  fireEvent.click(within(dossier).getByRole("button", { name: "Zurück zu den Umsätzen" }));
+  await waitFor(() => expect(review).toHaveFocus());
+  expect(screen.getByLabelText("Status")).toHaveValue("NEU");
+  expect(within(row).getByText("Neu")).toBeVisible();
+});
+
+it("shows an unavailable account in the mobile review and prevents booking", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = setup(async url => isTransactionList(url) ? json({ items: [warm], next_offset: null }) : json({ detail: "Konto nicht erreichbar" }, 503));
+  const row = (await screen.findByText("Heizung")).closest("tr")!;
+  fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  expect(await within(dossier).findByRole("alert")).toHaveTextContent("Konto nicht erreichbar");
+  expect(within(dossier).getByRole("button", { name: "Aufteilen" })).toBeDisabled();
+  expect(within(dossier).getByRole("button", { name: "Vorschlag übernehmen" })).toBeDisabled();
+  expect(posts(fetchMock)).toHaveLength(0);
+});
+
+it("uses German receipt labels for every API bank payment type", async () => {
+  const expected: Record<BankAssignmentLine["payment_type"], string> = {
+    KALTMIETE: "Kaltmiete",
+    NK_VORAUSZAHLUNG: "Betriebskosten-Vorauszahlung",
+    HK_VORAUSZAHLUNG: "Heizkosten-Vorauszahlung",
+    KAUTION: "Kaution",
+    HAUSGELD_VORSCHUSS: "Hausgeld-Vorschuss",
+    RUECKLAGENANTEIL: "Rücklagenanteil",
+    RUECKLAGENENTNAHME: "Rücklagenentnahme",
+    SONDERZAHLUNG: "Sonder-/Nachzahlung",
+    NACHZAHLUNG: "Nachzahlung",
+  };
+  assignmentSetup(warm, "OWNER_ADMIN", async () => json({ id: "tx", status: "ZUGEORDNET", payments:
+    Object.keys(expected).map(payment_type => ({ id: payment_type, payment_type, status: "booked", amount: "10.00" }))
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
+  await screen.findByText("Umsatz zugeordnet.");
+  const receipt = screen.getByRole("status");
+  for (const [type, label] of Object.entries(expected)) {
+    expect(within(receipt).getByRole("link", { name: `${label} · 10,00 €` })).toHaveAttribute("href", `/zahlungen/${type}`);
+  }
+});
+
+it.each([
+  [false, "Vorschlag übernehmen"], [false, "Ignorieren"], [false, "Aufteilen"],
+  [true, "Vorschlag übernehmen"], [true, "Ignorieren"], [true, "Aufteilen"],
+] as const)("focuses the receipt after the row disappears (mobile: %s, action: %s)", async (mobile, action) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = assignmentSetup();
+  if (mobile) {
+    const row = (await screen.findByText("Heizung")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  }
+  const button = await screen.findByRole("button", { name: action });
+  button.focus();
+  fireEvent.click(button);
+  if (action === "Aufteilen") {
+    await screen.findAllByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
+    const submit = screen.getByRole("button", { name: "Zuordnung buchen" });
+    submit.focus();
+    fireEvent.click(submit);
+  }
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  const receipt = screen.getByRole("status");
+  expect(receipt).toHaveTextContent(action === "Ignorieren" ? "Umsatz ignoriert." : "Umsatz zugeordnet.");
+  expect(posts(fetchMock)).toHaveLength(1);
+  expect(receipt).toHaveAttribute("tabindex", "-1");
+  await waitFor(() => expect(receipt).toHaveFocus());
+});
+
+it.each([
+  [false, "Vorschlag übernehmen"], [false, "Ignorieren"],
+  [true, "Vorschlag übernehmen"], [true, "Ignorieren"],
+] as const)("shows a refused booking in the dossier (mobile: %s, action: %s)", async (mobile, action) => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const fetchMock = assignmentSetup(warm, "OWNER_ADMIN", async () => json({ detail: "Umsatz konnte nicht verarbeitet werden" }, 409));
+  const row = (await screen.findByText("Heizung")).closest("tr")!;
+  if (mobile) fireEvent.click(within(row).getByRole("button", { name: /Umsatz prüfen/ }));
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  fireEvent.click(within(dossier).getByRole("button", { name: action }));
+  const actions = dossier.querySelector(".bank-review-actions") as HTMLElement;
+  expect(await within(actions).findByRole("alert")).toHaveTextContent("Umsatz konnte nicht verarbeitet werden");
+  expect(within(row).getByText("Neu")).toBeInTheDocument();
+  expect(within(dossier).getByRole("button", { name: action })).toBeEnabled();
+  expect(posts(fetchMock)).toHaveLength(1);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("explains that competing suggestions may stay open even when unit names cannot load", async () => {
+  const fetchMock = setup(async url => {
+    if (isTransactionList(url)) return json({ items: [{ ...warm, suggestions: [ownerSuggestion, { ...ownerSuggestion, target_name: "Andere Zuordnung" }] }], next_offset: null });
+    if (url.startsWith("/api/units")) return json({ detail: "Einheiten nicht erreichbar" }, 503);
+    return json({ id: "a", property_id: "property", label: "Hauskonto" });
+  }, "READ_ONLY", "/bankkonten/a/umsaetze");
+  const dossier = screen.getByRole("region", { name: "Umsatzakte" });
+  expect(await within(dossier).findByText("Einheiten konnten nicht geladen werden.")).toBeVisible();
+  expect(within(dossier).getByText("Sie können den Umsatz ansehen.")).toBeVisible();
+  expect(within(dossier).getByText("Der Umsatz kann offen bleiben.")).toBeVisible();
+  expect(within(dossier).queryByRole("button", { name: "Vorschlag übernehmen" })).not.toBeInTheDocument();
+  expect(posts(fetchMock)).toHaveLength(0);
+});
+
+function historyControls(readLocation: (location: Location) => void) {
+  return function HistoryControls() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    readLocation(location);
+    return <><button onClick={() => navigate(-1)}>Browser Back</button><button onClick={() => navigate(1)}>Browser Forward</button></>;
+  };
+}
+
+function historySetup(entries: MemoryRouterProps["initialEntries"], readLocation: (location: Location) => void) {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (isTransactionList(url)) return json({ items: url.includes("status=ALL") ? [warm, { ...warm, id: "booked", status: "ZUGEORDNET", purpose: "Gebuchter Umsatz" }] : [warm], next_offset: null });
+    return fallback(url);
+  }));
+  const HistoryControls = historyControls(readLocation);
+  return render(<StrictMode><AuthCtx.Provider value={auth()}><MemoryRouter initialEntries={entries}>
+    <HistoryControls /><Routes><Route path="/bankkonten/:id/umsaetze" element={<BankTransactionsPage />} /><Route path="/bankkonten" element={<h1>Kontenübersicht</h1>} /></Routes>
+  </MemoryRouter></AuthCtx.Provider></StrictMode>);
+}
+
+it("discards a stale dossier state on reload and returns Back to the preceding page", async () => {
+  let location!: Location;
+  const listPath = "/bankkonten/a/umsaetze";
+  const first = historySetup(["/bankkonten", listPath], current => { location = current; });
+  const listLocation = location;
+  fireEvent.click(await screen.findByRole("button", { name: /Umsatz prüfen/ }));
+  expect(screen.getByRole("region", { name: "Umsatzakte" })).toBeVisible();
+  const fileLocation = location;
+  first.unmount();
+
+  // Recreate the actual list and file history entries with a new page instance (reload).
+  historySetup(["/bankkonten", listLocation, fileLocation], current => { location = current; });
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  expect(location.state?.bankDossier).toBeUndefined();
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Gebuchter Umsatz");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  expect(screen.getByRole("heading", { name: "Kontenübersicht" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Forward" }));
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Browser Forward" }));
+  expect(location.state?.bankDossier).toBeUndefined();
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+});
+
+it("clears an invalid direct-entry dossier even when a later filter includes that transaction", async () => {
+  let location!: Location;
+  historySetup([{ pathname: "/bankkonten/a/umsaetze", state: { bankDossier: "booked" } }], current => { location = current; });
+  await screen.findByText("Heizung");
+  expect(location.state?.bankDossier).toBeUndefined();
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Gebuchter Umsatz");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).not.toBeInTheDocument();
+});
+
+it("identifies a refused booking after phone Back during the request", async () => {
+  historySetup(["/bankkonten/a/umsaetze"], () => {});
+  fireEvent.click(await screen.findByRole("button", { name: /Umsatz prüfen/ }));
+  let finish!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
+  fireEvent.click(screen.getByText("Browser Back"));
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).toBeNull();
+  await act(async () => finish(json({ detail: "Bereits verarbeitet" }, 409)));
+  expect(screen.getByRole("alert")).toHaveTextContent("02.01.2026 · 850,00 € · Heizung: Bereits verarbeitet");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen/ }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+const otherTransaction = { ...warm, id: "other", purpose: "Wasser", amount: "75.00" };
+
+it("identifies a failed ignore after a desktop filter change during the request", async () => {
+  let finish!: (response: Response) => void;
+  setup(async (url, options) => {
+    if (options?.method === "POST") return new Promise(resolve => { finish = resolve; });
+    if (isTransactionList(url)) return json({ items: url.includes("status=ALL") ? [otherTransaction, warm] : [warm], next_offset: null });
+    return fallback(url);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  await screen.findByText("Wasser");
+  await act(async () => finish(json({ detail: "Speichern fehlgeschlagen" }, 500)));
+  expect(screen.getByRole("alert")).toHaveTextContent("02.01.2026 · 850,00 € · Heizung: Speichern fehlgeschlagen");
+  expect(within(screen.getByRole("region", { name: "Umsatzakte" })).queryByRole("alert")).toBeNull();
+});
+
+it("keeps the first transaction's refusal outside the second file until reselecting the first", async () => {
+  setup(async (url, options) => {
+    if (options?.method === "POST") return json({ detail: "Bereits verarbeitet" }, 409);
+    if (isTransactionList(url)) return json({ items: [warm, otherTransaction], next_offset: null });
+    return fallback(url);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen: .*Wasser/ }));
+  const dossier = within(screen.getByRole("region", { name: "Umsatzakte" }));
+  expect(dossier.getByText("Verwendungszweck: Wasser")).toBeVisible();
+  expect(dossier.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Heizung: Bereits verarbeitet");
+  fireEvent.click(screen.getByRole("button", { name: /Umsatz prüfen: .*Heizung/ }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("leaves no dead Forward step after the stale file bounce on one mounted page", async () => {
+  const pathname = "/bankkonten/a/umsaetze";
+  historySetup(["/bankkonten", { pathname, key: "list" },
+    { pathname, key: "file", state: { bankDossier: "tx", bankDossierFrom: "list" } }], () => {});
+  await screen.findByText("Heizung");
+  expect(screen.queryByRole("region", { name: "Umsatzakte" })).toBeNull();
+  fireEvent.click(screen.getByText("Browser Forward"));
+  if (screen.queryByRole("region", { name: "Umsatzakte" })) {
+    expect(screen.getByText("Verwendungszweck: Heizung")).toBeVisible();
+    fireEvent.click(screen.getByText("Browser Back"));
+    expect(screen.getByRole("region", { name: "Umsatzliste" })).toBeVisible();
+  }
+  fireEvent.click(screen.getByText("Browser Back"));
+  expect(screen.getByRole("heading", { name: "Kontenübersicht" })).toBeVisible();
+});
+
+it.each(["Vorschlag übernehmen", "Ignorieren"])("announces a pending direct action in the file for %s", async action => {
+  let finish!: (response: Response) => void;
+  assignmentSetup(warm, "OWNER_ADMIN", () => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  const dossier = within(screen.getByRole("region", { name: "Umsatzakte" }));
+  expect(dossier.getByRole("status")).toHaveTextContent("Bitte warten…");
+  await act(async () => finish(json({ detail: "Bereits verarbeitet" }, 409)));
+  expect(dossier.queryByRole("status")).toBeNull();
 });

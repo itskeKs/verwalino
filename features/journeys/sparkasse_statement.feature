@@ -38,7 +38,7 @@ Feature: Sparkasse statement
     When the manager previews the original Sparkasse statement in "Kontoauszug"
     Then the browser refuses the foreign account statement in German and lists no transactions
 
-  Scenario Outline: A long lease label leaves the split dialog readable and editable
+  Scenario Outline: Review and book one April receipt with a long lease label
     Given an administrator of "Verwaltung Alpha" is signed in
     And Anna Beispiel's rental account and the January to October Sparkasse statement
     And Anna's dwelling has a long descriptive name
@@ -51,7 +51,9 @@ Feature: Sparkasse statement
 
     Examples:
       | width |
+      | 1440  |
       | 1280  |
+      | 1024  |
       | 800   |
       | 360   |
 

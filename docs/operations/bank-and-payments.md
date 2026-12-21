@@ -63,11 +63,23 @@ transactions are shown. READ_ONLY can read but not import.
 The browser review/confirmation flow is [an executable feature](../../features/bank_statement_browser.feature),
 run with `make test-browser`; parsing and duplicate imports are covered by
 [the API feature](../../features/bank_statement_import.feature).
-For write roles, the transactions page offers „Vorschlag übernehmen“ (accept
-suggestion), „Aufteilen“ (split), and „Ignorieren“ (ignore). Suggestions that
+Choose a transaction's arrow to inspect its „Umsatzakte“ (transaction file).
+The selected account, booking and value dates, counterparty and signed amount
+stay visible alongside its allocation proposals. On a phone the file replaces
+the list; „Zurück zu den Umsätzen“ returns to the same filter and page.
+For write roles, the file offers „Vorschlag übernehmen“ (accept
+suggestion), „Aufteilen“ (split), and „Ignorieren“ (ignore), with the consequence
+of each action beside it. Suggestions that
 require review open the split dialog; unclear amounts must be explicitly split
 completely there. A suggestion shows „Nicht aufgeteilt“ with the amount only while it leaves an
-amount open.
+amount open. An ambiguous transaction may remain open. Cancel returns to the
+selected transaction without assigning it; a rejection leaves the entered lines
+available for correction. The split dialog shows the remaining amount and the full
+selected lease label. On success the confirmation names the transaction and the
+returned payment amounts and states. The list reloads under the same account
+and filter. Under „Zugeordnet“, the file shows the saved assignment and links
+to the account's payments, or names the linkage to an existing cost. Read-only
+users can inspect these details and have no allocation actions.
 
 An owner payment names the unit it pays. When an owner holds more than one unit of a WEG, the payer
 decides with the purpose of the transfer which unit a payment is for, so every owner line of the split
