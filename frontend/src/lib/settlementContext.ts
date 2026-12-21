@@ -9,6 +9,10 @@ interface ContextRecords {
   persons: Person[];
 }
 
+export function settlementUnitLabel(unit: Pick<Unit, "number" | "location">): string {
+  return [unit.number, unit.location].filter(Boolean).join(" ");
+}
+
 export function settlementContext(selection: {
   property_id: string;
   lease_agreement_id?: string | null;
@@ -24,7 +28,7 @@ export function settlementContext(selection: {
   const person = records.persons.find(item => item.id === tenant?.person_id);
   return {
     property: property?.name ?? "—",
-    unit: unit ? [unit.number, unit.location].filter(Boolean).join(" ") : "—",
+    unit: unit ? settlementUnitLabel(unit) : "—",
     tenant: person ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "—" : "—",
     occupancy: lease ? `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}` : "—",
     period: selection.period_start && selection.period_end ? `${formatDate(selection.period_start)} bis ${formatDate(selection.period_end)}` : "—",

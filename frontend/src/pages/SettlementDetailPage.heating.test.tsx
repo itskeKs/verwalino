@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as api from "../api/endpoints";
@@ -159,4 +159,15 @@ it("restores saved external, manual and generic overrides as well as internal in
 it.each(["READ_ONLY", "UNKNOWN"])("does not offer internal heating controls to %s", async role => {
   show(role); await screen.findByRole("heading", { level: 1 });
   expect(screen.queryByLabelText("Intern nach HeizkostenV abrechnen: Heizung")).toBeNull(); expect(api.getHeatingConsumption).not.toHaveBeenCalled();
+});
+
+
+it("labels every heating cell for stacked tables and shows no internal meter identifier", async () => {
+  show(); await activate();
+  const table = within(screen.getByRole("region", { name: "Interne Heizkostenverordnung" })).getByRole("table");
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+  expect(table).not.toHaveTextContent("Zähler: meter");
+  expect(table).toHaveTextContent("Leerstand");
+  fireEvent.click(screen.getByLabelText("Verbrauch erfasst"));
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
 });

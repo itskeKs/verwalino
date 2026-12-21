@@ -12,6 +12,7 @@ import { AuthCtx } from "../auth/useAuth";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as api from "../api/endpoints";
+import { getMailDispatch } from "../api/mail";
 import type { CommercialPreallocationIn, ConsumptionSuggestion, CostEntry, SettlementLine, SettlementRun } from "../api/types";
 import { ApiError } from "../api/client";
 
@@ -32,9 +33,6 @@ vi.mock("../api/endpoints", async (importOriginal) => ({
   setAdvancePaymentsDerived: vi.fn(),
 }));
 vi.mock("../api/mail", () => ({ getMailDispatch: vi.fn().mockResolvedValue({ recipients: [], attempts: [] }), sendMailDispatch: vi.fn() }));
-vi.mock("../components/FinancialCoverageReview", () => ({
-  FinancialCoverageReview: () => null,
-}));
 
 afterEach(() => {
   cleanup();
@@ -1027,6 +1025,39 @@ describe("T31 meter consumption prefill", () => {
       heating_inputs: [], external_amounts: [], manual_amounts: [], unit_metrics: [{ unit_id: "unit-1", consumption: "0", person_count: null }],
     });
   });
+  it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("offers bank-account correction only to the administrator (%s)", async role => {
+    vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(409, "Konto nicht zugeordnet", "SCOPE_ACCOUNT_UNCLASSIFIED"));
+    showProposal(role);
+    const notice = await screen.findByRole("alert");
+    const link = within(notice).queryByRole("link", { name: "Zu den Bankkonten" });
+    if (role === "OWNER_ADMIN") expect(link).toHaveAttribute("href", "/bankkonten");
+    else expect(link).toBeNull();
+  });
+
+  it("links unclassified inputs to Bestand prüfen", async () => {
+    vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(409, "Bestand unvollständig", "SCOPE_INPUTS_UNCLASSIFIED"));
+    showProposal();
+    expect(within(await screen.findByRole("alert")).getByRole("link", { name: "Bestand prüfen" })).toHaveAttribute("href", "/berechtigungen/bestand");
+  });
+
+  it("focuses the review basis field for incomplete financial inputs", async () => {
+    vi.mocked(api.computeSettlement).mockRejectedValueOnce(new ApiError(409, "Daten unvollständig", "financial_inputs_incomplete"));
+    showProposal();
+    fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Zur Datengrundlage" }));
+    expect(screen.getByLabelText("Grundlage der Prüfung")).toHaveFocus();
+  });
+
+  it("hides draft write actions and the finalisation note from read-only users", async () => {
+    showProposal("READ_ONLY");
+    await screen.findByRole("region", { name: "Abrechnungskontext" });
+    for (const name of ["Ändern", "Aus Zahlungen ableiten", "Strukturierte Eingaben anzeigen", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("region", { name: "Datengrundlage bestätigen" })).toBeNull();
+    expect(screen.queryByText(/Berechnen speichert die Berechnung/)).toBeNull();
+  });
+
   describe("a draft that cannot be finalized (#553)", () => {
     const refusal = "Das Bankkonto „Girokonto“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ "
       + "einen Abrechnungskreis zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.";
@@ -1111,6 +1142,7 @@ it("keeps the departing tenant's saved share and evidence together and returns f
   fireEvent.click(back); expect(trigger).toHaveFocus();
   expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Abrechnung für Anna Beispiel, Wohnung 1, 01.01.2025 bis 30.09.2025 finalisieren?"));
   expect(api.finalizeSettlement).not.toHaveBeenCalled(); expect(saved).toHaveTextContent("2.730,00 €");
   confirm.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
@@ -1174,4 +1206,53 @@ it.each(["user_id", "organization_id", "role"] as const)("drops the preview when
   view.rerender(page({ ...initial, session: { ...initial.session, [field]: field === "role" ? "CLERK" : "another" } }));
   await screen.findByRole("region", { name: "Abrechnungskontext" });
   expect(screen.queryByRole("region", { name: "Vorschau (nicht gespeichert)" })).toBeNull();
+});
+
+
+it("keeps the PDF and hides correction for a read-only user", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValue(finalized);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.spyOn(api, "getAdvanceProposal").mockResolvedValue(proposal);
+  vi.mocked(getMailDispatch).mockResolvedValueOnce({ recipients: [], blocker: null, attempts: [{ id: "email-1", person_id: "old-recipient", email: "example@example.test", status: "accepted", created_at: "2027-01-01T10:00:00Z", completed_at: "2027-01-01T10:00:00Z" }] });
+  showProposal("READ_ONLY");
+  expect(await screen.findByRole("button", { name: "PDF herunterladen" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Korrekturabrechnung erstellen" })).toBeNull();
+  await screen.findByRole("link", { name: "Versand-PDF öffnen" });
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+});
+
+it("labels the cost and summary tables, closes open evidence on recalculation and focuses the costs", async () => {
+  const line: SettlementLine = { id: "cost", cost_entry_id: "insurance", line_type: "COST", cost_category_code: null,
+    label: "Versicherung", distribution_key: "WOHNFLAECHE", total_amount: "120.00", distribution_base_total: "100", distribution_base_share: "100",
+    time_share_days: 365, time_share_total_days: 365, amount: "120.00", sort_order: 1, note: null };
+  const draft: SettlementRun = { ...consumptionDraft, lines: [line, { ...line, id: "balance", cost_entry_id: null, line_type: "BALANCE", label: "Saldo" }] };
+  vi.mocked(api.getSettlement).mockResolvedValue(draft);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.spyOn(api, "getCostEntry").mockResolvedValue(createCostEntry({ id: "insurance" }));
+  vi.spyOn(api, "listInvoiceDocuments").mockResolvedValue([]);
+  const pending = deferred<SettlementRun>();
+  vi.mocked(api.computeSettlement).mockReturnValueOnce(pending.promise);
+  vi.mocked(api.previewSettlement).mockResolvedValue(draft);
+  showProposal();
+  const saved = await screen.findByRole("region", { name: "Gespeicherte Berechnung" });
+  const trigger = within(saved).getByRole("button", { name: "Kostenposition und Beleg ansehen" });
+  fireEvent.click(trigger);
+  const evidence = await screen.findByRole("region", { name: "Kostenposition und Beleg" });
+  await within(evidence).findByText("Keine Belege verknüpft.");
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await act(async () => pending.resolve({ ...draft, lines: [{ ...line, label: "Versicherung neu" }, draft.lines[1]] }));
+  expect(within(saved).getByText("Versicherung neu")).toBeVisible();
+  expect(within(saved).getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
+  const preview = await screen.findByRole("region", { name: "Vorschau (nicht gespeichert)" });
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+  fireEvent.click(within(preview).getByRole("button", { name: "Kostenposition und Beleg ansehen" }));
+  await within(await screen.findByRole("region", { name: "Kostenposition und Beleg" })).findByText("Keine Belege verknüpft.");
+  vi.mocked(api.previewSettlement).mockResolvedValueOnce({ ...draft, lines: [{ ...line, label: "Vorschau neu" }, draft.lines[1]] });
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
+  expect(await within(preview).findByText("Vorschau neu")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
+  expect(within(preview).getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
 });

@@ -27,7 +27,7 @@ export function SettlementCostEvidence({ entryId, line, context, onClose }: { en
       {evidence && <>
         <dt>Bruttobetrag der Kostenposition</dt><dd className="settlement-money">{formatMoney(centsFromDecimal(evidence.entry.gross_amount))}</dd>
         <dt>Leistungszeitraum</dt><dd>{formatDate(evidence.entry.service_period_from)} bis {formatDate(evidence.entry.service_period_to)}</dd>
-        {evidence.entry.document_number && <><dt>Belegnummer</dt><dd>{evidence.entry.document_number}</dd></>}
+        {evidence.entry.document_number && <><dt>Belegnummer</dt><dd className="settlement-receipt-number">{evidence.entry.document_number}</dd></>}
       </>}
     </dl>
     {failed ? <p role="alert" className="error-text">Kostenposition und Belege konnten nicht geladen werden.</p> : !evidence ? <p role="status">Lade Kostenposition und Belege…</p> : <>

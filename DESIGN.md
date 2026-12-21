@@ -845,6 +845,11 @@ from „Gespeicherte Berechnung“. An empty draft reads „Noch keine Berechnun
 „Abrechnungsergebnis“ identifies the final result. Mobile rows reuse the column labels
 „Zeitraum“, „Objekt“, „Mietvertrag“, „Typ“, „Ergebnis“, „Status“, „Kostenart“,
 „Gesamtkosten“, „Umlageschlüssel“, „Anteilsbasis“, „Zeitanteil“ and „Mieteranteil“.
+List rows include „Aktion“. „BK_MIETER“ and „Details“ stay on one line. The internal heating table stacks „Einheit / Zeitraum“,
+„Grundmenge“, „Verbrauch“ (when recorded) and „Quelle / Hinweis“; an absent
+source hint uses „—“. Mobile labels use Source Sans 3 even when the value
+uses the monospace face. The lease select lists only leases of the chosen
+property and clears its selection on a property change.
 Mail history uses „Person“, „E-Mail“, „Status“, „Vorbereitet am“, „Abgeschlossen am“
 and „Versand-PDF“. A missing recipient name appears as „—“ in the statement.
 
@@ -857,7 +862,11 @@ While loading, show „Lade Kostenposition und Belege…“. A failed request sh
 show the filename or „Beleg“, „Version“ and its number, or „Keine Belege verknüpft.“
 Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
 „Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
-button. No return information is written to history or session storage.
+button. A new calculation closes the evidence and focuses „Kostenaufstellung“
+of the new result, with the saved-result heading as fallback while no costs
+exist. Focus uses a solid forest outline, and long receipt numbers wrap within
+their available width. Deletion confirmations, notices and structured inputs use the same unit
+label as the context. No return information is written to history or session storage.
 
 The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht
 noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“

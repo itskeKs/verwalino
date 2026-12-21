@@ -1,6 +1,6 @@
 import "./SettlementJourney.css";
 import { SettlementContext } from "../components/SettlementContext";
-import { settlementContext } from "../lib/settlementContext";
+import { settlementContext, settlementUnitLabel } from "../lib/settlementContext";
 import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
 import { HeatingInputs } from "../components/HeatingInputs";
 import { CommercialPreallocationInputs } from "../components/CommercialPreallocationInputs";
@@ -25,7 +25,7 @@ import { amountInputValue, amountReader, parseGermanAmount, type AmountReader } 
  * Money values are displayed as-is from the backend (string decimals, no float).
  */
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
@@ -286,6 +286,21 @@ function SettlementDetail({ runId }: { runId?: string }) {
     evidence?.origin.focus();
     setEvidence(null);
   }
+  const savedCostsHeading = useRef<HTMLHeadingElement>(null);
+  const savedResultHeading = useRef<HTMLHeadingElement>(null);
+  const previewCostsHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterCalculation = useRef<"saved" | "preview" | null>(null);
+  function closeEvidenceForCalculation(source: "saved" | "preview") {
+    if (evidence) focusAfterCalculation.current = source;
+    setEvidence(null);
+  }
+  useLayoutEffect(() => {
+    if (focusAfterCalculation.current === "preview") previewCostsHeading.current?.focus();
+    if (focusAfterCalculation.current === "saved" || document.activeElement === savedResultHeading.current) {
+      (savedCostsHeading.current ?? savedResultHeading.current)?.focus();
+    }
+    focusAfterCalculation.current = null;
+  });
 
   const advanceLines = run?.lines.filter(line => line.line_type === "ADVANCE_PAYMENT") ?? [];
   const hasCombinedAdvance = advanceLines.some(line => line.label === "Betriebskosten-Vorauszahlungen inkl. Heizkosten");
@@ -462,7 +477,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
   function getUnitLabel(id: string): string {
     const unit = units.find((u) => u.id === id);
-    if (unit) return unit.location ? `${unit.number} (${unit.location})` : unit.number;
+    if (unit) return settlementUnitLabel(unit);
     return consumptionSuggestions.find(source => source.unit_id === id)?.unit_label ?? "Einheit";
   }
 
@@ -569,7 +584,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
     setActionLoading(true);
     clearActionError();
     setShowPreview(false);
-    setEvidence(null);
+    closeEvidenceForCalculation("saved");
     try {
       const amounts = amountReader();
       const request = buildComputeRequest(amounts);
@@ -595,6 +610,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       const request = buildComputeRequest(amounts);
       if (amounts.refusal) { setActionError(amounts.refusal.message); return; }
       const result = await previewSettlement(runId, request);
+      closeEvidenceForCalculation("preview");
       setPreviewRun(result);
       setShowPreview(true);
     } catch (err) {
@@ -623,7 +639,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       setCommercialCommands([]);
       setCommercialAttempted(false);
       setShowPreview(false);
-      setEvidence(null);
+      closeEvidenceForCalculation("saved");
     } catch (err) {
       recordActionError(err);
     } finally {
@@ -635,8 +651,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (!runId || !run || deleteLock.current) return;
     const what = [
       context?.tenant,
-      run.unit_id ? getUnitLabel(run.unit_id) : null,
-      `${formatDate(run.period_start)} bis ${formatDate(run.period_end)}`,
+      context?.unit,
+      context?.period,
     ].filter(Boolean).join(", ");
     const confirmed = window.confirm(
       `Entwurf der Betriebskostenabrechnung für ${what} endgültig löschen? ` +
@@ -706,7 +722,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
     return (
       <div>
-        <h3 style={{ margin: "0 0 0.75rem" }}>Kostenaufstellung</h3>
+        <h3 ref={source === "saved" ? savedCostsHeading : previewCostsHeading} tabIndex={-1} style={{ margin: "0 0 0.75rem" }}>Kostenaufstellung</h3>
         {costLines.length === 0 ? (
           <p className="empty-hint">
             Keine Kostenpositionen berechnet. Bitte zuerst berechnen.
@@ -807,8 +823,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
                         ln.line_type === "BALANCE" ? "1.05rem" : undefined,
                     }}
                   >
-                    <td colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}>{ln.label}</td>
-                    {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="settlement-money"
+                    <td data-label="Position" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}>{ln.label}</td>
+                    {(ln.line_type !== "SUBTOTAL" || ln.note) && <td data-label="Betrag" className="settlement-money"
                       style={{
                         fontFamily: "var(--mono)",
                         textAlign: "right",
@@ -1394,7 +1410,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
       {/* Computed lines (persisted) */}
       <section className="card" aria-label={isFinalized ? "Abrechnungsergebnis" : "Gespeicherte Berechnung"}>
-        <h2>
+        <h2 ref={savedResultHeading} tabIndex={-1}>
           {isFinalized
             ? "Abrechnungsergebnis"
             : "Gespeicherte Berechnung"}

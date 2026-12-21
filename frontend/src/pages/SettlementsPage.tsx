@@ -162,8 +162,8 @@ export function SettlementsPage() {
     return leaseLabel(settlementContext({ property_id: "", lease_agreement_id: id, period_start: "", period_end: "" }, records));
   }
 
-  // All leases are shown when a property is selected; the backend validates
-  // the property<->lease relationship on create.
+  const propertyUnits = new Set(units.filter(unit => unit.property_id === form.property_id).map(unit => unit.id));
+  const propertyLeases = form.property_id ? leases.filter(lease => propertyUnits.has(lease.unit_id)) : [];
 
   function openCreate() {
     if (batchLock.current) return;
@@ -388,7 +388,7 @@ export function SettlementsPage() {
                 }
               >
                 <option value="">-- Mietvertrag wählen --</option>
-                {(form.property_id ? leases : []).map((l) => (
+                {propertyLeases.map((l) => (
                   <option key={l.id} value={l.id}>
                     {getLeaseLabel(l.id)}
                   </option>
@@ -396,7 +396,7 @@ export function SettlementsPage() {
               </select>
             </label>
             <SettlementPeriodSelect key={`period-${form.property_id}-${form.lease_agreement_id}`} propertyId={form.property_id}
-              lease={leases.find(lease => lease.id === form.lease_agreement_id)}
+              lease={propertyLeases.find(lease => lease.id === form.lease_agreement_id)}
               start={form.period_start} end={form.period_end}
               onSelect={period => setForm(current => ({ ...current, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
@@ -487,7 +487,7 @@ export function SettlementsPage() {
                 <th>Typ</th>
                 <th>Ergebnis</th>
                 <th>Status</th>
-                <th></th>
+                <th>Aktion</th>
               </tr>
             </thead>
             <tbody>
@@ -513,7 +513,7 @@ export function SettlementsPage() {
                       {STATUS_LABELS[run.status] ?? run.status}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Aktion">
                     <Link
                       to={`/abrechnungen/${run.id}`}
                       className="btn btn--small"

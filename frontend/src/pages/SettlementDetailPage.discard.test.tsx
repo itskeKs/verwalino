@@ -23,7 +23,7 @@ const draft = { id: "run-1", property_id: "property", unit_id: "unit-1", lease_a
   advance_payments_total: "0.00", advance_payments_source: "MANUAL", heating_advance_payments_total: "0.00", heating_advance_payments_source: "MANUAL" };
 const line = { id: "line-1", line_type: "COST", label: "Grundsteuer", amount: "120.00", sort_order: 1 };
 const calculated = { ...draft, total_cost: "120.00", balance: "-30.00", lines: [line], snapshot_payload: { inputs: {} } };
-const question = "Entwurf der Betriebskostenabrechnung für Ada Mieter, Wohnung 1, 01.01.2026 bis 31.12.2026 endgültig löschen? "
+const question = "Entwurf der Betriebskostenabrechnung für Ada Mieter, Wohnung 1 EG, 01.01.2026 bis 31.12.2026 endgültig löschen? "
   + "Der Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. "
   + "Für diesen Zeitraum kann danach eine neue Abrechnung angelegt werden.";
 
@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.mocked(api.getSettlement).mockResolvedValue(draft as never);
   vi.mocked(api.listProperties).mockResolvedValue([{ id: "property", name: "Sonnenhof" }] as never);
   vi.mocked(api.listLeases).mockResolvedValue([{ id: "lease-1", unit_id: "unit-1", tenant_profile_id: "tenant-1", valid_from: "2026-01-01", valid_to: null }] as never);
-  vi.mocked(api.listUnits).mockResolvedValue([{ id: "unit-1", property_id: "property", number: "Wohnung 1" }] as never);
+  vi.mocked(api.listUnits).mockResolvedValue([{ id: "unit-1", property_id: "property", number: "Wohnung 1", location: "EG" }] as never);
   vi.mocked(api.listTenantProfiles).mockResolvedValue([{ id: "tenant-1", person_id: "person-1" }] as never);
   vi.mocked(api.listPersons).mockResolvedValue([{ id: "person-1", first_name: "Ada", last_name: "Mieter" }] as never);
   vi.mocked(api.listCostCategories).mockResolvedValue([]);
@@ -62,7 +62,7 @@ it("deletes a draft after a confirmation that names it, then reports the deletio
   expect(confirm).toHaveBeenCalledWith(question);
   expect(api.deleteSettlement).toHaveBeenCalledTimes(1);
   expect(api.deleteSettlement).toHaveBeenCalledWith("run-1");
-  expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1, 01.01.2026 bis 31.12.2026 wurde gelöscht.");
+  expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1 EG, 01.01.2026 bis 31.12.2026 wurde gelöscht.");
 });
 
 it("deletes nothing when the confirmation is declined", async () => {
@@ -157,7 +157,7 @@ it("says so on the list when another tab deleted the draft first", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
   await screen.findByText(/^Abrechnungsliste:/);
-  expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1, 01.01.2026 bis 31.12.2026 war bereits gelöscht.");
+  expect(screen.getByText(/^Abrechnungsliste:/)).toHaveTextContent("Abrechnungsliste: Der Entwurf für Ada Mieter, Wohnung 1 EG, 01.01.2026 bis 31.12.2026 war bereits gelöscht.");
 });
 
 it("keeps the page and its button when the request fails for another reason", async () => {
