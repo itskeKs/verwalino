@@ -108,7 +108,7 @@
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
   }
-  input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
   button { min-height: 40px; }
 }
 
@@ -236,6 +236,10 @@
 .property-card-actions { display: flex; flex-wrap: wrap; gap: 9px; }
 .app-layout--warm .property-table { display: none; }
 .app-layout--warm .property-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,270px),1fr)); gap: 19px; }
+@media (max-width: 400px) {
+  .topbar-brand svg { display: none; }
+  .topbar-brand { font-size: 1rem; }
+}
 @media (max-width: 1023px) {
   .topbar-settings span, .topbar-meldungen span:not(.topbar-count) { display: none; }
 }

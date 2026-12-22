@@ -13,7 +13,7 @@
   --ring: 152 33% 20%;
   --muted-foreground: 134 8% 32%;
   --ui-border: 114 9% 79%;
-  --ui-input: 114 9% 51%;
+  --ui-input: 114 9% 50.5%;
   --radius: .28rem;
   font-family: var(--sans);
   color: var(--today-ink);
@@ -113,7 +113,7 @@
 .today .btn--primary:hover { background: #19382a; }
 .today .btn:disabled { opacity: .6; }
 .today .link { color: var(--today-forest); }
-.today button:focus-visible { outline-offset: -3px; }
+.today button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
 
 .today-context {
   display: flex;
@@ -318,7 +318,7 @@
 
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
 .app-layout[data-page="today"][data-navigation="mobile"] .app-topbar { gap: 3px; padding-inline: 10px; }
-.app-layout[data-page="today"][data-navigation="mobile"] .topbar-brand { font-size: 1.5rem; }
+.app-layout[data-page="today"][data-navigation="mobile"] .topbar-brand { font-size: min(1.5rem, 5vw); }
 .app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid hsl(var(--ui-input)); border-radius: 0; }
 .today[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
 .today[data-layout="mobile"] .today-org { flex-basis: 100%; }

@@ -175,8 +175,8 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     declarations: { 'outline-color': 'var(--nav-ink)' },
   },
   '../pages/DashboardPage.css | .today button:focus-visible': {
-    reason: 'Keep the outline inside adjoining work overview buttons and rows.',
-    declarations: { 'outline-offset': '-3px' },
+    reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
+    declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
@@ -189,10 +189,6 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
     reason: 'Show focus on expanded actions and programmatically focused headings, with spacing for the settlement layout.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px', 'box-shadow': 'none' },
-  },
-  '../pages/SettlementJourney.css | .today.settlement-journey .btn--primary:focus-visible': {
-    reason: 'Add a light inset to distinguish focus on the dark primary settlement action alongside the outline.',
-    declarations: { 'box-shadow': 'inset 0 0 0 2px var(--today-base)' },
   },
   '../pages/WegSettlementJourney.css | .today.weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus': {
     reason: 'Show focus after the journey moves it to a heading, including pointer interaction.',
@@ -236,10 +232,11 @@ function classTokens(node: ts.Node, variables: Map<string, ts.Expression> = new 
 }
 
 describe('accessible control styling', () => {
+  const klar = tokensFor('../index.css', [':root', ':root, :root[data-design-theme="klar"]']);
+  const warm = { ...klar, ...tokensFor('../index.css', [':root[data-design-theme="warm"]']) };
+  const today = tokensFor('../pages/DashboardPage.css', ['.today, .app-layout[data-page="today"]']);
+
   it('keeps field boundaries and focus rings at 3:1 against their surfaces', () => {
-    const base = tokensFor('../index.css', [':root', ':root, :root[data-design-theme="klar"]']);
-    const warm = { ...base, ...tokensFor('../index.css', [':root[data-design-theme="warm"]']) };
-    const today = tokensFor('../pages/DashboardPage.css', ['.today, .app-layout[data-page="today"]']);
     const failures: string[] = [];
     function check(design: string, tokens: Record<string, string>, surfaces: Record<string, RGB>) {
       for (const token of ['--ui-input', '--ring']) {
@@ -249,14 +246,77 @@ describe('accessible control styling', () => {
         }
       }
     }
-    for (const [design, tokens] of Object.entries({ Klar: base, Warm: warm })) {
+    for (const [design, tokens] of Object.entries({ Klar: klar, Warm: warm })) {
       const card = rgb(tokens['--card']);
       const page = rgb(tokens['--background']);
       const secondary = rgb(tokens['--secondary']);
       // The shared tinted panels use bg-secondary/40 over cards or the page.
       check(design, tokens, { card, page, 'tinted card': tint(secondary, card, .4), 'tinted page': tint(secondary, page, .4) });
     }
-    check('Work overview', today, { base: rgb(today['--today-base']), panel: rgb(today['--today-panel']) });
+    check('Work overview', today, { base: rgb(today['--today-base']), panel: rgb(today['--today-panel']), selection: rgb(today['--today-selection']) });
+    expect(failures).toEqual([]);
+  });
+
+  it('contrasts every inset outline with the component fill', () => {
+    const failures: string[] = [];
+    function check(name: string, tokens: Record<string, string>, ring: string, ...fills: string[]) {
+      function resolve(value: string) {
+        if (value === 'white' || value === '#fff') return rgb('#ffffff');
+        const token = /var\((--[\w-]+)\)/.exec(value)?.[1];
+        return rgb(token ? tokens[token] : value);
+      }
+      for (const fill of fills) {
+        const ratio = contrast(resolve(ring), resolve(fill));
+        if (ratio < 3) failures.push(`${name} on ${fill}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+    function property(selector: string, prop: string) {
+      let value = '';
+      for (const { root } of authoredStyles) {
+        root.walkRules(selector, rule => {
+          rule.walkDecls(prop, declaration => { value = declaration.value; });
+        });
+      }
+      expect(value, selector + ' ' + prop).toBeTruthy();
+      return value;
+    }
+    const global = property(':focus-visible', 'outline');
+    for (const { root } of authoredStyles) {
+      root.walkDecls('outline-offset', offset => {
+        if (!offset.value.startsWith('-') || offset.parent?.type !== 'rule') return;
+        const selector = offset.parent.selector;
+        switch (selector) {
+          case '.app-navigation :is(a, summary):focus-visible': {
+            check('Klar navigation', klar, global, klar['--nav-surface'], klar['--nav-active'], klar['--nav-hover']);
+            const ink = property('.app-layout--warm:not([data-page="today"]) .app-sidebar :is(.primary-navigation a, .navigation-more > summary):focus-visible', 'outline-color');
+            check('Warm navigation', warm, ink, warm['--nav-surface'], warm['--nav-active'], warm['--nav-hover']);
+            for (const theme of [klar, warm]) check('Drawer', theme, global, theme['--card'], theme['--accent']);
+            check('Heute navigation', today, global, today['--today-panel'], today['--today-selection']);
+            break;
+          }
+          case '.today-search:focus-within':
+            check(selector, today, property(selector, 'outline'), today['--today-base'], today['--today-panel']);
+            break;
+          case '.today button:focus-visible': {
+            let ring = global;
+            offset.parent.walkDecls('outline-color', declaration => { ring = declaration.value; });
+            for (const component of ['.today .btn--primary', '.bank-review .bank-review-table button[aria-current="true"]',
+              '.today-filter[aria-pressed="true"], .today-filter:hover']) {
+              const colour = ring === 'currentColor' ? property(component, 'color') : ring;
+              check(component, today, colour, property(component, 'background'));
+              if (component === '.today .btn--primary') check(component, today, colour, property(component + ':hover', 'background'));
+            }
+            for (const theme of [klar, warm]) {
+              const colour = ring === 'currentColor' ? property('.btn', 'color') : ring;
+              check('Heute .btn', { ...theme, ...today }, colour, property('.btn', 'background'), property('.btn:hover', 'background'));
+            }
+            check('Heute plain button', today, ring === 'currentColor' ? today['--today-ink'] : ring, today['--today-base'], today['--today-panel']);
+            break;
+          }
+          default: failures.push('Missing inset contrast check: ' + selector);
+        }
+      });
+    }
     expect(failures).toEqual([]);
   });
 
@@ -295,7 +355,7 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === 'input:disabled, select:disabled, textarea:disabled') {
+        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, textarea:disabled') {
           rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {
@@ -312,8 +372,8 @@ describe('accessible control styling', () => {
     const drawerException = '../components/AppShell.tsx | navigation-drawer outline-none';
     const seen = new Set<string>();
     const failures = new Set<string>();
+    const fieldClasses = new Set<string>();
     for (const [path, text] of Object.entries(sources)) {
-      if (!path.endsWith('.tsx')) continue;
       const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
       visit(source, node => {
         const tokens = literalTokens(node);
@@ -337,10 +397,20 @@ describe('accessible control styling', () => {
         if (!(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !fieldTags.has(node.tagName.getText(source))) return;
         for (const attribute of node.attributes.properties) {
           if (!ts.isJsxAttribute(attribute) || attribute.name.getText(source) !== 'className' || !attribute.initializer) continue;
-          if (classTokens(attribute.initializer, variables).some(token => /(?:^|:)border-border(?:\/|$)/.test(token))) {
+          const classes = classTokens(attribute.initializer, variables);
+          classes.forEach(name => fieldClasses.add(name));
+          if (classes.some(token => /(?:^|:)border-border(?:\/|$)/.test(token))) {
             failures.add(`${path} | ${node.tagName.getText(source)} uses border-border`);
           }
         }
+      });
+    }
+    for (const { path, root } of authoredStyles) {
+      root.walkRules(rule => {
+        if (!selectorClasses(rule.selector).some(name => fieldClasses.has(name))) return;
+        rule.walkDecls(/^border(?:-|$)/, declaration => {
+          if (dividerToken.test(declaration.value)) failures.add(`${path} | ${rule.selector}`);
+        });
       });
     }
     expect([...failures]).toEqual([]);

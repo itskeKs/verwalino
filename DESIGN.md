@@ -177,24 +177,31 @@ fieldsets leave room for the entire outline and scroll the focused field into vi
 when it reaches an edge.
 
 - Navigation links, summaries and Heute buttons draw the ring inside their edges
-  to avoid clipping. Warm uses light navigation ink on the dark bar. The drawer
+  to avoid clipping. Inset button outlines use the button’s text colour. White
+  against the forest fill (#234535) gives 10.64:1, rising to 12.80:1 on primary
+  hover (#19382a). This includes sticky actions and split-dialog buttons.
+  Warm uses light navigation ink on the dark bar. The drawer
   container suppresses its own outline as focus moves to a link.
 - The Heute search wrapper draws a 2 px inset forest outline on `:focus-within`.
   It replaces the input outline. The wrapper, filter buttons and mobile menu button
   use the field boundary colour.
-- Settlement journeys use a 2 px offset and add a light inset on primary actions.
+- At 400 px and below the top bar hides the house icon and uses a 1 rem wordmark.
+  Heute caps its mobile wordmark at 5vw. At 360 px the full outer ring fits around
+  „Abmelden“ in both designs.
+- Settlement journey `.btn` actions keep their outer outline with a 2 px offset.
   Expanded actions, headings, resolutions, errors and public sign-in feedback can
   also show focus after a pointer action. Public feedback uses a 2 px outline.
 
 Contrast ratios below use rendered sRGB colours. Klar and Warm list the white
 card or dialog, page and `bg-secondary/40` over the page, in that order. Heute
-lists its base (`#f9fbf8`) and panel (`#eff2ed`). Each ratio must reach 3:1.
+lists its base (`#f9fbf8`), panel (`#eff2ed`) and hovered or pressed filter
+(`#e5ece5`). Each ratio must reach 3:1.
 
 | Design | `--ui-input` | Boundary contrast | `--ring` | Focus contrast |
 |---|---|---|---|---|
 | Klar | `215 20% 56%` (#788ba5) | 3.48 / 3.22 / 3.14 | `221 72% 46%` (#2156ca) | 6.46 / 5.98 / 5.83 |
 | Warm | `66 10% 49%` (#878970) | 3.59 / 3.27 / 3.16 | `178 60% 23%` (#175e5b) | 7.53 / 6.85 / 6.61 |
-| Heute | `114 9% 51%` (#798d77) | 3.43 / 3.16 | `152 33% 20%` (#224434) | 10.38 / 9.56 |
+| Heute | `114 9% 50.5%` (#788c75) | 3.48 / 3.20 / 3.01 | `152 33% 20%` (#224434) | 10.38 / 9.56 / 8.98 |
 
 Field boundaries and the keyboard focus ring before and after, at 1280 px and 360 px, on the test
 database with synthetic data (property form at „Objekte“ → „+ Neues Objekt“, sign-in signed out).
@@ -219,8 +226,9 @@ stays in its saving state.
 | Sign-in: Keyboard focus on „Anmelden“ | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-360.png) |
 | Sign-in: Wrong password refused | [View](docs/assets/design/field-focus/before-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-error-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-360.png) |
 
-Disabled inputs, selects and textareas use 50% opacity and a `not-allowed` cursor,
-including inside a disabled fieldset. Read-only fields retain their usual appearance.
+Disabled text-like inputs (including file inputs), selects and textareas use 50%
+opacity and a `not-allowed` cursor, including inside a disabled fieldset. Checkboxes,
+radios and hidden inputs are excluded so native controls receive no extra dimming. Read-only fields retain their usual appearance.
 Errors use the existing red message. Transitions are colour/shadow only and short (about 0.15 s). Dialogs do not
 animate: the `tailwindcss-animate` plugin is not installed (`plugins: []`), so `animate-in` and `fade-in` classes would do nothing.
 
