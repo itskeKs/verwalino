@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
-from tests.bdd.steps.browser_common import choose, native
+from tests.bdd.steps.browser_common import choose, expect_date, fill_date, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_bank_account, create_person, create_property
 
@@ -231,9 +231,11 @@ async def check_task_dialog(browser):
     assigned_carrier = await native(assigned)
     initial_assignee = await assigned_carrier.input_value()
     assert initial_assignee
-    for control, value in ((title, values['title']), (note, values['note']), (due, values['due_date'])):
+    for control, value in ((title, values['title']), (note, values['note'])):
         await expect(control).to_have_value(value if mode == 'Edit' else '')
         await control.fill(value)
+    await expect_date(due, values['due_date'] if mode == 'Edit' else '')
+    await fill_date(due, values['due_date'])
     failures = []
     properties = browser.world.data['selector_properties']
     for state, home in [('empty', None), ('long', properties[0]), ('short', properties[1])]:
@@ -244,8 +246,9 @@ async def check_task_dialog(browser):
         await expect(await native(selector)).to_have_value(home.id if home else '')
         await expect(selector).to_be_focused()
         for control, value in ((title, values['title']), (note, values['note']),
-                               (due, values['due_date']), (assigned_carrier, initial_assignee)):
+                               (assigned_carrier, initial_assignee)):
             await expect(control).to_have_value(value)
+        await expect_date(due, values['due_date'])
         bounds = await dialog.evaluate('''dialog => {
             const panel = dialog.getBoundingClientRect();
             const select = dialog.querySelector('[role=combobox][aria-label="Objekt"]');
@@ -285,12 +288,13 @@ async def check_task_dialog(browser):
     else:
         await row.get_by_role('button', name='Bearbeiten', exact=True).click()
     await expect(await native(selector)).to_have_value('')
-    for control, value in ((title, values['title']), (note, values['note']), (due, values['due_date'])):
+    for control, value in ((title, values['title']), (note, values['note'])):
         await expect(control).to_have_value(value if mode == 'Edit' else '')
+    await expect_date(due, values['due_date'] if mode == 'Edit' else '')
     saved_title = values['title'] + ' saved'
     await title.fill(saved_title)
     await note.fill(values['note'])
-    await due.fill(values['due_date'])
+    await fill_date(due, values['due_date'])
     await tab_to_task_control(page, selector)
     await choose(selector, properties[0].id)
     await expect(await native(selector)).to_have_value(properties[0].id)
@@ -301,9 +305,10 @@ async def check_task_dialog(browser):
     await expect(saved).to_be_visible()
     await page.reload()
     await saved.get_by_role('button', name='Bearbeiten', exact=True).click()
-    for control, value in ((title, saved_title), (note, values['note']), (due, values['due_date']),
+    for control, value in ((title, saved_title), (note, values['note']),
                            (assigned_carrier, initial_assignee), (await native(selector), properties[0].id)):
         await expect(control).to_have_value(value)
+    await expect_date(due, values['due_date'])
     await dialog.get_by_role('button', name='Abbrechen', exact=True).click()
     await expect(dialog).to_have_count(0)
     assert not failures, '\n'.join(failures)

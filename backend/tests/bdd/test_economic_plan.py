@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, when, then, parsers, scenarios
 
+from tests.bdd.steps.browser_common import fill_date
 from tests.settlement_period_support import create, period_property
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
@@ -337,9 +338,9 @@ def open_unit_browser(browser_world, width, tmp_path):
         await b.select('Ansicht', 'unit')
         await b.select('Einheit *', data['unit']['id'])
         await b.select('Wirtschaftsplan (für Soll)', data['plan']['id'])
-        await page.get_by_label('Zeitraum von *', exact=True).fill('2026-01-01')
-        await page.get_by_label('Zeitraum bis *', exact=True).fill('2026-12-31')
-        await page.get_by_label('Fällig am *', exact=True).fill('2026-07-02')
+        await fill_date(page.get_by_label('Zeitraum von *', exact=True), '2026-01-01')
+        await fill_date(page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
+        await fill_date(page.get_by_label('Fällig am *', exact=True), '2026-07-02')
         await page.get_by_role('button', name='Abrufen', exact=True).click()
         await b.row('Saldo', '7.200,00 €')
         await b.row('davon fällig', '3.600,00 € (Rückstand)')
@@ -359,7 +360,7 @@ def owner_browser_due(browser_world):
 
     async def run():
         page = b.page
-        await page.get_by_label('Fällig am *', exact=True).fill('2026-07-04')
+        await fill_date(page.get_by_label('Fällig am *', exact=True), '2026-07-04')
         await expect(page.get_by_role('cell', name='Saldo', exact=True)).to_have_count(0)
         await page.get_by_role('button', name='Abrufen', exact=True).click()
         await b.row('Saldo', '7.200,00 €')
