@@ -15,6 +15,9 @@ td > .ui-select {
   grid-area: 1 / 1;
   visibility: hidden;
   pointer-events: none;
+  /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
+     field gets a fixed cushion: the widest option never touches the app's arrow. */
+  margin-inline-end: 12px;
 }
 
 .ui-select-trigger {
@@ -23,7 +26,7 @@ td > .ui-select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0;
+  gap: 8px;
   width: 100%;
   min-width: 0;
   text-align: left;

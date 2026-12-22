@@ -36,7 +36,10 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight) return false;
   for (let parent = button.parentElement; parent; parent = parent.parentElement) {
     const style = getComputedStyle(parent);
+    // An ancestor without a box of its own (`display: contents`) clips nothing, whatever its overflow says.
+    if (style.display === "contents") continue;
     const bounds = parent.getBoundingClientRect();
+    if (!bounds.width && !bounds.height) continue;
     const clips = (overflow: string) => /^(auto|scroll|hidden|clip)$/.test(overflow);
     if (clips(style.overflowX || style.overflow) && (rect.right <= bounds.left || rect.left >= bounds.right)) return false;
     if (clips(style.overflowY || style.overflow) && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return false;

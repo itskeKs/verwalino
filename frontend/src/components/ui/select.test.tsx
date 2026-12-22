@@ -363,6 +363,22 @@ describe("shared select", () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it("opens under an ancestor that clips but has no box of its own", () => {
+    // The work overview's workspace is `display: contents` with `overflow: hidden`: its rect is empty.
+    render(<div data-testid="boxless"><Select aria-label="Haus">{options}</Select></div>);
+    const boxless = screen.getByTestId("boxless");
+    const computed = window.getComputedStyle.bind(window);
+    // jsdom resolves neither property, so the ancestor's computed style is given here.
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => element === boxless
+      ? { display: "contents", overflow: "hidden", overflowX: "hidden", overflowY: "hidden" } as CSSStyleDeclaration
+      : computed(element, pseudo));
+    vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 100, 40));
+    key("Enter");
+    fireEvent.scroll(window);
+    fireEvent(window, new Event("resize"));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
   it("exposes overflow cues at the edges with more rows", () => {
     render(<Select aria-label="Haus">{options}</Select>);
     key("Enter");
