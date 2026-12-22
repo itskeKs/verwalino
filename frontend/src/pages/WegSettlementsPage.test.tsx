@@ -6,9 +6,18 @@ import type { EconomicPlan, Property, WegRun } from "../api/types";
 import { wegReviewStorageKey, wegSelectionKey } from "../lib/wegSettlementContext";
 import { WegSettlementsPage } from "./WegSettlementsPage";
 
-vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }) }));
+const auth = vi.hoisted(() => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }));
+vi.mock("../auth/useAuth", () => ({ useAuth: () => auth }));
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); auth.session.role = "OWNER_ADMIN"; });
+
+it.each(["READ_ONLY", "CLERK", "OWNER_ADMIN"])("guards list creation for %s", async role => {
+  auth.session.role = role;
+  vi.spyOn(api, "get").mockResolvedValue([]);
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
+  expect(!!screen.queryByRole("button", { name: "+ Neue WEG-Abrechnung" })).toBe(role !== "READ_ONLY");
+});
 
 it.each(["WEG-Objekt *", "Wirtschaftsplan (Soll) *"])("explicitly labels %s without including its options", async name => {
   const property: Property = { id: "property-weg", name: "WEG Haus", street: "Weg 1", zip_code: "10115", city: "Berlin", management_type: "WEG", fiscal_year_start_month: 1, mea_denominator: 1000, mea_scale_status: "CONFIRMED" };
@@ -55,6 +64,8 @@ it.each([
   [new ApiError(404, "WEG-Abrechnungen konnten nicht geladen werden."), "WEG-Abrechnungen konnten nicht geladen werden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
   [new Error("Synthetic network failure"), "WEG-Abrechnungen konnten nicht geladen werden."],
+  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnungen konnten nicht geladen werden."],
+  [new ApiError(502, "Bad Gateway"), "WEG-Abrechnungen konnten nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -66,11 +77,11 @@ it.each([
 });
 
 
-it("displays the restored unit and current owner name on its run's work-list row", async () => {
-  const run = { id: "run", organization_id: "org", property_id: "property", period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized", resolution_date: "2027-04-20", lines: [], owner_results: [{ owner_profile_id: "owner", ownership_periods: [{ unit_number: "1" }] }] } as unknown as WegRun;
+it("keeps the work-list row object-wide despite a saved unit selection", async () => {
+  const run = { id: "run", organization_id: "org", property_id: "property", period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized", balance: "-2400.00", resolution_date: "2027-04-20", lines: [], owner_results: [{ owner_profile_id: "owner", ownership_periods: [{ unit_number: "1" }] }] } as unknown as WegRun;
   const session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" };
   sessionStorage.setItem(wegReviewStorageKey(run.id, session), wegSelectionKey({ ownerId: "owner", unit: "1" }));
-  vi.spyOn(api, "get").mockImplementation(async path => {
+  const get = vi.spyOn(api, "get").mockImplementation(async path => {
     if (path === "/api/properties") return [{ id: "property", name: "WEG Gartenstraße" }] as never;
     if (path === "/api/owner-profiles") return [{ id: "owner", person_id: "person" }] as never;
     if (path === "/api/persons") return [{ id: "person", first_name: "Anna", last_name: "Berg" }] as never;
@@ -78,21 +89,45 @@ it("displays the restored unit and current owner name on its run's work-list row
     return [] as never;
   });
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
-  expect(await screen.findByRole("row", { name: /WEG Gartenstraße Einheit 1 Anna Berg.*Beschlossen am 20.04.2027/ })).toBeVisible();
+  expect(await screen.findByRole("row", { name: /WEG Gartenstraße -2.400,00 € Beschlossen am 20.04.2027/ })).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "Einheit" })).toBeNull();
+  expect(screen.queryByRole("columnheader", { name: "Eigentümer" })).toBeNull();
+  expect(get.mock.calls.some(([path]) => path === "/api/owner-profiles" || path === "/api/persons")).toBe(false);
+  expect(sessionStorage.getItem(wegReviewStorageKey(run.id, session))).toBe(wegSelectionKey({ ownerId: "owner", unit: "1" }));
   for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
 });
 
 
-it("forgets a denied list selection and gives a German next step", async () => {
+it.each([401, 403, 404])("only clears remembered runs on a list failure if signed out (%s)", async status => {
   const session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" };
   const deniedKey = wegReviewStorageKey("run", session);
   const otherKey = wegReviewStorageKey("run", { ...session, user_id: "other" });
   sessionStorage.setItem(deniedKey, "selection"); sessionStorage.setItem(otherKey, "other selection");
-  vi.spyOn(api, "get").mockRejectedValue(new ApiError(403, "Forbidden"));
+  vi.spyOn(api, "get").mockRejectedValue(new ApiError(status, "Forbidden"));
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
-  expect(await screen.findByText("Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.")).toBeVisible();
-  expect(sessionStorage.getItem(deniedKey)).toBeNull();
+  expect(await screen.findByText(status === 401 ? "Nicht authentifiziert. Bitte melden Sie sich erneut an." : status === 403 ? "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung." : "WEG-Abrechnungen konnten nicht geladen werden.")).toBeVisible();
+  expect(sessionStorage.getItem(deniedKey)).toBe(status === 401 ? null : "selection");
   expect(sessionStorage.getItem(otherKey)).toBe("other selection");
   expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
   expect(screen.queryByText("Keine WEG-Abrechnungen vorhanden.")).toBeNull();
+});
+
+it("explains the plan prerequisite and a failed creation", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/properties") return ["p", "q"].map(id => ({ id, name: "WEG " + id, management_type: "WEG" })) as never;
+    if (path === "/api/economic-plans") return [{ id: "plan", property_id: "q", plan_year: 2026,
+      period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized" }] as never;
+    return [] as never;
+  });
+  vi.spyOn(api, "post").mockRejectedValue(new Error("Network failure"));
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
+  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "p" } });
+  expect(screen.getByText("Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze).")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Zu den Wirtschaftsplänen" })).toHaveAttribute("href", "/wirtschaftsplaene");
+  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "q" } });
+  fireEvent.change(screen.getByLabelText("Wirtschaftsplan (Soll) *"), { target: { value: "plan" } });
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung konnte nicht angelegt werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.");
 });

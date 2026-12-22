@@ -34,8 +34,9 @@ A missing economic-plan detail shows “Wirtschaftsplan nicht gefunden.”; a mi
 WEG settlement detail shows “WEG-Abrechnung nicht gefunden.”. The settlement's
 input-owner read uses the same explanation when its run is missing. These reads
 retain HTTP 404 and the existing `detail` string, including for foreign organizations.
-The plan and WEG list/create pages and detail views display `ApiError.message`,
-so the text appears without the technical “ApiError:” prefix. The WEG sign-in notice explains the need to sign in again; the WEG journey uses a German load failure with „Erneut laden“ for non-API errors.
+The pages show German domain messages without the technical “ApiError:” prefix.
+The WEG review translates legacy English access and missing-record details,
+prompts for sign-in on 401 and offers „Erneut laden“ for failed loads.
 The [missing-record journey twin](../../features/journeys/missing_weg_objects.feature)
 checks the visible detail explanations at 1280 px and 360 px; the
 [organization-isolation feature](../../features/organization_isolation.feature)
@@ -53,8 +54,8 @@ For the example in [the WEG feature](../../features/weg_settlement.feature), com
 assessment credit, 600,00 € Hausgeld arrears and a 200,00 € resulting credit.
 Choose „Kostenaufstellung ansehen“ to inspect the saved owner costs, then „Zurück
 zur Einzelabrechnung“ to return to the opener. „Zurück zur Auswahl“ returns to the
-unit list. The last selected unit is restored on reload and identified on the
-annual-statement list. Selection is scoped to user, organization, role and run.
+unit list and hides the unit amounts. The annual-statement list shows the sum
+across all units. Reopening or reloading a statement restores its selection. Selection is scoped to user, organization, role and run.
 
 The actual status is „Entwurf“, „Finalisiert“ or „Beschlossen am TT.MM.JJJJ“. A
 finalized statement is immutable; only linking the accepted resolution identifies
@@ -62,26 +63,22 @@ its day and allocates the frozen unit assessment to the owners of that day.
 The review and finalization preserve booked Hausgeld payments. Cancelling the
 finalization confirmation leaves the draft and unit selection intact. An absent
 plan directs an authorized writer to „Zu den Wirtschaftsplänen“, an absent
-resolution to „Zu den Versammlungen“. Reader accounts see results and the PDF
+resolution to „Zum Beschluss“ and, if none is available, „Zu den Versammlungen“.
+A refusal focuses the error and keeps the selected statement open. Reader accounts see results and the PDF
 without writing controls. The mobile review stacks the table rows with labels.
 See [the UI copy and behaviour](../../DESIGN.md#reviewing-a-selected-weg-unit-1406).
 
 The selected review uses these labels and messages.
 
 - „Abrechnungskontext“ contains „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
-  „Eigentümer“ and „Status“. The list adds „Aktion“; its selected unit or owner
-  uses „—“ if unavailable. A unit without a recorded number reads „Einheit nicht
+  „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. A unit without a recorded number reads „Einheit nicht
   verfügbar“. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
 - „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“
-  „Die Hausgeld-Beträge und der Zahlbetrag gelten für den Eigentümer im gesamten
-  Abrechnungsobjekt.“ The amounts read „Abrechnungsspitze der Einheit (vorläufig) ·
-  Guthaben“ (or „Nachschuss“, „ausgeglichen“ and „beschlossen am TT.MM.JJJJ“),
-  „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld des Eigentümers
-  gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben aus Hausgeld des
-  Eigentümers“, „Saldo aus Hausgeld des Eigentümers“) and „Zahlbetrag des Eigentümers
-  (Guthaben)“ (or „Zahlbetrag des Eigentümers (Zahlung)“, „Zahlbetrag des Eigentümers
-  (ausgeglichen)“). The „Kostenaufstellung“ reads „Gespeicherte Kostenpositionen des
-  Eigentümers.“
+  The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig) ·
+  Guthaben“ or names the payment direction and resolution date as applicable.
+  The received assessment, Hausgeld, special levy and payment rows each end in
+  „ · {Name} · alle Einheiten“. The same scope appears on „Kostenaufstellung ·
+  {Name} · alle Einheiten“. „Objektweit“ has no owner notice.
 - „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung steht zur
   Prüfung bereit.“. „Noch nicht berechnet. Klicken Sie „Berechnen“.“ (writers),
   „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“ (readers).

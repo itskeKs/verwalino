@@ -64,17 +64,32 @@ export function savedWegSelection(run: WegRun, storageKey: string): WegSelection
   } catch { return null; }
 }
 
+export function canWriteWegStatement(role?: string): boolean {
+  return role === "OWNER_ADMIN" || role === "CLERK";
+}
+
 export function wegAccessDenied(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
-/** Unstructured HTTP access refusals may have English transport messages. Keep domain refusals. */
-export function wegReviewError(error: unknown, fallback: string, missing = fallback): string {
-  if (!(error instanceof ApiError)) return fallback;
+// Display translations for legacy plain-text details. Access decisions use HTTP status only.
+const noAccess = "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.";
+const missingRun = "WEG-Abrechnung nicht gefunden.";
+const legacyDetails = new Map([
+  ["Forbidden", noAccess], ["Insufficient permissions", noAccess], ["Writer required", noAccess],
+  ["WEG-Jahresabrechnung not found", missingRun], ["WEG settlement not found", missingRun],
+  ["WEG settlement run not found", missingRun], ["Settlement run not found", missingRun],
+  ["Financial draft not found", "Entwurf nicht gefunden."], ["Economic plan not found", "Wirtschaftsplan nicht gefunden."],
+  ["Property not found", "Objekt nicht gefunden."], ["Bank account not found", "Bankkonto nicht gefunden."],
+]);
+
+export function wegReviewError(error: unknown, fallback: string, missing?: string): string {
+  if (!(error instanceof ApiError) || error.status >= 500) return fallback;
   if (error.status === 401) return "Nicht authentifiziert. Bitte melden Sie sich erneut an.";
-  if (!error.code && error.status === 403) return "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.";
-  if (!error.code && error.status === 404) return missing;
-  return error.message;
+  if (!error.code && error.status === 403 && (missing || !error.message)) return noAccess;
+  if (!error.code && error.status === 404 && missing) return missing;
+  if (!error.message || error.message === "Not Found") return fallback;
+  return legacyDetails.get(error.message) ?? error.message;
 }
 
 export function clearWegSelections(session: LoginResponse | null) {

@@ -487,9 +487,8 @@ function receiptPdf() {
     }
   }
   async function assertAnnualUI() {
-    const summary = page.getByRole('table').filter({ has: page.getByRole('cell', { name: 'Gesamtkosten (Ist, ohne Rücklage)', exact: true }) });
-    const total = summary.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Gesamtkosten (Ist, ohne Rücklage)', exact: true }) });
-    await eventually(async () => assert.equal(money(await total.getByRole('cell').last().innerText()), '365.00'));
+    const total = page.locator('dl.weg-overview').getByText('Gesamtkosten (Ist, ohne Rücklage)', { exact: true });
+    await eventually(async () => assert.equal(money(await total.locator('xpath=following-sibling::dd[1]').innerText()), '365.00'));
     for (const [owner, amount] of [[seller, '181.00'], [buyer, '184.00']]) {
       const card = page.locator('.card').filter({ has: page.getByRole('heading', { name: owner.name, exact: true }) });
       await card.waitFor();

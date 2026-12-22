@@ -1,9 +1,11 @@
+import { WegActionStep } from "../components/WegSettlementContext";
 import { api, ApiError } from "../api/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerRefundTakeBack, WegOwnerTakeBack, WegRun } from "../api/types";
+import { wegReviewStorageKey, wegSelectionKey } from "../lib/wegSettlementContext";
+import type { LoginResponse, AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerRefundTakeBack, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const auth = vi.hoisted(() => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }));
@@ -113,6 +115,9 @@ it("shows the frozen Hausgeld balance separately from the Spitze, which is provi
   expect(screen.getByText(/Einheit 1: 01.01.2026 bis 30.06.2026/)).toBeVisible();
   expect(screen.getByText(/Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; Rückstände/)).toBeVisible();
   expect(screen.queryByText(/beschlossen/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  expect(screen.getByText("Kostenanteil (Ist) · Anna Alt · alle Einheiten: 6.400,00 €")).toBeVisible();
+  expect(screen.getByText(/Der Kostenanteil, die Abrechnungsspitze/)).toBeVisible();
 });
 
 const unitSpitze = (over: Partial<NonNullable<WegOwnerBalance["units"]>[number]> = {}) => ({
@@ -132,16 +137,7 @@ it("shows the Spitze of a unit apart from the Hausgeld block, to the owner on th
         account_balance: "0.00", payment_amount: "1500.00", units: [unitSpitze()],
         ownership_periods: [{ unit_number: "1", valid_from: "2026-07-01", valid_to: "2026-12-31" }] }] };
   install([run]); show();
-  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
-  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
-  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "1.500,00 €"]]) {
-    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
-  }
-  // A sole owner's share is the whole Spitze, so there is no second row for it; no reserve and no levy, no row.
-  expect(within(unit).queryByText(/Ihr Anteil/)).toBeNull();
-  expect(within(unit).queryByText(/Rücklagenzuführung/)).toBeNull();
-  expect(within(unit).queryByText(/Sonderumlage/)).toBeNull();
+  await screen.findByLabelText("Hausgeld-Abgleich · Berta Neu");
   const buyerBlock = screen.getByLabelText("Hausgeld-Abgleich · Berta Neu");
   for (const [label, value] of [["Abrechnungsspitze erhalten (vorläufig)", "1.500,00 €"], ["Hausgeld-Soll laut Wirtschaftsplan", "6.000,00 €"],
       ["Hausgeld gezahlt", "6.000,00 €"], ["Zahlbetrag", "1.500,00 €"]]) {
@@ -161,6 +157,20 @@ it("shows the Spitze of a unit apart from the Hausgeld block, to the owner on th
   // The seller bears no cost: no table of zeros in her card, the buyer's table stays.
   expect(within(screen.getByRole("heading", { name: "Anna Alt" }).parentElement!).queryByRole("table")).toBeNull();
   expect(within(screen.getByRole("heading", { name: "Berta Neu" }).parentElement!).getByRole("table")).toBeVisible();
+  expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Einheit 1 · Berta Neu" }));
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
+  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
+  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
+      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "1.500,00 €"]]) {
+    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  // A sole owner's share is the whole Spitze, so there is no second row for it; no reserve and no levy, no row.
+  expect(within(unit).queryByText(/Ihr Anteil/)).toBeNull();
+  expect(within(unit).queryByText(/Rücklagenzuführung/)).toBeNull();
+  expect(within(unit).queryByText(/Sonderumlage/)).toBeNull();
   expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
 });
 
@@ -171,9 +181,10 @@ it("shows a co-owner's share, the planned reserve and the levy of the unit only 
       units: [unitSpitze({ cost_total: "13500.00", plan_reserve_soll: "2400.00", levy_soll: "3000.00", plan_advance: "12000.00",
         abrechnungsspitze: "900.00", amount: "450.00" })] }] }]);
   show();
-  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   for (const [label, value] of [["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", "2.400,00 €"],
-      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "900,00 €"],
+      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig) · Nachschuss", "900,00 €"],
       ["Ihr Anteil an der Abrechnungsspitze (vorläufig)", "450,00 €"]]) {
     expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
   }
@@ -610,7 +621,6 @@ it.each([
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
 });
 
-
 it('does not offer editable derived reserve totals', async () => {
   install(); show();
   await screen.findByLabelText('Rücklagen-Anfangsbestand');
@@ -637,6 +647,8 @@ it.each([
   [new ApiError(404, "WEG-Abrechnung nicht gefunden."), "WEG-Abrechnung nicht gefunden."],
   [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
   [new Error("Synthetic network failure"), "WEG-Abrechnung konnte nicht geladen werden."],
+  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnung konnte nicht geladen werden."],
+  [new ApiError(502, "Bad Gateway"), "WEG-Abrechnung konnte nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -691,7 +703,6 @@ it.each([["0,00x"], ["2.400"], ["abc"]])("keeps the paid Hausgeld %j, names the 
   expect(input).toHaveValue(typed);
   expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
 });
-
 
 it('renders the planned reserve as a separate owner Soll line', async () => {
   install([{ ...draft(), lines: [{ ...frozenLine('reserve', seller, '3600.00'),
@@ -754,9 +765,10 @@ it("links an accepted resolution of the property once and then shows the Spitze 
     ? Promise.resolve(json({ ...run, resolution_id: "accepted", resolution_date: "2027-04-20" }))
     : original(url, init));
   show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   expect(section).toHaveTextContent("Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.");
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
   await waitFor(() => expect(within(choice).getAllByRole("option")).toHaveLength(2));
   // Only the accepted resolution is offered, with the day of its meeting and its TOP.
@@ -769,9 +781,9 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   const put = fetchMock.mock.calls.filter(([url, init]) => url === `/api/weg-settlements/${runId}/resolution` && init?.method === "PUT");
   expect(put.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ resolution_id: "accepted" }]);
   const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
-  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)").parentElement).toHaveTextContent("1.500,00 €");
+  expect(within(unit).getByText("Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss").parentElement).toHaveTextContent("1.500,00 €");
   const owner = screen.getByLabelText("Hausgeld-Abgleich · Berta Neu");
-  expect(within(owner).getByText("Abrechnungsspitze erhalten (beschlossen am 20.04.2027)").parentElement).toHaveTextContent("1.500,00 €");
+  expect(within(owner).getByText("Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Berta Neu · alle Einheiten").parentElement).toHaveTextContent("1.500,00 €");
   expect(owner).toHaveTextContent("und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG).");
   expect(owner).not.toHaveTextContent("vorläufig");
   expect(within(section).queryByRole("button", { name: "Beschluss zuordnen" })).toBeNull();
@@ -807,13 +819,15 @@ it("names the Beschluss-Sammlung date of a resolution in the choice and shows a 
     ? Promise.resolve(json({ detail: "Der Beschlussbezug ist bereits festgeschrieben." }, 409))
     : original(url, init));
   show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
   await waitFor(() => expect(within(choice).getAllByRole("option")[1]).toHaveTextContent("04.05.2027 · ohne TOP · Beschlossen."));
   fireEvent.change(choice, { target: { value: "accepted" } });
   fireEvent.click(within(section).getByRole("button", { name: "Beschluss zuordnen" }));
   expect(await screen.findByText(/Der Beschlussbezug ist bereits festgeschrieben\./)).toBeVisible();
-  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig)")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveFocus();
+  expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
 });
 
 it("names the day of the linked resolution in the label of a statement of an earlier engine (#900)", async () => {
@@ -844,13 +858,7 @@ it("shows the unit's Spitze to the owner on the day of the resolution, who has n
       { owner_profile_id: outsider, owner_cost_total: "0.00", plan_soll: null, paid: null, abrechnungsspitze: "1500.00",
         account_balance: null, payment_amount: "1500.00", units: [unitSpitze({ key_date: day })], ownership_periods: [] }] })]);
   show();
-  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
-  expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
-  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 20.04.2027");
-  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
-      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)", "1.500,00 €"]]) {
-    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
-  }
+  await screen.findByLabelText("Hausgeld-Abgleich · Clara Fremd");
   const clara = screen.getByLabelText("Hausgeld-Abgleich · Clara Fremd");
   for (const [label, value] of [["Abrechnungsspitze erhalten (beschlossen am 20.04.2027)", "1.500,00 €"], ["Zahlbetrag", "1.500,00 €"]]) {
     expect(within(clara).getByText(label).parentElement).toHaveTextContent(value);
@@ -875,12 +883,22 @@ it("shows the unit's Spitze to the owner on the day of the resolution, who has n
   }
   // Berta's own cost lines are part of the frozen statement and stay.
   expect(within(screen.getByRole("heading", { name: "Berta Neu" }).parentElement!).getByRole("table")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Einheit 1 · Clara Fremd" }));
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
+  expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
+  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 20.04.2027");
+  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
+      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss", "1.500,00 €"]]) {
+    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
+  }
+
 });
 
 it("still names the key date of the statement when the link froze no recipients (#901)", async () => {
   // A statement linked before the recipients were frozen, or of an earlier engine: the layout of #899 and #900 as it was.
   install([unitStatement({ resolution_id: "accepted", resolution_date: "2027-04-20" })]); show();
-  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
   expect(screen.getByLabelText("Hausgeld-Abgleich · Berta Neu")).toHaveTextContent("am Stichtag 31.12.2026 zugerechnet");
 });
@@ -1046,6 +1064,7 @@ it("selects Anna's unit, shows the six saved amounts and returns focus from evid
   const fetchMock = install([reviewRun()]);
   show();
   const opener = await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" });
+  expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
   fireEvent.click(opener);
   expect(screen.getByRole("heading", { name: "Anna Alt" })).toHaveFocus();
   const context = screen.getByRole("region", { name: "Abrechnungskontext" });
@@ -1054,16 +1073,17 @@ it("selects Anna's unit, shows the six saved amounts and returns focus from evid
   const balance = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
   for (const [region, label, amount] of [
     [unit, "Kosten der Einheit (Ist)", "6.400,00 €"], [unit, "abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
-    [unit, "Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt", "6.600,00 €"],
-    [balance, "Rückstand aus Hausgeld des Eigentümers", "600,00 €"], [balance, "Zahlbetrag des Eigentümers (Guthaben)", "-200,00 €"],
+    [unit, "Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt · Anna Alt · alle Einheiten", "6.600,00 €"],
+    [balance, "Rückstand aus Hausgeld des Eigentümers · Anna Alt · alle Einheiten", "600,00 €"], [balance, "Zahlbetrag des Eigentümers (Guthaben) · Anna Alt · alle Einheiten", "-200,00 €"],
   ] as const) expect(within(region).getByText(label).parentElement).toHaveTextContent(amount);
   const evidence = screen.getByRole("button", { name: "Kostenaufstellung ansehen" });
   fireEvent.click(evidence);
-  expect(screen.getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: "Kostenaufstellung · Anna Alt · alle Einheiten" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Zurück zur Einzelabrechnung" }));
   expect(evidence).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Zurück zur Auswahl" }));
   expect(opener).toHaveFocus();
+  expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Einheit 2 · Berta Neu" }));
   expect(screen.getByRole("heading", { name: "Berta Neu" })).toHaveFocus();
   expect(screen.queryByLabelText("Hausgeld-Abgleich · Anna Alt")).toBeNull();
@@ -1104,7 +1124,7 @@ it("discards a saved selection when access is refused", async () => {
 it.each(["OWNER_ADMIN", "READ_ONLY"])("explains a missing prerequisite and offers the plan step only to the writer %s", async role => {
   auth.session.role = role;
   install([{ ...draft(), economic_plan_id: null }]); show();
-  await screen.findByText(/Für diese Abrechnung fehlt der Wirtschaftsplan/);
+  await screen.findByText("Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten Wirtschaftsplan anlegen.");
   expect(!!screen.queryByRole("link", { name: "Zu den Wirtschaftsplänen" })).toBe(role === "OWNER_ADMIN");
   expect(!!screen.queryByRole("button", { name: "Finalisieren" })).toBe(role === "OWNER_ADMIN");
 });
@@ -1130,7 +1150,6 @@ it("shows the actual resolution state in the context and labels each table cell"
   for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
 });
 
-
 it.each(["OWNER_ADMIN", "CLERK"])("offers the actual unclassified-account next step only to the administrator %s", async role => {
   auth.session.role = role;
   const fetchMock = install([draft()]);
@@ -1141,26 +1160,267 @@ it.each(["OWNER_ADMIN", "CLERK"])("offers the actual unclassified-account next s
   expect(!!screen.queryByRole("link", { name: "Zu den Bankkonten" })).toBe(role === "OWNER_ADMIN");
 });
 
-it("switches between two units of the same owner without relabelling their owner-wide payment", async () => {
+it("labels every owner row as owner-wide when switching among three units", async () => {
   const run = reviewRun();
-  run.owner_results![0].units!.push(unitSpitze({ unit_number: "3" }));
+  const owner = run.owner_results![0];
+  owner.units = ["1", "3", "4"].map(unit_number => ({ ...owner.units![0], unit_number }));
+  owner.plan_soll = "21600.00";
+  owner.owner_cost_total = "19200.00";
+  owner.paid = "19800.00";
+  owner.account_balance = "1800.00";
+  owner.payment_amount = "-600.00";
+  owner.abrechnungsspitze = "-2400.00";
+  owner.levy_soll = "100.00"; owner.levy_paid = "100.00"; owner.levy_balance = "0.00";
   install([run]); show();
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 3 · Anna Alt" }));
   expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Einheit 3");
   expect(screen.getByLabelText("Abrechnungsspitze Einheit 3")).toBeVisible();
   expect(screen.queryByLabelText("Abrechnungsspitze Einheit 1")).toBeNull();
-  expect(screen.getByText("Zahlbetrag des Eigentümers (Guthaben)").parentElement).toHaveTextContent("-200,00 €");
+  const balance = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 3");
+  const rows = (region: HTMLElement) => Array.from(region.querySelectorAll("dt"), dt =>
+    [dt.textContent, dt.nextElementSibling!.textContent!.replace(/\s/g, " ")]);
+  expect(rows(unit)).toEqual([
+    ["Kosten der Einheit (Ist)", "6.400,00 €"],
+    ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
+    ["Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"],
+  ]);
+  expect(rows(balance)).toEqual([
+    ["Abrechnungsspitze erhalten (vorläufig)", "-2.400,00 €"],
+    ["Hausgeld-Soll des Eigentümers laut Wirtschaftsplan", "21.600,00 €"],
+    ["Hausgeld des Eigentümers gezahlt", "19.800,00 €"],
+    ["Rückstand aus Hausgeld des Eigentümers", "1.800,00 €"],
+    ["Sonderumlage-Soll", "100,00 €"], ["Sonderumlage gezahlt", "100,00 €"],
+    ["Rückstand / Guthaben aus Sonderumlage", "0,00 €"],
+    ["Zahlbetrag des Eigentümers (Guthaben)", "-600,00 €"],
+  ].map(([label, amount]) => [label + " · Anna Alt · alle Einheiten", amount]));
+  const labels = [...rows(unit), ...rows(balance)].map(([label]) => label);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(screen.getByText(/Die erhaltene Abrechnungsspitze, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für Anna Alt und alle Einheiten/)).toBeVisible();
 });
 
-
-it("clears the selected unit on a denied prefill and gives a German next step", async () => {
+it.each([
+  [403, "Forbidden", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [403, "Insufficient permissions", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [403, "Writer required", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [404, "Economic plan not found", "Wirtschaftsplan nicht gefunden."],
+  [404, "WEG-Jahresabrechnung not found", "WEG-Abrechnung nicht gefunden."],
+] as const)("retains the selected unit and localizes a refused prefill (%s %s)", async (status, detail, expected) => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
   const original = fetchMock.getMockImplementation()!;
-  fetchMock.mockImplementation((url, init) => url.endsWith("/paid-advances-derived") ? Promise.resolve(json({ detail: "Forbidden" }, 403)) : original(url, init));
+  fetchMock.mockImplementation((url, init) => url.endsWith("/paid-advances-derived") ? Promise.resolve(json({ detail }, status)) : original(url, init));
   show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
   fireEvent.click(screen.getByRole("button", { name: "Aus Zahlenstand übernehmen" }));
-  await screen.findByText("Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(screen.getByRole("heading", { name: "Anna Alt" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it.each([
+  [403, "Beschluss darf nicht zugeordnet werden."], [404, "Beschluss in diesem Objekt nicht gefunden."],
+  [409, "Die Abrechnung wurde bereits finalisiert."], [422, "Hausgeld fehlt."], [502, "Bad Gateway"],
+] as const)("keeps the selection and focuses the action refusal %s", async (status, message) => {
+  const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url.endsWith("/finalize") ? Promise.resolve(json({ detail: message }, status)) : original(url, init));
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+    const input = screen.getByRole("textbox", { name: paymentLabel("Anna Alt") });
+    fireEvent.change(input, { target: { value: "6.600,00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(status === 502 ? "Aktion fehlgeschlagen. Bitte erneut versuchen." : message);
+    expect(alert).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert);
+    expect(input).toHaveValue("6.600,00");
+    expect(screen.getByLabelText("Abrechnungskontext")).toHaveTextContent("Anna Alt");
+    expect(sessionStorage.getItem(wegReviewStorageKey(runId, auth.session as LoginResponse))).toBe(wegSelectionKey({ ownerId: seller, unit: "1" }));
+    expect(screen.getByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "true");
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+it.each(["OWNER_ADMIN", "READ_ONLY"])("shows the missing-resolution hint at the top for %s and offers the jump only to writers", async role => {
+  auth.session.role = role;
+  install([reviewRun()]); show();
+  const hint = await screen.findByRole("region", { name: "Beschlussstatus" });
+  expect(hint).toHaveTextContent("Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.");
+  const picker = screen.getByRole("region", { name: "Einzelabrechnungen" });
+  expect(hint.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const jump = within(hint).queryByRole("link", { name: "Zum Beschluss" });
+  if (role === "OWNER_ADMIN") {
+    expect(jump).toHaveAttribute("href", "#weg-resolution");
+    expect(screen.getByRole("region", { name: "Beschluss der Eigentümerversammlung" })).toHaveAttribute("id", "weg-resolution");
+  } else expect(jump).toBeNull();
+});
+
+it("identifies frozen cost evidence as covering all of the owner's units", async () => {
+  const run = reviewRun();
+  run.owner_results![0].units!.push(unitSpitze({ unit_number: "3" }));
+  run.lines[0].amount = "19900.00";
+  run.owner_results![0].owner_cost_total = "19900.00";
+  install([run]); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Kostenaufstellung ansehen" }));
+  expect(screen.getByRole("heading", { name: "Kostenaufstellung · Anna Alt · alle Einheiten" })).toBeVisible();
+  expect(screen.getByText("Gespeicherte Kostenpositionen für Anna Alt, alle Einheiten.")).toBeVisible();
+  expect(screen.getByRole("cell", { name: "19.900,00 €" })).toBeVisible();
+  expect(screen.getByLabelText("Abrechnungsspitze Einheit 1")).toHaveTextContent("6.400,00 €");
+});
+
+it("does not assign owner-wide figures to an object-wide line with no owner or unit", async () => {
+  install([{ ...draft(), lines: [{ ...frozenLine("object", seller, "100.00"), addressee_owner_profile_id: null }] }]); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit nicht verfügbar · Objektweit" }));
+  expect(screen.getByRole("heading", { name: "Objektweit" })).toHaveFocus();
+  expect(screen.queryByText(/alle Einheiten des Eigentümers/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Kostenaufstellung ansehen" }));
+  expect(screen.getByText("Gespeicherte Kostenpositionen des Objekts.")).toBeVisible();
+  expect(screen.queryByText(/Die Hausgeld-Beträge und der Zahlbetrag/)).toBeNull();
+  expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
+});
+
+it("clears the selection when a write discovers authentication is lost", async () => {
+  const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url.endsWith("/compute") ? Promise.resolve(json({ detail: "Unauthorized" }, 401)) : original(url, init));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Nicht authentifiziert. Bitte melden Sie sich erneut an.");
   expect(screen.queryByRole("heading", { name: "Anna Alt" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+});
+
+const reviewRoles = ["READ_ONLY", "CLERK", "OWNER_ADMIN"];
+
+it.each(reviewRoles)("guards draft and reserve controls for %s", async role => {
+  auth.session.role = role;
+  const requests = install();
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => {
+    const response = await original(url, init);
+    if (!url.endsWith("/reserve-ledger")) return response;
+    return json({ ...await response.json(), entries: [
+      { id: "entry", kind: "OVERRIDE", date: "2026-03-01", amount: "10.00", reason: "Nachtrag", can_take_back: true },
+    ] });
+  });
+  show();
+  await screen.findByText("Nachtrag");
+  const writer = role !== "READ_ONLY";
+  for (const name of ["Nachfolger des Wirtschaftsplans prüfen", "Entwurf löschen", "Korrektur erfassen",
+    "Korrektur zurücknehmen", "Berechnen", "Finalisieren", "Datengrundlage speichern", "Aus Zahlenstand übernehmen"]) {
+    expect(!!screen.queryByRole("button", { name }), name).toBe(writer);
+  }
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/input-owners"))).toBe(writer);
+  expect(screen.getByText("Eine Berechnung steht noch aus.")).toBeVisible();
+  expect(screen.getByText("Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.")).toBeVisible();
+  expect(screen.getByText(writer ? "Noch nicht berechnet. Klicken Sie „Berechnen“." :
+    "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.")).toBeVisible();
+  if (writer) expect(screen.getByRole("heading", { name: "Berechnung & begründete Rücklagenwerte" })).toBeVisible();
+  if (writer) expect(screen.getByText("Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.")).toBeVisible();
+});
+
+it.each(reviewRoles)("guards corrections, resolution controls and resolution requests for %s", async role => {
+  auth.session.role = role;
+  const requests = install([reviewRun()]);
+  show();
+  const section = within(await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" }));
+  const writer = role !== "READ_ONLY";
+  if (writer) {
+    expect(await section.findByText("Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung.")).toBeVisible();
+    expect(section.getByText(/Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am Tag des Beschlusses zugeordnet\./)).toBeVisible();
+  }
+  expect(!!section.queryByRole("link", { name: "Zu den Versammlungen" })).toBe(writer);
+  expect(!!section.queryByRole("combobox", { name: "Beschluss einmalig zuordnen" })).toBe(writer);
+  expect(!!section.queryByRole("button", { name: "Beschluss zuordnen" })).toBe(writer);
+  expect(!!screen.queryByRole("button", { name: "Korrekturentwurf anlegen" })).toBe(writer);
+  for (const path of ["/api/meetings?", "/api/meetings/register/"]) {
+    expect(requests.mock.calls.some(([url]) => url.startsWith(path))).toBe(writer);
+  }
+});
+
+it.each(["CLERK", "OWNER_ADMIN"])("focuses the coverage review after incomplete inputs for %s", async role => {
+  auth.session.role = role;
+  const requests = install();
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url.endsWith("/compute")
+    ? json({ detail: { code: "financial_inputs_incomplete", message: "Datengrundlage fehlt." } }, 422)
+    : original(url, init));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Zur Datengrundlage" }));
+  expect(screen.getByLabelText("Grundlage der Prüfung")).toHaveFocus();
+});
+
+it("formats coverage save errors in German", async () => {
+  install();
+  show();
+  fireEvent.change(await screen.findByLabelText("Grundlage der Prüfung"), { target: { value: "Geprüft" } });
+  fireEvent.click(screen.getByLabelText(/Alle angezeigten Beträge/));
+  vi.spyOn(api, "post").mockRejectedValueOnce(new Error("Network failure"));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.");
+});
+
+it("forgets a removed unit after recalculation even if it returns later", async () => {
+  const run = { ...reviewRun(), status: "draft" as const };
+  const requests = install([run]);
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url.endsWith("/compute")
+    ? json({ ...run, lines: run.lines.slice(1), owner_results: run.owner_results!.slice(1) })
+    : original(url, init));
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  expect(screen.getByText("Die gespeicherte Berechnung steht zur Prüfung bereit.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Einheit 1 · Anna Alt" })).toBeNull());
+  view.unmount();
+  show();
+  expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it.each(reviewRoles)("guards the incomplete-input step for %s", role => {
+  render(<WegActionStep code="financial_inputs_incomplete" role={role} />);
+  expect(!!screen.queryByRole("button", { name: "Zur Datengrundlage" })).toBe(role !== "READ_ONLY");
+});
+
+it.each(["CLERK", "OWNER_ADMIN"])("offers portfolio classification only to administrators for %s", async role => {
+  auth.session.role = role;
+  const requests = install();
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url.endsWith("/compute")
+    ? json({ detail: { code: "SCOPE_INPUTS_UNCLASSIFIED", message: "Abrechnungskreis fehlt." } }, 409)
+    : original(url, init));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByRole("alert")).toHaveFocus();
+  expect(!!screen.queryByRole("link", { name: "Bestand prüfen" })).toBe(role === "OWNER_ADMIN");
+});
+
+it("clears a denied run reload after saving the coverage review", async () => {
+  const requests = install([{ ...reviewRun(), status: "draft" }]);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url === `/api/weg-settlements/${runId}`
+    ? json({ detail: "Not Found" }, 404) : original(url, init));
+  fireEvent.change(screen.getByLabelText("Grundlage der Prüfung"), { target: { value: "Geprüft" } });
+  fireEvent.click(screen.getByLabelText(/Alle angezeigten Beträge/));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung nicht gefunden.");
+  expect(screen.queryByText("Anna Alt")).toBeNull();
+  requests.mockImplementation(original);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it("explains how to retry a failed resolution load", async () => {
+  const requests = install([reviewRun()]);
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url.startsWith("/api/meetings?")
+    ? json({ detail: "Bad Gateway" }, 502) : original(url, init));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Beschlüsse konnten nicht geladen werden. Bitte erneut laden. Bitte laden Sie die Abrechnung erneut.");
 });

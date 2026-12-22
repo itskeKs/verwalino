@@ -12,8 +12,8 @@ import { correctionDraftRefusal } from "../lib/correctionDraft";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { WegSettlementContext } from "../components/WegSettlementContext";
-import { wegSettlementContext, wegOwnerName, wegStatus, wegSelections, wegSelectionKey, wegReviewStorageKey, storeWegSelection, savedWegSelection, wegAccessDenied, wegReviewError } from "../lib/wegSettlementContext";
+import { WegActionStep, WegSettlementContext } from "../components/WegSettlementContext";
+import { canWriteWegStatement, wegSettlementContext, wegOwnerName, wegStatus, wegSelections, wegSelectionKey, wegReviewStorageKey, storeWegSelection, savedWegSelection, wegAccessDenied, wegReviewError } from "../lib/wegSettlementContext";
 import "./SettlementJourney.css";
 import "./WegSettlementJourney.css";
 import {
@@ -142,12 +142,12 @@ function LateBookings({ lateBookings }: { lateBookings: WegOwnerLateBooking[] })
 }
 
 /** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
-function UnitSpitzeBlock({ unit, resolvedOn, selected }: { unit: WegOwnerUnitSpitze; resolvedOn: string | null | undefined; selected: boolean }) {
+function UnitSpitzeBlock({ unit, resolvedOn }: { unit: WegOwnerUnitSpitze; resolvedOn: string | null | undefined }) {
   const rows: [string, string][] = [["Kosten der Einheit (Ist)", unit.cost_total]];
   if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", unit.plan_reserve_soll]);
   rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", unit.plan_advance]);
   if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", unit.levy_soll]);
-  const direction = selected ? ` · ${Number(unit.abrechnungsspitze) < 0 ? "Guthaben" : Number(unit.abrechnungsspitze) > 0 ? "Nachschuss" : "ausgeglichen"}` : "";
+  const direction = ` · ${Number(unit.abrechnungsspitze) < 0 ? "Guthaben" : Number(unit.abrechnungsspitze) > 0 ? "Nachschuss" : "ausgeglichen"}`;
   rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})${direction}`, unit.abrechnungsspitze]);
   if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, unit.amount]);
   return (
@@ -191,7 +191,7 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
     return () => { current = false; };
   }, [run.property_id, linked, canWrite]);
   return (
-    <section className="card" aria-label="Beschluss der Eigentümerversammlung" style={{ marginBottom: "1rem" }}>
+    <section id="weg-resolution" tabIndex={-1} className="card weg-resolution" aria-label="Beschluss der Eigentümerversammlung" style={{ marginBottom: "1rem" }}>
       <h2>Beschluss der Eigentümerversammlung</h2>
       {linked ? <p>Die Abrechnungsspitze ist am {formatDate(run.resolution_date!)} beschlossen.</p> : <>
         <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
@@ -229,7 +229,7 @@ export function WegSettlementDetailPage() {
 }
 
 function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; storageKey: string; role?: string }) {
-  const canWrite = role === "OWNER_ADMIN" || role === "CLERK";
+  const canWrite = canWriteWegStatement(role);
   const [selectionKey, setSelectionKey] = useState<string | null>(null);
   const [evidence, setEvidence] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -268,6 +268,13 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionErrorCard = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!loading && actionError) {
+      actionErrorCard.current?.focus({ preventScroll: true });
+      actionErrorCard.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [actionError, loading]);
   const [actionErrorCode, setActionErrorCode] = useState<string | null>(null);
   // The draft that a refused finalization (#1117) or placement (#1118) names; shown only while its refusal text is the one on the page.
   const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
@@ -279,6 +286,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
   const selections = run ? wegSelections(run) : [];
   const selected = selections.find(item => wegSelectionKey(item) === selectionKey) ?? null;
   const context = wegSettlementContext(run, properties, selected, ownerProfiles, persons);
+  const ownerScope = selected && selected.ownerId !== "—" ? ` · ${context.owner} · alle Einheiten` : "";
   useLayoutEffect(() => {
     if (!pendingFocus.current || !run) return;
     const target = pendingFocus.current;
@@ -298,7 +306,13 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     setLoading(true); setError(null); setActionError(null);
     setPaidOwners([]); setPaidValues({}); setOpening(''); setReserveReason('');
     setCostBlockers([]); setCostChoices({}); setAccounts([]);
-    Promise.all([getWegRun(runId), listProperties(), listOwnerProfiles(), listPersons()])
+    const runRequest = getWegRun(runId).catch(err => {
+      if (active && wegAccessDenied(err)) {
+        setSelectionKey(null); storeWegSelection(storageKey, null); setEvidence(false); setRun(null);
+      }
+      throw err;
+    });
+    Promise.all([runRequest, listProperties(), listOwnerProfiles(), listPersons()])
       .then(async ([r, pr, op, per]) => {
         if (!active) return;
         let inputOwners: unknown = [];
@@ -310,7 +324,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         }
         if (!active) return;
         if (!Array.isArray(inputOwners) || !inputOwners.every((id: unknown) => typeof id === "string")) {
-          setRun(null); setSelectionKey(null); storeWegSelection(storageKey, null);
+          setRun(null);
           setError("Eigentümerliste hat ein ungültiges Format. Bitte erneut laden.");
           return;
         }
@@ -322,7 +336,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         if (refusal) { setActionError(refusal.message); setCorrectionDraft(refusal.draftId ? { message: refusal.message, id: refusal.draftId } : null); }
       })
       .catch((err) => { if (active) {
-        if (wegAccessDenied(err)) {
+        if (err instanceof ApiError && err.status === 401) {
           setSelectionKey(null); storeWegSelection(storageKey, null); setEvidence(false); setRun(null);
         }
         setError(wegReviewError(err, "WEG-Abrechnung konnte nicht geladen werden.", "WEG-Abrechnung nicht gefunden."));
@@ -359,11 +373,17 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
 
   function send(call: (runId: string, request: WegComputeRequest) => Promise<WegRun>) {
     const { request, refusal } = build();
-    if (refusal) { setActionError(refusal.message); setActionErrorCode(null); }
+    if (refusal) {
+      setActionError(refusal.message); setActionErrorCode(null);
+      if (actionError === refusal.message) {
+        actionErrorCard.current?.focus({ preventScroll: true });
+        actionErrorCard.current?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
     else if (runId) void run_(() => call(runId, request));
   }
 
-  async function run_(fn: () => Promise<WegRun>) {
+  async function run_(fn: () => Promise<WegRun>, loadsRun = false) {
     const current = pageGeneration.current;
     setBusy(true);
     setActionError(null); setActionErrorCode(null);
@@ -378,7 +398,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       }
     } catch (err) {
       if (pageGeneration.current === current) {
-        if (wegAccessDenied(err)) {
+        if ((loadsRun && wegAccessDenied(err)) || (err instanceof ApiError && err.status === 401)) {
           storeWegSelection(storageKey, null); setSelectionKey(null); setEvidence(false); setRun(null);
           setError(wegReviewError(err, "WEG-Abrechnung konnte nicht geladen werden.", "WEG-Abrechnung nicht gefunden."));
           return;
@@ -426,10 +446,13 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       }
       setPaidValues((prev) => ({ ...prev, ...newValues }));
     } catch (err) {
-      if (wegAccessDenied(err)) {
+      if (err instanceof ApiError && err.status === 401) {
         storeWegSelection(storageKey, null); setSelectionKey(null); setEvidence(false); setRun(null);
-        setError(wegReviewError(err, "WEG-Abrechnung konnte nicht geladen werden.", "WEG-Abrechnung nicht gefunden."));
-      } else setActionError(wegReviewError(err, "Zahlenstand konnte nicht geladen werden. Bitte erneut versuchen."));
+        setError(wegReviewError(err, "WEG-Abrechnung konnte nicht geladen werden."));
+      } else {
+        setActionError(wegReviewError(err, "Zahlenstand konnte nicht geladen werden. Bitte erneut versuchen."));
+        setActionErrorCode(null);
+      }
     }
   }
 
@@ -474,21 +497,22 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       </p>
       <h1 ref={heading} tabIndex={-1} style={{ marginTop: 0 }}>
         WEG-Jahresabrechnung{" "}
-        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
+        <span className={`badge weg-status ${STATUS_CSS[run.status] ?? ""}`}>
           {wegStatus(run)}
         </span>
       </h1>
 
       <WegSettlementContext context={context} status={wegStatus(run)} />
       {isDraft && <p className="settlement-state">{run.lines.length > 0 ? "Die gespeicherte Berechnung steht zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
+      {isFinalized && !run.resolution_date && <section className="settlement-state" aria-label="Beschlussstatus">
+        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig. {canWrite && <a className="link" href="#weg-resolution">Zum Beschluss</a>}</p>
+      </section>}
       <p>Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.</p>
       {actionError && (
-        <div role="alert" className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
+        <div ref={actionErrorCard} tabIndex={-1} role="alert" className="card weg-action-error" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
           <strong>Fehler:</strong> {actionError}
           {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
-          {actionErrorCode === "SCOPE_ACCOUNT_UNCLASSIFIED" && role === "OWNER_ADMIN" && <div><Link className="btn" to="/bankkonten">Zu den Bankkonten</Link></div>}
-          {actionErrorCode === "SCOPE_INPUTS_UNCLASSIFIED" && role === "OWNER_ADMIN" && <div><Link className="btn" to="/berechtigungen/bestand">Bestand prüfen</Link></div>}
-          {actionErrorCode === "financial_inputs_incomplete" && canWrite && <div><button className="btn" onClick={() => document.querySelector<HTMLElement>('[aria-label="Datengrundlage bestätigen"] textarea')?.focus()}>Zur Datengrundlage</button></div>}
+          <WegActionStep code={actionErrorCode} role={role} />
         </div>
       )}
       {run.lines.length === 0 ? (
@@ -509,15 +533,15 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         {ownerIds.filter(oid => !selected || selected.ownerId === oid).map((oid) => (
           <div className="card weg-owner-statement" key={oid} style={{ marginBottom: "1rem" }}>
             <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined} className="weg-review-heading">{ownerName(oid === "—" ? null : oid)}</h3>
-            {selected && <p>Die Hausgeld-Beträge und der Zahlbetrag gelten für den Eigentümer im gesamten Abrechnungsobjekt.</p>}
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
               <div key={o.owner_profile_id}>
-              {o.units?.filter(u => !selected || selected.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} selected={!!selected} />)}
+              {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für {context.owner} und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
+              {o.units?.filter(u => selected?.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
-                {o.units == null && <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>}
+                {o.units == null && <p>Kostenanteil (Ist){ownerScope}: {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o, run.resolution_date, !!selected).map(([label, value]) => <div key={label}>
-                    <dt>{label}</dt><dd>{eur(value)}</dd>
+                    <dt>{label}{ownerScope}</dt><dd>{eur(value)}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
@@ -548,7 +572,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             {!ownerBearsNoCost(oid) && <div className="weg-cost-evidence">
             {selected && <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>}
             {(!selected || evidence) && <>
-              {selected && <><h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung</h4><p>Gespeicherte Kostenpositionen des Eigentümers.</p><button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button></>}
+              {selected && <>
+                <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung{ownerScope}</h4>
+                <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : "Gespeicherte Kostenpositionen des Objekts."}</p>
+                <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
+              </>}
               <div className="overflow-x-auto">
               <table className="data-table weg-statement-table">
                 <thead><tr><th>Position</th><th>Schlüssel</th><th style={{ textAlign: "right" }}>Gesamt</th><th style={{ textAlign: "right" }}>Betrag</th></tr></thead>
@@ -600,7 +628,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       </div>
 
       <ReserveLedgerPanel key={run.id} runId={run.id} propertyId={run.property_id} status={run.status} formatError={wegReviewError} readOnly={!canWrite} disabled={busy || planBusy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
-        onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id)); }} />
+        onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id), true); }} />
       {isDraft && canWrite && (
         <fieldset disabled={busy || planBusy} className="card" style={{ marginBottom: "1rem" }}>
           <h2>Berechnung & begründete Rücklagenwerte</h2>
@@ -608,7 +636,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label key={id}>{paidLabel(id)}
+          {paidOwners.map((id) => <label className="weg-paid-owner" key={id}>{paidLabel(id)}
             <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
           </label>)}
           <div style={{ marginBottom: "1rem" }}>
@@ -627,7 +655,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           </div>
       {costBlockers.length > 0 && <WegCostPayments costs={costBlockers} accounts={accounts} choices={costChoices}
         onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
-      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} formatError={wegReviewError} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
+      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} formatError={wegReviewError} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id), true); }} />}
           <p>Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.</p>
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>

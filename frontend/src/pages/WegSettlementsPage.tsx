@@ -4,12 +4,13 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { listWegRuns, listProperties, listEconomicPlans, listOwnerProfiles, listPersons, createWegRun } from "../api/endpoints";
-import type { WegRun, WegRunCreate, Property, EconomicPlan, LoginResponse, OwnerProfile, Person } from "../api/types";
+import { listWegRuns, listProperties, listEconomicPlans, createWegRun } from "../api/endpoints";
+import type { WegRun, WegRunCreate, Property, EconomicPlan, LoginResponse } from "../api/types";
 import { centsFromDecimal, formatMoney } from "../lib/format";
 
+import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
-import { wegSettlementContext, wegStatus, savedWegSelection, wegReviewStorageKey, wegAccessDenied, wegReviewError, clearWegSelections } from "../lib/wegSettlementContext";
+import { wegSettlementContext, wegStatus, canWriteWegStatement, wegReviewError, clearWegSelections } from "../lib/wegSettlementContext";
 import { WegSettlementContext } from "../components/WegSettlementContext";
 import "./SettlementJourney.css";
 import "./WegSettlementJourney.css";
@@ -26,13 +27,11 @@ export function WegSettlementsPage() {
 }
 
 function WegList({ session }: { session: LoginResponse | null }) {
-  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const canWrite = canWriteWegStatement(session?.role);
   const navigate = useNavigate();
   const [runs, setRuns] = useState<WegRun[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [plans, setPlans] = useState<EconomicPlan[]>([]);
-  const [owners, setOwners] = useState<OwnerProfile[]>([]);
-  const [persons, setPersons] = useState<Person[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,16 +45,13 @@ function WegList({ session }: { session: LoginResponse | null }) {
   const reload = useCallback(() => {
     setLoading(true); setLoadError(null);
     Promise.all([listWegRuns("WEG_JAHRESABRECHNUNG"), listProperties(), listEconomicPlans()])
-      .then(async ([r, pr, pl]) => {
-        if (r.some(run => savedWegSelection(run, wegReviewStorageKey(run.id, session)))) {
-          const [op, pe] = await Promise.all([listOwnerProfiles(), listPersons()]);
-          setOwners(op); setPersons(pe);
-        }
+      .then(([r, pr, pl]) => {
         setRuns(r); setProperties(pr); setPlans(pl);
       })
       .catch((err) => {
-        if (wegAccessDenied(err)) { clearWegSelections(session); setRuns([]); setOwners([]); setPersons([]); setProperties([]); setPlans([]); }
-        setLoadError(wegReviewError(err, "WEG-Abrechnungen konnten nicht geladen werden."));
+        if (err instanceof ApiError && err.status === 401) clearWegSelections(session);
+        setRuns([]); setProperties([]); setPlans([]);
+        setLoadError(wegReviewError(err, "WEG-Abrechnungen konnten nicht geladen werden.", "WEG-Abrechnungen konnten nicht geladen werden."));
       })
       .finally(() => setLoading(false));
   }, [session]);
@@ -139,18 +135,16 @@ function WegList({ session }: { session: LoginResponse | null }) {
       ) : (
         <div className="card overflow-x-auto">
           <table className="data-table">
-            <thead><tr><th>Zeitraum</th><th>Objekt</th><th>Einheit</th><th>Eigentümer</th><th style={{ textAlign: "right" }}>Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
+            <thead><tr><th>Zeitraum</th><th>Objekt</th><th style={{ textAlign: "right" }}>Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
             <tbody>
               {runs.map((r) => {
-                const context = wegSettlementContext(r, properties, savedWegSelection(r, wegReviewStorageKey(r.id, session)), owners, persons);
+                const context = wegSettlementContext(r, properties);
                 return (
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
                   <td data-label="Objekt">{context.property}</td>
-                  <td data-label="Einheit">{context.unit}</td>
-                  <td data-label="Eigentümer">{context.owner}</td>
                   <td data-label="Σ Abrechnungsspitze" className="weg-money" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
-                  <td data-label="Status"><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
+                  <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ); })}

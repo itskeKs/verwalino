@@ -418,8 +418,9 @@ and the resulting credit of 200,00 €. The association, unit, period, owner and
 status identify the selected statement at 1440, 1024 and 360 px. Use
 „Kostenaufstellung ansehen“, then „Zurück zur Einzelabrechnung“ and verify focus.
 Return to the list of units, open unit 2 and return to unit 1. Reload and verify
-that Anna's review remains selected. Return to the annual-statement list and
-reopen it. A finalized but unresolved assessment remains provisional. Linking the
+that Anna's review remains selected. Verify that the annual-statement list
+shows the association total without Anna's name or unit. Reopen the statement
+and check that Anna's selection returns. A finalized but unresolved assessment remains provisional. Linking the
 accepted resolution on 20.04.2027 marks it as resolved and leaves unit amounts
 and posted payments unchanged. Cancel a draft finalization and confirm that the
 draft and the selection remain. Check the absent-plan and missing-resolution
