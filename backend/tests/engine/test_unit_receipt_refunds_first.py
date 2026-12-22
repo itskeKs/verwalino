@@ -11,15 +11,10 @@ from hypothesis import given, seed, settings, strategies as st
 from app.engine.dunning import OverdueItem, _interest_item
 from app.engine.mietkonto import ExpectedCharge, OpenItem, PaymentInput
 from app.engine.types import OwnerPeriodInput
-from app.engine.unit_account import KIND_HAUSGELD, KIND_LEVY, OwnSoll, UnitCredit, credit_to_units, unit_account
+from app.engine.unit_account import KIND_HAUSGELD, KIND_LEVY, OwnSoll, UnitCredit, credit_to_units, settle_unit, unit_account
+from tests.engine import model1180 as model
+from tests.engine.test_unit_receipt_oracle import Engine, compare
 from tests.engine.test_unit_account import BERND as B, CARLA as C, DORA, HELD, MEA, START, U2, U3, credit_inputs, pay
-
-try:
-    from app.engine.unit_account import settle_unit
-except ImportError:
-    def settle_unit(credits, *args, **kwargs):
-        return credits
-
 
 pytestmark = pytest.mark.no_db
 HG, SZ = "HAUSGELD_VORSCHUSS", "SONDERZAHLUNG"
@@ -59,7 +54,7 @@ def account_at(unit, payments, claims, holdings, *, as_of, for_dunning, charges=
     held = [h for h in holdings if h.unit_id == unit]
     if charges is None:
         charges = claims[unit]
-    settled = settle_unit(inputs, claims[unit], charges, held, as_of=as_of)
+    settled = settle_unit(inputs, claims[unit], held, as_of=as_of)
     account = unit_account(charges, settled, held, as_of=as_of, period=(START, day(11231)),
                            for_dunning=for_dunning, include_payment_dates=True)
     return {(i.period_year, i.period_month, i.payment_type, i.due_date): i for i in account.open_items}
@@ -112,7 +107,7 @@ def test_l3(d):
     items = ledger(d, [charge(1206)], [row(1210, 400), row(1220, -50)])
     check(items, {} if d == 1215 else {1206: 50})
     if d == 1221:
-        changes(items, 1206, [(1210, 400), (1220, -50)])
+        changes(items, 1206, [(1210, 400), (1221, -50)])
 
 
 @pytest.mark.parametrize("april", [False, True], ids=["L4", "L4b"])
@@ -133,6 +128,7 @@ def test_l5():
 
 
 def levy_variants(d):
+    # U3 alone has levy weight (200). The refund adds nothing.
     refund = row(610, -50, SZ, unit=U3)
     receipt = row(705, 50, SZ, unit=U3)
     return [ledger(d, {U2: [], U3: LEVIES[:1]}, [refund, replace(receipt, unit_id=u)], held=HELD, unit=U3)
@@ -158,10 +154,10 @@ def test_l7(d):
     items = ledger(d, claims, payments + [row(515, -100)])
     check(items, {} if d == 401 else {303: 100})
     if d == 1001:
-        i = changes(items, 303, [(303, 500), (515, -100)])
+        i = changes(items, 303, [(303, 500), (516, -100)])
         overdue = OverdueItem(2026, 3, HG, i.soll, i.ist, i.open_amount, i.due_date, i.payment_changes)
         interest = _interest_item(overdue, day(d), {day(101): Decimal("1.27"), day(701): Decimal("1.27")}, 5)
-        assert [(s["start"], s["principal"]) for s in interest["segments"]] == [("2026-05-15", "100.00")]
+        assert [(s["start"], s["principal"]) for s in interest["segments"]] == [("2026-05-16", "100.00")]
         assert interest["segments"][0]["end"] == "2026-10-01"
 
 
@@ -176,7 +172,7 @@ def test_l9(d):
     items = ledger(d, SPRING, [row(306, 450, month=3), row(407, 400), row(410, -50), row(420, -30)])
     check(items, {} if d == 415 else {406: 30})
     if d == 430:
-        changes(items, 406, [(407, 400), (420, -30)])
+        changes(items, 406, [(407, 400), (421, -30)])
 
 
 def test_l10():
@@ -220,7 +216,7 @@ def test_l15(d):
     items = ledger(d, [charge(615, 300, SZ)], [row(620, 300), row(625, -100)])
     check(items, {} if d == 622 else {615: 100})
     if d == 630:
-        changes(items, 615, [(620, 300), (625, -100)])
+        changes(items, 615, [(620, 300), (626, -100)])
 
 
 def test_l16():
@@ -246,10 +242,11 @@ def test_l18(d):
     items = ledger(d, [charge(206, 100)], payments, held=held)
     check(items, {} if d == 405 else {206: 50})
     if d == 10110:
-        changes(items, 206, [(318, 100), (410, -50)])
+        changes(items, 206, [(318, 100), (411, -50)])
 
 
 def test_l19():
+    # Hausgeld does not reduce either SZ weight, even when it pays a levy.
     held = SOLO + [HELD[2]]
     claims = {u: [charge(601, 100, SZ)] for u in (U2, U3)}
     payments = [row(610, -100), row(618, 100), row(701, 200, SZ, unit=None)]
@@ -264,7 +261,7 @@ def test_l20_l21(extra, left):
     items = ledger(320, PLAN, [REFUND, *extra])
     check(items, {100*m+6: 400 for m in range(1, 13)} | ({310: left} if left else {}))
     if extra and extra[0].value_date == day(305):
-        changes(items, 106, [(305, 50), (310, -50)])
+        changes(items, 106, [(305, 50), (311, -50)])
 
 
 @pytest.mark.parametrize("d", [309, 310])
@@ -272,13 +269,15 @@ def test_l22(d):
     items = ledger(d, [charge(306, 200, SZ)], [row(309, 80, SZ), row(310, -50, SZ)])
     check(items, {306: 120 if d == 309 else 170})
     if d == 310:
-        changes(items, 306, [(309, 80), (310, -50)])
+        changes(items, 306, [(309, 80), (311, -50)])
 
 
 def test_l23():
     for d in (415, 515):
-        check(ledger(d, [charge(301, 40), charge(401, 40)],
-                     [row(310, 40, month=3), row(410, 40), row(510, -40, month=3)]), {401: 40})
+        items = ledger(d, [charge(301, 40), charge(401, 40)],
+                       [row(310, 40, month=3), row(410, 40), row(510, -40, month=3)])
+        check(items, {401: 40})
+        changes(items, 401, [(410, 40), (510, -40)])
 
 
 def test_l24():
@@ -314,7 +313,7 @@ def test_i1_to_i6(rows, d):
     payments = [row(*r) for r in rows]
     split = credit_to_units(payments, [], SOLO, MEA, {U2: claims})
     inputs = credit_inputs(U2, payments, split)
-    settled = settle_unit(inputs, claims, claims, SOLO, as_of=day(d))
+    settled = settle_unit(inputs, claims, SOLO, as_of=day(d))
     for p in payments:
         assert sum(c.amount for c in split[p.payment_id]) == p.signed_amount
         assert sum(c.signed_amount for c in settled if c.payment_id == p.payment_id) == p.signed_amount
@@ -376,18 +375,21 @@ def test_i8_settlement_visits(monkeypatch):
     monkeypatch.setattr(PaymentInput, "__getattribute__", count)
     monkeypatch.setattr(OpenItem, "__getattribute__", count)
 
-    def work(n):
+    def work(n, points=1):
         nonlocal visits
-        payments = [row(418, 10) for _ in range(n)] + [row(510, -10) for _ in range(n)]
+        payments = [row(418, 10) for _ in range(n)] + [row(510 + j % points, -10) for j in range(n)]
         dates = [day(101) + timedelta(days=j) for j in range(n)]
         claims = [ExpectedCharge(d.year, d.month, SZ, Decimal(10), due_date=d) for d in dates]
         inputs = credit_inputs(U2, payments, credit_to_units(payments, [], SOLO, MEA, {U2: claims}))
         visits = 0
-        settle_unit(inputs, claims, claims, SOLO, as_of=day(520))
+        settle_unit(inputs, claims, SOLO, as_of=day(520))
         return visits
 
     small, large = work(40), work(80)
     assert 0 < small < large <= 2.5 * small
+    # Double the number of distinct refund dates with a fixed number of rows.
+    four, eight = work(80, 4), work(80, 8)
+    assert large < four < eight <= 2.5 * four
 
 
 def test_unknown_debtors_leave_the_claim_open_after_a_refund():
@@ -400,3 +402,36 @@ def test_future_refund_cannot_net_away_money_for_an_earlier_refund():
     items = ledger(306, [], [row(305, -50), row(310, -50), row(310, 10)])
     check(items, {305: 40})
     changes(items, 305, [(310, 10)])
+
+
+@pytest.mark.parametrize("case", [pytest.param(row, id=f"{row[0]} {row[2]}") for row in model.worked_ledgers()])
+def test_worked_ledger(case):
+    name, data, cutoff, expected, *options = case
+    failures = model.check_worked(*case)
+    assert not failures, failures
+    engine = Engine(data)
+    split = model.credit_to_units(data)
+    d = model.d(cutoff)
+    if name == "N7":
+        assert engine.rows == model.main_credit_to_units(data, data.payments)
+    interest = Decimal(0)
+    reader = options[0] if options else None
+    units = options[1] if len(options) > 1 else ("U2",)
+    for unit in units:
+        state = model.settle(data, split, unit, d)
+        visible = [c for c in state.basis.claims if reader is None or reader(c)]
+        for entry in compare(engine, unit, d, state, visible):
+            i = entry.item
+            if "~interest" in expected and i.open_amount > 0 and i.due_date and i.due_date <= d:
+                overdue = OverdueItem(i.period_year, i.period_month, i.payment_type, i.soll, i.ist, i.open_amount,
+                                      i.due_date, i.payment_changes)
+                rates = {day(101): Decimal("1.27"), day(701): Decimal("1.27")}
+                interest += Decimal(_interest_item(overdue, d, rates, 5)["interest"])
+    if "~interest" in expected:
+        assert interest == Decimal(expected["~interest"])
+
+
+def test_n9_early_receipt_leaves_a_separate_credit():
+    items = ledger(331, MARCH, [row(304, 400), row(320, -50)], display=True)
+    check(items, {306: 400})
+    credit(items, 350)

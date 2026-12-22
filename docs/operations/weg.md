@@ -336,8 +336,10 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
 - A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
   on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
   30,00 € each (the weight is what he owes, not what he paid). A late Sonderzahlung with no levy due in its month uses
-  the payer's remaining levy amounts. Without a complete period, add the payer's yearless refunds
-  less unused receipts on each unit through that date, with a minimum addition of zero.
+  the payer's own levies due by the value date on each unit. With a complete period the split stays
+  as before, deducting earlier Sonderzahlungen with a period. Without a complete period deduct only
+  earlier Sonderzahlungen assigned to a levy month the payer owes or applied to a levy before
+  settling refunds. Ignore leftover credit, Hausgeld payments and refunds without a year for this split.
   If there are no weights, the split follows the units’ MEA.
 - Fill both „Periode Jahr“ and „Periode Monat“ to assign a payment. For a Sonderzahlung without a
   unit or a levy in that month, the only open levy month the payer owes on a unit at the value date
@@ -345,9 +347,19 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
 - Leave either period field blank and each unit's share first repays open refunds without a year
   of the same type owed by the payer (the refund's debtors) in that accounting scope. A refund
   after the account's reference date takes nothing yet. A receipt can predate the refund or fall
-  in another year. Money taken back from a paid claim reopens it on the refund date.
+  in another year. First count the group's overpayments on assigned charges across the unit's plans
+  and levies. Then use spare money, then money that paid a claim. For each, use the same group first
+  and the earliest receipts first. Without a plan a notice can still show the refund open by the
+  missing overpayment, but the same levies remain paid. The account page shows overpayments separately.
+  A claim reopens the day after a refund. An outgoing payment with a period counts in the total
+  regardless of the reference date and moves money on its value date for interest.
 - For example, Hausgeld of 400,00 € is due on 6 March. You refund 50,00 € on 10 March and receive 50,00 €
-  without a period on 18 March. The refund is settled and the full 400,00 € of Hausgeld stays open.
+  without a period on 18 March. At 9 March, March shows 350,00 € open. At 20 March the refund
+  is settled and the full 400,00 € of Hausgeld stays open.
+- If January and February Hausgeld of 100,00 € each were due on the sixth and paid without a period
+  on the tenth, a 100,00 € refund without a year on 01.12.2026 reopens February on 02.12.
+  At 31.12.2026 the notice demands 100,00 € for February and 0,57 € interest at 6,27 %.
+  Only 7–9 February and 2–31 December count.
 - Only the rest pays the oldest open instalment or levy the payer owes on that unit. Only claims due by
   the value date count. Hausgeld comes before a levy due on the same day. Payments naming a month count
   first, even if booked later. Each instalment or levy shows the amount paid in the month it was due.

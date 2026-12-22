@@ -537,7 +537,7 @@ def account_of(unit, payments, claims, *, soll=SOLL, held=HELD, mirror_the_servi
                            mirror_the_service=mirror_the_service)
     owners = [h for h in held if h.unit_id == unit]
     if mirror_the_service:
-        inputs = unit_engine.settle_unit(inputs, claims, claims, owners, as_of=YEAR[1])
+        inputs = unit_engine.settle_unit(inputs, claims, owners, as_of=YEAR[1])
     return unit_account(claims, inputs, owners, as_of=YEAR[1], period=YEAR)
 
 
@@ -940,26 +940,28 @@ def test_equal_due_dates_place_hausgeld_first():
         (2026, 6, '40.00', '40.00', '0.00'), (2026, 6, '200.00', '60.00', '140.00')]
 
 
-def test_open_levy_weights_each_due_claim_individually_and_ignore_unassigned_credits():
+def test_open_levy_weights_pool_only_credits_naming_levy_claims():
     soll = levy_rows(BERND, U2, months=(6, 7)) + levy_rows(BERND, U3, months=(6, 7))
     claims = claims_from_soll(soll)
-    # Unit 2 has June overpaid by 200, but still owes July 200. Unit 3 owes both levies:
-    # 300 split over 200 : 400 gives 100 : 200. The unrelated August credit does not offset either weight.
+    # June and July total 400 per unit. The 400 assigned to June consumes all of U2’s weight.
+    # The unrelated August credit does not count.
     june = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 6, 1), year=2026, month=6, unit=U2)
     unrelated = pay(BERND, 'SONDERZAHLUNG', '300.00', date(2026, 8, 1), year=2026, month=8, unit=U2)
     later = late(BERND, '300.00', date(2026, 9, 1))
     credits = credits_of([june, unrelated, later], soll=soll, claims=claims)
     assert claims_of(credits, unrelated) == [None]
-    assert shares(credits, later) == {U2: '100.00', U3: '200.00'}
+    assert shares(credits, later) == {U3: '300.00'}
+    # With June unpaid, counting the unrelated credit would distort equal weights.
+    assert shares(credits_of([unrelated, later], soll=soll, claims=claims), later) == {U2: '150.00', U3: '150.00'}
 
 
-def test_open_levy_weight_counts_a_hausgeld_receipt_allocated_to_a_levy():
+def test_open_levy_weight_ignores_a_hausgeld_receipt_allocated_to_a_levy():
     soll = levy_rows(BERND, U2, months=(6,)) + levy_rows(BERND, U3, months=(6,))
     paid = pay(BERND, 'HAUSGELD_VORSCHUSS', '200.00', date(2026, 7, 1), unit=U2)
     later = late(BERND, '150.00', date(2026, 7, 15))
     credits = credits_of([paid, later], soll=soll)
     assert claims_of(credits, paid) == [(2026, 6, 'SONDERZAHLUNG')]
-    assert shares(credits, later) == {U3: '150.00'}
+    assert shares(credits, later) == {U2: '75.00', U3: '75.00'}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1161,15 +1163,15 @@ def test_pinned_levy_fallback_only_reads_affected_months(monkeypatch):
     assert small <= 60 and large <= 2 * small + 2
 
 
-def test_a_pinned_payment_covers_the_first_whole_levy_before_the_second_own_weight():
+def test_pinned_levy_money_reduces_the_payers_whole_unit_weight():
     # Bernd owes half of both 200 levies on U2 and all 100 on U3. Paying 200 for June on U2
-    # covers only its first levy. His remaining weights are 100 on each unit.
+    # consumes both of his own shares in the pool, leaving only U3.
     soll = [OwnSoll(owner, U2, KIND_LEVY, 2026, 6, date(2026, 6, day), Decimal('100.00'))
             for owner in (BERND, CARLA) for day in (1, 20)]
     soll += levy_rows(BERND, U3, months=(6,), amount='100.00')
     pinned = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 6, 25), year=2026, month=6, unit=U2)
     receipt = late(BERND, '200.00', date(2026, 7, 1))
-    assert shares(credits_of([pinned, receipt], soll=soll), receipt) == {U2: '100.00', U3: '100.00'}
+    assert shares(credits_of([pinned, receipt], soll=soll), receipt) == {U3: '200.00'}
 
 
 def test_mea_split_settles_only_each_units_own_claims():
@@ -1196,7 +1198,7 @@ def test_later_free_money_covers_the_refund_and_leaves_ten_in_credit():
 def refund_account(payments, claims, *, held=HELD, unit=U3, period=YEAR, as_of=date(2027, 1, 10)):
     credits = credits_of(payments, soll=[], held=held, claims={unit: claims})
     owners = [h for h in held if h.unit_id == unit]
-    settled = unit_engine.settle_unit(credit_inputs(unit, payments, credits), claims, claims, owners, as_of=as_of)
+    settled = unit_engine.settle_unit(credit_inputs(unit, payments, credits), claims, owners, as_of=as_of)
     return unit_account(claims, settled, owners,
                         as_of=as_of, period=period, for_dunning=True)
 
@@ -1261,7 +1263,7 @@ def test_refund_priority_stays_with_its_unit_debtor_group_and_payment_type():
     assert sorted(refund_positions(account)) == [(day, 350), (date(2026, 3, 10), 50), (date(2026, 3, 10), 50)]
 
 
-def test_a_backdated_receipt_reopens_the_levy_on_the_refund_date():
+def test_a_backdated_receipt_reopens_the_levy_after_the_refund_date():
     claim = levy('200.00', 3, 6)
     receipt = pay(BERND, 'SONDERZAHLUNG', '80.00', date(2026, 3, 9), unit=U3)
     refund = pay(BERND, 'SONDERZAHLUNG', '50.00', date(2026, 3, 10), unit=U3, out=True)
@@ -1334,39 +1336,41 @@ def test_an_unnamed_receipt_uses_its_actual_open_levy_weights_and_repays_the_ref
     soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
     credits = credits_of([refund, repayment, receipt], soll=soll)
     assert claims_of(credits, repayment) == [(2026, 6, 'SONDERZAHLUNG')]
-    assert shares(credits, receipt) == {U2: '66.67', U3: '33.33'}
-    assert_settled_balances(credits, [refund, repayment, receipt], ['133.33', '66.67'])
+    assert shares(credits, receipt) == {U3: '100.00'}
+    assert_settled_balances(credits, [refund, repayment, receipt], ['200.00', '0.00'])
 
 
 def assert_settled_balances(credits, payments, amounts):
     for unit, amount in zip((U2, U3), amounts):
         held = [h for h in HELD if h.unit_id == unit]
         claims = [levy('100.00')]
-        settled = unit_engine.settle_unit(credit_inputs(unit, payments, credits), claims, claims, held, as_of=YEAR[1])
+        settled = unit_engine.settle_unit(credit_inputs(unit, payments, credits), claims, held, as_of=YEAR[1])
         account = unit_account(claims, settled, held, as_of=YEAR[1], period=YEAR)
         assert sum(i.open_amount for i in account.open_items) == Decimal(amount)
 
 
-def test_missing_mea_does_not_refuse_a_receipt_when_refund_repayments_leave_levy_weights_open():
+def test_missing_mea_refuses_a_receipt_when_both_levy_weights_are_exhausted():
     kind = 'SONDERZAHLUNG'
     payments = [pay(BERND, kind, '100.00', date(2026, 6, day), unit=unit, out=out)
                 for unit in (U2, U3) for day, out in [(10, True), (18, False)]]
     receipt = late(BERND, '200.00', date(2026, 7, 1))
     soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
-    credits = credits_of([*payments, receipt], soll=soll, mea={U2: None, U3: None})
+    with pytest.raises(UnitCreditError):
+        credits_of([*payments, receipt], soll=soll, mea={U2: None, U3: None})
+    credits = credits_of([*payments, receipt], soll=soll)
     assert claims_of(credits, receipt) == [None, None]
-    assert shares(credits, receipt) == {U2: '100.00', U3: '100.00'}
-    assert_settled_balances(credits, [*payments, receipt], ['0', '0'])
+    assert shares(credits, receipt) == {U2: '133.33', U3: '66.67'}
+    assert_settled_balances(credits, [*payments, receipt], ['-33.33', '33.33'])
 
 
-def test_an_unnamed_refund_uses_open_levies_after_named_refunds_were_repaid():
+def test_an_unnamed_refund_uses_mea_after_both_levy_weights_are_exhausted():
     kind = 'SONDERZAHLUNG'
     payments = [pay(BERND, kind, '100.00', date(2026, 6, day), unit=unit, out=out)
                 for unit in (U2, U3) for day, out in [(10, True), (18, False)]]
     refund = late(BERND, '20.00', date(2026, 7, 1), out=True)
     soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
-    credits = credits_of([*payments, refund], soll=soll, mea={U2: None, U3: None})
-    assert shares(credits, refund) == {U2: '-10.00', U3: '-10.00'}
+    credits = credits_of([*payments, refund], soll=soll)
+    assert shares(credits, refund) == {U2: '-13.33', U3: '-6.67'}
 
 
 def test_each_refund_uses_its_later_repayment_before_taking_money_from_an_earlier_claim():
@@ -1403,5 +1407,5 @@ def test_an_unnamed_refund_uses_free_money_before_the_earlier_levy_payment():
     later = late(BERND, '300.00', date(2026, 7, 3))
     credits = credits_of([refund, repayment, later], soll=soll)
     assert claims_of(credits, repayment) == [(2026, 6, 'SONDERZAHLUNG')]
-    assert shares(credits, later) == {U2: '142.86', U3: '157.14'}
-    assert_settled_balances(credits, [refund, repayment, later], ['-42.86', '-47.14'])
+    assert shares(credits, later) == {U2: '142.11', U3: '157.89'}
+    assert_settled_balances(credits, [refund, repayment, later], ['-42.11', '-47.89'])

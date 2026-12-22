@@ -1191,7 +1191,7 @@ class PaymentService:
                 credits.append(credit_input(share, p.id, p.payment_type, p.period_year, p.period_month,
                                             p.owner_profile_id, p.value_date))
         holdings = [h for h in basis.history if h.unit_id == unit.id]
-        credits = settle_unit(credits, basis.claims.get(unit.id, ()), charges, holdings, as_of=as_of)
+        credits = settle_unit(credits, basis.claims.get(unit.id, ()), holdings, as_of=as_of)
         # One payment can count in several report periods, including a surplus dated by value date.
         if not for_dunning:
             credits = [c for c in credits if c.payment_type != 'SONDERZAHLUNG' or c.claim_due_date is None

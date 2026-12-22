@@ -207,3 +207,7 @@ async def test_cached_receipt_reopens_only_at_the_readers_reference_date(for_dun
                                               date(2026, 12, cutoff), True, for_dunning=for_dunning)
         december = [i for i in account.open_items if i.due_date == due]
         assert [i.open_amount for i in december] == [expected]
+        changes = ((paid, 400),)
+        if expected:
+            changes += ((date(2026, 12, 21), -50),)
+        assert december[0].payment_changes == changes
