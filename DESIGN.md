@@ -3249,25 +3249,36 @@ German, including „Wirtschaftsplan nicht gefunden.“, „Entwurf nicht gefund
 „WEG-Abrechnung nicht gefunden.“, „Objekt nicht gefunden.“ and „Bankkonto nicht gefunden.“. Missing owner or property labels use „—“.
 
 Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
-database: the 2026 statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2
+database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2
 (MEA 400) of Berta Vollständig, a confirmed Gartenpflege of 10.666,67 € with a receipt whose file name has 80
 characters, booked Hausgeld of 6.600,00 € and 4.800,00 €, and a second property „WEG Hofweg 9 Sperrtest“ without a
 Wirtschaftsplan. Because Anna owns two units, Einheit 1 reads 5.333,33 € costs, 6.000,00 € plan and −666,67 €
 assessment while the owner rows keep 7.200,00 €, 6.600,00 €, 600,00 € and −200,00 €. „Before“ is `main`
-(`e175c804`) served by Vite against the same API, „After“ is the branch; both were captured in each state before the
-next one-way step (calculation, finalisation, resolution), in the order of the table. `main` has no unit selection,
-so the selected-unit captures have no „Before“. The shell scrolls inside `main`, so a full-page capture grows the
-viewport to the content; `after-calculated-360.png` is cut at 16.300 px, 33 px short of its end. „WEG-Jahresabrechnung
-finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ is a `window.confirm`, which a
-capture does not show: the „finalize“ captures are taken right before the click with the focus on „Finalisieren“,
-the following ones after the question was confirmed without a confirmed data basis. The „no accepted resolution“
-capture answers the meeting list with an empty list, `main` shows no hint there. The denied and failed loads answer
-the request with 403 and 500.
+(`e175c804`) served by Vite against the same API, captured in the 2026 statement of that organization. `main` has
+no unit selection, so the selected-unit captures have no „Before“. „After“ is the branch after the review rounds
+(list without unit and owner columns, no unit card before a selection, owner-wide rows and the cost table marked
+„ · {Name} · alle Einheiten“, own text for „Objektweit“, the hint about the missing resolution with „Zum Beschluss“
+after finalising, refused actions focusing their alert, German text for a failed load, badge spacing, stacked rows
+at 360 px). They were retaken on a second statement of the same organization, the one of 2025 with the same
+costs, plan and bookings moved back by one year (Gartenpflege paid on 03.02.2025, Hausgeld booked on 01.12.2025,
+accepted resolution of the meeting on 20.04.2026), because the 2026 statement of the „Before“ captures was
+already finalised and linked there; the list therefore shows both rows. Every „After“ state was captured before
+the next one-way step (calculation, finalisation, resolution), in the order of the table. The shell scrolls inside
+`main`, so a full-page capture grows the viewport to the content; the longest capture, `after-calculated-360.png`,
+is 15.601 px high. „WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben
+unverändert.“ is a `window.confirm`, which a capture does not show: the „finalize“ captures are taken right before
+the click with the focus on „Finalisieren“. The refusal capture after the question was taken while the confirmed
+data basis held another paid Hausgeld than the form sends; the finalised and linked captures followed a confirmed
+data basis that equals the form. The „no accepted resolution“ capture answers the meeting list with an empty list:
+the hint at the top stays and the resolution box says „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen
+Sie zuerst einen Beschluss der Eigentümerversammlung.“ The denied and failed loads answer the request with 403 and
+500. The list after a selection no longer differs from the list, because it shows no unit or owner; that state has
+no „After“ capture.
 
 | WEG unit statement review (#1406) | Before 1440 px | Before 360 px | After 1440 px | After 360 px |
 | --- | --- | --- | --- | --- |
 | List with the uncomputed draft | [View](docs/assets/design/weg-unit-statement/before-list-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-360.png) | [View](docs/assets/design/weg-unit-statement/after-list-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-360.png) |
-| List after unit 1 of Anna Berg was selected (the sum covers the entire association) | [View](docs/assets/design/weg-unit-statement/before-list-selected-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-selected-360.png) | [View](docs/assets/design/weg-unit-statement/after-list-selected-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-selected-360.png) |
+| List after unit 1 of Anna Berg was selected (the sum covers the entire association) | [View](docs/assets/design/weg-unit-statement/before-list-selected-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-selected-360.png) | same as the list above | same as the list above |
 | „+ Neue WEG-Abrechnung“, „WEG Hofweg 9 Sperrtest (WEG)“ without a Wirtschaftsplan | [View](docs/assets/design/weg-unit-statement/before-form-no-plan-1440.png) | [View](docs/assets/design/weg-unit-statement/before-form-no-plan-360.png) | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-form-no-plan-1024.png) | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-360.png) |
 | Draft without a saved calculation | [View](docs/assets/design/weg-unit-statement/before-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/before-draft-empty-360.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-360.png) |
 | „Berechnen“ without the paid Hausgeld: refusal with „Zur Datengrundlage“ | [View](docs/assets/design/weg-unit-statement/before-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/before-refusal-360.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-360.png) |
