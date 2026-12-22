@@ -3188,9 +3188,10 @@ am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeg
 owner rows are „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld
 des Eigentümers gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben
 …“, „Saldo …“) and „Zahlbetrag des Eigentümers (Guthaben)“ (or „Zahlung“,
-„ausgeglichen“). Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 €
-unit costs, 6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears
-and −200,00 € resulting credit. The units' cost calculations and the owner's
+„ausgeglichen“). As the only owner of Einheit 1 (the single-unit fixture of the browser
+twin) Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 € unit costs,
+6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears and −200,00 €
+resulting credit; the pictures below show her with two units. The units' cost calculations and the owner's
 payment result are separate, with no arithmetic in the browser. The prior
 all-owner labels and historical findings remain as documented below.
 
@@ -3257,30 +3258,54 @@ German, including „Wirtschaftsplan nicht gefunden.“, „Entwurf nicht gefund
 
 Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
 database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2
-(MEA 400) of Berta Vollständig, a confirmed Gartenpflege of 10.666,67 € with a receipt whose file name has 80
-characters, booked Hausgeld of 6.600,00 € and 4.800,00 €, and a second property „WEG Hofweg 9 Sperrtest“ without a
-Wirtschaftsplan. Because Anna owns two units, Einheit 1 reads 5.333,33 € costs, 6.000,00 € plan and −666,67 €
-assessment while the owner rows keep 7.200,00 €, 6.600,00 €, 600,00 € and −200,00 €. „Before“ is `main`
-(`e175c804`) served by Vite against the same API, captured in the 2026 statement of that organization. `main` has
-no unit selection, so the selected-unit captures have no „Before“. „After“ shows the branch before the second review fixes
-(list without unit and owner columns, no unit card before a selection, owner-wide rows and the cost table marked
-„ · {Name} · alle Einheiten“, a separate reserve choice, the hint about the missing resolution with „Zum Beschluss“
-after finalising, refused actions focusing their alert, German text for a failed load, badge spacing, stacked rows
-at 360 px). They were retaken on a second statement of the same organization, the one of 2025 with the same
-costs, plan and bookings moved back by one year (Gartenpflege paid on 03.02.2025, Hausgeld booked on 01.12.2025,
-accepted resolution of the meeting on 20.04.2026), because the 2026 statement of the „Before“ captures was
-already finalised and linked there; the list therefore shows both rows. Every „After“ state was captured before
-the next one-way step (calculation, finalisation, resolution), in the order of the table. The shell scrolls inside
-`main`, so a full-page capture grows the viewport to the content; the longest capture, `after-calculated-360.png`,
-is 15.601 px high. „WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben
-unverändert.“ is a `window.confirm`, which a capture does not show: the „finalize“ captures are taken right before
-the click with the focus on „Finalisieren“. The refusal capture after the question was taken while the confirmed
-data basis held another paid Hausgeld than the form sends; the finalised and linked captures followed a confirmed
-data basis that equals the form. The „no accepted resolution“ capture answers the meeting list with an empty list:
-the hint at the top stays and the resolution box says „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen
-Sie zuerst einen Beschluss der Eigentümerversammlung.“ The denied and failed loads answer the request with 403 and
-500. The list after a selection no longer differs from the list, because it shows no unit or owner; that state has
-no „After“ capture.
+(MEA 400) of Berta Vollständig, a confirmed Gartenpflege of 10.666,67 € per year with a receipt whose file name has 80
+characters, booked Hausgeld of 6.600,00 € (Anna Berg) and 4.800,00 € (Berta Vollständig) per year, and a second
+property „WEG Hofweg 9 Sperrtest“ without a Wirtschaftsplan. The organization holds one such statement for each of
+the years 2022 to 2026.
+
+Amounts in the pictures: Anna Berg owns two units here, so every picture with her selected shows one owner split
+over two units. Einheit 1 reads 5.333,33 € costs, 6.000,00 € plan and −666,67 € assessment (`after-unit-anna-*`,
+`after-costs-*`, `after-finalize-*`, `after-refusal-finalize-*`, `after-receipt-unit-360`, `after-final-unit-*`,
+`after-linked-unit-*`); Einheit 3 reads 1.066,67 €, 1.200,00 € and −133,33 € (`after-unit-anna-3-*`); the owner rows
+under both keep the totals of the owner, 7.200,00 € plan, 6.600,00 € paid, 600,00 € arrears and −200,00 € resulting
+credit with −800,00 € assessment received, and her cost table adds up to 6.400,00 € (`after-costs-*`). Einheit 2 of
+Berta Vollständig, her only unit, reads 4.266,67 € costs, 4.800,00 € plan and −533,33 € assessment
+(`after-unit-berta-*`, `after-linked-berta-*`). Pictures without a selection show the owner summaries with the owner
+totals. The 6.400,00 € unit costs of the text above are the single-unit fixture of the browser twin, in which Anna
+Berg owns only Einheit 1 (7.200,00 € plan, −800,00 € assessment); no picture shows that fixture.
+
+„Before“ is `main` (`e175c804`) served by Vite against the same API, captured in the 2026 statement of that
+organization, so its pictures carry 2026 dates. `main` has no unit selection, so the selected-unit captures have no
+„Before“. „After“ is the page of the branch at `e3724e28`: the list without unit and owner columns, no unit card
+before a selection, owner-wide rows and the cost table marked „ · {Name} · alle Einheiten“, the choice „Rücklage des
+Objekts“ for the lines without an owner (context „—“ for „Einheit“ and „Eigentümer“, intro „Gespeicherte Positionen
+der Rücklage.“ in the opened cost table), the hint about the missing resolution with „Zum Beschluss“ and „Zu den
+Versammlungen“ underlined on their own lines, refused actions focusing their alert with room for the focus ring,
+German text for a failed load, badge spacing, stacked rows at 360 px with „—“ in empty „Schlüssel“ and „Gesamt“
+cells, and a 1 rem gap (15 px) after the review, correction and data confirmation cards.
+
+All „After“ pictures were taken in one pass on a statement of 2022 that was seeded for the purpose with the same costs,
+plan and bookings as the other years (Gartenpflege paid on 03.02.2022, Hausgeld booked on 01.12.2022, accepted
+resolution of the meeting on 20.04.2023), because the statements of 2023 to 2026 were already finalised and linked;
+their dates read 2022 and „Beschlossen am 20.04.2023“, and the list shows five rows, the draft of 2022 and four linked
+statements. Every „After“ state was captured before the next one-way step (data basis, calculation, finalisation,
+resolution), in the order of the table, in headless Chromium with the locale de-DE and reduced to 256 colours. The
+shell scrolls inside `main`, so a full-page capture grows the viewport to the content; the longest capture,
+`after-calculated-360.png`, is 16.044 px high. The list, denied and failed captures keep the viewport (1440 × 900,
+360 × 740), so the list at 360 px shows only its first rows. States that follow an action were taken right
+after it: the unit selections, the opened cost table, the return, the receipt list and the refusal of „Finalisieren“ by
+keyboard, so the focus ring shows where the page moved the focus, the form and the refusal of „Berechnen“ by mouse; the
+list, calculated, finalised and linked states were taken after a fresh load without a ring. „Berechnen“ on the
+untouched draft is refused by the page because the paid Hausgeld fields are blank (`after-refusal-*`);
+the calculation followed „Aus Zahlenstand übernehmen“ and a saved „Datengrundlage bestätigen“.
+„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ is a
+`window.confirm`, which a capture does not show: the „finalize“ captures are taken right before the click with the
+focus on „Finalisieren“. The refusal capture after the question was taken while the saved data basis held 4.799,00 € for
+Berta Vollständig and the form sent 4.800,00 €; the finalised and linked captures followed a data basis saved with the
+amounts of the form. The „no accepted resolution“ capture answers the meeting list with an empty list: the hint at the
+top stays and the resolution box says „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen
+Beschluss der Eigentümerversammlung.“ The denied and failed loads answer the request with 403 and 500. The list after a
+selection no longer differs from the list, because it shows no unit or owner; that state has no „After“ capture.
 
 | WEG unit statement review (#1406) | Before 1440 px | Before 360 px | After 1440 px | After 360 px |
 | --- | --- | --- | --- | --- |
@@ -3290,20 +3315,20 @@ no „After“ capture.
 | Draft without a saved calculation | [View](docs/assets/design/weg-unit-statement/before-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/before-draft-empty-360.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-360.png) |
 | „Berechnen“ without the paid Hausgeld: refusal with „Zur Datengrundlage“ | [View](docs/assets/design/weg-unit-statement/before-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/before-refusal-360.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-360.png) |
 | Computed draft, no unit selected (owner summaries without unit cards) | [View](docs/assets/design/weg-unit-statement/before-calculated-1440.png) | [View](docs/assets/design/weg-unit-statement/before-calculated-360.png) | [View](docs/assets/design/weg-unit-statement/after-calculated-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-calculated-1024.png) | [View](docs/assets/design/weg-unit-statement/after-calculated-360.png) |
-| Selected „Einheit 1 · Anna Berg“ | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-unit-anna-1024.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-360.png) |
-| Selected „Einheit 3 · Anna Berg“, the second unit of the same owner | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-360.png) |
-| Selected „Einheit 2 · Berta Vollständig“ | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-berta-360.png) |
-| Selected reserve (earlier wording) | — | — | [View](docs/assets/design/weg-unit-statement/after-objektweit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-objektweit-360.png) |
+| Selected „Einheit 1 · Anna Berg“ (two-unit Anna: Einheit 1 reads 5.333,33 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-unit-anna-1024.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-360.png) |
+| Selected „Einheit 3 · Anna Berg“, the second unit of the same owner (1.066,67 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-360.png) |
+| Selected „Einheit 2 · Berta Vollständig“ (single unit, 4.266,67 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-berta-360.png) |
+| Selected „Rücklage des Objekts“ („Einheit“ and „Eigentümer“ read „—“, focus on its heading) | — | — | [View](docs/assets/design/weg-unit-statement/after-reserve-1440.png) | [View](docs/assets/design/weg-unit-statement/after-reserve-360.png) |
 | „Kostenaufstellung ansehen“ opened for Anna (focus on „Kostenaufstellung · Anna Berg · alle Einheiten“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-360.png) |
 | Returned with „Zurück zur Einzelabrechnung“ by keyboard (focus ring on „Kostenaufstellung ansehen“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-return-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-return-360.png) |
 | „Freigegebene Belege auswählen“ opened, receipt file name of 80 characters (1440 px: all owners; 360 px: Anna selected) | [View](docs/assets/design/weg-unit-statement/before-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/before-receipt-360.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-unit-360.png) |
-| Right before „Finalisieren“, focus on the button (Anna selected) | [View](docs/assets/design/weg-unit-statement/before-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/before-finalize-360.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-360.png) |
+| Right before „Finalisieren“, focus on the button (Anna selected, Einheit 1) | [View](docs/assets/design/weg-unit-statement/before-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/before-finalize-360.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-360.png) |
 | After the question: „Datengrundlage unvollständig oder geändert.“ | [View](docs/assets/design/weg-unit-statement/before-refusal-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/before-refusal-finalize-360.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-finalize-360.png) |
 | Finalised, no resolution linked, an accepted resolution exists | [View](docs/assets/design/weg-unit-statement/before-final-1440.png) | [View](docs/assets/design/weg-unit-statement/before-final-360.png) | [View](docs/assets/design/weg-unit-statement/after-final-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-360.png) |
-| Finalised, Anna selected | — | — | [View](docs/assets/design/weg-unit-statement/after-final-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-unit-360.png) |
+| Finalised, Anna selected (Einheit 1) | — | — | [View](docs/assets/design/weg-unit-statement/after-final-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-unit-360.png) |
 | Finalised, no accepted resolution exists (meeting list answered empty) | — | — | [View](docs/assets/design/weg-unit-statement/after-final-no-resolution-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-no-resolution-360.png) |
-| Resolution linked („Beschlossen am 20.04.2027“) | [View](docs/assets/design/weg-unit-statement/before-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/before-linked-360.png) | [View](docs/assets/design/weg-unit-statement/after-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-360.png) |
-| Resolution linked, Anna selected | — | — | [View](docs/assets/design/weg-unit-statement/after-linked-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-unit-360.png) |
+| Resolution linked (Before: „Beschlossen am 20.04.2027“, After: „Beschlossen am 20.04.2023“) | [View](docs/assets/design/weg-unit-statement/before-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/before-linked-360.png) | [View](docs/assets/design/weg-unit-statement/after-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-360.png) |
+| Resolution linked, Anna selected (Einheit 1) | — | — | [View](docs/assets/design/weg-unit-statement/after-linked-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-unit-360.png) |
 | Resolution linked, Berta selected | — | — | [View](docs/assets/design/weg-unit-statement/after-linked-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-berta-360.png) |
 | Statement load refused (403) | [View](docs/assets/design/weg-unit-statement/before-denied-1440.png) | [View](docs/assets/design/weg-unit-statement/before-denied-360.png) | [View](docs/assets/design/weg-unit-statement/after-denied-1440.png) | [View](docs/assets/design/weg-unit-statement/after-denied-360.png) |
 | List load failed (500) | [View](docs/assets/design/weg-unit-statement/before-list-failed-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-failed-360.png) | [View](docs/assets/design/weg-unit-statement/after-list-failed-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-failed-360.png) |
