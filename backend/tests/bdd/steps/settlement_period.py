@@ -1,12 +1,15 @@
+import asyncio
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from playwright.async_api import expect
 from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
 from tests.bdd.steps.browser_common import browser_step, submit
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
+from tests.declaration_fixtures import make_text_pdf
 
 
 @given("a mixed property with a tenancy and an April settlement start")
@@ -152,6 +155,19 @@ def outside_lease_error(world):
     }
 
 
+REVIEW_PROPERTY = ("Wohnanlage am alten Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße "
+                   + "Wohnanlage" * 8)
+REVIEW_RECEIPT = "W" * 80 + ".pdf"
+
+
+@given("the property has a long name for draft review")
+def name_review_property(world):
+    prop = world.data["successive_tenants"]["A"]["property"]
+    answer = world.act("PUT", f"/api/properties/{prop['id']}", json={"name": REVIEW_PROPERTY})
+    assert answer.status_code == 200, world.describe_response()
+    world.data["review_receipt"] = REVIEW_RECEIPT
+
+
 @when("the manager opens the statement picker for tenant A")
 @browser_step
 async def open_lease_picker(browser_world):
@@ -164,10 +180,18 @@ async def open_lease_picker(browser_world):
     await browser_world.select("Mietvertrag *", data["lease"]["id"])
 
 
+async def check_review_layout(page):
+    problems = await page.locator("main").evaluate("""main => [...main.querySelectorAll('*')]
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 ||
+            el.matches('button, a, select, textarea, input:not([type=hidden]), summary') &&
+            el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().height < 44)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth, el.offsetHeight])""")
+    assert not problems, problems
+
+
 @then("the offered and selected statement period ends on 30 September at desktop and mobile widths")
 @browser_step
 async def clipped_picker_widths(browser_world, request):
-    from playwright.async_api import expect
     from tests.bdd.report import artifact_directory, attach_artifact
 
     page = browser_world.page
@@ -182,11 +206,15 @@ async def clipped_picker_widths(browser_world, request):
     await picker.select_option("2025-01-01")
     await expect(page.get_by_label("Abrechnungszeitraum bis *", exact=True)).to_have_value("2025-09-30")
     directory = artifact_directory(request.node)
-    for width in (1280, 360):
+    for width in (1440, 1024, 360):
         await page.set_viewport_size({"width": width, "height": 1000})
         if width == 360:
             await expect(page.locator("aside")).to_have_count(0)
         await picker.scroll_into_view_if_needed()
+        await check_tenant_context(page)
+        columns = await picker.evaluate("el => getComputedStyle(el.closest('form')).gridTemplateColumns.split(' ').length")
+        assert columns == (2 if width >= 1024 else 1)
+        await check_review_layout(page)
         assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         if directory:
             capture = directory / f"statement-after-{width}.png"
@@ -197,6 +225,8 @@ async def clipped_picker_widths(browser_world, request):
 @when("the manager saves tenant A's statement")
 @browser_step
 async def save_statement_from_picker(browser_world):
+    for label in ("Betriebskosten-Vorauszahlung (EUR)", "Heizkosten-Vorauszahlung (EUR)"):
+        await browser_world.page.get_by_label(label, exact=True).fill("0,00")
     path = "/api/settlements"
     async with browser_world.page.expect_response(
         lambda response: response.request.method == "GET" and urlsplit(response.url).path.rsplit("/", 1)[0] == path
@@ -208,7 +238,6 @@ async def save_statement_from_picker(browser_world):
 @then("the draft opens immediately for tenant A from 1 January through 30 September 2025")
 @browser_step
 async def saved_statement_opens(browser_world):
-    from playwright.async_api import expect
 
     run_id, first_detail = browser_world.world.data["saved_statement"]
     assert first_detail.status == 200, f"First draft detail read: {first_detail.status} {await first_detail.text()}"
@@ -216,8 +245,112 @@ async def saved_statement_opens(browser_world):
     assert detail["id"] == run_id
     assert detail["status"] == "draft"
     await expect(browser_world.page).to_have_url(f"{browser_world.session.base_url}/abrechnungen/{run_id}")
-    await browser_world.row("Mieter", "Periodentest")
-    await browser_world.row("Zeitraum", "01.01.2025 bis 30.09.2025")
+    await check_tenant_context(browser_world.page)
+
+
+async def check_tenant_context(page):
+    context = page.get_by_role("region", name="Abrechnungskontext", exact=True)
+    for value in (REVIEW_PROPERTY, "Periodentest", "01.01.2020", "01.01.2025", "30.09.2025"):
+        await expect(context).to_contain_text(value)
+    await expect(context.locator("dt:text-is('Einheit') + dd")).to_have_text("1")
+    await expect(context).not_to_contain_text("Nachmieter B")
+
+
+def evidence_button(page):
+    return page.get_by_role("button", name="Kostenposition und Beleg ansehen", exact=True)
+
+
+async def check_charge(page):
+    await check_tenant_context(page)
+    row = page.locator("tr").filter(has=evidence_button(page))
+    for value in ("Grundsteuer", "3.650,00 €", "Fläche", "273 / 365 Tage", "2.730,00 €"):
+        await expect(row).to_contain_text(value)
+    await check_review_layout(page)
+
+
+@when("the manager confirms the basis, previews and calculates the draft and follows the property tax to its evidence")
+@browser_step
+async def inspect_charge(browser_world):
+    page = browser_world.page
+    review = page.get_by_role("region", name="Datengrundlage bestätigen")
+    await review.get_by_label("Grundlage der Prüfung").fill("Grundsteuer und beide Nullbeträge geprüft")
+    await review.get_by_role("checkbox").check()
+    async with page.expect_response("**/api/financial-input-coverage") as attestation:
+        await review.get_by_role("button", name="Datengrundlage speichern").click()
+    response = await attestation.value
+    assert response.status == 201, await response.text()
+    await expect(review.get_by_role("status")).to_contain_text("Prüfung gespeichert")
+    await page.get_by_role("button", name="Vorschau", exact=True).click()
+    await expect(page.get_by_role("heading", name="Vorschau (nicht gespeichert)")).to_be_visible()
+    await check_charge(page)
+    await page.get_by_role("button", name="Vorschau schließen").click()
+    await page.get_by_role("button", name="Berechnen", exact=True).click()
+    for width in (1440, 1024, 360):
+        await page.set_viewport_size({"width": width, "height": 900})
+        await check_charge(page)
+    await evidence_button(page).press("Enter")
+    evidence = page.get_by_role("region", name="Kostenposition und Beleg", exact=True)
+    await expect(evidence.get_by_role("heading", name="Kostenposition und Beleg", exact=True)).to_be_focused()
+    for value in ("01.01.2025 bis 31.12.2025", "3.650,00 €", "273 / 365 Tage", "2.730,00 €"):
+        await expect(evidence).to_contain_text(value)
+    await expect(evidence.get_by_role("link", name=REVIEW_RECEIPT, exact=True)).to_be_visible()
+    await check_tenant_context(page)
+    await check_review_layout(page)
+
+
+@then("returning by keyboard restores tenant A's charge of 2730 euros for 273 of 365 days")
+@browser_step
+async def return_to_charge(browser_world):
+    page = browser_world.page
+    await page.get_by_role("button", name="Zurück zur Kostenaufstellung").press("Enter")
+    await expect(evidence_button(page)).to_be_focused()
+    await expect(page).to_have_url(f"{browser_world.session.base_url}/abrechnungen/{browser_world.world.data['saved_statement'][0]}")
+    await check_charge(page)
+
+
+@when("the manager cancels finalization")
+@browser_step
+async def cancel_finalization(browser_world):
+    page = browser_world.page
+    async with page.expect_event("dialog") as prompt:
+        page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.dismiss()))
+        await page.get_by_role("button", name="Finalisieren", exact=True).click()
+    assert "unveränderbar" in (await prompt.value).message
+    await check_charge(page)
+
+
+@then("the saved draft still shows the same charge after reloading")
+@browser_step
+async def reload_draft(browser_world):
+    page = browser_world.page
+    await page.reload()
+    await expect(page.get_by_role("heading", level=1)).to_contain_text("Entwurf")
+    await check_charge(page)
+
+
+@when("the manager confirms finalization in the browser")
+@browser_step
+async def confirm_statement(browser_world):
+    page = browser_world.page
+    page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
+    await page.get_by_role("button", name="Finalisieren", exact=True).click()
+    await expect(page.get_by_role("heading", name="Abrechnungsergebnis")).to_be_visible()
+
+
+@then("the final statement still shows tenant A's charge after reloading")
+@browser_step
+async def reload_final_statement(browser_world):
+    page = browser_world.page
+    await page.reload()
+    await expect(page.get_by_role("heading", name="Abrechnungsergebnis")).to_be_visible()
+    await expect(page.get_by_role("button", name="Finalisieren", exact=True)).to_have_count(0)
+    await check_charge(page)
+    await page.get_by_role("link", name="Alle Abrechnungen").click()
+    row = page.locator("tbody tr").filter(has_text=REVIEW_PROPERTY)
+    await expect(row).to_contain_text("Periodentest")
+    await expect(row).to_contain_text("2.730,00 €")
+    await check_review_layout(page)
+    assert not browser_world.errors
 
 
 @when("the manager repeats A's January through September statement")
@@ -240,13 +373,18 @@ def annual_operating_cost(world):
     categories = world.act("GET", "/api/cost-categories")
     assert categories.status_code == 200, world.describe_response()
     category = next(c for c in categories.json() if c["code"] == "GRUNDSTEUER")
+    prop = world.data["successive_tenants"]["A"]["property"]
     entry = world.run(create(world.actor, "/api/cost-entries", {
-        "property_id": world.data["successive_tenants"]["A"]["property"]["id"],
+        "property_id": prop["id"],
         "cost_category_id": category["id"], "invoice_date": "2025-01-01",
         "service_period_from": "2025-01-01", "service_period_to": "2025-12-31",
         "gross_amount": "3650.00", "tenant_distribution_key": "WOHNFLAECHE",
         "tenant_apportionable": "UMLAGEFAEHIG",
     }))
+    if filename := world.data.get("review_receipt"):
+        answer = world.act("POST", "/api/invoice-documents/upload", data={"cost_entry_id": entry["id"]},
+                           files={"file": (filename, make_text_pdf("Grundsteuer 3650,00 EUR"), "application/pdf")})
+        assert answer.status_code == 201, world.describe_response()
     answer = world.act("POST", f"/api/cost-entries/{entry['id']}/confirm")
     assert answer.status_code == 200, world.describe_response()
 
@@ -360,19 +498,18 @@ def compute_notice_draft(world):
 
 
 async def capture_notice(browser, request, stage):
-    from playwright.async_api import expect
     from tests.bdd.report import artifact_directory, attach_artifact
 
     await browser.visit(f"/abrechnungen/{browser.world.data['notice_run']['id']}")
     page = browser.page
-    await expect(page.get_by_role("heading", name="Berechnete Kostenpositionen")).to_be_visible()
+    await expect(page.get_by_role("heading", name="Gespeicherte Berechnung")).to_be_visible()
     directory = artifact_directory(request.node)
     for width in (1280, 360):
         await page.set_viewport_size({"width": width, "height": 1000})
         if width == 360:
             await expect(page.locator("aside")).to_have_count(0)
         notice = page.get_by_text("Nicht angerechnet: Zahlungen außerhalb des Mietverhältnisses: 1.234,56 €", exact=True)
-        await page.get_by_role("heading", name="Berechnete Kostenpositionen").locator("..").scroll_into_view_if_needed()
+        await page.get_by_role("heading", name="Gespeicherte Berechnung").locator("..").scroll_into_view_if_needed()
         if stage == "after":
             await expect(notice).to_have_count(1)
             await expect(notice).to_be_visible()
@@ -582,7 +719,6 @@ async def open_manual_inputs(browser_world):
 async def manual_input_hints(browser_world, request):
     import re
 
-    from playwright.async_api import expect
     from tests.bdd.report import artifact_directory, attach_artifact
 
     page = browser_world.page
@@ -697,7 +833,6 @@ async def shorten_lease_in_browser(browser_world):
 @then("the lease form shows the finalized statement's period at desktop and mobile widths")
 @browser_step
 async def lease_end_refusal_in_browser(browser_world, request):
-    from playwright.async_api import expect
     from tests.bdd.report import artifact_directory, attach_artifact
 
     page = browser_world.page

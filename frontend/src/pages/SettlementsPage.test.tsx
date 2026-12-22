@@ -17,7 +17,7 @@ beforeEach(() => {
     if (url.startsWith("/api/settlements")) return rows;
     if (url === "/api/properties") return [{ id: "property-1", name: "Sonnenhof" }, { id: "property-2", name: "Gartenhof" }];
     if (url === "/api/leases") return [1, 2, 3].map(n => ({ id: `lease-${n}`, unit_id: `unit-${n}`, tenant_profile_id: "tenant-1", valid_from: "2025-01-01", valid_to: null }));
-    if (url === "/api/units") return [1, 2, 3].map(n => ({ id: `unit-${n}`, number: `Wohnung ${n}` }));
+    if (url === "/api/units") return [1, 2, 3].map(n => ({ id: `unit-${n}`, number: `Wohnung ${n}`, property_id: "property-1" }));
     if (url === "/api/tenant-profiles") return [{ id: "tenant-1", person_id: "person-1" }];
     if (url === "/api/persons") return [{ id: "person-1", first_name: "Ada", last_name: "Mieter" }];
     if (url.startsWith("/api/accounting-scopes/page?")) return { items: [{ id: "scope-1", property_id: "property-1", label: "Mietkreis", scope_type: "MIET", valid_from: "2025-01-01", valid_to: null }], next_cursor: null };
@@ -56,6 +56,7 @@ it("creates three drafts, reloads human labels, preserves unknown money and perm
   fireEvent.click(submit);
   expect(await within(region).findByRole("status")).toHaveTextContent("3 Entwürfe angelegt · 0 bereits vorhanden");
   await screen.findByRole("table");
+  for (const cell of document.querySelectorAll(".settlement-journey .data-table td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
   expect(screen.getByText(/Wohnung 1 — Ada Mieter/)).toBeVisible();
   expect(screen.queryByText("0,00 €")).toBeNull();
   expect(api.get).toHaveBeenCalledTimes(14);
@@ -73,6 +74,7 @@ it.each(["OWNER_ADMIN", "CLERK"])("offers batch for %s", async role => {
 it.each(["READ_ONLY", "UNKNOWN", ""])("does not offer batch for role %s", async role => {
   auth.role = role; show(); await screen.findByRole("option", { name: "Sonnenhof" });
   expect(screen.queryByRole("button", { name: "BK-Sammellauf" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "+ Neue Abrechnung" })).toBeNull();
 });
 it.each(["", "2025-06-30"])("does not post missing or reversed end date %s", async value => {
   const { region, submit } = await open();
@@ -359,4 +361,48 @@ it("reports a deleted draft above the list and does not keep the message in the 
   expect(screen.getAllByRole("row")).toHaveLength(3);
   await waitFor(() => expect(screen.getByTestId("history-state")).toHaveTextContent("null"));
   expect(screen.getByRole("status")).toHaveTextContent(notice);
+});
+
+it("shows the chosen tenant and the complete property name during period selection", async () => {
+  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const form = screen.getByRole("heading", { name: "Neue Abrechnung anlegen" }).parentElement!.querySelector("form")!;
+  fireEvent.change(within(form).getByLabelText(/^Objekt/), { target: { value: "property-1" } });
+  fireEvent.change(within(form).getByLabelText(/^Mietvertrag/), { target: { value: "lease-1" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum von *"), { target: { value: "2025-01-01" } });
+  fireEvent.change(within(form).getByLabelText("Abrechnungszeitraum bis *"), { target: { value: "2025-09-30" } });
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Sonnenhof"); expect(context).toHaveTextContent("Ada Mieter");
+  expect(context).toHaveTextContent("Wohnung 1"); expect(context).toHaveTextContent("01.01.2025 bis 30.09.2025");
+});
+
+
+it("lists only leases of the selected property and resets the tenant context when it changes", async () => {
+  const original = vi.mocked(api.get).getMockImplementation()!;
+  vi.mocked(api.get).mockImplementation(async (url, options) => {
+    if (url === "/api/units") return [{ id: "unit-1", number: "1", property_id: "property-1" }, { id: "unit-2", number: "2", property_id: "property-2" }];
+    if (url === "/api/leases") return [
+      { id: "lease-1", unit_id: "unit-1", tenant_profile_id: "tenant-1", valid_from: "2025-01-01", valid_to: null },
+      { id: "lease-2", unit_id: "unit-2", tenant_profile_id: "tenant-2", valid_from: "2025-01-01", valid_to: null },
+    ];
+    if (url === "/api/tenant-profiles") return [{ id: "tenant-1", person_id: "person-1" }, { id: "tenant-2", person_id: "person-2" }];
+    if (url === "/api/persons") return [{ id: "person-1", first_name: "Ada", last_name: "Mieter" }, { id: "person-2", first_name: "Bernd", last_name: "Mieter" }];
+    return original(url, options);
+  });
+  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Abrechnung" }));
+  const property = screen.getByRole("combobox", { name: "Objekt *" });
+  const lease = screen.getByRole("combobox", { name: "Mietvertrag *" });
+  fireEvent.change(property, { target: { value: "property-1" } });
+  expect(within(lease).getByRole("option", { name: /Ada Mieter/ })).toBeVisible();
+  expect(within(lease).queryByRole("option", { name: /Bernd Mieter/ })).toBeNull();
+  fireEvent.change(lease, { target: { value: "lease-1" } });
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Ada Mieter");
+  fireEvent.change(property, { target: { value: "property-2" } });
+  expect(lease).toHaveValue("");
+  expect(within(lease).queryByRole("option", { name: /Ada Mieter/ })).toBeNull();
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).not.toHaveTextContent("Ada Mieter");
+  fireEvent.change(lease, { target: { value: "lease-2" } });
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  expect(context).toHaveTextContent("Gartenhof"); expect(context).toHaveTextContent("Bernd Mieter");
 });

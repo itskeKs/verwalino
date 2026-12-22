@@ -64,13 +64,13 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
               <tbody>{source.rows.map(row => {
                 const override = config.slices.find(slice => sliceKey(slice) === sliceKey(row));
                 const label = `${row.unit_label} ${formatDate(row.period_from)}–${formatDate(row.period_to)}`;
-                return <tr key={sliceKey(row)}><td>{label}</td><td>
+                return <tr key={sliceKey(row)}><td data-label="Einheit / Zeitraum">{label}</td><td data-label="Grundmenge">
                   <input aria-label={`Grundmenge ${label}`} type="text" inputMode="decimal" value={override?.base_quantity ?? (config.base_key === "VOLUME" ? "" : row.base_quantity ?? "")}
                     onChange={event => editSlice(config, row, "base_quantity", event.target.value)} />
                   <small>{override?.base_quantity !== undefined ? "Manuelle Grundmenge" : config.base_key === "VOLUME" ? "Handeingabe erforderlich" : "Gespeicherte Einheitsbasis"}</small>
-                </td>{config.consumption_recorded && <td><input aria-label={`Heizverbrauch ${label}`} type="text" inputMode="decimal" value={override?.consumption ?? row.consumption ?? ""}
+                </td>{config.consumption_recorded && <td data-label="Verbrauch"><input aria-label={`Heizverbrauch ${label}`} type="text" inputMode="decimal" value={override?.consumption ?? row.consumption ?? ""}
                   onChange={event => editSlice(config, row, "consumption", event.target.value)} /><small>{override?.consumption !== undefined ? "Manueller Verbrauch" : "Automatische Zählerbasis"}</small></td>}
-                <td>{row.meter_id && <span>Zähler: {row.meter_id}</span>}{row.reason && <p>{row.reason}</p>}</td></tr>;
+                <td data-label="Quelle / Hinweis">{row.reason || "—"}</td></tr>;
               })}</tbody></table></div>
             {config.slices.some(slice => !source.rows.some(row => sliceKey(row) === sliceKey(slice))) && <p role="alert">Gespeicherte Handwerte passen nicht mehr zu den Zeiträumen. <button type="button" onClick={() => update(config, { slices: [] })}>Heizhandwerte zurücksetzen</button></p>}
           </>}

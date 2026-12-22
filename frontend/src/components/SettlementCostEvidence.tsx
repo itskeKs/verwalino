@@ -1,0 +1,42 @@
+import { useEffect, useRef, useState } from "react";
+import { getCostEntry, listInvoiceDocuments } from "../api/endpoints";
+import type { CostEntry, InvoiceDocument, SettlementLine } from "../api/types";
+import type { settlementContext } from "../lib/settlementContext";
+import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+
+export function SettlementCostEvidence({ entryId, line, context, onClose }: { entryId: string; line: SettlementLine; context: ReturnType<typeof settlementContext>; onClose: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [evidence, setEvidence] = useState<{ entry: CostEntry; documents: InvoiceDocument[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    heading.current?.focus();
+    let active = true;
+    Promise.all([getCostEntry(entryId), listInvoiceDocuments(entryId)])
+      .then(([entry, documents]) => { if (active) setEvidence({ entry, documents }); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [entryId]);
+  return <section className="card settlement-context" aria-label="Kostenposition und Beleg">
+    <h3 ref={heading} tabIndex={-1}>Kostenposition und Beleg</h3>
+    <p><strong>{context.tenant} · {context.unit}</strong><br />{context.property}<br />{context.period}</p>
+    <p><strong>{line.label}</strong></p>
+    <dl>
+      <dt>Gesamtkosten der Abrechnung</dt><dd className="settlement-money">{line.total_amount != null ? formatMoney(centsFromDecimal(line.total_amount)) : "—"}</dd>
+      <dt>Zeitanteil</dt><dd>{line.time_share_days != null && line.time_share_total_days != null ? `${line.time_share_days} / ${line.time_share_total_days} Tage` : "—"}</dd>
+      <dt>Mieteranteil</dt><dd className="settlement-money">{formatMoney(centsFromDecimal(line.amount))}</dd>
+      {evidence && <>
+        <dt>Bruttobetrag der Kostenposition</dt><dd className="settlement-money">{formatMoney(centsFromDecimal(evidence.entry.gross_amount))}</dd>
+        <dt>Leistungszeitraum</dt><dd>{formatDate(evidence.entry.service_period_from)} bis {formatDate(evidence.entry.service_period_to)}</dd>
+        {evidence.entry.document_number && <><dt>Belegnummer</dt><dd className="settlement-receipt-number">{evidence.entry.document_number}</dd></>}
+      </>}
+    </dl>
+    {failed ? <p role="alert" className="error-text">Kostenposition und Belege konnten nicht geladen werden.</p> : !evidence ? <p role="status">Lade Kostenposition und Belege…</p> : <>
+      <h4>Verknüpfte Belege</h4>
+      {evidence.documents.length === 0 ? <p>Keine Belege verknüpft.</p> : <ul>{evidence.documents.map(doc => <li key={doc.id}>
+        <a className="link" href={`/belege/${doc.id}`} target="_blank" rel="noreferrer">{doc.original_filename ?? "Beleg"}</a> · Version {doc.version}
+      </li>)}</ul>}
+      <a className="link" href={`/kosten/${entryId}`} target="_blank" rel="noreferrer">Kostenposition öffnen (neuer Tab)</a>
+    </>}
+    <div><button type="button" className="btn" onClick={onClose}>Zurück zur Kostenaufstellung</button></div>
+  </section>;
+}

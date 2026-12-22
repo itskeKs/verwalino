@@ -388,11 +388,24 @@ the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf).
 
 ## Operating cost draft acceptance check
 
-Create an operating cost statement for a synthetic tenant who leaves on 30 September
-2025. The saved draft opens immediately for that tenant and shows 1 January through
-30 September 2025. The [browser twin](../../features/journeys/operating_cost_draft.feature)
-checks the period picker at desktop and 360 px widths, then saves and checks the first
-detail response. The separate user check in issue #373 repeats creation ten times across
+In „Abrechnungen“, select the outgoing tenant „Periodentest“ for unit 1 of a
+property with a long name. The lease runs from 1 January 2020 through 30 September
+2025. „Nachmieter B“ moves in on 1 October. Check that the offered 2025 billing
+period ends on 30 September. Enter both advances as zero and choose „Anlegen“.
+The saved draft opens immediately for the outgoing tenant.
+
+Confirm the data basis and choose „Berechnen“. For „Grundsteuer“ of 3.650,00 €
+for all of 2025, the only unit bears the full area share and the outgoing tenant
+pays 2.730,00 € for 273 of 365 days. Open „Kostenposition und Beleg ansehen“
+with Enter. Verify the full service period and use „Zurück zur Kostenaufstellung“
+to return focus to the same charge. Cancel „Finalisieren“ and reload. The same
+calculation must remain a draft. Confirm finalization and reload again to verify
+the immutable result. Separately, with the [unassigned bank account](../../features/settlement_finalize_blocked.feature),
+check that the refusal identifies the account and links to „Bankkonten“.
+
+The [browser twin](../../features/journeys/operating_cost_draft.feature) checks
+the picker and calculated draft at 1440, 1024 and 360 px, the first detail response,
+keyboard return on mobile and both reloads. The separate user check in issue #373 repeats creation ten times across
 synthetic leases and periods.
 
 ## Not covered

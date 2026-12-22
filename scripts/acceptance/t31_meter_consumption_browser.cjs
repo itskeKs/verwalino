@@ -423,10 +423,10 @@ async function selectCode(scope, label, code) {
   }
   async function assertRenderedLine(value) {
     const line = value.lines.find(item => item.cost_entry_id === cost.id);
-    const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Kostenposition und Beleg ansehen', exact: true }) });
+    const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Kostenposition und Beleg ansehen', exact: true }) });
     await row.waitFor();
     assert.equal(await row.count(), 1);
-    for (const text of ['100.00 EUR', 'Verbrauch', `${line.distribution_base_share} / ${line.distribution_base_total}`, '365 / 365 Tage', `${line.amount} EUR`]) {
+    for (const text of ['100,00 €', 'Verbrauch', `${line.distribution_base_share} / ${line.distribution_base_total}`, '365 / 365 Tage', `${line.amount.replace('.', ',')} €`]) {
       await row.getByRole('cell', { name: text, exact: true }).waitFor();
     }
   }
@@ -508,7 +508,8 @@ async function selectCode(scope, label, code) {
       const clickPromise = button(page, 'Finalisieren').click();
       const dialog = await dialogPromise;
       assert.equal(dialog.type(), 'confirm');
-      assert.equal(dialog.message(), 'Abrechnung finalisieren? Nach der Finalisierung ist die Abrechnung unveraenderbar (GoBD). Aenderungen sind nur als Korrekturabrechnung moeglich.');
+      assert.ok(dialog.message().startsWith(`Abrechnung für ${people[index]}, `));
+      assert.ok(dialog.message().endsWith('01.01.2026 bis 31.12.2026 finalisieren? Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.'));
       await dialog.accept();
       await clickPromise;
     });

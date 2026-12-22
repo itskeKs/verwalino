@@ -87,6 +87,7 @@ async def browser_refusal(browser_world):
         await expect(alerts).to_contain_text(f"Das Bankkonto „{browser_world.world.data['account']['label']}“ hat noch keinen Abrechnungskreis.")
         await expect(alerts).to_contain_text('unter „Bankkonten“ einen Abrechnungskreis zu')
         await expect(page.get_by_role('group', name='Abrechnung bearbeiten', exact=True).get_by_role('alert')).to_have_count(1)
+        await expect(alerts.get_by_role('link')).to_have_attribute('href', '/bankkonten')
         await expect(alerts).to_be_in_viewport()
     except AssertionError as error:
         error.add_note(f"Alerts: {await alerts.all_text_contents()}")

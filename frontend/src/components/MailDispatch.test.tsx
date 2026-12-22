@@ -220,3 +220,14 @@ it("keeps the error line for a real load failure of an invitation history", asyn
   expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: HTTP 500: Interner Fehler");
   expect(screen.queryByRole("note")).toBeNull();
 });
+
+
+it("labels every settlement history cell and uses a dash for an unavailable recipient name", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [{ ...attempt, person_id: "former-recipient-id" }, { ...attempt, id: "a2" }] })));
+  render(view("READ_ONLY", "doc1", "settlement"));
+  const table = await screen.findByRole("table");
+  for (const cell of within(table).getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+  expect(within(table).getByRole("cell", { name: "—" })).toBeVisible();
+  expect(within(table).getByRole("cell", { name: "Anna Beispiel" })).toBeVisible();
+  expect(table).not.toHaveTextContent("former-recipient-id");
+});

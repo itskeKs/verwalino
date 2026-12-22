@@ -829,6 +829,122 @@ keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
 | After, saved draft (100,00 € and 3,66 €) | [Draft](docs/assets/design/dunning-open-item/after-draft-1440.png) | [Draft](docs/assets/design/dunning-open-item/after-draft-360.png) |
 | After, return to the filtered list | [List](docs/assets/design/dunning-open-item/after-return-1440.png) | [List](docs/assets/design/dunning-open-item/after-return-360.png) |
 
+### Reviewing a tenant statement (#1405)
+
+„Abrechnungen“ and „Betriebskostenabrechnung“ use the Heute shell, Source Sans 3
+and mobile navigation. The form has two columns from 1024 px and one below.
+At 360 px each table record stacks with its labels. Names and document numbers
+wrap at spaces when possible and within a long unbroken value when necessary,
+including linked property names, filenames and checkbox labels. Amounts, type
+codes and individual button words stay intact. Controls have a minimum height
+of 44 px.
+
+The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
+and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
+widths, each label aligns with the first line of its value. A lease reads
+„ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
+use „—“. The selected billing dates can cover only part of the lease.
+„Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
+from „Gespeicherte Berechnung“. An empty draft reads „Noch keine Berechnung gespeichert.“
+„Abrechnungsergebnis“ identifies the final result. Mobile rows reuse the column labels
+„Zeitraum“, „Objekt“, „Mietvertrag“, „Typ“, „Ergebnis“, „Status“, „Kostenart“,
+„Gesamtkosten“, „Umlageschlüssel“, „Anteilsbasis“, „Zeitanteil“ and „Mieteranteil“.
+List rows include „Aktion“. „BK_MIETER“ and „Details“ stay on one line. The internal heating table stacks „Einheit / Zeitraum“,
+„Grundmenge“, „Verbrauch“ (when recorded) and „Quelle / Hinweis“; an absent
+source hint uses „—“. Mobile labels use Source Sans 3 even when the value
+uses the monospace face. The lease select lists only leases of the chosen
+property and clears its selection on a property change.
+Mail history uses „Person“, „E-Mail“, „Status“, „Vorbereitet am“, „Abgeschlossen am“
+and „Versand-PDF“. A missing recipient name appears as „—“ in the statement.
+
+„Kostenposition und Beleg ansehen“ moves focus to „Kostenposition und Beleg“
+within the statement. „Gesamtkosten der Abrechnung“, „Zeitanteil“ and
+„Mieteranteil“ describe the calculation. „Bruttobetrag der Kostenposition“,
+„Leistungszeitraum“ and, when available, „Belegnummer“ describe its source.
+While loading, show „Lade Kostenposition und Belege…“. A failed request shows
+„Kostenposition und Belege konnten nicht geladen werden.“ Under „Verknüpfte Belege“,
+show the filename or „Beleg“, „Version“ and its number, or „Keine Belege verknüpft.“
+Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
+„Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
+button. A new calculation closes the evidence and focuses „Kostenaufstellung“
+of the new result, with the saved-result heading as fallback while no costs
+exist. Focus uses a solid 3 px outline in the `ring` token with a 2 px offset.
+Primary buttons also show a 2 px inner stripe in the Heute canvas colour.
+The evidence heading and
+its originating button have clearance above and below for the focus outline.
+Deletion confirmations, notices and structured inputs use the same unit
+label as the context. No return information is written to history or session storage.
+
+The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht
+noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“
+Before the actions, the page says „Berechnen speichert die Berechnung im Entwurf.
+Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
+here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
+{Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
+
+Readers can review saved results and evidence. Creation, editing, calculation,
+preview, finalization and correction controls are hidden for them. A missing
+prerequisite can disable an available action. For an unassigned account or
+other unclassified inputs, administrators get „Zu den Bankkonten“ or „Bestand
+prüfen“ beside the refusal. „Zur Datengrundlage“ focuses the review field for
+incomplete financial inputs. Missing unit and cost labels use „Einheit“ and
+„Kostenposition“.
+
+The captures use synthetic data on the test database: the property „Wohnanlage am alten
+Botanischen Garten mit Vorderhaus und Seitenflügel in der Lindenstraße“ with unit 1, the
+tenant Periodentest (lease 01.01.2020 to 30.09.2025) and the successor Nachmieter B from
+01.10.2025, a confirmed annual Grundsteuer of 3.650,00 € for 2025 by area with one synthetic
+invoice file, and advances of 0,00 €. The statement for 01.01. to 30.09.2025 shows 273 / 365
+Tage and 2.730,00 €. The blocked draft belongs to a second property, „Mietobjekt am langen
+Sonnenhof mit Vorderhaus und Seitenflügel“ (tenant Ada Synthetisch), whose Girokonto has no
+Abrechnungskreis; its captures are taken after „Finalisieren“ was refused. The viewport is
+1440 px or 360 px wide and as tall as the page, 1024 px for the breakpoint. „Before“ is
+`main`, which has the earlier shell, against the same data and API. The creation-form
+captures filter the list by the property and by „Entwurf“ and so show only the drafts of the
+property below the form. The „After“ list captures use the same two filters, because the
+capture database also holds finalised copies of the statement; the „Before“ list captures
+are unfiltered. The preview captures show a draft with a confirmed data basis and no saved
+calculation. „Abrechnung für … finalisieren?“
+is a `window.confirm`, which a browser capture does not show: the „finalize“ captures are
+taken right before the click, with the focus on „Finalisieren“. On `main`, „Kostenposition
+und Beleg ansehen“ is a link to the cost entry, which the „evidence“ captures show; its
+„return“ captures follow the browser Back. The „After“ return captures show the focus ring
+on „Kostenposition und Beleg ansehen“ after a keyboard return from „Zurück zur
+Kostenaufstellung“. The finalised captures are taken after a reload of the finalised
+statement. The heating captures have no „Before“ counterpart. They show the draft of
+the successor Ivo Inhaber (from 01.07.2026) of a third property, „Heizhaus am Wasserturm mit
+Vorderhaus und Seitenflügel in der Lindenstraße“, with a confirmed Heizung zentral of
+4.000,00 € for 2026, one meter of type HEIZUNG with two readings and a second unit without a
+meter; „Intern nach HeizkostenV abrechnen“ is ticked, with the consumption share 0,50, the
+base key „Wohnfläche (gespeicherte Einheitsbasis)“ and the meter type HEIZUNG. The table
+„Einheit / Zeitraum“, „Grundmenge“, „Verbrauch“ and „Quelle / Hinweis“ lists three periods
+(two for the unit with the tenant change, one for the unit without a meter) and stacks its
+labelled rows at 360 px.
+
+| Synthetic browser capture | 1440 px | 360 px |
+| --- | --- | --- |
+| Before, „Neue Abrechnung anlegen“ with the lease selected | [View](docs/assets/design/settlement-draft-review/before-form-1440.png) | [View](docs/assets/design/settlement-draft-review/before-form-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-form-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-form-1024.png) | [View](docs/assets/design/settlement-draft-review/after-form-360.png) |
+| Before, saved draft without a calculation | [View](docs/assets/design/settlement-draft-review/before-draft-empty-1440.png) | [View](docs/assets/design/settlement-draft-review/before-draft-empty-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-draft-empty-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-draft-empty-1024.png) | [View](docs/assets/design/settlement-draft-review/after-draft-empty-360.png) |
+| Before, „Vorschau (nicht gespeichert)“ | [View](docs/assets/design/settlement-draft-review/before-preview-1440.png) | [View](docs/assets/design/settlement-draft-review/before-preview-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-preview-1440.png) | [View](docs/assets/design/settlement-draft-review/after-preview-360.png) |
+| Before, saved calculation (2.730,00 € for 273 of 365 days) | [View](docs/assets/design/settlement-draft-review/before-calculated-1440.png) | [View](docs/assets/design/settlement-draft-review/before-calculated-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-calculated-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-calculated-1024.png) | [View](docs/assets/design/settlement-draft-review/after-calculated-360.png) |
+| Before, the cost entry that „Kostenposition und Beleg ansehen“ opens | [View](docs/assets/design/settlement-draft-review/before-evidence-1440.png) | [View](docs/assets/design/settlement-draft-review/before-evidence-360.png) |
+| After, „Kostenposition und Beleg“ opened | [View](docs/assets/design/settlement-draft-review/after-evidence-1440.png) | [View](docs/assets/design/settlement-draft-review/after-evidence-360.png) |
+| Before, after browser Back from the cost entry | [View](docs/assets/design/settlement-draft-review/before-return-1440.png) | [View](docs/assets/design/settlement-draft-review/before-return-360.png) |
+| After, back from the evidence | [View](docs/assets/design/settlement-draft-review/after-return-1440.png) | [View](docs/assets/design/settlement-draft-review/after-return-360.png) |
+| Before, „Abrechnungen“ with both tenants | [View](docs/assets/design/settlement-draft-review/before-list-1440.png) | [View](docs/assets/design/settlement-draft-review/before-list-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-list-1440.png) · [at 1024 px](docs/assets/design/settlement-draft-review/after-list-1024.png) | [View](docs/assets/design/settlement-draft-review/after-list-360.png) |
+| Before, page right before „Finalisieren“ is confirmed | [View](docs/assets/design/settlement-draft-review/before-finalize-1440.png) | [View](docs/assets/design/settlement-draft-review/before-finalize-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-finalize-1440.png) | [View](docs/assets/design/settlement-draft-review/after-finalize-360.png) |
+| Before, blocked draft after „Finalisieren“ | [View](docs/assets/design/settlement-draft-review/before-blocked-1440.png) | [View](docs/assets/design/settlement-draft-review/before-blocked-360.png) |
+| After, with „Zu den Bankkonten“ | [View](docs/assets/design/settlement-draft-review/after-blocked-1440.png) | [View](docs/assets/design/settlement-draft-review/after-blocked-360.png) |
+| Before, finalised statement after a reload | [View](docs/assets/design/settlement-draft-review/before-final-1440.png) | [View](docs/assets/design/settlement-draft-review/before-final-360.png) |
+| After | [View](docs/assets/design/settlement-draft-review/after-final-1440.png) | [View](docs/assets/design/settlement-draft-review/after-final-360.png) |
+| After, internal heating inputs of a draft | [View](docs/assets/design/settlement-draft-review/after-heating-1440.png) | [View](docs/assets/design/settlement-draft-review/after-heating-360.png) |
+
 ### Page patterns
 
 New screens follow these page structures and use a German noun as their `h1`.

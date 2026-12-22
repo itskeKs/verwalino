@@ -273,3 +273,10 @@ it.each(['/posteingang', '/posteingang/batch-1', '/posteingang/belege/ref-1', '/
   expect(screen.getByRole('main').closest('.app-layout')).toHaveAttribute('data-page', 'today');
   expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
 });
+
+
+it.each(["/abrechnungen", "/abrechnungen/run-1", "/abrechnungen/run-1/"])("uses the Heute shell for tenant statements at %s", path => {
+  shell(true, path, "warm");
+  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
+  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
+});
