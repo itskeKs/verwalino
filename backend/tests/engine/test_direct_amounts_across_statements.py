@@ -619,6 +619,53 @@ def test_group_requires_direct_amount_for_its_unit_and_preserves_explicit_zero(k
     _require_group_direct_amounts(replace(inp, cost_positions=(replace(blank, tenant_apportionable="NICHT_UMLAGEFAEHIG"),)), UNIT_1)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fiscal_start", [1, 10], ids=["single-period", "fiscal-boundary"])
+async def test_group_requires_external_amount_for_the_target_lease_window(monkeypatch, fiscal_start):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.engine.types import PropertyInput, SettlementInput, UnitInput, LeasePeriodInput
+    from app.services.financial_input_policy import FinancialInputPolicy
+    from app.services.payment_service import PaymentService
+    from app.services.settlement_service import ComputeExtras, SettlementService
+
+    cost = position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00", JAN_JUN)], gross="80.00")
+    inp = SettlementInput(
+        period_start=JUL_DEC[0], period_end=JUL_DEC[1],
+        property=PropertyInput(uuid.uuid4(), "Group fixture", "MIET", fiscal_year_start_month=fiscal_start),
+        target_lease_agreement_id=SECOND,
+        units=(UnitInput(UNIT_1, "01", "WOHNUNG", area=D(50)),),
+        lease_periods=(LeasePeriodInput(FIRST, UNIT_1, THIRD, *JAN_JUN),
+                       LeasePeriodInput(SECOND, UNIT_1, THIS, *JUL_DEC)),
+        owner_periods=(), cost_positions=(cost,), advance_payments_total=D(0))
+    run = SimpleNamespace(unit_id=UNIT_1, lease_agreement_id=SECOND,
+        period_start=JUL_DEC[0], period_end=JUL_DEC[1],
+        advance_payments_source="MANUAL", heating_advance_payments_source="MANUAL",
+        advance_payments_total=D(0), heating_advance_payments_total=D(0))
+    service = SettlementService(None, uuid.uuid4(), uuid.uuid4())
+    monkeypatch.setattr(FinancialInputPolicy, "require", AsyncMock())
+    monkeypatch.setattr(PaymentService, "uncredited_nk_advance_total", AsyncMock(return_value=D(0)))
+    monkeypatch.setattr(service, "_advance_modes_for_run", AsyncMock(return_value=set()))
+    load = AsyncMock(return_value=inp)
+    monkeypatch.setattr(service, "_load_engine_input", load)
+
+    with pytest.raises(HTTPException) as exc:
+        await service._compute_engine(run, ComputeExtras(), finalizing=True, across_statements=False)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["code"] == "correction_group_direct_amount_required"
+    assert exc.value.detail["cost_entry_id"] == str(cost.cost_entry_id)
+
+    corrected = position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00", JUL_DEC)], gross="80.00")
+    load.return_value = replace(inp, cost_positions=(corrected,))
+    _, result = await service._compute_engine(run, ComputeExtras(), finalizing=True, across_statements=False)
+    assert [line.amount for line in result.lines if line.line_type == "COST"] == [D("40.00")]
+    zero = position("EXTERNE_ABRECHNUNG", [(UNIT_1, "40.00", JAN_JUN), (UNIT_1, "0.00", JUL_DEC)], gross="80.00")
+    load.return_value = replace(inp, cost_positions=(zero,))
+    _, result = await service._compute_engine(run, ComputeExtras(), finalizing=True, across_statements=False)
+    assert [line.amount for line in result.lines if line.line_type == "COST"] == [D("0.00")]
+
+
 @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
 def test_group_edits_preserve_saved_amounts_for_other_units(key):
     from app.services.settlement_service import _merge_group_amounts, ExternalAmountEntry, ManualAmountEntry

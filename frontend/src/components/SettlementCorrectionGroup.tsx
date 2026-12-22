@@ -92,6 +92,40 @@ function totals(item: { total_cost: string | null; balance: string | null }) {
   return `${money(item.total_cost)} / ${money(item.balance)}`;
 }
 
+function groupRefusalMessage(error: unknown): string {
+  const refusal = error instanceof ApiError ? `${error.status}:${error.code}` : "";
+  switch (refusal) {
+    case "422:correction_group_direct_amount_required":
+      return "Für diesen Mietzeitraum fehlt ein Betrag. Bitte geben Sie einen Betrag ein, auch wenn dieser 0,00 € beträgt.";
+    case "422:correction_group_not_correction":
+      return "Nur Korrekturabrechnungen im Entwurf können gemeinsam finalisiert werden.";
+    case "422:correction_group_mixed":
+      return "Gemeinsam finalisiert werden können nur Korrekturabrechnungen desselben Objekts und desselben Abrechnungskreises.";
+    case "422:correction_group_unlinked":
+      return "Diese Korrektur hat keine gemeinsame Kostenposition mit den anderen Korrekturen. Bitte finalisieren Sie sie einzeln.";
+    case "422:direct_amounts_exceed_cost":
+      return "Die eingegebenen Beträge überschreiten den umlagefähigen Betrag einer Kostenposition. Bitte prüfen Sie die Beträge der Korrektur.";
+    case "422:direct_amounts_across_statements_exceed_cost":
+      return "Die Beträge über alle Abrechnungen überschreiten den umlagefähigen Betrag einer Kostenposition. Bitte prüfen Sie die Beträge der Korrekturen.";
+    case "422:manual_amount_differs_across_statements":
+      return "Der manuelle Betrag derselben Einheit weicht zwischen Abrechnungen ab. Bitte gleichen Sie die Beträge an.";
+    case "422:apportionable_amount_exceeds_cost":
+      return "Der umlagefähige Betrag überschreitet die Gesamtkosten einer Kostenposition. Bitte prüfen Sie die Kostenposition.";
+    case "422:financial_inputs_incomplete":
+      return "Die Datengrundlage ist unvollständig oder wurde geändert. Bitte prüfen und bestätigen Sie die Datengrundlage der Korrekturen erneut.";
+    case "409:correction_group_stale":
+      return "Die Vorschau ist nicht mehr aktuell. Bitte prüfen Sie die Korrekturen erneut.";
+    case "409:settlement_period_conflict":
+      return "Der Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags. Bitte prüfen Sie den Zeitraum.";
+    case "409:SCOPE_INPUTS_UNCLASSIFIED":
+      return "Finanzdaten haben noch keinen Abrechnungskreis. Bitte prüfen Sie den Bestand unter „Berechtigungen“.";
+    case "409:SCOPE_ACCOUNT_UNCLASSIFIED":
+      return "Bankkonten haben noch keinen Abrechnungskreis. Bitte prüfen Sie die Zuordnung unter „Bankkonten“.";
+    default:
+      return "Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.";
+  }
+}
+
 export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
   return <section className="card correction-success" role="status">
     <strong>{runs.length} Korrekturen finalisiert.</strong>
@@ -164,14 +198,12 @@ export function SettlementCorrectionGroup(props: Props) {
       }
     } catch (err) {
       const detail = err instanceof ApiError ? err.payload as { settlement_run_id?: string; cost_entry_id?: string } : undefined;
-      let message = "Die Korrekturen konnten nicht verarbeitet werden.";
-      if (err instanceof ApiError) {
-        if (err.status === 404) message = "Ein Entwurf wurde nicht gefunden. Bitte laden Sie die Abrechnung erneut.";
-        else if (err.status === 409 && !err.code) message = "Ein Entwurf ist nicht mehr verfügbar. Bitte laden Sie die Abrechnung erneut.";
-        else message = err.message;
-        if (err.code === "correction_group_direct_amount_required") {
-          const member = rows.find(row => row.draft.id === detail?.settlement_run_id);
-          if (member) message = `${label(member.draft)}: ${message}`;
+      let message = groupRefusalMessage(err);
+      if (err instanceof ApiError && err.status === 422 && err.code === "correction_group_direct_amount_required") {
+        const member = rows.find(row => row.draft.id === detail?.settlement_run_id);
+        if (member) {
+          const field = member.fields.find(item => item.id === detail?.cost_entry_id);
+          message = `${label(member.draft)}${field ? ` · ${field.label}` : ""}: ${message}`;
         }
       }
       refuse(message, detail?.settlement_run_id, detail?.cost_entry_id);

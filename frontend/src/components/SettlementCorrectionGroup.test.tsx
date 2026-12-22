@@ -15,6 +15,8 @@ const run = { id: "a", management_mandate_id: "m", lease_agreement_id: "lease-a"
 const manual = { cost_entry_id: "c", unit_id: "u", amount: "80.00" };
 const members = ["39.67", "40.33"].map((amount, i) => ({ run_id: i ? "b" : "a", total_cost: amount, balance: amount }));
 const preview = { members, preview_digest: "a".repeat(64) };
+const fallback = "Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.";
+const missingAmount = "Für diesen Mietzeitraum fehlt ein Betrag. Bitte geben Sie einen Betrag ein, auch wenn dieser 0,00 € beträgt.";
 const check = () => fireEvent.click(screen.getByText("Gemeinsam prüfen"));
 const finish = () => screen.getByText("Gemeinsam finalisieren");
 
@@ -54,12 +56,13 @@ it("compares the two replacements with their originals and invalidates the previ
   ] });
 });
 
-it("marks the refused member and summarizes its message", async () => {
+it("marks the refused member and summarizes a refusal without displaying its raw message", async () => {
   await open();
   vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "Betrag prüfen", undefined, undefined, { settlement_run_id: "b", cost_entry_id: "c" }));
   check();
-  expect(await screen.findAllByText("Betrag prüfen")).toHaveLength(2);
-  expect(within(screen.getByRole("group", { name: "b" })).getByText("Betrag prüfen")).toBeVisible();
+  expect(await screen.findAllByText(fallback)).toHaveLength(2);
+  expect(within(screen.getByRole("group", { name: "b" })).getByText(fallback)).toBeVisible();
+  expect(screen.queryByText("Betrag prüfen")).not.toBeInTheDocument();
   expect(within(screen.getByRole("group", { name: "b" })).getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
 });
 
@@ -69,7 +72,7 @@ it("keeps the typed amounts when the preview goes stale", async () => {
   check();
   await screen.findByRole("table");
   fireEvent.click(finish());
-  expect(await screen.findByText("Vorschau veraltet")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Die Vorschau ist nicht mehr aktuell. Bitte prüfen Sie die Korrekturen erneut.");
   expect(screen.getAllByDisplayValue("80,00")).toHaveLength(2);
   expect(finish()).toBeDisabled();
 });
@@ -125,7 +128,7 @@ it("marks the blank field when the server refuses a missing billable amount", as
   const field = screen.getAllByRole("textbox")[0];
   fireEvent.change(field, { target: { value: "" } });
   check();
-  expect(await screen.findByRole("alert")).toHaveTextContent("a: Manueller Betrag für Gartenpflege fehlt.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(`a · Manueller Betrag · Gartenpflege: ${missingAmount}`);
   expect(field).toHaveAttribute("aria-invalid", "true");
   expect(field.closest("fieldset")).not.toHaveAttribute("aria-invalid");
   expect(finish()).toBeDisabled();
@@ -135,12 +138,43 @@ it("marks the blank field when the server refuses a missing billable amount", as
   ] });
 });
 
-it.each([[409, "Run is 'finalized'; only draft runs can be (re)computed/finalized", "Entwurf"],
-  [404, "Financial draft not found", "nicht gefunden"]] as const)("translates a %s draft refusal", async (status, message, expected) => {
+const refusalCases = [
+  [422, "correction_group_direct_amount_required", missingAmount],
+  [422, "correction_group_not_correction", "Nur Korrekturabrechnungen im Entwurf können gemeinsam finalisiert werden."],
+  [422, "correction_group_mixed", "Gemeinsam finalisiert werden können nur Korrekturabrechnungen desselben Objekts und desselben Abrechnungskreises."],
+  [422, "correction_group_unlinked", "Diese Korrektur hat keine gemeinsame Kostenposition mit den anderen Korrekturen. Bitte finalisieren Sie sie einzeln."],
+  [422, "direct_amounts_exceed_cost", "Die eingegebenen Beträge überschreiten den umlagefähigen Betrag einer Kostenposition. Bitte prüfen Sie die Beträge der Korrektur."],
+  [422, "direct_amounts_across_statements_exceed_cost", "Die Beträge über alle Abrechnungen überschreiten den umlagefähigen Betrag einer Kostenposition. Bitte prüfen Sie die Beträge der Korrekturen."],
+  [422, "manual_amount_differs_across_statements", "Der manuelle Betrag derselben Einheit weicht zwischen Abrechnungen ab. Bitte gleichen Sie die Beträge an."],
+  [422, "apportionable_amount_exceeds_cost", "Der umlagefähige Betrag überschreitet die Gesamtkosten einer Kostenposition. Bitte prüfen Sie die Kostenposition."],
+  [422, "financial_inputs_incomplete", "Die Datengrundlage ist unvollständig oder wurde geändert. Bitte prüfen und bestätigen Sie die Datengrundlage der Korrekturen erneut."],
+  [409, "correction_group_stale", "Die Vorschau ist nicht mehr aktuell. Bitte prüfen Sie die Korrekturen erneut."],
+  [409, "settlement_period_conflict", "Der Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags. Bitte prüfen Sie den Zeitraum."],
+  [409, "SCOPE_INPUTS_UNCLASSIFIED", "Finanzdaten haben noch keinen Abrechnungskreis. Bitte prüfen Sie den Bestand unter „Berechtigungen“."],
+  [409, "SCOPE_ACCOUNT_UNCLASSIFIED", "Bankkonten haben noch keinen Abrechnungskreis. Bitte prüfen Sie die Zuordnung unter „Bankkonten“."],
+  [409, undefined, fallback],
+  [404, undefined, fallback],
+  [422, undefined, fallback],
+  [422, "unknown_refusal", fallback],
+  [500, "correction_group_stale", fallback],
+] as const;
+
+it.each(refusalCases)("translates status %s and code %s on both group routes", async (status, code, expected) => {
+  const raw = "Internal backend error: technical detail 123";
   await open();
-  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(status, message));
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValueOnce(new ApiError(status, raw, code));
   check();
   expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(screen.queryByText(raw)).not.toBeInTheDocument();
+  expect(finish()).toBeDisabled();
+  check();
+  await screen.findByRole("table");
+  vi.mocked(api.finalizeSettlementCorrectionGroup).mockRejectedValueOnce(new ApiError(status, raw, code));
+  fireEvent.click(finish());
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(screen.queryByText(raw)).not.toBeInTheDocument();
+  expect(screen.getAllByDisplayValue("80,00")).toHaveLength(2);
+  expect(finish()).toBeDisabled();
 });
 
 it("preselects only connected corrections of the same mandate and caps the group at ten", async () => {

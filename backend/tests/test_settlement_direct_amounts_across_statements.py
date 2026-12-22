@@ -1300,6 +1300,32 @@ async def test_group_refuses_a_blank_manual_amount_after_a_tenant_change(client_
     assert await group_runs(api, members) == drafts
 
 
+async def test_group_requires_external_amount_for_the_second_tenants_window(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api, key="EXTERNE_ABRECHNUNG",
+                                  originals=("50.00", "50.00"), replacements=("40.00", "40.00"))
+    first, second = [member["external_amounts"][0] for member in members]
+    first.update(period_from="2025-01-01", period_to="2025-06-30")
+    second.update(period_from="2025-07-01", period_to="2025-12-31")
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    assert {m["run_id"]: Decimal(m["total_cost"]) for m in preview.json()["members"]} == {
+        member["run_id"]: Decimal("40.00") for member in members}
+    drafts = await group_runs(api, members)
+    second.update(period_from="2025-01-01", period_to="2025-06-30")
+    for refused in (await group_preview(api, members), await group_finalize(api, members, preview.json()["preview_digest"])):
+        assert refused.status_code == 422, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "correction_group_direct_amount_required"
+        assert detail["settlement_run_id"] == members[1]["run_id"]
+        assert detail["cost_entry_id"] == second["cost_entry_id"]
+    assert await group_runs(api, members) == drafts
+    second.update(period_from="2025-07-01", period_to="2025-12-31")
+    finalized = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert finalized.status_code == 200, finalized.text
+    assert [cost_lines(run) for run in await group_runs(api, members)] == [[Decimal("40.00")], [Decimal("40.00")]]
+
+
 async def test_group_compares_an_explicit_zero_manual_amount(client_a_admin, period_data_cleanup):
     api = client_a_admin
     house, members = await group_case(api, tenants=(2, 0), replacements=("0.00", "80.00"))

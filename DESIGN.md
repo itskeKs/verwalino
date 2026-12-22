@@ -996,7 +996,9 @@ or the overlap of the lease, service period and statement for a new charge. „G
 Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
 The group action follows the same consumption and heating readiness as „Finalisieren“.
 During a request the inputs and actions are disabled. Refusals appear at the top and beside
-the affected member. The dialog marks the rejected amount input when the response identifies it. Success shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
+the affected member. The dialog uses German text selected by HTTP status and refusal code.
+For an unknown or missing code it shows „Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.“
+The dialog marks the rejected amount input when the response identifies it. Success shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
 link per member.
 
 | Joint correction | 1280 px | 360 px |

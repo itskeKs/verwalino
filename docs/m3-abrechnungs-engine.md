@@ -815,7 +815,9 @@ These two keys **do not distribute** — they adopt an **already fixed amount pe
   other-unit cost/unit amounts, keeping unspecified other-unit values. Empty lists clear the
   member's own amounts. The service refuses a missing member amount on a billable direct
   position (`correction_group_direct_amount_required`, identifying the member and cost); zero
-  remains an explicit amount. The service checks each member against the other members'
+  remains an explicit amount. The engine must assign the position to the target lease. An
+  external amount assigned only to the previous tenant of the same unit does not qualify.
+  The service checks each member against the other members'
   proposed replacements and the unchanged standing chains outside the group. The shared manual
   amount and both limits still apply. For a change on 1 July 2025, 181 and 184 days split 100,00 €
   into 49,59 € and 50,41 €. Reducing the amount to 80,00 € gives 39,67 € and 40,33 €. Neither

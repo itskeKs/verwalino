@@ -49,7 +49,8 @@ rights in the same scope. For an external charge, check the occupancy dates besi
    drafts. The server verifies that the final selection of 2 to 10 drafts belongs to one
    accounting scope and is connected by shared confirmed cost chains.
 3. Enter „80,00“ for „Manueller Betrag“ in both rows. Every billable manual or external position
-   needs a member amount. Enter „0,00“ explicitly for a zero charge. The saved amounts of other
+   needs a member amount. For „Externe Abrechnung“, an amount assigned to a previous tenant
+   of the same unit does not count for the current tenant. Enter „0,00“ explicitly for a zero charge. The saved amounts of other
    units are retained. Choose „Gemeinsam prüfen“. Compare the previous and proposed costs and balances.
    The new charges are 39,67 € and 40,33 €. Advances still reduce each tenant's balance.
 4. Choose „Gemeinsam finalisieren“. Open each result via „Abrechnung öffnen“. Both originals

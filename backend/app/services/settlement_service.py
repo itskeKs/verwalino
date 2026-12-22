@@ -289,20 +289,30 @@ def _merge_group_amounts[T: (ManualAmountEntry, ExternalAmountEntry)](
             and (entry.cost_entry_id, entry.unit_id) not in edited_keys] + edited
 
 
-def _require_group_direct_amounts(inp: SettlementInput, unit_id: uuid.UUID) -> None:
+def _require_group_direct_amounts(inp: SettlementInput, unit_id: uuid.UUID, result: EngineResult | None = None) -> None:
     """A missing member amount must never silently remove a billable position."""
-    for part in inp.allocation_inputs or (inp,):
+    parts = (zip(result.period_inputs or (inp,), result.period_results or (result,), strict=True)
+             if result is not None else ((part, None) for part in inp.allocation_inputs or (inp,)))
+    for part, part_result in parts:
         unit = next((unit for unit in part.units if unit.id == unit_id), None)
         lease = next((lease for lease in part.lease_periods if lease.lease_agreement_id == part.target_lease_agreement_id), None)
         if unit is None or lease is None:
             continue  # The engine validates missing lease or unit data.
+        counted = {line.cost_entry_id for line in part_result.lines if line.line_type == "COST"} if part_result is not None else None
         for position in part.cost_positions:
             key = position.tenant_distribution_key
             if (key not in DIRECT_KEYS or position.heating is not None
                     or not is_billable_to_tenant(position)):
                 continue
-            amounts = position.manual_amounts if key == "MANUELLER_BETRAG" else position.external_amounts
-            if any(amount.unit_id == unit_id for amount in amounts):
+            if counted is None:
+                # Refuse blank input before the engine validates the amount set.
+                amounts = position.manual_amounts if key == "MANUELLER_BETRAG" else position.external_amounts
+                present = any(amount.unit_id == unit_id for amount in amounts)
+            else:
+                # The engine chooses occupancy slices and the statement window.
+                # A line for an explicitly entered zero also counts as present.
+                present = position.cost_entry_id in counted
+            if present:
                 continue
             name = "Manueller Betrag" if key == "MANUELLER_BETRAG" else "Externe Abrechnung"
             raise HTTPException(422, {
@@ -1439,6 +1449,8 @@ class SettlementService:
             # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
             if across_statements:
                 await self._require_direct_amounts_across_statements(run, inp, result, finalizing=finalizing)
+            else:
+                _require_group_direct_amounts(inp, run.unit_id, result)
         return inp, result
 
     async def _require_direct_amounts_across_statements(
