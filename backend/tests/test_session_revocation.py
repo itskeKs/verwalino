@@ -19,7 +19,8 @@ import logging
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -203,7 +204,7 @@ async def test_signing_out_with_an_unusable_cookie_answers_204_clears_the_cookie
         )
     else:
         with patch.object(
-            TimestampSigner, "get_timestamp", lambda self: int(time.time()) - settings.session_max_age_seconds - 600
+            TimestampSigner, "get_timestamp", lambda self: int(time.time()) - THIRTY_DAYS - 1
         ):
             token = create_session_token(person["user_id"], person["organization_id"])
 
@@ -689,6 +690,302 @@ def test_the_maximum_age_cannot_be_set_above_the_ceiling_a_revocation_is_kept_fo
     assert Settings(session_max_age_seconds=THIRTY_DAYS).session_max_age_seconds == THIRTY_DAYS
     with pytest.raises(ValidationError):
         Settings(session_max_age_seconds=THIRTY_DAYS + 1)
+
+
+# ---------------------------------------------------------------------------
+# Sign-out during a temporarily shortened maximum age (issue #1365)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["legacy", "legacy_with_generation", "issued"])
+async def test_a_sign_out_during_a_temporarily_shortened_lifetime_keeps_the_session_refused_after_the_lifetime_is_restored(
+    people, token_of, sign_in, holder, time_passes, monkeypatch, kind
+):
+    person = people[0]
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    token = await token_of(kind)
+    other_session = await sign_in(person)
+    assert (await holder(token).get("/api/auth/session")).status_code == 200
+    assert (await other_session.get("/api/auth/session")).status_code == 200
+
+    time_passes(3600)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 1800)
+    assert decode_session_token(token) is None
+    await refused_everywhere(holder(token))
+
+    answer = await holder(token).post("/api/auth/logout")
+    assert answer.status_code == 204
+    assert "Max-Age=0" in answer.headers["set-cookie"]
+    recorded = revocations(person)
+
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    assert decode_session_token(token) is not None
+    await refused_everywhere(holder(token))
+    assert len(recorded) == 1
+    assert str(recorded[0][0]) == str(person["user_id"])
+
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+    assert revocations(person) == recorded
+    fresh = await sign_in(person)
+    assert (await fresh.get("/api/auth/session")).status_code == 200
+    assert (await other_session.get("/api/auth/session")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_signing_out_during_a_shortened_lifetime_ends_only_the_presented_session(
+    people, sign_in, holder, time_passes, monkeypatch
+):
+    from app.core.security import read_session_token
+
+    person, other = people
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    first, second = await sign_in(person), await sign_in(person)
+    other_session = await sign_in(other)
+    first_token, second_token = first.cookies[COOKIE], second.cookies[COOKIE]
+
+    time_passes(3600)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 1800)
+    assert decode_session_token(first_token) is None
+    assert decode_session_token(second_token) is None
+    assert (await first.post("/api/auth/logout")).status_code == 204
+
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    await refused_everywhere(holder(first_token))
+    assert (await second.get("/api/auth/session")).status_code == 200
+    assert (await other_session.get("/api/auth/session")).status_code == 200
+    (user_id, digest, _), = revocations(person)
+    assert str(user_id) == str(person["user_id"])
+    assert bytes(digest) != read_session_token(second_token).digest
+    assert revocations(other) == []
+
+    assert (await second.post("/api/auth/logout")).status_code == 204
+    assert len(revocations(person)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_over_age_token_of_organization_b_is_signed_out_in_organization_b_only(
+    people, sign_in, holder, time_passes, monkeypatch
+):
+    a_person, b_person = people
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    b_session = await sign_in(b_person)
+    b_token = b_session.cookies[COOKIE]
+
+    time_passes(3600)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 1800)
+    a_session = await sign_in(a_person)
+    assert decode_session_token(b_token) is None
+    assert (await holder(b_token).post("/api/auth/logout")).status_code == 204
+
+    (user_id, _, _), = revocations(b_person)
+    assert str(user_id) == str(b_person["user_id"])
+    assert revocations(a_person) == []
+    assert (await a_session.get("/api/auth/session")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_the_expiry_and_cleanup_of_a_revocation_made_during_a_shortened_lifetime_follow_the_ceiling(
+    people, sign_in, holder, time_passes, monkeypatch
+):
+    from app.core.auth_db import delete_expired_revocations
+
+    person = people[0]
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    token = (await sign_in(person)).cookies[COOKIE]
+    _, issued = URLSafeTimedSerializer(settings.session_secret).loads(
+        token, salt="hv-session", return_timestamp=True
+    )
+
+    time_passes(3600)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 1800)
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+    (_, _, expires_at), = revocations(person)
+    assert expires_at == issued + timedelta(seconds=THIRTY_DAYS + 300)
+
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with async_sessionmaker(engine)() as session, session.begin():
+            await session.execute(
+                text("SELECT set_config('app.current_org_id', :org, true)"),
+                {"org": str(person["organization_id"])},
+            )
+            await session.execute(
+                text("SELECT set_config('app.current_user_id', :user, true)"),
+                {"user": str(person["user_id"])},
+            )
+            assert await delete_expired_revocations(session, person["organization_id"]) == 0
+    finally:
+        await engine.dispose()
+    assert len(revocations(person)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["issued", "legacy"])
+async def test_a_token_older_than_the_ceiling_is_signed_out_with_204_and_records_nothing(
+    people, token_of, holder, monkeypatch, kind
+):
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    token = await token_of(kind)
+    _, issued = URLSafeTimedSerializer(settings.session_secret).loads(
+        token, salt="hv-session", return_timestamp=True
+    )
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: int(issued.timestamp()) + THIRTY_DAYS + 1)
+
+    answer = await holder(token).post("/api/auth/logout")
+
+    assert answer.status_code == 204
+    assert "Max-Age=0" in answer.headers["set-cookie"]
+    assert revocations(people[0]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["issued", "legacy"])
+async def test_a_token_exactly_as_old_as_the_ceiling_can_still_be_signed_out(
+    people, token_of, holder, monkeypatch, kind
+):
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    token = await token_of(kind)
+    _, issued = URLSafeTimedSerializer(settings.session_secret).loads(
+        token, salt="hv-session", return_timestamp=True
+    )
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: int(issued.timestamp()) + THIRTY_DAYS)
+
+    answer = await holder(token).post("/api/auth/logout")
+
+    assert answer.status_code == 204
+    assert "Max-Age=0" in answer.headers["set-cookie"]
+    assert len(revocations(people[0])) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_token_older_than_the_lifetime_in_force_is_still_refused_on_every_route(
+    people, token_of, holder, time_passes, monkeypatch
+):
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    token = await token_of("issued")
+    time_passes(3600)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 1800)
+
+    await refused_everywhere(holder(token))
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+    assert len(revocations(people[0])) == 1
+
+
+# ---------------------------------------------------------------------------
+# The two verification windows
+# ---------------------------------------------------------------------------
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    "lifetime, age, authenticates, signs_out",
+    [
+        (7200, -1, False, False),
+        (7200, 0, True, True),
+        (7200, 7200, True, True),
+        (7200, 7201, False, True),
+        (7200, THIRTY_DAYS, False, True),
+        (7200, THIRTY_DAYS + 1, False, False),
+        (1800, -1, False, False),
+        (1800, 0, True, True),
+        (1800, 1800, True, True),
+        (1800, 1801, False, True),
+        (1800, THIRTY_DAYS, False, True),
+        (1800, THIRTY_DAYS + 1, False, False),
+        (THIRTY_DAYS, -1, False, False),
+        (THIRTY_DAYS, 0, True, True),
+        (THIRTY_DAYS, THIRTY_DAYS, True, True),
+        (THIRTY_DAYS, THIRTY_DAYS + 1, False, False),
+    ],
+)
+def test_the_authentication_window_ends_at_the_lifetime_and_the_sign_out_horizon_at_the_ceiling(
+    monkeypatch, lifetime, age, authenticates, signs_out
+):
+    from app.core.security import read_session_token, read_session_token_for_sign_out
+
+    monkeypatch.setattr(settings, "session_max_age_seconds", lifetime)
+    issued = int(time.time())
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: issued)
+    token = create_session_token(uuid.uuid4(), uuid.uuid4())
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: issued + age)
+
+    assert (read_session_token(token) is not None) == authenticates
+    assert (decode_session_token(token) is not None) == authenticates
+    assert (read_session_token_for_sign_out(token) is not None) == signs_out
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "empty", "malformed", "truncated", "wrong secret", "wrong salt", "invalid uid", "invalid oid",
+        "extra claim", "invalid jti", "negative sv", "boolean sv", "non-dict",
+    ],
+)
+def test_unusable_tokens_name_no_session_under_either_window(monkeypatch, kind):
+    from app.core.security import read_session_token, read_session_token_for_sign_out
+
+    issued = int(time.time())
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: issued)
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    user, organization = uuid.uuid4(), uuid.uuid4()
+    claims = {"uid": str(user), "oid": str(organization)}
+    serializer = URLSafeTimedSerializer(settings.session_secret)
+    tokens = {
+        "empty": "",
+        "malformed": "not-a-token",
+        "truncated": create_session_token(user, organization).rpartition(".")[0],
+        "wrong secret": URLSafeTimedSerializer("another-signing-secret").dumps(claims, salt="hv-session"),
+        "wrong salt": serializer.dumps(claims, salt="another-salt"),
+        "invalid uid": serializer.dumps({**claims, "uid": "not-a-uuid"}, salt="hv-session"),
+        "invalid oid": serializer.dumps({**claims, "oid": 1}, salt="hv-session"),
+        "extra claim": serializer.dumps({**claims, "extra": 1}, salt="hv-session"),
+        "invalid jti": serializer.dumps({**claims, "jti": "short"}, salt="hv-session"),
+        "negative sv": serializer.dumps({**claims, "sv": -1}, salt="hv-session"),
+        "boolean sv": serializer.dumps({**claims, "sv": True}, salt="hv-session"),
+        "non-dict": serializer.dumps([claims], salt="hv-session"),
+    }
+
+    assert read_session_token(tokens[kind]) is None
+    assert decode_session_token(tokens[kind]) is None
+    assert read_session_token_for_sign_out(tokens[kind]) is None
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("kind", ["issued", "legacy"])
+def test_both_windows_name_the_same_session(monkeypatch, kind):
+    from app.core.security import read_session_token, read_session_token_for_sign_out
+
+    monkeypatch.setattr(settings, "session_max_age_seconds", 7200)
+    issued = int(time.time())
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: issued)
+    person = {"user_id": uuid.uuid4(), "organization_id": uuid.uuid4()}
+    token = (
+        create_session_token(person["user_id"], person["organization_id"], session_version=3)
+        if kind == "issued"
+        else signed_for(person, sv=3)
+    )
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: issued + 100)
+
+    authenticated = read_session_token(token)
+    assert authenticated is not None
+    assert read_session_token_for_sign_out(token) == authenticated
+
+
+@pytest.mark.no_db
+def test_only_the_known_places_read_the_session_lifetime():
+    app = Path(__file__).resolve().parents[1] / "app"
+    allowed = {
+        "core/config.py": "The definition and its ceiling.",
+        "core/security.py": "The authentication window.",
+        "api/auth.py": "The Max-Age of the cookie set at sign-in.",
+    }
+    unexpected = []
+    for path in app.rglob("*.py"):
+        relative = path.relative_to(app).as_posix()
+        if relative in allowed:
+            continue
+        for line_number, line in enumerate(path.read_text().splitlines(), start=1):
+            if "session_max_age_seconds" in line:
+                unexpected.append(f"{relative}:{line_number}")
+    assert not unexpected, f"New readers of session_max_age_seconds need a decision: {unexpected}"
 
 
 # ---------------------------------------------------------------------------
