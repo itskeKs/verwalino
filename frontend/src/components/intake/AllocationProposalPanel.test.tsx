@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { exactCents, type AllocationPreview } from '../../api/allocationProposals';
@@ -15,7 +16,7 @@ function response(url: string, value = preview) { return json(url.includes('allo
 async function fill() {
   await screen.findByLabelText('Kostenart · Zeile 1');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Aufteilungen aktualisieren' })).toBeEnabled());
-  fireEvent.change(screen.getByLabelText('Kostenart · Zeile 1'), { target: { value: 'category' } });
+  chooseOption(screen.getByLabelText('Kostenart · Zeile 1'), 'category');
   fireEvent.change(screen.getByLabelText('Beschreibung · Zeile 1'), { target: { value: 'Human reviewed service' } });
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung in Kostenarten'), { target: { value: 'Compared source line totals' } });
   fireEvent.click(screen.getByRole('checkbox'));
@@ -93,7 +94,7 @@ it('checks negative split and known VAT totals separately', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return response(url, credit); }));
   render(<AllocationProposalPanel {...props} />); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Zeile hinzufügen' }));
   fireEvent.change(screen.getByLabelText('Brutto · Zeile 1'), { target: { value: '-59,00' } }); fireEvent.change(screen.getByLabelText('Umsatzsteuer · Zeile 1'), { target: { value: '-9,00' } });
-  fireEvent.change(screen.getByLabelText('Kostenart · Zeile 2'), { target: { value: 'category' } }); fireEvent.change(screen.getByLabelText('Beschreibung · Zeile 2'), { target: { value: 'Second service' } });
+  chooseOption(screen.getByLabelText('Kostenart · Zeile 2'), 'category'); fireEvent.change(screen.getByLabelText('Beschreibung · Zeile 2'), { target: { value: 'Second service' } });
   fireEvent.change(screen.getByLabelText('Brutto · Zeile 2'), { target: { value: '-60,00' } }); fireEvent.change(screen.getByLabelText('Umsatzsteuer · Zeile 2'), { target: { value: '-9,99' } });
   fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Aufteilungsvorschlag speichern' })); await screen.findByText(/exakte Brutto-/); expect(requests).toHaveLength(0);
   fireEvent.change(screen.getByLabelText('Umsatzsteuer · Zeile 2'), { target: { value: '-10,00' } }); fireEvent.click(screen.getByRole('checkbox'));

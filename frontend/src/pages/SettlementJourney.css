@@ -9,8 +9,9 @@
 .settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
 .settlement-context h4 { margin-top: 1rem; }
 .settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; gap: .35rem; margin-block: .75rem; }
-.today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
-.settlement-journey :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-width: 0; max-width: 100%; min-height: 44px; border-radius: 0; }
+.today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
+.today.settlement-journey :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea) { min-height: 44px; }
+.settlement-journey :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), textarea) { min-width: 0; max-width: 100%; border-radius: 0; }
 .settlement-journey input:is([type="checkbox"], [type="radio"]) { flex-shrink: 0; width: 44px; height: 44px; vertical-align: middle; }
 .settlement-journey fieldset { min-width: 0; }
 .settlement-journey legend { max-width: 100%; }
@@ -47,11 +48,4 @@
   .settlement-journey .settlement-summary-table tr { display: flex; justify-content: space-between; gap: 8px; }
   .settlement-journey .settlement-summary-table td { width: auto; }
   .settlement-journey .settlement-summary-table td:first-child { min-width: 0; }
-}
-/* Native fallback remains usable; the selected labels are also shown in full in the context. */
-@supports (appearance: base-select) {
-  .settlement-journey select, .settlement-journey select::picker(select) { appearance: base-select; }
-  .settlement-journey select { white-space: normal; }
-  .settlement-journey select::picker(select) { max-width: calc(100vw - 32px); }
-  .settlement-journey option { white-space: normal; overflow-wrap: anywhere; }
 }

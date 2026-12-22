@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -33,26 +34,26 @@ const statement = { soll_total: "7200.00", ist_total: "100.00", balance: "-7100.
 it("passes the selected read scope and clears stale results and scope when changing lease", async () => {
   vi.mocked(endpoints.leaseStatement).mockResolvedValue({ ...statement, dunning_notices: [], other_scope_ist: null, due_balance: "-7100.00", not_yet_due_balance: "0.00" });
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByLabelText("Mietvertrag *"), { target: { value: "lease" } });
-  await screen.findByRole("option", { name: /Lesebereich/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(await screen.findByLabelText("Mietvertrag *"), "lease");
+  await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
   await screen.findByText("100,00 €");
   expect(endpoints.leaseStatement).toHaveBeenCalledWith("lease", expect.any(String), expect.any(String), "scope", expect.any(String));
-  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
+  chooseOption(screen.getByLabelText("Mietvertrag *"), "other");
   expect(screen.queryByText("100,00 €")).toBeNull();
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("");
 });
 
 it("passes unit scope and plan and freezes query controls until the response arrives", async () => {
   let finish!: (value: typeof statement) => void;
   vi.mocked(endpoints.unitStatement).mockReturnValue(new Promise(resolve => { finish = resolve; }));
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByLabelText("Ansicht"), { target: { value: "unit" } });
-  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
-  fireEvent.change(screen.getByLabelText("Wirtschaftsplan (für Soll)"), { target: { value: "plan" } });
-  await screen.findByRole("option", { name: /Lesebereich/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(await screen.findByLabelText("Ansicht"), "unit");
+  chooseOption(screen.getByLabelText("Einheit *"), "unit");
+  chooseOption(screen.getByLabelText("Wirtschaftsplan (für Soll)"), "plan");
+  await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
   expect(screen.getByLabelText("Ansicht")).toBeDisabled();
   expect(screen.getByLabelText("Zeitraum von *")).toBeDisabled();
@@ -66,16 +67,16 @@ it("passes unit scope and plan and freezes query controls until the response arr
 it("never turns a blocked open-items query into an empty success and can retry the same scope", async () => {
   vi.mocked(endpoints.allLeaseOpenItems).mockRejectedValueOnce(new Error("Scope incomplete")).mockResolvedValueOnce([]);
   render(<MemoryRouter><OpenItemsPage /></MemoryRouter>);
-  await screen.findByRole("option", { name: /Lesebereich/ });
+  await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
   expect(screen.queryByText(/Keine offenen Posten/)).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Scope incomplete");
   expect(screen.queryByText(/Keine offenen Posten/)).toBeNull();
   expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   await screen.findByText("Keine offenen Posten im abgefragten Bereich und Zeitraum.");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2025-12-31" } });
   await waitFor(() => expect(screen.queryByText(/Keine offenen Posten/)).toBeNull());
 });
@@ -97,14 +98,14 @@ it.each(["READ_ONLY", "CLERK"])("offers %s with only read access the selected re
   </Routes></MemoryRouter></AuthCtx.Provider>);
   fireEvent.change(await screen.findByLabelText("Zeitraum von *"), { target: { value: "2026-04-01" } });
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-04-30" } });
-  await screen.findByRole("option", { name: /Lesebereich/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await screen.findByRole("option", { hidden: true, name: /Lesebereich/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   fireEvent.click(await screen.findByRole("link", { name: "Zum Mietkonto" }));
-  expect(await screen.findByLabelText("Mietvertrag *")).toHaveValue("lease");
+  expect(nativeSelect(await screen.findByLabelText("Mietvertrag *"))).toHaveValue("lease");
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
   expect(endpoints.leaseStatement).toHaveBeenCalledWith("lease", "2026-04-01", "2026-04-30", "scope", expect.any(String));
   fireEvent.click(screen.getByRole("link", { name: /Zurück zu den offenen Posten/ }));

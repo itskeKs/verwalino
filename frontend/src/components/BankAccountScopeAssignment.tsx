@@ -50,7 +50,7 @@ export function BankAccountScopeAssignment({ account, onAssigned }: { account: B
           Bankkonto „<span className="[overflow-wrap:anywhere]">{account.label}</span>“ einem Abrechnungskreis zuordnen. Die Zuordnung wird mit Ihrer Begründung festgehalten und kann nicht geändert werden.
           Bereits gebuchte Zahlungen und Abrechnungen bleiben unverändert. Danach sehen nur Teammitglieder mit Leserecht für den Abrechnungskreis dieses Konto.
         </DialogDescription>
-        <form onSubmit={submit} className="form-grid">
+        <form onSubmit={submit} className="form-grid select-caption-grid">
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             <AccountingScopeSelector propertyId={account.property_id}
               kind={account.account_type === "KAUTION" ? "MIET" : account.account_type === "RUECKLAGE" ? "WEG" : undefined}

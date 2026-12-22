@@ -7,7 +7,7 @@ from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
-from tests.bdd.steps.browser_common import browser_step, submit
+from tests.bdd.steps.browser_common import browser_step, choose, submit
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
 from tests.declaration_fixtures import make_text_pdf
 
@@ -182,6 +182,9 @@ async def open_lease_picker(browser_world):
 
 async def check_review_layout(page):
     problems = await page.locator("main").evaluate("""main => [...main.querySelectorAll('*')]
+        .filter(el => !el.matches('.ui-select-carrier') || getComputedStyle(el).visibility !== 'hidden')
+        .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
+            || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 ||
             el.matches('button, a, select, textarea, input:not([type=hidden]), summary') &&
             el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().height < 44)
@@ -203,7 +206,7 @@ async def clipped_picker_widths(browser_world, request):
     await expect(picker).to_contain_text("2025 · 01.01.2025 – 30.09.2025")
     # Explicit selection restores the clipped offer after a free edit.
     await page.get_by_label("Abrechnungszeitraum bis *", exact=True).fill("2025-08-31")
-    await picker.select_option("2025-01-01")
+    await choose(picker, "2025-01-01")
     await expect(page.get_by_label("Abrechnungszeitraum bis *", exact=True)).to_have_value("2025-09-30")
     directory = artifact_directory(request.node)
     for width in (1440, 1024, 360):

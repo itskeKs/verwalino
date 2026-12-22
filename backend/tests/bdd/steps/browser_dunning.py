@@ -9,7 +9,7 @@ import pdfplumber
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, field, ledger, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, native, submit
 from tests.bdd.steps.browser_setup import bank_account, create, create_scope, rental
 
 
@@ -62,7 +62,7 @@ async def _browser_notice(browser_world, period_start, period_end, cutoff):
     data = browser_world.world.data
     await browser_world.visit("/mahnungen")
     await button(page, "+ Neue Mahnung").click()
-    await field(page, "Empfängertyp *").select_option("tenant")
+    await choose(field(page, "Empfängertyp *"), "tenant")
     await browser_world.select("Mieter *", data["tenants"][0]["id"])
     await browser_world.select("Mietvertrag *", data["leases"][0]["id"])
     for label, value in (("Zeitraum von *", period_start), ("Zeitraum bis *", period_end), ("Stichtag", cutoff)):
@@ -221,7 +221,7 @@ async def correct_period(browser_world):
 @then("the notice form keeps the first scope selected and requires no manual rate")
 @browser_step
 async def scope_retained(browser_world):
-    await expect(field(browser_world.page, "Abrechnungskreis")).to_have_value(browser_world.world.data["scope"]["id"])
+    await expect(await native(field(browser_world.page, "Abrechnungskreis"))).to_have_value(browser_world.world.data["scope"]["id"])
     assert await field(browser_world.page, "Basiszinssatz (%)").count() == 0
 
 

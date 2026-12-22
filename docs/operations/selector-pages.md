@@ -2,9 +2,9 @@
 
 Master-data editing, ending, deletion, and paginated selection.
 
-## Native selectors in responsive forms
+## Shared selectors in responsive forms
 
-At 360 px, native selectors keep their control, arrow and keyboard focus within
+At 360 px, shared selectors keep their control, arrow and keyboard focus within
 the available panel width even when an option contains a long property name.
 The option list retains the complete label; the saved name is unchanged. At
 1280 px, standalone controls retain their natural width when it fits, and shared
@@ -14,9 +14,9 @@ This applies to Tasks, Letters, Reports, Costs, Special Levies, Meetings,
 Resolution Register, Payments account filters, the expanded cost-creation form,
 and document upload on person
 details. Payment account labels retain both the account and property name.
-The [browser regression](../../features/property_selectors.feature) checks all
-nine views and the expanded cost form before selection and after choosing long and short options with the
-keyboard at both widths, plus the existing new-property form's column layout.
+The [browser regression](../../features/property_selectors.feature) checks
+keyboard focus and layout in nine views and the expanded cost form at both widths.
+It checks long and short options by exact ID and verifies the new-property form's column layout.
 Costs and the expanded cost form use a saved gardening cost for each property;
 the checks wait for the matching rows after selection, keeping the table populated
 without relying on records from earlier scenarios.

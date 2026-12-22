@@ -323,7 +323,7 @@ export function EconomicPlanDetailPage() {
                 {rows.map((r, idx) => (
                   <tr key={idx}>
                     <td>
-                      <Select aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
+                      <Select className="planned-cost-category" aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
                         <option value="">-- Kategorie --</option>
                         {r.category_code && !categories.some(c => c.code === r.category_code && (!r.category_id || c.id === r.category_id)) && (
                           <option value={r.category_code} disabled>{r.category_code} {r.label} (historische Kategorie · {r.category_id})</option>

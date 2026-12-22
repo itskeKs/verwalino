@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
@@ -73,10 +74,10 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
   return <form onSubmit={submit} className="card">
     <h2>Bereich anlegen</h2>
     <p>Objekt, Zeitraum und Einheiten werden verbindlich festgelegt. Teamrechte erteilen Sie anschließend ausdrücklich.</p>
-    <fieldset className="form-grid" disabled={busy} style={{ border: 0, minWidth: 0 }}>
+    <fieldset className="select-caption-grid form-grid" disabled={busy} style={{ border: 0, minWidth: 0 }}>
       <PropertySelector value={property} onChange={id => { setProperty(id); setUnits([]); }} label="Objekt" required emptyLabel="Bitte wählen" />
       <label>Bezeichnung<input required maxLength={255} value={label} onChange={e => setLabel(e.target.value)} /></label>
-      <label>Verwaltungsart<select aria-label="Verwaltungsart" value={kind} onChange={e => { setKind(e.target.value); setUnits([]); if (e.target.value === "SEV") setWhole(false); }}><option>WEG</option><option>MIET</option><option>SEV</option></select></label>
+      <label>Verwaltungsart<Select aria-label="Verwaltungsart" value={kind} onChange={e => { setKind(e.target.value); setUnits([]); if (e.target.value === "SEV") setWhole(false); }}><option>WEG</option><option>MIET</option><option>SEV</option></Select></label>
       <SearchChoice endpoint="/api/mandates/page" value={mandate} onChange={setMandate} label="Mandat (optional)" display={item => `${item.label} (${item.mandate_type})`} />
       <label>Gültig ab<input required type="date" value={start} onChange={e => setStart(e.target.value)} /></label>
       <label>Gültig bis (optional)<input type="date" min={start} value={end} onChange={e => setEnd(e.target.value)} /></label>
@@ -136,7 +137,7 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
     {scope && <><h2>{scope.label} ({scope.scope_type})</h2><p>Gültig {formatDate(scope.valid_from)} bis {scope.valid_to ? formatDate(scope.valid_to) : "offen"} · <Link to={`/objekte/${scope.property_id}`}>Objekt anzeigen</Link></p></>}
     {scopeError && <p role="alert" className="error-text">{scopeError}</p>}
     <form className="card" onSubmit={submit}><h2>Teamfreigabe erteilen</h2>
-      <fieldset className="form-grid" disabled={busy || !scope} style={{ border: 0, minWidth: 0 }}>
+      <fieldset className="form-grid select-caption-grid" disabled={busy || !scope} style={{ border: 0, minWidth: 0 }}>
         <SearchChoice endpoint="/api/users/page?eligible_for_scope=true" value={user} onChange={setUser} label="Teammitglied" display={item => `${item.display_name} (${item.email})`} required />
         <div className="scope-capabilities">{Object.entries(caps).map(([value, caption]) => <label className="scope-check" key={value}><input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}</label>)}</div>
         <label>Begründung<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>

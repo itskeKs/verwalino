@@ -184,17 +184,17 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': {
     reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
   },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
     declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
   },
-  '../pages/DashboardPage.css | .today .today-controls .today-search input[type="search"]': {
+  '../pages/DashboardPage.css | .today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier))': {
     reason: 'The enclosing search control has the focus-within ring.',
     declarations: { outline: '0' },
   },
-  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
+  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
     reason: 'Show focus on expanded actions and programmatically focused headings, with spacing for the settlement layout.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px', 'box-shadow': 'none' },
   },
@@ -212,7 +212,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
 };
 
-const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
+const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.ui-select-carrier|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
 const dividerToken = /var\(\s*--(?:ui-border|today-line)\b/;
 const fieldTags = new Set(['input', 'Input', 'Select', 'select', 'textarea']);
 const focusUtility = /(?:^|:)focus(?:-visible|-within)?:!?(?:ring|outline|border)(?:-|$)/;
@@ -238,6 +238,220 @@ function classTokens(node: ts.Node, variables: Map<string, ts.Expression> = new 
   });
   return tokens;
 }
+
+// A select with a visible caption opts into the shared layout at its field or form grid.
+// Each remaining site has established spacing or no separate visible caption.
+const selectCaptionExceptions: Record<string, string> = {
+  'components/PropertySelector.tsx | label': 'The select follows an entire search field with 8px spacing; its legend names the group.',
+  'pages/CostEntriesPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/CostEntriesPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/DunningNoticesPage.tsx | Mahnstatus': 'The filter displays its own selected option and has an accessible name.',
+  'pages/DunningNoticesPage.tsx | Mahnstufe': 'The filter displays its own selected option and has an accessible name.',
+  'pages/EconomicPlanDetailPage.tsx | `Kategorie ${idx + 1}`': 'The category column is headed by a table header.',
+  'pages/MeetingsPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/MeetingsPage.tsx | Versammlungsstatus': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Bankkontofilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Zahlungstypfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/ResolutionRegisterPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/SettlementsPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/SettlementsPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+};
+
+it('classifies every shared select caption and uses the opted-in caption layouts', () => {
+  const failures: string[] = [];
+  const exempted = new Set<string>();
+  for (const [path, text] of Object.entries(sources)) {
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const tags = new Set(['Select']);
+    visit(source, node => {
+      if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === 'Select') tags.add(node.name.text);
+    });
+    visit(source, node => {
+      if (!(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !tags.has(node.tagName.getText(source))) return;
+      const ancestors: { tag: string; classes: string[] }[] = [];
+      for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+        if (!ts.isJsxElement(ancestor) || ancestor.openingElement === node) continue;
+        const klass = ancestor.openingElement.attributes.properties.find(attribute =>
+          ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'className');
+        ancestors.push({
+          tag: ancestor.openingElement.tagName.getText(source),
+          classes: klass && ts.isJsxAttribute(klass) && klass.initializer ? classTokens(klass.initializer) : [],
+        });
+      }
+      const parent = ancestors[0];
+      if (parent?.classes.some(token => ['select-caption-stack', 'select-caption-row'].includes(token))) return;
+      if (parent?.tag === 'label' && ancestors.some(ancestor =>
+        ancestor.classes.includes('select-caption-grid') && ancestor.classes.includes('form-grid'))) return;
+      const grid = ancestors[1]?.classes;
+      if (['label', 'div'].includes(parent?.tag) && grid?.includes('select-caption-grid') && !grid.includes('form-grid')) return;
+      const identity = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'id')
+        ?? node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'aria-label');
+      const initializer = identity && ts.isJsxAttribute(identity) ? identity.initializer : undefined;
+      const name = initializer && ts.isStringLiteral(initializer) ? initializer.text
+        : initializer && ts.isJsxExpression(initializer) ? initializer.expression?.getText(source) : undefined;
+      const key = `${path.slice(3)} | ${name ?? ''}`;
+      if (key in selectCaptionExceptions && !exempted.has(key)) exempted.add(key);
+      else failures.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} ${name ?? 'wrapped caption'}`);
+    });
+  }
+  expect(failures).toEqual([]);
+  expect([...exempted].sort()).toEqual(Object.keys(selectCaptionExceptions).sort());
+});
+
+const captionLayouts = new Set(['select-caption-row', 'select-caption-stack', 'select-caption-grid', 'select-caption-column', 'form-grid']);
+const wrapperLayoutUtility = /(?:^|:)!?(?:(?:block|hidden|contents|inline(?:-block|-flex|-grid)?|flex(?:-(?:row|col)(?:-reverse)?)?|grid)$|(?:w-(?!full$)|items-|self-|align-|gap-|space-[xy]-))/;
+const wrapperLayoutProperty = /^(?:display|flex-direction|align-items|width|gap|row-gap|column-gap)$/;
+
+function jsxTag(node: ts.JsxElement, source: ts.SourceFile) {
+  return node.openingElement.tagName.getText(source);
+}
+
+function jsxClasses(node: ts.JsxElement, source: ts.SourceFile) {
+  const attribute = node.openingElement.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'className');
+  return attribute && ts.isJsxAttribute(attribute) && attribute.initializer ? classTokens(attribute.initializer) : [];
+}
+
+function inlineLayoutOverride(node: ts.Node, source: ts.SourceFile) {
+  if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
+  const attributes = node.attributes.properties;
+  const style = attributes.find(prop =>
+    ts.isJsxAttribute(prop) && prop.name.getText(source) === 'style');
+  if (!style || !ts.isJsxAttribute(style) || !style.initializer) return false;
+  const klass = attributes.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'className');
+  if (!klass || !ts.isJsxAttribute(klass) || !klass.initializer
+    || !classTokens(klass.initializer).some(token => captionLayouts.has(token))) return false;
+  let override = false;
+  visit(style.initializer, child => {
+    if ((ts.isPropertyAssignment(child) || ts.isShorthandPropertyAssignment(child))
+      && (ts.isIdentifier(child.name) || ts.isStringLiteral(child.name)) && child.name.text === 'display') override = true;
+  });
+  return override;
+}
+
+it.each(['display: "flex"', '"display": "grid"', 'display'])('detects an inline caption display override %s', property => {
+  const source = ts.createSourceFile('example.tsx', `<section className="select-caption-row" style={{${property}}} />`,
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const statement = source.statements[0];
+  expect(ts.isExpressionStatement(statement) && inlineLayoutOverride(statement.expression, source)).toBe(true);
+});
+
+// Model the real wrapper and its ancestors so selectors such as `.form-grid label`
+// and `.dialog-body > div` are checked even if they do not mention a caption class.
+function wrapperElement(node: ts.JsxElement, source: ts.SourceFile) {
+  const chain: ts.JsxElement[] = [];
+  for (let ancestor: ts.Node | undefined = node; ancestor; ancestor = ancestor.parent) {
+    if (ts.isJsxElement(ancestor)) chain.unshift(ancestor);
+  }
+  let element: HTMLElement | undefined;
+  for (const ancestor of chain) {
+    const tag = jsxTag(ancestor, source);
+    const child = document.createElement(tag === 'DialogContent' ? 'div' : /^[a-z]+$/.test(tag) ? tag : 'div');
+    if (tag === 'DialogContent') child.setAttribute('role', 'dialog');
+    child.className = jsxClasses(ancestor, source).join(' ');
+    if (element) element.append(child);
+    element = child;
+  }
+  return element!;
+}
+
+it('checks layout rules against the actual form and dialog ancestry', () => {
+  const source = ts.createSourceFile('example.tsx', '<DialogContent className="dialog-body"><form className="form-grid"><fieldset><div><label className="select-caption-row">A<Select /></label></div></fieldset></form></DialogContent>', ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  visit(source, node => {
+    if (!ts.isJsxElement(node) || jsxTag(node, source) !== 'label') return;
+    const wrapper = wrapperElement(node, source);
+    expect(wrapper.matches('.form-grid label')).toBe(true);
+    expect(wrapper.matches('.dialog-body fieldset > div > label')).toBe(true);
+    expect(wrapper.matches('[role="dialog"] label')).toBe(true);
+    expect(wrapper.matches('.other-form label')).toBe(false);
+    expect(wrapper.matches('.form-grid :where(label):where(:not(.select-caption-row, .select-caption-stack))')).toBe(false);
+  });
+});
+
+it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'])('rejects local caption wrapper utility %s', utility => {
+  expect(wrapperLayoutUtility.test(utility)).toBe(true);
+});
+
+// Exact rules of the shared layouts. Keeping this list selector-specific also
+// catches new local rules added under an otherwise familiar form container.
+const sharedWrapperRules = new Set([
+  // This grid spaces the two fields. Each child label owns its caption spacing.
+  '.declaration-document-main',
+  '.form-grid', '.form-grid.select-caption-grid :is(label, .search-choice)',
+  '.form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))',
+  '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
+  '.form-grid .select-caption-stack', '.search-choice.select-caption-stack',
+  '.select-caption-row', '.select-caption-column', '.search-choice', '.property-selector',
+  '.form-grid .property-selector', '.property-selector > label', '.form-grid .property-selector > label',
+]);
+
+it('prevents form-container wrapper rules and utilities from overriding the shared caption layouts', () => {
+  const failures = new Set<string>();
+  const rules = authoredStyles.flatMap(({ path, root }) => {
+    const found: { path: string; selector: string; declarations: string[] }[] = [];
+    root.walkRules(rule => {
+      const declarations: string[] = [];
+      rule.walkDecls(wrapperLayoutProperty, declaration => { declarations.push(`${declaration.prop}: ${declaration.value}`); });
+      if (!declarations.length) return;
+      for (const selector of rule.selectors) {
+        if (!sharedWrapperRules.has(selector)) found.push({ path, selector, declarations });
+      }
+    });
+    return found;
+  });
+  for (const [path, text] of Object.entries(sources)) {
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    visit(source, node => {
+      if (inlineLayoutOverride(node, source)) failures.add(`${path}: inline display override`);
+      if (!ts.isJsxElement(node)) return;
+      const tag = jsxTag(node, source);
+      if (!['label', 'div', 'fieldset', 'form'].includes(tag)) return;
+      const tokens = jsxClasses(node, source);
+      const hasLayout = tokens.some(token => captionLayouts.has(token));
+      const directField = node.children.some(child => {
+        if (ts.isJsxElement(child)) return fieldTags.has(jsxTag(child, source));
+        return ts.isJsxSelfClosingElement(child) && fieldTags.has(child.tagName.getText(source));
+      });
+      let parent: ts.Node | undefined = node.parent;
+      while (parent && !ts.isJsxElement(parent)) parent = parent.parent;
+      const inGrid = !!parent && ts.isJsxElement(parent) && jsxClasses(parent, source).includes('select-caption-grid');
+      if (!hasLayout && !(inGrid && directField)) return;
+      const isChoice = tag === 'label' && /<input\s+type=["'](?:checkbox|radio)["']/.test(node.getText(source));
+      if (isChoice) return;
+      for (const token of tokens) {
+        if (!directField && tokens.includes('select-caption-grid') && (token === 'grid' || /^gap-/.test(token))) continue;
+        if (wrapperLayoutUtility.test(token) || directField && /(?:^|:)!?m[trblxy]?-/.test(token)) failures.add(`${path}: ${token}`);
+      }
+      if (!directField && !tokens.some(token => token.startsWith('select-caption-'))) return;
+      const element = wrapperElement(node, source);
+      for (const child of node.children) {
+        const childTag = ts.isJsxElement(child) ? jsxTag(child, source) : ts.isJsxSelfClosingElement(child) ? child.tagName.getText(source) : '';
+        if (childTag === 'Label' || childTag === 'label') element.append(document.createElement('label'));
+        if (childTag === 'Input' || childTag === 'input') element.append(document.createElement('input'));
+      }
+      for (const rule of rules) {
+        if (element.matches(rule.selector)) failures.add(`${path}: ${rule.path} ${rule.selector} ${rule.declarations.join(', ')}`);
+      }
+    });
+  }
+  expect([...failures]).toEqual([]);
+});
+
+it('centers caption rows and keeps their spacing in the shared layout', () => {
+  const index = authoredStyles.find(style => style.path === '../index.css')!;
+  const row: Record<string, string> = {};
+  index.root.walkRules('.select-caption-row', rule => { if (rule.parent?.type !== 'root') return; rule.walkDecls(declaration => {
+    row[declaration.prop] = declaration.value;
+  }); });
+  expect(row).toMatchObject({ 'align-items': 'center', gap: '8px 12px' });
+  const failures: string[] = [];
+  for (const [path, text] of Object.entries(sources)) {
+    for (const match of text.matchAll(/<label\b[^>]*className="([^"\n]*select-caption-(?:row|stack)[^"\n]*)"/g)) {
+      if (/(?:^|\s)(?:m[trblxy]?-[^\s]+|align-[^\s]+|flex-row|!block)(?:\s|$)/.test(match[1])) failures.push(`${path}: ${match[1]}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
 
 describe('accessible control styling', () => {
   const klar = tokensFor('../index.css', [':root', ':root, :root[data-design-theme="klar"]']);
@@ -375,6 +589,18 @@ describe('accessible control styling', () => {
     expect([...seen].sort()).toEqual(Object.keys(focusExceptions).sort());
   });
 
+  it('keeps the work overview property caption clear of the six-pixel focus ring', () => {
+    const dashboard = authoredStyles.find(style => style.path === '../pages/DashboardPage.css')!;
+    const declarations: Record<string, string> = {};
+    dashboard.root.walkRules('.today-property', rule => {
+      rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+    });
+    expect(declarations).toMatchObject({ 'padding-block': '8px' });
+    const index = authoredStyles.find(style => style.path === '../index.css')!;
+    const row = index.root.nodes.find(node => node.type === 'rule' && node.selector === '.select-caption-row');
+    expect(row?.toString()).toContain('gap: 8px 12px');
+  });
+
   it('lets a figure tile link fill its cell and keeps a scrolled-to focus ring inside the main area', () => {
     const declarations = (path: string, selector: string) => {
       const found: Record<string, string> = {};
@@ -397,7 +623,7 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, .ui-select-trigger:disabled, textarea:disabled') {
+        if (path === '../index.css' && rule.selector === ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled') {
           rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {

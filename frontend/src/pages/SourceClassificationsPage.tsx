@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -50,13 +51,13 @@ function ReviewForm({ source }: { source: PendingSource }) {
     {source.can_preview ? <p><a href={`${endpoint}/originals/${source.document_id}/content`} target="_blank" rel="noreferrer">Eigenes Original prüfen</a></p> : <p>Die Originaldatei ist für diese Prüfung nicht zugänglich.</p>}
     {!source.can_admit && <p>Die Quelle kann nicht freigegeben werden. Sie können sie für die spätere Aktivierung sperren, ohne ihre Herkunft umzuschreiben.</p>}
     {!source.quiescent && <p role="status">Am verknüpften Import wird noch gearbeitet. Bitte nach Abschluss neu laden.</p>}
-    <div className="review-decision"><label htmlFor={`decision-${source.id}`}>Entscheidung für die spätere Aktivierung</label>
-    <select id={`decision-${source.id}`} value={decision} disabled={busy || submitted || !source.quiescent} onChange={e => { setDecision(e.target.value as ReviewCommand["decision"]); setConfirmed(false); }}>
+    <div className="review-decision select-caption-stack"><label htmlFor={`decision-${source.id}`}>Entscheidung für die spätere Aktivierung</label>
+    <Select id={`decision-${source.id}`} value={decision} disabled={busy || submitted || !source.quiescent} onChange={e => { setDecision(e.target.value as ReviewCommand["decision"]); setConfirmed(false); }}>
       <option value="ADMITTED" disabled={!source.can_admit}>Quelle freigeben</option>
       <option value="QUARANTINED">Quelle sperren</option>
-    </select></div>
+    </Select></div>
     <details><summary>Original identifizieren</summary><p className="break-all">SHA-256: {source.content_sha256}</p></details>
-    <div className="review-reason"><label htmlFor={`reason-${source.id}`}>Begründung der Einstufung</label>
+    <div className="review-reason select-caption-stack"><label htmlFor={`reason-${source.id}`}>Begründung der Einstufung</label>
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></div>
     <label className="review-confirmation"><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
       {decision === "ADMITTED" ? "Ich habe mein Original und das Zielobjekt geprüft und bestätige die Freigabe für die spätere Aktivierung." : "Ich bestätige die Sperre dieser Quelle für die spätere Aktivierung. Ihre Herkunft bleibt unverändert."}</label>

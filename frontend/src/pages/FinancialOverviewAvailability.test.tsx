@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -158,7 +159,7 @@ it("shows 0 for a rental scope that has no overdue items", async () => {
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "rental" } });
+  chooseOption(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), "rental");
   await screen.findByText("keine offenen Posten");
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "rental");
   expect(overdueCard().getByText("0")).toBeInTheDocument();
@@ -169,7 +170,7 @@ it("keeps a WEG scope without overdue items as not reported instead of 0", async
   vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "weg" } });
+  chooseOption(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), "weg");
   await screen.findByText("Für diesen Bereich nicht ausgewiesen");
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "weg");
   expect(overdueCard().getByText("—")).toBeInTheDocument();
@@ -181,9 +182,9 @@ it("shows 0 again after switching from a WEG scope to a rental scope", async () 
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
-  fireEvent.change(selector, { target: { value: "weg" } });
+  chooseOption(selector, "weg");
   await screen.findByText("Für diesen Bereich nicht ausgewiesen");
-  fireEvent.change(selector, { target: { value: "rental" } });
+  chooseOption(selector, "rental");
   await screen.findByText("keine offenen Posten");
   expect(overdueCard().getByText("0")).toBeInTheDocument();
 });
@@ -194,7 +195,7 @@ it("shows the count of an OVERDUE row in a rental and in a WEG scope", async () 
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
   for (const scope of ["rental", "weg"]) {
-    fireEvent.change(selector, { target: { value: scope } });
+    chooseOption(selector, scope);
     await screen.findByText("Mahnwesen prüfen");
     expect(overdueCard().getByText("33")).toBeInTheDocument();
     expect(screen.queryByText("Für diesen Bereich nicht ausgewiesen")).toBeNull();

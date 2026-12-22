@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AssignmentPanel } from './AssignmentPanel';
@@ -11,8 +12,8 @@ function respond(url: string) {
 }
 function page() { return render(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={vi.fn()} />); }
 async function fill() {
-  await screen.findByRole('option', { name: 'Objekt Nord · WEG' });
-  fireEvent.change(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'), { target: { value: 'scope' } });
+  await screen.findByRole('option', { hidden: true, name: 'Objekt Nord · WEG' });
+  chooseOption(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'), 'scope');
   fireEvent.change(screen.getByLabelText('Begründung des Zuordnungsvorschlags'), { target: { value: 'Original manuell gesichtet' } });
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -55,7 +56,7 @@ it('retains a stale draft until explicit adoption and never chooses a scope auto
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('Original manuell gesichtet');
   expect(screen.getByRole('button', { name: 'Zuordnung vorschlagen' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }));
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
 });
 
 
@@ -106,10 +107,10 @@ it('copies a saved candidate explicitly, preserves the reason and submits its vi
       exclusions: [], requires_manual_review: true, meter_period_unverified: false, mappings: [{ id: 'mapping-v1', revision_number: 1, valid_from: '2026-01-01', valid_to: '2027-12-31' }], evidence: [{ kind: 'property_id', value: 'property', page_number: 1, quotation: 'Objekt-ID: property', method: 'text_layer' }] }] };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') requests.push(init); return url.includes('/assignment-candidates?') ? json(candidates) : respond(url); }));
   page(); await screen.findByRole('button', { name: 'Als manuelle Auswahl übernehmen: Objekt Nord' });
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Begründung des Zuordnungsvorschlags'), { target: { value: 'My deliberate source comparison' } });
   fireEvent.click(screen.getByRole('button', { name: 'Als manuelle Auswahl übernehmen: Objekt Nord' }));
-  expect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis')).toHaveValue('scope');
+  expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('scope');
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('My deliberate source comparison');
   expect(requests).toHaveLength(0);
   expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1');

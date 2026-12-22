@@ -6,6 +6,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, when, then
 
+from tests.bdd.steps.browser_common import native
 from tests.declaration_fixtures import DeclarationProcessingGate
 from tests.offline_declaration_import import fictional_provider, process_queued_imports  # noqa: F401
 
@@ -67,8 +68,8 @@ def declaration_models_after_reload(browser_world):
         for viewport in (DESKTOP, PHONE):
             await b.page.set_viewport_size(viewport)
             await b.page.reload()
-            await expect(b.page.get_by_label('Dokumente einlesen', exact=True)).to_have_value(READING_MODEL)
-            await expect(b.page.get_by_label('Informationen extrahieren', exact=True)).to_have_value(EXTRACTION_MODEL)
+            await expect(await native(b.page.get_by_label('Dokumente einlesen', exact=True))).to_have_value(READING_MODEL)
+            await expect(await native(b.page.get_by_label('Informationen extrahieren', exact=True))).to_have_value(EXTRACTION_MODEL)
             await _fits_the_width(b.page)
         await b.page.set_viewport_size(DESKTOP)
     b.run(run())

@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, euro, field, ledger, ledger_row
+from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, ledger, ledger_row
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 
@@ -114,8 +114,8 @@ async def deposit_payment(browser, direction, amount, day):
     await page.get_by_role("link", name="Zahlung erfassen", exact=True).click()
     await button(page, "+ Neue Zahlung").click()
     await browser.select("Bankkonto *", browser.world.data["account"]["id"])
-    await field(page, "Zahlungstyp *").select_option("KAUTION")
-    await field(page, "Richtung *").select_option(direction)
+    await choose(field(page, "Zahlungstyp *"), "KAUTION")
+    await choose(field(page, "Richtung *"), direction)
     await field(page, "Betrag *").fill(amount)
     await field(page, "Wertstellungsdatum *").fill(day)
     await browser.select("Mieter", browser.world.data["tenants"][0]["id"])
@@ -174,7 +174,7 @@ async def record_combined_change(browser_world):
     await page.get_by_role("button", name="Miete ändern ab", exact=False).click()
     dialog = page.get_by_role("dialog", name="Miete ändern", exact=True)
     await field(dialog, "Gültig ab").fill("2026-04-01")
-    await field(dialog, "Vorauszahlungsart").select_option("COMBINED")
+    await choose(field(dialog, "Vorauszahlungsart"), "COMBINED")
     await field(dialog, "Kaltmiete (EUR)").fill("750,00")
     await field(dialog, "Betriebskosten-Vorauszahlung inkl. Heizkosten (EUR)").fill("240,00")
     await expect(field(dialog, "Heizkosten-Vorauszahlung (EUR)")).to_have_count(0)

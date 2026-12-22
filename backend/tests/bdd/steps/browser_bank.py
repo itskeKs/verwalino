@@ -6,7 +6,7 @@ from decimal import Decimal
 from pytest_bdd import given, then, when, parsers
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, field, ledger, ledger_row
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, ledger_row, native
 from tests.bdd.steps.browser_setup import bank_account, rental
 from tests.bdd.steps.browser_setup import create
 
@@ -109,7 +109,7 @@ async def persisted_transactions(browser_world):
 @then('the "Zugeordnet" filter shows no transactions')
 @browser_step
 async def empty_assigned_filter(browser_world):
-    await field(browser_world.page, "Status").select_option("ZUGEORDNET")
+    await choose(field(browser_world.page, "Status"), "ZUGEORDNET")
     await expect(browser_world.page.get_by_text("Keine Umsätze mit Status Zugeordnet.", exact=True)).to_be_visible()
 
 
@@ -162,11 +162,11 @@ async def assign_sparkasse_cost(browser_world, width):
     row = transaction(browser_world, 'Abschlag Allgemeinstrom Musterstr 1').filter(
         has=page.get_by_role('cell', name='15.01.2026', exact=True))
     await button(await review_transaction(page, row), 'Aufteilen').click()
-    await field(page, 'Kostenposition').select_option(browser_world.world.data['electricity_cost']['id'])
+    await choose(field(page, 'Kostenposition'), browser_world.world.data['electricity_cost']['id'])
     await expect(page.get_by_text('Nach Zuordnung noch offen: 0,00 €', exact=True)).to_be_visible()
     await button(page.get_by_role('dialog'), 'Kostenposition zuordnen').click()
     await expect(page.get_by_role('dialog')).to_have_count(0)
-    await field(page, 'Status').select_option('ZUGEORDNET')
+    await choose(field(page, 'Status'), 'ZUGEORDNET')
     await expect(row).to_contain_text('Zugeordnet')
 
 
@@ -177,7 +177,7 @@ async def assign_electricity(browser, number):
     dialog = page.get_by_role('dialog', name='Umsatz aufteilen')
     await expect(dialog).to_be_visible()
     if await field(page, 'Kostenposition').count():
-        await field(page, 'Kostenposition').select_option(browser.world.data['electricity_cost']['id'])
+        await choose(field(page, 'Kostenposition'), browser.world.data['electricity_cost']['id'])
     if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1' and number == 1:
         directory = Path(__file__).resolve().parents[4] / 'docs/assets/design/bank-cost-assignment'
         directory.mkdir(parents=True, exist_ok=True)
@@ -188,10 +188,10 @@ async def assign_electricity(browser, number):
                 assert await dialog.evaluate('(element) => element.scrollWidth <= element.clientWidth')
             await page.screenshot(path=str(directory / f'{stage}-{width}.png'), full_page=True)
         await page.set_viewport_size({'width': 1440, 'height': 1000})
-    await field(page, 'Kostenposition').select_option(browser.world.data['electricity_cost']['id'])
+    await choose(field(page, 'Kostenposition'), browser.world.data['electricity_cost']['id'])
     await button(dialog, 'Kostenposition zuordnen').click()
     await expect(dialog).to_have_count(0)
-    await field(page, 'Status').select_option('ZUGEORDNET')
+    await choose(field(page, 'Status'), 'ZUGEORDNET')
     await expect(transaction(browser, f'Stromabschlag {number}')).to_contain_text('Zugeordnet')
 
 
@@ -250,7 +250,7 @@ async def accept_suggestion(browser_world):
 @then('the January receipt appears under the "Zugeordnet" filter')
 @browser_step
 async def january_assigned(browser_world):
-    await field(browser_world.page, "Status").select_option("ZUGEORDNET")
+    await choose(field(browser_world.page, "Status"), "ZUGEORDNET")
     await expect(transaction(browser_world, "Warmmiete Januar 2026")).to_contain_text("Zugeordnet")
 
 
@@ -291,21 +291,21 @@ async def ignore_receipt(browser_world):
 async def assigned_filters(browser_world):
     page = browser_world.page
     await page.reload()
-    await field(page, "Status").select_option("ZUGEORDNET")
+    await choose(field(page, "Status"), "ZUGEORDNET")
     await expect(transaction(browser_world, "Warmmiete Februar 2026")).to_contain_text("Zugeordnet")
     dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
     await expect(button(dossier, "Aufteilen")).to_have_count(0)
     await return_to_transactions(page)
-    await field(page, "Status").select_option("IGNORIERT")
+    await choose(field(page, "Status"), "IGNORIERT")
     await expect(transaction(browser_world, "Nichtmiete ignorieren")).to_contain_text("Ignoriert")
-    await field(page, "Status").select_option("")
+    await choose(field(page, "Status"), "")
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(3)
 
 
 @then('the "Neu" filter shows no transactions')
 @browser_step
 async def empty_new_filter(browser_world):
-    await field(browser_world.page, "Status").select_option("NEU")
+    await choose(field(browser_world.page, "Status"), "NEU")
     await expect(browser_world.page.get_by_text("Keine Umsätze mit Status Neu.", exact=True)).to_be_visible()
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(0)
 
@@ -369,7 +369,7 @@ async def sparkasse_anna_suggestion(browser_world):
     targets = field(dialog, "Mietvertrag")
     await expect(targets).to_have_count(2)
     for index in range(2):
-        await expect(targets.nth(index).locator("option:checked")).to_have_text(
+        await expect((await native(targets.nth(index))).locator("option:checked")).to_have_text(
             "Anna Beispiel · Einheit Wohnung 1 · ab 01.01.2026 (laufend)"
         )
     await button(dialog, "Abbrechen").click()
@@ -387,7 +387,7 @@ async def sparkasse_duplicates(browser_world):
 async def sparkasse_unchanged(browser_world):
     await expect(browser_world.page.get_by_role("status")).to_have_text("0 neue Umsätze importiert.")
     await browser_world.page.reload()
-    await field(browser_world.page, "Status").select_option("")
+    await choose(field(browser_world.page, "Status"), "")
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(31)
 
 
@@ -398,7 +398,7 @@ async def sparkasse_foreign_account(browser_world):
     await expect(page.get_by_role("alert")).to_have_text("IBAN im Kontoauszug stimmt nicht mit dem gewählten Bankkonto überein.")
     await expect(button(page, "Übernehmen")).to_have_count(0)
     await page.reload()
-    await field(page, "Status").select_option("")
+    await choose(field(page, "Status"), "")
     await expect(page.get_by_text("Keine Umsätze vorhanden.", exact=True)).to_be_visible()
 
 
@@ -435,8 +435,8 @@ async def submit_invalid_deposit(browser_world, width):
     await open_transactions(b)
     await button(await review_transaction(b.page, transaction(b, "Kaution Sonnenhof")), "Aufteilen").click()
     dialog = deposit_split(b)
-    await field(dialog, "Zahlungstyp").select_option("KAUTION")
-    await field(dialog, "Mietvertrag").select_option(b.world.data["leases"][0]["id"])
+    await choose(field(dialog, "Zahlungstyp"), "KAUTION")
+    await choose(field(dialog, "Mietvertrag"), b.world.data["leases"][0]["id"])
     await field(dialog, "Betrag (EUR)").fill("abc")
     await button(dialog, "Zuordnung buchen").click()
 
@@ -456,7 +456,7 @@ async def invalid_deposit_is_unbooked(browser_world, tmp_path):
     await b.page.screenshot(path=str(tmp_path / f"deposit-{b.page.viewport_size['width']}.png"))
     await expect(alert).to_contain_text("Betrag in Splitzeile 1: Bitte einen positiven Betrag wie 2.250,00 eingeben")
     await expect(field(dialog, "Betrag (EUR)")).to_have_value("abc")
-    await expect(field(dialog, "Mietvertrag")).to_have_value(b.world.data["leases"][0]["id"])
+    await expect(await native(field(dialog, "Mietvertrag"))).to_have_value(b.world.data["leases"][0]["id"])
     response = await b.context.request.get("/api/bank-transactions", params={"bank_account_id": b.world.data["account"]["id"]})
     assert response.ok, await response.text()
     receipt, = (await response.json())["items"]
@@ -481,7 +481,7 @@ async def book_grouped_deposit(browser_world, amount):
 async def grouped_deposit_is_booked(browser_world):
     b = browser_world
     await b.page.reload()
-    await field(b.page, "Status").select_option("ZUGEORDNET")
+    await choose(field(b.page, "Status"), "ZUGEORDNET")
     await expect(transaction(b, "Kaution Sonnenhof").get_by_role("cell", name="2.250,00 €", exact=True)).to_be_visible()
     response = await b.context.request.get("/api/payments", params={"bank_account_id": b.world.data["account"]["id"]})
     assert response.ok, await response.text()

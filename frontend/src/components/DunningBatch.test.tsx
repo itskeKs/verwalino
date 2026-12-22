@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -87,7 +88,7 @@ it("invalidates the entire preview on edits, scope and inherited period changes"
   fireEvent.change(screen.getByLabelText("Karenztage"), { target: { value: "2" } });
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" })); await screen.findByRole("checkbox", { name: /Person 1/ });
-  fireEvent.change(screen.getByLabelText("Immobilie für Abrechnungskreis"), { target: { value: "property" } });
+  chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
   fireEvent.click(screen.getByRole("button", { name: "Vorbereitungskreis wählen" }));
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" })); await screen.findByRole("checkbox", { name: /Person 1/ });
@@ -143,7 +144,7 @@ it("requires a preparation scope when the session policy demands one and retries
   fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
   await screen.findByText(/Für diesen Mahnlauf einen MIET-Abrechnungskreis/);
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Immobilie für Abrechnungskreis"), { target: { value: "property" } });
+  chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
   fireEvent.click(screen.getByRole("button", { name: "Vorbereitungskreis wählen" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Mahnlauf prüfen" }));

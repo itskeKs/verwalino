@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Payments list page -- Zahlungen with filters, creation form, and navigation
  * to detail view.
@@ -340,23 +341,23 @@ export function PaymentsPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Statusfilter"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Bankkontofilter"
           value={accountFilter}
           onChange={(e) => setFilter("bank_account_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Konten</option>
           {bankAccounts.map((a) => (
@@ -364,12 +365,12 @@ export function PaymentsPage() {
               {getAccountLabel(a.id)}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Zahlungstypfilter"
           value={typeFilter}
           onChange={(e) => setFilter("payment_type", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Typen</option>
           {PAYMENT_TYPE_OPTIONS.map((o) => (
@@ -377,7 +378,7 @@ export function PaymentsPage() {
               {o.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
@@ -402,10 +403,10 @@ export function PaymentsPage() {
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Zahlung anlegen</h2>
-          <form onSubmit={handleSubmit} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`form-grid ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
+          <form onSubmit={handleSubmit} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`select-caption-grid form-grid ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <label>
               Bankkonto *
-              <select
+              <Select
                 aria-label="Bankkonto *"
                 required
                 value={form.bank_account_id}
@@ -419,11 +420,11 @@ export function PaymentsPage() {
                     {getAccountLabel(a.id)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Zahlungstyp *
-              <select
+              <Select
                 aria-label="Zahlungstyp *"
                 required
                 value={form.payment_type}
@@ -445,11 +446,11 @@ export function PaymentsPage() {
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Richtung *
-              <select
+              <Select
                 aria-label="Richtung *"
                 required
                 value={form.direction}
@@ -459,7 +460,7 @@ export function PaymentsPage() {
               >
                 <option value="IN">Eingang (Einzahlung)</option>
                 <option value="OUT">Ausgang (Auszahlung)</option>
-              </select>
+              </Select>
             </label>
             <label>
               Betrag *
@@ -488,7 +489,7 @@ export function PaymentsPage() {
             {form.payment_type === 'RUECKLAGENENTNAHME' ? <p className="form-full-width">Eine Rücklagenentnahme ist eine Auszahlung ohne Mieter- oder Eigentümerzuordnung.</p> : isTenantType ? (
               <label>
                 Mieter
-                <select
+                <Select
                   aria-label="Mieter"
                   value={form.tenant_profile_id ?? ""}
                   onChange={(e) =>
@@ -511,12 +512,12 @@ export function PaymentsPage() {
                       </option>
                     );
                   })}
-                </select>
+                </Select>
               </label>
             ) : (
               <label>
                 Eigentümer
-                <select
+                <Select
                   aria-label="Eigentümer"
                   value={form.owner_profile_id ?? ""}
                   onChange={(e) =>
@@ -540,7 +541,7 @@ export function PaymentsPage() {
                       </option>
                     );
                   })}
-                </select>
+                </Select>
               </label>
             )}
             {ownerPayment && (
@@ -549,7 +550,7 @@ export function PaymentsPage() {
             {isTenantType && (
               <label>
                 Mietvertrag
-                <select
+                <Select
                   aria-label="Mietvertrag"
                   value={form.lease_agreement_id ?? ""}
                   onChange={(e) =>
@@ -575,7 +576,7 @@ export function PaymentsPage() {
                       </option>
                     );
                   })}
-                </select>
+                </Select>
               </label>
             )}
             <label>

@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 /**
  * Tests for costVocabulary.ts — validates that UI values are correctly
  * converted to DB values (and back) as required by T02.
@@ -6,7 +7,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import userEvent from "@testing-library/user-event";
 import type { Mock, MockInstance } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import { CostEntriesPage } from "./CostEntriesPage";
@@ -216,7 +216,7 @@ describe("T40 filtered list CSV", () => {
   const exportCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(route + "/export.csv"));
   async function loaded() { await screen.findByRole("status", { name: outputName }); }
 
-  it.each(["userEvent", "fireEvent"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
+  it.each(["list", "change event"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
     function CurrentUrl() {
       const location = useLocation();
       return <span data-testid="current-url">{location.search}{location.hash}</span>;
@@ -231,9 +231,9 @@ describe("T40 filtered list CSV", () => {
     const table = screen.getByRole("table");
     const tableBefore = table.innerHTML;
     const status = screen.getByRole("combobox", { name: "Statusfilter" });
-    expect(status).toHaveValue("confirmed");
-    if (method === "userEvent") await userEvent.setup().selectOptions(status, "confirmed");
-    else fireEvent.change(status, { target: { value: "confirmed" } });
+    expect(nativeSelect(status)).toHaveValue("confirmed");
+    if (method === "list") chooseOption(status, "confirmed");
+    else chooseOption(nativeSelect(status), "confirmed");
     await loaded();
     expect(screen.queryByText("Lade...")).not.toBeInTheDocument();
     expect(screen.getByRole("table")).toBe(table);
@@ -338,7 +338,7 @@ describe("T40 filtered list CSV", () => {
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((url: string, options?: RequestInit) => url === route ? old.promise : defaultFetch(url, options));
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") old.resolve(response([row("old", "999.00")])); else old.reject(new Error("Veralteter Fehler")); });
     expect(screen.queryByText(/Veralteter Fehler/)).not.toBeInTheDocument();
@@ -351,7 +351,7 @@ describe("T40 filtered list CSV", () => {
     const pending = deferred<Response>(); open(); await loaded();
     fetchMock.mockImplementationOnce(() => pending.promise);
     fireEvent.click(csv()); fireEvent.click(csv()); expect(exportCalls()).toHaveLength(1);
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") pending.resolve(new Response("old")); else pending.reject(new Error("Veralteter Export")); });
     expect(click).not.toHaveBeenCalled(); expect(createUrl).not.toHaveBeenCalled();
@@ -363,7 +363,7 @@ describe("T40 filtered list CSV", () => {
     const old = deferred<Response>(); const latest = deferred<Response>();
     open(); await loaded();
     fetchMock.mockImplementationOnce(() => old.promise); fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     fetchMock.mockImplementationOnce(() => latest.promise); fireEvent.click(csv());
     await act(async () => old.reject(new Error("Alter Exportfehler")));
@@ -377,7 +377,7 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementationOnce(async () => { throw new Error("Aktuelle Liste fehlgeschlagen"); });
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
@@ -402,7 +402,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value } });
+    chooseOption(screen.getByRole("combobox", { name: label }), value);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     await act(async () => pendingExport.resolve(new Response("old")));
     expect(click).not.toHaveBeenCalled(); expect(csv()).toBeDisabled();
@@ -420,7 +420,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "confirmed");
     await loaded();
     await act(async () => { if (outcome === "resolve") oldLookup.resolve(response([{ id: "old", name: "Veraltetes Haus" }])); else oldLookup.reject(new Error("Alter Lookupfehler")); });
     expect(screen.queryByText(/Veraltetes Haus|Alter Lookupfehler/)).not.toBeInTheDocument();
@@ -441,7 +441,7 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const button = csv();
     act(() => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "confirmed" } });
+      chooseOption(nativeSelect(screen.getByRole("combobox", { name: "Statusfilter" })), "confirmed");
       fireEvent.click(button);
     });
     await loaded(); expect(exportCalls()).toHaveLength(0);
@@ -471,9 +471,9 @@ describe("German cost money inputs", () => {
   async function form() {
     render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><CostEntriesPage /></MemoryRouter></AuthCtx.Provider>);
     fireEvent.click(await screen.findByRole("button", { name: /Neue Kostenposition/ }));
-    await screen.findAllByRole("option", { name: "Testhaus" });
-    fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "property" } });
-    fireEvent.change(screen.getByLabelText("Kategorie *"), { target: { value: "category" } });
+    await screen.findAllByRole("option", { hidden: true, name: "Testhaus" });
+    chooseOption(screen.getByLabelText("Objekt *"), "property");
+    chooseOption(screen.getByLabelText("Kategorie *"), "category");
     for (const label of ["Rechnungsdatum *", "Leistungszeitraum von *", "Leistungszeitraum bis *"]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value: "2026-01-01" } });
     }

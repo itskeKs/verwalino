@@ -9,6 +9,7 @@
  * Author verification: node --check only; browser closes even on failure.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -51,9 +52,9 @@ async function json(response, status = 200) {
 async function selectId(scope, name, id) {
   // SearchChoice/PropertySelector also have text inputs: never use ambiguous getByLabel.
   const select = scope.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: observed option ${id} required`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix); await button(page.getByRole('search'), 'Suchen').click();
