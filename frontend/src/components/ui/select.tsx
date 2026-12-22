@@ -48,15 +48,20 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   return true;
 }
 
-function labelTop(button: HTMLButtonElement, top: number) {
+function labelTop(button: HTMLButtonElement, top: number, left: number, right: number) {
   const labels: HTMLElement[] = Array.from(button.labels ?? []);
   for (const id of button.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
     const label = document.getElementById(id);
     if (label) labels.push(label);
   }
+  const fieldset = button.closest("fieldset");
+  // In a grouped search, the legend is also the caption above the search input.
+  // Other fieldsets can contain several independently labelled fields.
+  const legend = fieldset?.querySelector<HTMLElement>(":scope > legend");
+  if (legend && (!labels.length || fieldset?.classList.contains("search-choice"))) labels.push(legend);
   for (const label of labels) {
     const box = label.getBoundingClientRect();
-    if (box.height) top = Math.min(top, box.top);
+    if (box.height && box.right > left && box.left < right) top = Math.min(top, box.top);
   }
   return top;
 }
@@ -72,26 +77,36 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   list.style.borderColor = fieldStyle.borderColor;
   list.style.setProperty("--select-padding-start", fieldStyle.paddingInlineStart);
   list.style.setProperty("--select-padding-end", fieldStyle.paddingInlineEnd);
-  const room = Math.max(0, window.innerWidth - 16);
+  // Popovers are in the top layer; the dialog's scroll box does not clip them.
+  // Include the visual viewport, which can be smaller with a mobile keyboard.
+  const viewport = window.visualViewport;
+  const viewLeft = (viewport?.offsetLeft ?? 0) + 8;
+  const viewRight = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) - 8;
+  const viewTop = (viewport?.offsetTop ?? 0) + 8;
+  const viewBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 8;
+  if (rect.width && rect.height && (rect.right < viewLeft - 8 || rect.left > viewRight + 8 || rect.bottom < viewTop - 8 || rect.top > viewBottom + 8)) return false;
+  const room = Math.max(0, viewRight - viewLeft);
   const phoneFilter = window.innerWidth < 768 && button.parentElement?.classList.contains("compact-filter");
   const width = Math.min(phoneFilter ? rect.width : Math.max(rect.width, narrowListMin), room);
+  const left = rect.left + width > viewRight ? rect.right - width : rect.left;
+  const listLeft = Math.max(viewLeft, Math.min(left, viewRight - width));
   list.style.width = `${width}px`;
+  list.style.left = `${listLeft}px`;
   const scrollTop = list.scrollTop;
   list.style.maxHeight = "20rem";
   const bounds = list.getBoundingClientRect();
-  const below = Math.max(0, window.innerHeight - rect.bottom - listGap - 8);
+  const below = Math.max(0, viewBottom - rect.bottom - listGap);
   // Include wrapped names, group headings and both borders in the five-row budget.
   const fifth = bounds.height > below && list.querySelectorAll('[role="option"]')[4];
   const required = fifth
     ? fifth.getBoundingClientRect().bottom - bounds.top + list.scrollTop + list.clientTop
     : bounds.height;
-  const anchor = required > below ? labelTop(button, rect.top) : rect.top;
-  const above = Math.max(0, anchor - listGap - 8);
+  const anchor = required > below ? labelTop(button, rect.top, listLeft, listLeft + width) : rect.top;
+  const above = Math.max(0, Math.min(viewBottom, anchor) - listGap - viewTop);
   const flip = required > below && above > below;
+  if ((flip ? above : below) <= 0) return false;
   list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
-  const left = rect.left + width > window.innerWidth - 8 ? rect.right - width : rect.left;
-  list.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
-  list.style.top = `${flip ? anchor - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
+  list.style.top = `${flip ? Math.min(viewBottom, anchor) - listGap - list.getBoundingClientRect().height : Math.max(viewTop, rect.bottom + listGap)}px`;
   list.scrollTop = scrollTop;
   return true;
 }
@@ -266,6 +281,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", update);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("scroll", update);
+    viewport?.addEventListener("resize", update);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
     observer?.observe(trigger);
     observer?.observe(popup);
@@ -273,6 +291,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+      viewport?.removeEventListener("resize", update);
       observer?.disconnect();
       if (typeof popup.hidePopover === "function") popup.hidePopover();
     };
@@ -355,7 +375,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     const selected = snapshot.selected === option.index;
     return <span key={option.index} id={`${uid}-option-${option.index}`} role="option" aria-selected={selected}
       aria-disabled={option.disabled || undefined} data-active={active === option.index}
-      className="ui-select-option" onPointerDown={event => {
+      className="ui-select-option" onPointerMove={event => {
+        if (event.pointerType !== "touch" && !option.disabled && active !== option.index) setActive(option.index);
+      }} onPointerDown={event => {
         if (event.pointerType === "mouse") event.preventDefault();
       }} onClick={event => {
         event.preventDefault();

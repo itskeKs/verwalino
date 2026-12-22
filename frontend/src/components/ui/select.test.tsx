@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { Select } from "./select";
 import css from "./select.css?raw";
+import postcss from "postcss";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./dialog";
 
 const options = <>
@@ -447,6 +448,95 @@ describe("shared select", () => {
     const list = screen.getByRole("listbox");
     expect(list.style.top).toBe(`${top}px`);
     if (top > labelTop) expect(list.style.maxHeight).toBe(`min(20rem, ${room}px)`);
+  });
+
+  it.each(["for", "wrapping", "labelledby", "legend", "beside"])("keeps the %s caption clear of a flipped list", kind => {
+    const select = <Select id="house" aria-labelledby={kind === "labelledby" ? "caption" : undefined}>
+      {Array.from({ length: 8 }, (_, i) => <option key={i}>{i}</option>)}
+    </Select>;
+    render(kind === "legend" ? <fieldset><legend data-testid="caption">Haus</legend><label>Suche<input type="search" /></label>{select}</fieldset>
+      : kind === "wrapping" ? <label data-testid="caption">Haus{select}</label>
+      : kind === "labelledby" ? <><span id="caption" data-testid="caption">Haus</span>{select}</>
+      : <><label htmlFor="house" data-testid="caption">Haus</label>{select}</>);
+    const trigger = field();
+    const caption = screen.getByTestId("caption");
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(100, 554, 200, 40);
+      if (this === caption) return kind === "beside" ? new DOMRect(10, 530, 80, 60) : new DOMRect(100, 480, 200, 20);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(100, 0, 200, 300);
+      if (this.getAttribute("role") === "option") return new DOMRect(100, Array.from(this.parentElement!.children).indexOf(this) * 40, 200, 40);
+      return new DOMRect();
+    });
+    key("Enter");
+    expect(screen.getByRole("listbox").style.top).toBe(kind === "beside" ? "246px" : "172px");
+  });
+
+  it.each([360, 1280])("bounds a dialog list by the visible viewport at %i px", width => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", 900);
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { width, height: 600, offsetLeft: 0, offsetTop: 0 }));
+    render(<Dialog open><DialogContent><DialogTitle>Dialog</DialogTitle><DialogDescription>Auswahl</DialogDescription>
+      <Select aria-label="Haus">{Array.from({ length: 8 }, (_, i) => <option key={i}>{i}</option>)}</Select>
+    </DialogContent></Dialog>);
+    const trigger = field();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 400, 280, 40);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(30, 0, 280, 300);
+      if (this.getAttribute("role") === "option") return new DOMRect(30, Array.from(this.parentElement!.children).indexOf(this) * 40, 280, 40);
+      return new DOMRect();
+    });
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    expect(list.style.top).toBe("92px");
+    expect(list.style.maxHeight).toBe("min(20rem, 384px)");
+  });
+
+  it("does not put an empty list outside the visible viewport when neither side has room", () => {
+    vi.stubGlobal("innerHeight", 900);
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { width: 360, height: 160, offsetLeft: 0, offsetTop: 450 }));
+    render(<fieldset><legend data-testid="legend">Haus</legend><Select aria-label="Haus">{options}</Select></fieldset>);
+    const trigger = field();
+    const legend = screen.getByTestId("legend");
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 560, 280, 50);
+      if (this === legend) return new DOMRect(30, 400, 280, 20);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(30, 0, 280, 200);
+      return new DOMRect();
+    });
+    key("Enter");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("moves the single active state on pointer movement without changing selection", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const selected = screen.getByRole("option", { name: "Alle Objekte" });
+    const other = screen.getByRole("option", { name: "Lindenhof 3" });
+    expect(selected).toHaveAttribute("data-active", "true");
+    fireEvent.pointerMove(other, { pointerType: "mouse" });
+    expect(selected).toHaveAttribute("aria-selected", "true");
+    expect(selected).toHaveAttribute("data-active", "false");
+    expect(other).toHaveAttribute("data-active", "true");
+    expect(other).toHaveAttribute("aria-selected", "false");
+    key("ArrowDown");
+    expect(other).toHaveAttribute("data-active", "false");
+    expect(selected).toHaveAttribute("aria-selected", "true");
+  });
+
+  it.each([
+    [".ui-select > select", { appearance: "none", height: "0", "min-height": "0", "margin-inline-end": "calc(1em + 8px + 12px)" }],
+    [".ui-select-trigger", { gap: "8px" }],
+    [".ui-select-option", { gap: "8px", "padding-inline": "var(--select-padding-start) var(--select-padding-end)" }],
+    [".ui-select-list::-webkit-scrollbar", { width: "10px" }],
+    [".ui-select-list", { "box-sizing": "border-box" }],
+  ] as const)("keeps sizing declarations for %s", (selector, expected) => {
+    const declarations: Record<string, string> = {};
+    postcss.parse(css).walkRules(selector, rule => {
+      rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+    });
+    expect(declarations).toMatchObject(expected);
   });
 
   it("forwards focus to the visible button", () => {

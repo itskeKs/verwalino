@@ -32,6 +32,7 @@ it("changes monitor scope without retaining another scope's rows or accepting an
   render(<FristenmonitorPage />);
   await screen.findByRole("alert");
   await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" }).closest(".form-full-width")).not.toBeNull();
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "rental");
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "rental");
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "weg");

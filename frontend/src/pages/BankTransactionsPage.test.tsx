@@ -441,6 +441,7 @@ it.each([
   fireEvent.click(within(dossier).getByRole("button", { name: "Aufteilen" }));
   const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
   expect(dialog).toHaveAccessibleDescription(new RegExp(`· ${direction}\\.`));
+  expect(dialog.style.maxWidth).toBe("48rem");
   if (outgoing) chooseOption(within(dialog).getByLabelText("Zuordnen als"), "payment");
   expect(await within(dialog).findByText(`Anna Muster · ${label}`)).toBeVisible();
   expect(dialog).not.toHaveTextContent(/\b(?:LOW|MEDIUM|HIGH|IN|OUT)\b/);

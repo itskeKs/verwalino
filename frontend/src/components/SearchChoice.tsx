@@ -11,11 +11,11 @@ export function SearchChoice<T extends { id: string }>({ endpoint, value, onChan
   const id = useId();
   const page = usePagedList<T>(endpoint);
   const choices = value && !page.items.some(item => item.id === value.id) ? [value, ...page.items] : page.items;
-  return <fieldset className="search-choice">
-    <legend>{label} suchen</legend>
-    <input className="w-full min-w-0" aria-label={`${label} suchen`} placeholder="Suchen…" type="search" maxLength={100} value={page.query} onChange={e => page.setQuery(e.target.value)} />
+  return <fieldset className="search-choice" role="presentation">
+    <legend><label htmlFor={`${id}-search`}>{label} suchen</label></legend>
+    <input id={`${id}-search`} className="w-full min-w-0" placeholder="Suchen…" type="search" maxLength={100} value={page.query} onChange={e => page.setQuery(e.target.value)} />
     <label htmlFor={id}>{label}</label>
-    <Select id={id} className="w-full min-w-0" aria-label={label} required={required} value={value?.id ?? ""} onChange={e => onChange(choices.find(item => item.id === e.target.value) ?? null)}>
+    <Select id={id} className="w-full min-w-0" required={required} value={value?.id ?? ""} onChange={e => onChange(choices.find(item => item.id === e.target.value) ?? null)}>
       <option value="">Bitte wählen</option>
       {choices.map(item => <option key={item.id} value={item.id}>{display(item)}</option>)}
     </Select>

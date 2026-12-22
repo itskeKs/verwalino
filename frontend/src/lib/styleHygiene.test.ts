@@ -184,7 +184,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': {
     reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
   },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
@@ -373,6 +373,15 @@ describe('accessible control styling', () => {
     expect(failures).toEqual([]);
     expect(globalRing).toBe(true);
     expect([...seen].sort()).toEqual(Object.keys(focusExceptions).sort());
+  });
+
+  it('keeps the work overview property caption clear of the six-pixel focus ring', () => {
+    const dashboard = authoredStyles.find(style => style.path === '../pages/DashboardPage.css')!;
+    const declarations: Record<string, string> = {};
+    dashboard.root.walkRules('.today-property', rule => {
+      rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+    });
+    expect(declarations).toMatchObject({ gap: '8px', 'padding-block': '8px' });
   });
 
   it('lets a figure tile link fill its cell and keeps a scrolled-to focus ring inside the main area', () => {

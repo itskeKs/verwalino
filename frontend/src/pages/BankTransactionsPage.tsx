@@ -723,7 +723,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
   const exceedsCost = selectedCost && total !== null && -total > cents(selectedCost.bank_open_amount!)!;
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent style={{ width: 'calc(100% - 2rem)', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog max-w-3xl max-h-[90vh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
+    <DialogContent style={{ width: 'calc(100% - 2rem)', maxWidth: '48rem', gridTemplateColumns: 'minmax(0, 1fr)' }} className="today bank-split-dialog max-h-[90vh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle>Umsatz aufteilen</DialogTitle>
       <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
       <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>

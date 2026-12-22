@@ -74,7 +74,7 @@ td > .ui-select {
 /* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
 .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
   outline: 3px solid hsl(var(--ring));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 /* Without a top layer, a transformed dialog would establish the fixed list's
@@ -142,15 +142,13 @@ td > .ui-select {
   box-shadow: inset 3px 0 hsl(var(--ring));
 }
 
-.ui-select-option[data-active="true"],
-.ui-select-option:not([aria-disabled="true"]):hover {
+.ui-select-option[data-active="true"] {
   background: hsl(var(--accent));
 }
 
 .today .ui-select > button.ui-select-trigger:not(:disabled):hover,
 .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
-.today .ui-select-option[data-active="true"],
-.today .ui-select-option:not([aria-disabled="true"]):hover {
+.today .ui-select-option[data-active="true"] {
   background: var(--today-selection);
 }
 

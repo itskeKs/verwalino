@@ -1137,8 +1137,14 @@ Phones use 16 px field text and a 44 px minimum height. Coarse pointers also
 get the 44 px minimum on wider screens. Stacked phone filters fill the row.
 The two Costs filters share it when two 10 rem columns and their gap fit.
 AI settings fields use the same 2.5 rem height with the shared minimum.
-Search and choice each have a caption with a 0.35 rem gap to the control.
-On the work overview the property field fills the remaining space and both
+SearchChoice associates one visible label with each control and omits the
+duplicate group announcement. Its caption gap is 0.35 rem. PropertySelector
+uses the same typography as surrounding text inputs and leaves 8 px between
+the search label, input and select. On „Fristen“ the accounting scope spans
+both grid columns. „Umsatz aufteilen“ uses up to 48 rem so the payment type
+fits on desktop. Long phone values wrap in the list.
+On the work overview the property field fills the remaining space, with 8 px
+above, below and between its label and trigger for the focus ring. Both
 scope controls fill their container (up to 560 px). The planned-cost category
 field fits within the phone viewport while its table still scrolls.
 
@@ -1149,10 +1155,10 @@ unless right-alignment is needed to stay on screen. The list always stays within
 the viewport with an 8 px margin, including its scrollbar. Labels wrap at word
 boundaries; a word longer than the available width may break.
 
-The selected row has a check mark and weight 600 on the list surface. Hover and
-keyboard-active rows use the accent surface (the work overview uses its selection
-colour); the active row also has a 3 px inset bar in the ring colour. The selected
-and active treatments combine. Disabled row text uses the muted foreground.
+The selected row has a check mark and weight 600. Pointer movement and
+keyboard navigation move a single active row. It has a full-width accent fill
+(the work overview uses its selection colour) and a 3 px inset bar in the ring
+colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
 Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that
 scrolls shows it at rest: it draws its own 10 px scrollbar, the thumb in the field
 boundary colour with a 3 px inset in the card colour (a thin bar in the same colours
@@ -1163,11 +1169,15 @@ or check mark, the gap, the list border and its scrollbar. Rows use the field's
 horizontal padding. The carrier contributes width only; the visible trigger
 determines height like a neighbouring text input (42 px at desktop, 44 px on
 phones and in journeys that require larger fields). A field
-refused on submit takes focus and shows the shared 3 px ring at 3 px offset. The list maintains
+refused on submit takes focus and shows the shared 3 px ring at 2 px offset. The list maintains
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
-more room there, leaving 8 px above the label or the unlabelled field. It follows
-scrolling and resizing and closes without a change when its trigger scrolls out
+more room there, leaving 8 px above the caption or the unlabelled field.
+Placement accounts for explicit, wrapping and ARIA labels that intersect the
+list horizontally. A grouped search keeps its legend and search control clear.
+In dialogs the top-layer list can extend past the dialog edge. It stays within
+the visible viewport with 8 px to spare and scrolls independently.
+It follows scrolling and resizing and closes without a change when its trigger scrolls out
 of view. An empty list says „Keine Einträge“.
 
 Mouse press and touch tap open the app's list; a label click focuses the field.
@@ -1189,7 +1199,7 @@ first invalid control in form order, including native fields. A caller's prevent
 | Work overview, closed (before) | [1280](docs/assets/design/select/kpi-closed-before-1280.png) | [360](docs/assets/design/select/kpi-closed-before-360.png) |
 | Work overview, closed | [1280](docs/assets/design/select/kpi-closed-after-1280.png) | [360](docs/assets/design/select/kpi-closed-after-360.png) |
 | Work overview, keyboard focus | [1280](docs/assets/design/select/kpi-focus-after-1280.png) | |
-| Work overview, open: chosen, active and hovered row | [1280](docs/assets/design/select/kpi-open-after-1280.png) | [360](docs/assets/design/select/kpi-open-after-360.png) |
+| Work overview, open with selected and pointer-active rows | [1280](docs/assets/design/select/kpi-open-after-1280.png) | [360](docs/assets/design/select/kpi-open-after-360.png) |
 | Task dialog (before) | [1280](docs/assets/design/select/task-dialog-before-1280.png) | [360](docs/assets/design/select/task-dialog-before-360.png) |
 | Task dialog, closed | [1280](docs/assets/design/select/task-dialog-after-1280.png) | [360](docs/assets/design/select/task-dialog-after-360.png) |
 | Task dialog, open | [1280](docs/assets/design/select/task-dialog-open-after-1280.png) | [360](docs/assets/design/select/task-dialog-open-after-360.png) |

@@ -128,7 +128,7 @@
 }
 .today-context > * { min-width: 0; }
 .today-org { font-weight: 600; color: var(--today-ink); }
-.today-property { display: flex; flex: 1; gap: .35rem; align-items: center; color: var(--today-ink); }
+.today-property { display: flex; flex: 1; gap: 8px; padding-block: 8px; align-items: center; color: var(--today-ink); }
 .today-property .ui-select { flex: 1; }
 
 .today-heading {

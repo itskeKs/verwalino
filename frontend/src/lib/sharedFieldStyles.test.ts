@@ -66,3 +66,21 @@ it("shares all authored input field rules with the custom select at equal specif
   }
   expect(violations).toEqual([]);
 });
+
+
+it("gives grouped property searches the same inherited typography as form labels", () => {
+  const declarations: Record<string, string> = {};
+  postcss.parse(styles["../index.css"]).walkRules('.form-grid :is(label, .search-choice, .property-selector)', rule => {
+    rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+  });
+  expect(declarations).toMatchObject({ "font-size": "0.82rem", "font-weight": "500" });
+});
+
+it("keeps search label spacing at 8px inside forms as well as standalone", () => {
+  const declarations: Record<string, string> = {};
+  postcss.parse(styles["../index.css"]).walkRules(rule => {
+    if (!rule.selectors.includes('.form-grid .property-selector > label')) return;
+    rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+  });
+  expect(declarations.gap).toBe("8px");
+});

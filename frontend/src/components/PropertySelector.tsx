@@ -22,9 +22,9 @@ export function PropertySelector({ value, onChange, label, required = false, emp
   }, [value]);
   const options = selected?.id === value && !page.items.some(item => item.id === value)
     ? [selected, ...page.items] : page.items;
-  return <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+  return <fieldset className="property-selector">
     <legend>{label}</legend>
-    <label style={{ display: "block" }}>Objekte durchsuchen
+    <label>Objekte durchsuchen
       <input type="search" maxLength={100} value={page.query} onChange={event => page.setQuery(event.target.value)} />
     </label>
     <Select aria-label={label} required={required} value={value} onChange={event => onChange(event.target.value)}>
