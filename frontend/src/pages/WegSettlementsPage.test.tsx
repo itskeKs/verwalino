@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -31,17 +32,17 @@ it.each(["WEG-Objekt *", "Wirtschaftsplan (Soll) *"])("explicitly labels %s with
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
   await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: property.id } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), property.id);
   const select = screen.getByRole("combobox", { name });
   expect(select).toHaveAttribute("aria-label", name);
   expect(select).toHaveAccessibleName(name);
   if (name === "Wirtschaftsplan (Soll) *") {
-    expect(select).toHaveTextContent("Wirtschaftsplan 2026 (finalisiert)");
-    fireEvent.change(select, { target: { value: plan.id } });
-    expect(select).toHaveValue(plan.id);
+    expect(nativeSelect(select)).toHaveTextContent("Wirtschaftsplan 2026 (finalisiert)");
+    chooseOption(select, plan.id);
+    expect(nativeSelect(select)).toHaveValue(plan.id);
   } else {
-    expect(select).toHaveTextContent("WEG Haus (WEG)");
-    expect(select).toHaveValue(property.id);
+    expect(nativeSelect(select)).toHaveTextContent("WEG Haus (WEG)");
+    expect(nativeSelect(select)).toHaveValue(property.id);
   }
 });
 
@@ -54,8 +55,8 @@ it("adopts the selected plan's April period", async () => {
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
   await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Wirtschaftsplan (Soll) *" }), { target: { value: "plan" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
+  chooseOption(screen.getByRole("combobox", { name: "Wirtschaftsplan (Soll) *" }), "plan");
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01");
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-03-31");
 });
@@ -129,11 +130,11 @@ it.each([
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
   await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
-  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "p" } });
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "p");
   expect(screen.getByText("Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze).")).toBeVisible();
   expect(screen.getByRole("link", { name: "Zu den Wirtschaftsplänen" })).toHaveAttribute("href", "/wirtschaftsplaene");
-  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "q" } });
-  fireEvent.change(screen.getByLabelText("Wirtschaftsplan (Soll) *"), { target: { value: "plan" } });
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "q");
+  chooseOption(screen.getByLabelText("Wirtschaftsplan (Soll) *"), "plan");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   expect((await screen.findByRole("alert")).textContent).toBe(message);
 });

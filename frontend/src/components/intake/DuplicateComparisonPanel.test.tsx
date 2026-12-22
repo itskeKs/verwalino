@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DuplicateComparisonPanel } from './DuplicateComparisonPanel';
@@ -18,15 +19,15 @@ function response(url: string, value = page) {
 }
 async function select() { fireEvent.click(await screen.findByRole('button', { name: 'Belege gegenüberstellen · R-123' })); await screen.findByLabelText('Ergebnis des Belegvergleichs'); }
 async function fill() {
-  await select(); fireEvent.change(screen.getByLabelText('Ergebnis des Belegvergleichs'), { target: { value: 'same_document' } });
+  await select(); chooseOption(screen.getByLabelText('Ergebnis des Belegvergleichs'), 'same_document');
   fireEvent.change(screen.getByLabelText('Begründung des Belegvergleichs'), { target: { value: 'Both exact originals compared' } }); fireEvent.click(screen.getByRole('checkbox'));
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('shows exact review evidence, requires choice and prevents distinct verdict on identical bytes', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url))); render(<DuplicateComparisonPanel {...props} />); await select();
-  expect(screen.getByLabelText('Ergebnis des Belegvergleichs')).toHaveValue(''); expect(screen.getByRole('button', { name: 'Belegvergleich speichern' })).toBeDisabled();
-  expect(screen.queryByRole('option', { name: 'Verschiedene Belege' })).not.toBeInTheDocument();
+  expect(nativeSelect(screen.getByLabelText('Ergebnis des Belegvergleichs'))).toHaveValue(''); expect(screen.getByRole('button', { name: 'Belegvergleich speichern' })).toBeDisabled();
+  expect(screen.queryByRole('option', { hidden: true, name: 'Verschiedene Belege' })).not.toBeInTheDocument();
   expect(screen.getByText(/Abweichende Felder: Umsatzsteuerbetrag/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Vergleichsbeleg im neuen Tab öffnen' })).toHaveAttribute('href', '/posteingang/belege/reference-source?logical_document_id=reference-logical&extraction_revision_id=reference-extraction');
   fireEvent.click(screen.getByRole('checkbox')); fireEvent.change(screen.getByLabelText('Begründung des Belegvergleichs'), { target: { value: 'Edited' } }); expect(screen.getByRole('checkbox')).not.toBeChecked();
@@ -74,8 +75,8 @@ it('pages candidates without treating an empty visible page as clearance', async
 it('allows distinct and oriented replacement intent only for changed source bytes', async () => {
   const requests: RequestInit[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return response(url, { ...page, items: [{ ...candidate, evidence: { ...evidence, match_reasons: ['same_reviewed_identity'] } }] }); }));
-  render(<DuplicateComparisonPanel {...props} />); await fill(); expect(screen.getByRole('option', { name: 'Verschiedene Belege' })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Ergebnis des Belegvergleichs'), { target: { value: 'replacement_requested' } }); expect(screen.getByRole('checkbox')).not.toBeChecked(); fireEvent.click(screen.getByRole('checkbox'));
+  render(<DuplicateComparisonPanel {...props} />); await fill(); expect(screen.getByRole('option', { hidden: true, name: 'Verschiedene Belege' })).toBeInTheDocument();
+  chooseOption(screen.getByLabelText('Ergebnis des Belegvergleichs'), 'replacement_requested'); expect(screen.getByRole('checkbox')).not.toBeChecked(); fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button', { name: 'Belegvergleich speichern' })); await waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(String(requests[0].body))).toEqual({ reference_review_id: 'reference', verdict: 'replacement_requested', reason: 'Both exact originals compared', comparison_reviewed: true });
 });

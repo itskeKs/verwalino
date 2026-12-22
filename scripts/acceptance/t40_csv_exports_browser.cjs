@@ -15,6 +15,7 @@
  * it never supplies or changes response bytes. Python csv/Decimal uses stdin.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -64,14 +65,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -345,8 +345,8 @@ let browser;
 
   async function selectScope(selectedScope = scope, selectedName = scopeName) {
     await field(page, 'Abrechnungskreis suchen').fill(selectedName);
-    await selectLabel(page, 'Abrechnungskreis', `${selectedName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), selectedScope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${selectedName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), selectedScope.id);
   }
   async function readDetail(pathname, uiPath) {
     await page.goto(base + uiPath);
@@ -487,7 +487,7 @@ let browser;
     await button(page, 'Kostenposition erstellen').click();
     await selectLabel(page, 'Objekt *', targetProperty.name);
     await eventually(async () => {
-      const labels = (await field(page, 'Kategorie *').getByRole('option').allTextContents()).map(label => label.trim());
+      const labels = (await carrier(field(page, 'Kategorie *')).locator('option').allTextContents()).map(label => label.trim());
       const matches = labels.filter(label => /\bGrundsteuer\b/.test(label));
       assert.equal(matches.length, 1, `Exactly one canonical Grundsteuer category required: ${JSON.stringify(matches)}`);
       await selectLabel(page, 'Kategorie *', matches[0]);
@@ -574,7 +574,7 @@ let browser;
   }
   async function changeFilter(pathname, query, name, value) {
     const control = await requiredFilter(name);
-    await eventually(async () => assert.ok((await control.getByRole('option').evaluateAll(
+    await eventually(async () => assert.ok((await carrier(control).locator('option').evaluateAll(
       options => options.map(option => option.value))).includes(value), `${name}: missing option value ${value}`));
     assert.equal(listGate, null);
     let entered, release;
@@ -601,7 +601,7 @@ let browser;
     })();
     const csvCount = csvRequests.length;
     try {
-      await Promise.all([control.selectOption(value), loadingCheck]);
+      await Promise.all([choose(control, value), loadingCheck]);
       assert.equal(csvRequests.length, csvCount, 'Filter changes must not download stale CSV');
     } finally {
       release();
@@ -752,7 +752,7 @@ print(json.dumps({'rows': len(rows)-1, 'total': format(total, '.2f')}))
   const [allPayments] = await freshReload(page, [listResponse('/api/payments', {})]);
   for (const value of payments) assert.deepEqual(allPayments.find(item => item.id === value.id), value);
   for (const label of ['Statusfilter', 'Bankkontofilter', 'Zahlungstypfilter']) {
-    assert.equal(await (await requiredFilter(label)).inputValue(), '');
+    assert.equal(await carrier(await requiredFilter(label)).inputValue(), '');
   }
   let paymentList = await changeFilter('/api/payments', { status: 'booked' }, 'Statusfilter', 'booked');
   for (const value of payments) assert.equal(paymentList.some(item => item.id === value.id), value.status === 'booked');
@@ -771,7 +771,7 @@ print(json.dumps({'rows': len(rows)-1, 'total': format(total, '.2f')}))
   await tableRecords('payments', reloadedPayments);
   await checkOutput('Listensaldo', '650.00');
   for (const [label, value] of [['Statusfilter', 'booked'], ['Bankkontofilter', bank.id], ['Zahlungstypfilter', 'KALTMIETE']]) {
-    assert.equal(await (await requiredFilter(label)).inputValue(), value);
+    assert.equal(await carrier(await requiredFilter(label)).inputValue(), value);
   }
   parseCSV('payments', await downloadCSV('/api/payments/export.csv', paymentQuery, 'zahlungen.csv'), reloadedPayments);
   const [paymentsAfter] = await freshReload(page, [listResponse('/api/payments', paymentQuery)]);
@@ -782,7 +782,7 @@ print(json.dumps({'rows': len(rows)-1, 'total': format(total, '.2f')}))
   await page.goto(`${base}/kosten`);
   const [allCosts, categories] = await freshReload(page, [listResponse('/api/cost-entries', {}), isApi('GET', '/api/cost-categories')]);
   for (const value of costs) assert.deepEqual(allCosts.find(item => item.id === value.id), value);
-  for (const label of ['Statusfilter', 'Objektfilter']) assert.equal(await (await requiredFilter(label)).inputValue(), '');
+  for (const label of ['Statusfilter', 'Objektfilter']) assert.equal(await carrier(await requiredFilter(label)).inputValue(), '');
   let costList = await changeFilter('/api/cost-entries', { status: 'confirmed' }, 'Statusfilter', 'confirmed');
   for (const value of costs) assert.equal(costList.some(item => item.id === value.id), value.status === 'confirmed');
   const costQuery = { status: 'confirmed', property_id: property.id };
@@ -798,7 +798,7 @@ print(json.dumps({'rows': len(rows)-1, 'total': format(total, '.2f')}))
   await tableRecords('costs', reloadedCosts, categories);
   await checkOutput('Listensumme Brutto', '125.00');
   for (const [label, value] of [['Statusfilter', 'confirmed'], ['Objektfilter', property.id]]) {
-    assert.equal(await (await requiredFilter(label)).inputValue(), value);
+    assert.equal(await carrier(await requiredFilter(label)).inputValue(), value);
   }
   parseCSV('costs', await downloadCSV('/api/cost-entries/export.csv', costQuery, 'kosten.csv'), reloadedCosts);
   const [costsAfter] = await freshReload(page, [listResponse('/api/cost-entries', costQuery)]);

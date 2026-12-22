@@ -15,6 +15,7 @@
  * No finance scope, lease, person or unrelated grants are fabricated here.
  */
 'use strict';
+const { choose } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -211,7 +212,7 @@ let browser;
   await button(page, '+ Neues Objekt').click();
   for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Dokumentenweg 37'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
-  await field(page, 'Verwaltungsart *').selectOption('MIET');
+  await choose(field(page, 'Verwaltungsart *'), 'MIET');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
   await field(page, 'Begründung der Freigabe').fill('T37 synthetische Dokumentenablage mit ausdruecklichen Quellrechten');
   const { json: property, payload: propertyPayload } = await uiWrite('/api/properties', () => button(page, 'Speichern').click());

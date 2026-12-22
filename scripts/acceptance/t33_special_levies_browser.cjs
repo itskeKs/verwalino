@@ -6,6 +6,7 @@
  * Exact integration labels and DTO assertions are checked below; no index fallbacks.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -16,7 +17,7 @@ const scopeName = `${prefix} WEG-Jahreskreis`;
 const CONTRACT = {
   // Coordinate these with MietkontoPage/DunningNoticesPage before the live run.
   mode: 'Ansicht', ownerMode: 'Einheit (Hausgeld)', unit: 'Einheit *',
-  dunningMode: 'Empfaengertyp *', dunningOwnerMode: 'Eigentümer',
+  dunningMode: 'Empfängertyp *', dunningOwnerMode: 'Eigentümer',
   periodStart: 'Zeitraum von *', periodEnd: 'Zeitraum bis *', ledgerLoad: 'Abrufen',
   dunningNew: '+ Neue Mahnung', dunningOwner: 'Eigentümer *',
   dunningProperty: 'WEG-Objekt *', referenceDate: 'Stichtag',
@@ -66,14 +67,13 @@ async function eventually(check) {
 }
 async function selectLabel(page, label, text) {
   const select = field(page, label);
-  await select.getByRole('option', { name: text, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: text });
+  await choose(select, { label: text });
 }
 async function chooseId(page, label, id) {
   const select = field(page, label);
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${label}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 function money(text) {
   const value = text.trim().replace(/\s*(?:EUR|€)$/, '').replace(/[\s\u00a0\u202f]/g, '');
@@ -149,8 +149,8 @@ function decimal(value, expected) {
   }
   async function selectScope(id, root = page, label = 'Abrechnungskreis') {
     await field(root, `${label} suchen`).fill(scopeName);
-    await selectLabel(root, label, `${scopeName} · WEG · 2026-01-01 – offen`);
-    assert.equal(await field(root, label).inputValue(), id);
+    await selectLabel(root, label, `${scopeName} · WEG · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(root, label)).inputValue(), id);
   }
   // Never load Dashboard: unrelated T42 errors are not waived.
   await page.goto(base + '/objekte');
@@ -163,7 +163,7 @@ function decimal(value, expected) {
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
-  await field(page, 'Verwaltungsart *').selectOption({ label: 'WEG' });
+  await choose(field(page, 'Verwaltungsart *'), { label: 'WEG' });
   await field(page, 'Straße').fill('Synthetischer Sonderumlagenweg 33');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
@@ -222,7 +222,7 @@ function decimal(value, expected) {
   await field(group, 'Objekte durchsuchen').fill(propertyName);
   await selectLabel(page, 'Objekt', propertyName);
   await field(page, 'Bezeichnung').fill(scopeName);
-  await field(page, 'Verwaltungsart').selectOption({ label: 'WEG' });
+  await choose(field(page, 'Verwaltungsart'), { label: 'WEG' });
   await field(page, 'Gültig ab').fill('2026-01-01');
   await field(page, 'Gültig bis (optional)').fill('');
   await field(page, 'Gesamtes Objekt').check();

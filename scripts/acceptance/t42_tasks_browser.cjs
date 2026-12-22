@@ -16,6 +16,7 @@
  * node --check proves syntax only; a browser PASS is printed only at the end.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -46,8 +47,7 @@ async function json(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function freshReload(page, predicates, afterReload = null) {
   let committed = false;
@@ -237,12 +237,12 @@ let browser;
     assert.equal(url.searchParams.get('property_id'), property.id);
     assert.equal(url.searchParams.get('unit_id'), expected.unit_id);
     const form = page.getByRole('dialog');
-    assert.equal(await field(form, 'Objekt').inputValue(), property.id);
-    assert.equal(await field(form, 'Objekt').getByRole('option', { name: propertyName, exact: true }).count(), 1);
-    assert.equal(await field(form, 'Einheit').inputValue(), expected.unit_id || '');
-    if (expected.unit_id) assert.equal(await field(form, 'Einheit').getByRole('option', { name: `Einheit ${unitName}`, exact: true }).count(), 1);
-    assert.equal(await field(form, 'Mietvertrag').inputValue(), '');
-    assert.equal(await field(form, 'Zuständig').inputValue(), principal.user_id);
+    assert.equal(await carrier(field(form, 'Objekt')).inputValue(), property.id);
+    assert.equal(await carrier(field(form, 'Objekt')).getByRole('option', { includeHidden: true, name: propertyName, exact: true }).count(), 1);
+    assert.equal(await carrier(field(form, 'Einheit')).inputValue(), expected.unit_id || '');
+    if (expected.unit_id) assert.equal(await carrier(field(form, 'Einheit')).getByRole('option', { includeHidden: true, name: `Einheit ${unitName}`, exact: true }).count(), 1);
+    assert.equal(await carrier(field(form, 'Mietvertrag')).inputValue(), '');
+    assert.equal(await carrier(field(form, 'Zuständig')).inputValue(), principal.user_id);
     assert.equal(actualWrites.length, before, 'Context link must not create a task');
     if (checkEmpty) {
       await button(form, 'Speichern').click();
@@ -269,9 +269,9 @@ let browser;
   const expectedC = taskBody(`${prefix} Global undatiert`, `${prefix} Ohne Finanzkontext`, null, null, null);
   await field(globalForm, 'Titel *').fill(expectedC.title);
   await field(globalForm, 'Notiz').fill(expectedC.note);
-  assert.equal(await field(globalForm, 'Objekt').inputValue(), '');
-  assert.equal(await field(globalForm, 'Einheit').inputValue(), '');
-  assert.equal(await field(globalForm, 'Mietvertrag').inputValue(), '');
+  assert.equal(await carrier(field(globalForm, 'Objekt')).inputValue(), '');
+  assert.equal(await carrier(field(globalForm, 'Einheit')).inputValue(), '');
+  assert.equal(await carrier(field(globalForm, 'Mietvertrag')).inputValue(), '');
   assert.equal(await field(globalForm, 'Fällig am').inputValue(), '');
   const { data: taskC, payload: payloadC } = await uiWrite('POST', '/api/tasks', () => button(globalForm, 'Speichern').click());
   assert.deepEqual(payloadC, expectedC);
@@ -326,8 +326,8 @@ let browser;
   const grantForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Teamfreigabe erteilen', exact: true }) });
   await field(page, 'Teammitglied suchen').fill('test@example.de');
   const member = field(page, 'Teammitglied');
-  await member.getByRole('option', { name: /test@example\.de/ }).waitFor({ state: 'attached' });
-  await member.selectOption(principal.user_id);
+  await carrier(member).getByRole('option', { includeHidden: true, name: /test@example\.de/ }).waitFor({ state: 'attached' });
+  await choose(member, principal.user_id);
   for (const label of ['Lesen', 'Vorbereiten']) await field(grantForm, label).check();
   for (const label of ['Bestätigen', 'Exportieren', 'Freigeben', 'Versenden']) await field(grantForm, label).uncheck();
   await field(grantForm, 'Begründung').fill('T42 eigene minimale Kreisrechte Lesen und Vorbereiten zur realen Kontoanlage');
@@ -338,8 +338,8 @@ let browser;
   }
   async function chooseScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · ${jan1} – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.${startDay.getFullYear()} – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   await page.goto(base + '/bankkonten');
   await button(page, '+ Neues Bankkonto').click();
@@ -370,7 +370,7 @@ let browser;
   await page.goto(base + '/');
   const [financialContext, dueTasks] = await freshReload(page, [isApi('GET', '/api/fristen/context'), dashboardTasks]);
   assert.deepEqual(financialContext, { requires_accounting_scope: true });
-  assert.equal(await field(page, 'Abrechnungskreis').inputValue(), '', 'No automatic dashboard financial selection');
+  assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), '', 'No automatic dashboard financial selection');
   assert.equal(dueTasks.items.filter(item => item.id === taskA.id).length, 1);
   assert.equal(dueTasks.items.some(item => [taskB.id, taskC.id].includes(item.id)), false);
   const dashboard = () => page.getByRole('region', { name: 'Fällige Aufgaben und Fristen', exact: true });

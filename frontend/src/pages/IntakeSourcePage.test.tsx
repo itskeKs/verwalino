@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
@@ -171,11 +172,11 @@ it('ignores an old retry denial after switching to another logical source', asyn
   page(); fireEvent.change(await screen.findByLabelText('Grund für die erneute Auswertung'), { target: { value: 'Retry first source' } });
   fireEvent.click(screen.getByRole('button', { name: 'Auswertung erneut anfordern' }));
   await waitFor(() => expect(finish).toBeDefined());
-  fireEvent.change(screen.getByLabelText('Beleg auswählen'), { target: { value: 'logical-2' } });
+  chooseOption(screen.getByLabelText('Beleg auswählen'), 'logical-2');
   await screen.findByText('Gesamtbetrag: 238,00 EUR');
   finish!(json({ detail: 'Late denial for previous source' }, 404));
   await waitFor(() => expect(screen.getByText('Gesamtbetrag: 238,00 EUR')).toBeInTheDocument());
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('logical-2');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('logical-2');
 });
 
 it('preserves an uncertain partition through a transient parent read failure', async () => {
@@ -223,7 +224,7 @@ it('selects the linked non-first child and pins an older extraction outside the 
   }));
   render(<MemoryRouter initialEntries={['/posteingang/belege/ref-1?logical_document_id=logical-2&extraction_revision_id=pinned-2']}><Routes><Route path="/posteingang/belege/:documentRefId" element={<IntakeSourcePage />} /></Routes></MemoryRouter>);
   await screen.findByText('Historischer Betrag des zweiten Belegs');
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('logical-2');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('logical-2');
   expect(screen.getByText(/Grundlage des Klärungsfalls · Früherer Versuch/).closest('details')).toHaveAttribute('open');
   expect(screen.queryByText('Gesamtbetrag: 119,00 EUR')).not.toBeInTheDocument();
 });
@@ -353,7 +354,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeEnabled();
-  fireEvent.change(screen.getByLabelText('Beleg auswählen'), { target: { value: 'second' } });
+  chooseOption(screen.getByLabelText('Beleg auswählen'), 'second');
   const inspect = screen.getByRole('button', { name: 'Originalseiten ansehen' });
   fireEvent.click(inspect);
   expect(screen.getByRole('region', { name: 'Originalseiten' })).toHaveTextContent('Seiten 3–4');
@@ -366,7 +367,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
   render(<RouterProvider router={reloaded} />);
   await screen.findByText('Noch keine geprüfte Aufteilung.');
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue('second');
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('second');
   expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Two invoices');
@@ -516,7 +517,7 @@ it('follows an assignment reference from a read-only clarification case to the s
   render(<RouterProvider router={createMemoryRouter([...sourceRoutes, { path: '/klaerungsfaelle/:caseId', element: <ExceptionDetailPage /> }], { initialEntries: ['/klaerungsfaelle/case-1'] })} />);
   fireEvent.click(await screen.findByRole('link', { name: 'Original und Zuordnungsvorschläge prüfen' }));
   await screen.findByText('Assignment evidence');
-  expect(screen.getByLabelText('Beleg auswählen')).toHaveValue(child.id);
+  expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue(child.id);
   expect(await screen.findByText('Gesamtbetrag: 119,00 EUR')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Geprüfte Aufteilung · Version 1' })).toBeVisible();
   expect(screen.getByText('Vorgeschlagener Abrechnungskreis', { selector: 'dt' }).nextElementSibling).toHaveTextContent('WEG Lindenstraße · WEG');

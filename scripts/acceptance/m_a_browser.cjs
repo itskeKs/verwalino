@@ -1,6 +1,7 @@
 /* Bounded local synthetic M-A browser journey. See m-a-repaired-baseline.md.
  * Requires an existing Playwright package/browser; never installs dependencies.
  */
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -28,8 +29,8 @@ async function login(context, email) {
 async function createRun(fixture, amount) {
   await page.goto(base + '/abrechnungen');
   await page.getByRole('button', { name: '+ Neue Abrechnung', exact: true }).click();
-  await page.getByLabel(/^Objekt \*/).selectOption(fixture.prop_b);
-  await page.getByLabel(/^Mietvertrag \*/).selectOption(fixture.lease_d);
+  await choose(page.getByLabel(/^Objekt \*/), fixture.prop_b);
+  await choose(page.getByLabel(/^Mietvertrag \*/), fixture.lease_d);
   await page.getByLabel('Abrechnungszeitraum von *', { exact: true }).fill('2025-01-01');
   await page.getByLabel('Abrechnungszeitraum bis *', { exact: true }).fill('2025-12-31');
   if (amount !== null) await page.getByLabel('Vorauszahlungssumme', { exact: true }).fill(amount);
@@ -95,8 +96,8 @@ async function viewportChecks(url) {
     assert.equal(sha(bytes), sha(await fs.readFile(path.join(output, filename))));
     assert.equal(sha(bytes), document.content_sha256);
     await page.getByRole('button', { name: 'Kostenposition erstellen', exact: true }).click();
-    await page.getByLabel(/^Objekt \*/).selectOption(fixture.prop_b);
-    await page.getByLabel(/^Kategorie \*/).selectOption(category.id);
+    await choose(page.getByLabel(/^Objekt \*/), fixture.prop_b);
+    await choose(page.getByLabel(/^Kategorie \*/), category.id);
     await page.getByLabel('Rechnungsdatum *', { exact: true }).fill('2025-06-01');
     await page.getByLabel('Leistungszeitraum von *', { exact: true }).fill('2025-01-01');
     await page.getByLabel('Leistungszeitraum bis *', { exact: true }).fill('2025-12-31');
@@ -113,7 +114,7 @@ async function viewportChecks(url) {
       const interrupted = await responseAfter('/api/cost-entries', () => page.getByRole('button', { name: 'Entwurf erstellen', exact: true }).click());
       assert.equal(interrupted.status(), 503);
       await page.getByText('Synthetic response interruption; retry the saved draft', { exact: true }).waitFor();
-      assert.equal(await page.getByLabel(/^Objekt \*/).inputValue(), fixture.prop_b);
+      assert.equal(await carrier(page.getByLabel(/^Objekt \*/)).inputValue(), fixture.prop_b);
       await shot('retry-retains-input');
     }
     const created = await responseAfter('/api/cost-entries', () => page.getByRole('button', { name: 'Entwurf erstellen', exact: true }).click());

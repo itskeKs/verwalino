@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Property } from "../api/types";
@@ -21,16 +22,16 @@ export function PropertySelector({ value, onChange, label, required = false, emp
   }, [value]);
   const options = selected?.id === value && !page.items.some(item => item.id === value)
     ? [selected, ...page.items] : page.items;
-  return <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+  return <fieldset className="property-selector">
     <legend>{label}</legend>
-    <label style={{ display: "block" }}>Objekte durchsuchen
+    <label>Objekte durchsuchen
       <input type="search" maxLength={100} value={page.query} onChange={event => page.setQuery(event.target.value)} />
     </label>
-    <select aria-label={label} required={required} value={value} onChange={event => onChange(event.target.value)}>
+    <Select aria-label={label} required={required} value={value} onChange={event => onChange(event.target.value)}>
       <option value="">{emptyLabel}</option>
       {value && !options.some(item => item.id === value) && <option value={value} disabled>Auswahl wird geladen…</option>}
       {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select>
+    </Select>
     {(page.error || (value && selectionError)) && <p className="error-text">{page.error || selectionError}</p>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
   </fieldset>;

@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -20,11 +21,11 @@ it.each(["ORDENTLICH", "AUSSERORDENTLICH"])("creates a meeting with API type %s"
     return json([]);
   }));
   render(<MemoryRouter><MeetingsPage /></MemoryRouter>);
-  await screen.findByRole("option", { name: "T13 WEG" });
+  await screen.findByRole("option", { hidden: true, name: "T13 WEG" });
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Versammlung" }));
-  fireEvent.change(screen.getByLabelText(/WEG-Objekt/), { target: { value: "property-1" } });
+  chooseOption(screen.getByLabelText(/WEG-Objekt/), "property-1");
   fireEvent.change(screen.getByLabelText(/Datum/), { target: { value: "2026-01-15" } });
-  if (type === "AUSSERORDENTLICH") fireEvent.change(screen.getByLabelText(/Typ/), { target: { value: type } });
+  if (type === "AUSSERORDENTLICH") chooseOption(screen.getByLabelText(/Typ/), type);
   fireEvent.click(screen.getByRole("button", { name: "Versammlung anlegen" }));
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ meeting_type: type })));
 });
@@ -34,7 +35,7 @@ it("filters API meeting statuses and renders their labels", async () => {
   render(<MemoryRouter initialEntries={["/?status=PLANNED"]}><MeetingsPage /></MemoryRouter>);
   expect(await screen.findByText("Testsaal")).toBeInTheDocument();
   expect(screen.queryByText("Erledigt")).not.toBeInTheDocument();
-  expect(screen.getByText("Geplant", { selector: "span" })).toBeInTheDocument();
+  expect(screen.getByText("Geplant", { selector: "td span" })).toBeInTheDocument();
   expect(screen.getByText("Ordentlich", { selector: "td" })).toBeInTheDocument();
 });
 
@@ -57,7 +58,7 @@ it.each(["ANGENOMMEN", "ABGELEHNT"])("creates a TOP resolution with API result %
   fireEvent.click(await screen.findByRole("button", { name: "+ Beschluss" }));
   fireEvent.change(screen.getByLabelText(/Beschlusswortlaut/), { target: { value: "T13 Abrechnung beschlossen" } });
   fireEvent.change(screen.getByLabelText(/Stimmen Ja/), { target: { value: "2" } });
-  if (result === "ABGELEHNT") fireEvent.change(screen.getByLabelText(/Ergebnis/), { target: { value: result } });
+  if (result === "ABGELEHNT") chooseOption(screen.getByLabelText(/Ergebnis/), result);
   fireEvent.click(screen.getByRole("button", { name: "Beschluss erfassen" }));
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ result, agenda_item_id: "top-1", votes_yes: 2 })));
   await screen.findByText(result === "ANGENOMMEN" ? "Angenommen" : "Abgelehnt", { selector: "span" });

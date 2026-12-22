@@ -80,7 +80,7 @@ Two styling layers coexist:
 Follow [Components](#components) for the permitted styling layers and their source files, and
 [Colour](#colour) for token use.
 
-The property creation/edit form offers an optional native select labelled
+The property creation/edit form offers an optional shared select labelled
 “Bundesland”, with all sixteen states. “Nicht festgelegt – bundesweite Feiertage”
 represents an empty value. The adjacent hint explains that statewide holidays
 control rent due dates and municipality-only holidays are excluded. Existing
@@ -798,7 +798,7 @@ transaction again clears it. Readers can inspect the file;
 missing account context disables the actions and shows the load or error state.
 
 The split dialog retains the account, booking date, sign and counterparty.
-The full selected tenancy label wraps below its native select, and the actual
+The full selected tenancy label wraps below its shared select, and the actual
 remaining amount is shown before the booking action. A rejected split keeps
 typed rows; “Abbrechen” returns to the selected open transaction without a
 write. The booking action explains whether it books payments, assigns the
@@ -936,7 +936,9 @@ At 360 px each table record stacks with its labels. Names and document numbers
 wrap at spaces when possible and within a long unbroken value when necessary,
 including linked property names, filenames and checkbox labels. Amounts, type
 codes and individual button words stay intact. Controls have a minimum height
-of 44 px.
+of 44 px, including the compact status and property filters at desktop widths
+([before](docs/assets/design/settlement-draft-review/before-filters-1440.png) and
+[after](docs/assets/design/settlement-draft-review/after-filters-1440.png) at 1440 px).
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
@@ -1091,20 +1093,29 @@ New screens follow these page structures and use a German noun as their `h1`.
   text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
+  A stacked caption leaves 8 px of clear space above its control. Beside a control,
+  the horizontal gap is 12 px. Fields and buttons in a row share a vertical centre
+  within 0.5 px. The 6 px
+  focus ring remains clear of captions and neighbouring controls. Opt in with
+  `.select-caption-stack`, `.select-caption-row` or `.select-caption-grid` for a shared grid
+  including its sibling fields. Use `.select-caption-column` for 8 px between rows. Standalone
+  text-input caption spacing follows #1401.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
-  Single-choice fields use the shared Select as they migrate; checkboxes and file inputs use native elements.
+  Single-choice fields use the shared Select. Checkboxes and file inputs use native elements.
 
 Form-grid tracks, direct children and fieldsets may shrink below their content's
-intrinsic width. Native controls stay within their grid cell at 360 px even when
+intrinsic width. Controls stay within their grid cell at 360 px even when
 an unselected option has a long property name. Tasks filters, Letters forms and person document uploads
-use this shared behavior. Standalone native selectors in Reports, Costs, Special
+use this shared behavior. Standalone selectors in Reports, Costs, Special
 Levies, Meetings, Resolution Register and Payments are capped at their available
-width while retaining their natural desktop width when it fits. Option text remains complete in the native list, and focus
+width while retaining their natural desktop width when it fits. Option text remains complete in the shared list, and focus
 indicators remain visible without horizontal page scrolling.
 
 ### Shared select (#1475)
+
+The shared `Select` is the only single-choice dropdown control, including on phones.
 
 `components/ui/select.tsx` accepts the single-choice select props and ordinary
 `option` and `optgroup` children. A labelled button with the combobox role holds the
@@ -1118,30 +1129,85 @@ has the same ink as every other choice. The button receives the forwarded focus 
 Closed fields match adjacent inputs in both frames. A visually hidden native
 carrier shares the trigger's grid cell, sizing inline and table fields by the
 widest option. Fields in stretched form labels fill the available width,
-including the Tasks create/edit dialog. On narrow screens the planned-cost table
+including the Tasks create/edit dialog. Inline captions and fields share a
+wrapping center-aligned flex row with 12 px between columns and 8 px between lines.
+Use one caption arrangement throughout each form, including text, date, and number
+fields. Stacked captions use an 8 px gap and the full field width. Checkbox and
+radio captions keep their own inline choice layout. Group neighbouring inline
+fields and actions in a shared row with gaps instead of individual margins.
+On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
 and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
 field states use the shared tokens.
 
-The list uses the trigger's font family and size. Its width fits the longest row,
-with the trigger width as its minimum and the viewport minus 16 px as its maximum.
-Up to 640 px viewport width the list is as wide as its field (at least 200 px) and
-keeps the field's edges; longer rows wrap.
-Labels wrap at word boundaries; a word longer than the available width may break.
-The selected row has a check mark and weight 600 on the list surface. Hover and
-keyboard-active rows use the accent surface (the work overview uses its selection
-colour); the active row also has a 3 px inset bar in the ring colour. The selected
-and active treatments combine. Disabled row text uses the muted foreground.
+Field rules use `:is(input, :where(.ui-select-trigger, .ui-select-carrier))`
+so the input, trigger and sizing carrier receive the same declarations at the
+specificity of an input, including in forms and media queries. A PostCSS test
+checks every authored stylesheet for field selectors outside this pattern,
+with explicit exceptions for native choices, compound controls and select internals.
+
+Desktop compact filters use 0.82 rem text and a 42 px minimum height.
+Phones use 16 px field text and a 44 px minimum height. Coarse pointers also
+get the 44 px minimum on wider screens. Stacked phone filters fill the row.
+The two Costs filters share it when two 10 rem columns and their gap fit.
+AI settings fields use the same 2.5 rem height with the shared minimum.
+SearchChoice associates one visible label with each control and omits the
+duplicate group announcement. Each caption has an 8 px layout gap. PropertySelector
+uses the same typography as surrounding text inputs and leaves 8 px between
+the search label, input and select. On „Fristen“ the accounting scope spans
+both grid columns. „Umsatz aufteilen“ uses up to 48 rem so the payment type
+fits on desktop. Long phone values wrap in the list.
+On the work overview the property field fills the remaining space, with 8 px
+above and below and 12 px between its label and trigger. Both
+scope controls fill their container (up to 560 px). The planned-cost category
+field fits within the phone viewport while its table still scrolls.
+
+The list uses the trigger's font family, size, line height, corner radius and
+border colour. It has the same width and edges as the field at every viewport
+width. Except for phone filters, fields narrower than 200 px open a list up to 200 px wide, left-aligned
+unless right-alignment is needed to stay on screen. The list always stays within
+the viewport with an 8 px margin, including its scrollbar. Labels wrap at word
+boundaries; a word longer than the available width may break.
+
+The selected row has a check mark and weight 600. Pointer movement and
+keyboard navigation move a single active row. Scrolling the list updates the active row under
+a stationary pointer after wheel scrolling, including when the list was opened with
+the keyboard. A pointer on the scrollbar has no row underneath it, so using the
+scrollbar preserves the keyboard's active row. Keyboard navigation keeps its active row until
+the pointer moves, presses or scrolls over another enabled choice. During a press the
+list keeps its position. Releasing over an enabled choice in a stationary list commits
+that choice. If the list or its anchor moves during a press, the pressed choice
+keeps its fill and release inside the list commits it. Leaving the list or
+cancelling the pointer gesture cancels the press. Touch scrolling cancels the selection;
+a completed touch selection consumes the trailing click. The active row has a full-width accent fill
+(the work overview uses its selection colour) and a 3 px inset bar in the ring
+colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
 Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that
 scrolls shows it at rest: it draws its own 10 px scrollbar, the thumb in the field
 boundary colour with a 3 px inset in the card colour (a thin bar in the same colours
 where the browser offers no styled one); there is no fade over the rows. The
-closed field keeps 8 px between its text and the arrow and is 16 px
-wider than its longest option needs, so the text never touches the arrow. A field
-refused on submit takes focus and shows the shared 3 px ring at 3 px offset. The list maintains
-an 8 px gap from the trigger in either direction, flips above when needed, follows
-scrolling and resizing, and closes without a change when its trigger scrolls out
+closed field keeps 8 px between its text and the arrow. The carrier measures the
+widest option at the selected row's weight and reserves space for the 1 em arrow
+or check mark, the gap, the list border and its scrollbar. Rows use the field's
+horizontal padding. The carrier contributes width only; the visible trigger
+determines height like a neighbouring text input (42 px at desktop, 44 px on
+phones and in journeys that require larger fields). A field
+refused on submit takes focus and shows the shared 3 px ring at 2 px offset. The list maintains
+an 8 px gap below the trigger and shrinks to the available space when five rows
+(or all rows for shorter lists) fit. Otherwise it opens above only if there is
+more room there, leaving 8 px above the caption or the unlabelled field.
+The list stays closed when neither side has room for the tallest initially visible choice,
+including the selected choice scrolled into view, and the list border and padding. In this case,
+Arrow Up and Down, Page Up and Down, Home and End, and type-ahead select directly
+and announce the selected value. A mouse press, touch tap, Enter or Space retries
+opening by scrolling the nearest scrollable ancestor only. The document and app
+frame stay still.
+Placement accounts for explicit, wrapping and ARIA labels that intersect the
+list horizontally. A grouped search keeps its legend and search control clear.
+In dialogs the top-layer list can extend past the dialog edge. It stays within
+the visible viewport with 8 px to spare and scrolls independently.
+It follows scrolling and resizing and closes without a change when its trigger scrolls out
 of view. An empty list says „Keine Einträge“.
 
 Mouse press and touch tap open the app's list; a label click focuses the field.
@@ -1160,20 +1226,18 @@ first invalid control in form order, including native fields. A caller's prevent
 
 | State | Desktop | Phone |
 |---|---|---|
+| Reports, focused property and year rows | [1280](docs/assets/design/select/caption-1280.png) | [360](docs/assets/design/select/caption-360.png) |
 | Work overview, closed (before) | [1280](docs/assets/design/select/kpi-closed-before-1280.png) | [360](docs/assets/design/select/kpi-closed-before-360.png) |
 | Work overview, closed | [1280](docs/assets/design/select/kpi-closed-after-1280.png) | [360](docs/assets/design/select/kpi-closed-after-360.png) |
 | Work overview, keyboard focus | [1280](docs/assets/design/select/kpi-focus-after-1280.png) | |
-| Work overview, open: chosen, active and hovered row | [1280](docs/assets/design/select/kpi-open-after-1280.png) | [360](docs/assets/design/select/kpi-open-after-360.png) |
+| Work overview, open with selected and pointer-active rows | [1280](docs/assets/design/select/kpi-open-after-1280.png) | [360](docs/assets/design/select/kpi-open-after-360.png) |
 | Task dialog (before) | [1280](docs/assets/design/select/task-dialog-before-1280.png) | [360](docs/assets/design/select/task-dialog-before-360.png) |
 | Task dialog, closed | [1280](docs/assets/design/select/task-dialog-after-1280.png) | [360](docs/assets/design/select/task-dialog-after-360.png) |
 | Task dialog, open | [1280](docs/assets/design/select/task-dialog-open-after-1280.png) | [360](docs/assets/design/select/task-dialog-open-after-360.png) |
 | Task dialog, refused submit | [1280](docs/assets/design/select/task-dialog-required-after-1280.png) | |
-| Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | |
+| Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | [360](docs/assets/design/select/plan-table-open-after-360.png) |
 
-The first migration covers „Objekt für Mietkennzahlen“ and „Mietmonat“ in the
-dashboard, „Zuständig“ in the task editor and „Kategorie“ in the economic-plan
-cost table. The other single-choice controls remain native until the second
-migration. The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
+The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
 „Versammlungsstatus“ are exposed to assistive technology.
 
 The Tasks create/edit dialog allows both its form grid item and its fieldset to
@@ -2171,8 +2235,8 @@ imports and on a design token nothing reads.
   `DunningBatch.tsx`), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
   New code uses `ui/dialog.tsx`.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
-  `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a native
-  `select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
+  `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
+  `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
   searches, errors as `role="alert"`, "Weitere laden" for more pages.
 - **Upload.** Native `<input type="file">` (the browser's own button text is visible) in a `.form-grid`
   form: `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
@@ -4341,7 +4405,7 @@ replace and remove behavior; removal turns both functions off. Errors keep usefu
 inputs, and a confirmed save clears the typed key and states that the next request
 or job uses the change. Keys are never read back or stored in browser persistence.
 
-All provider-listed model IDs remain selectable in two native selects fed from the
+All provider-listed model IDs remain selectable in two shared selects fed from the
 same list: „Dokumente einlesen“ (the document reading model) and „Informationen
 extrahieren“ (the extraction model, also used for property questions); each has one
 sentence of help. The same model may be chosen for both, and saving keeps the choice
@@ -4745,7 +4809,7 @@ Synthetic draft with three proposals, the reload after the first decision held b
 | After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
 
 
-Provider selection uses the same settings card and native select. API-Basis-URL appears
+Provider selection uses the same settings card and shared select. API-Basis-URL appears
 for compatible APIs; German copy explains local/self-hosted use and provider data
 retention. These synthetic captures cover the provider selector and updated import
 notice at desktop and 360 px:

@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -27,13 +28,13 @@ it("submits the source and retains the same key and form after uncertain failure
     <Route path="/kosten/:id" element={<p>Saved cost</p>} />
   </Routes></MemoryRouter>);
   fireEvent.click(await screen.findByText("Kostenposition erstellen"));
-  fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "property-1" } });
-  await screen.findByRole("option", { name: /Mietbereich/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope-1" } });
+  chooseOption(screen.getByLabelText("Objekt *"), "property-1");
+  await screen.findByRole("option", { hidden: true, name: /Mietbereich/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope-1");
   fireEvent.click(screen.getByText("Entwurf erstellen"));
   await screen.findByText("Retry required");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope-1");
-  expect(screen.getByLabelText("Objekt *")).toHaveValue("property-1");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope-1");
+  expect(nativeSelect(screen.getByLabelText("Objekt *"))).toHaveValue("property-1");
   fireEvent.click(screen.getByText("Entwurf erstellen"));
   await screen.findByText("Saved cost");
   await waitFor(() => expect(attempts).toHaveLength(2));
@@ -98,8 +99,8 @@ it.each(["Objekt *", "Kategorie *", "Umlagefähigkeit *"])("explicitly labels th
   expect(select).toHaveAttribute("aria-label", name);
   expect(select).toHaveAccessibleName(name);
   const choice = name === "Objekt *" ? property.id : name === "Kategorie *" ? category.id : "TEILWEISE_PRUEFEN";
-  fireEvent.change(select, { target: { value: choice } });
-  expect(select).toHaveValue(choice);
+  chooseOption(select, choice);
+  expect(nativeSelect(select)).toHaveValue(choice);
 });
 
 async function openInvoiceCostForPayload(categoryDefault = "UMLAGEFAEHIG") {
@@ -137,10 +138,10 @@ async function openInvoiceCostForPayload(categoryDefault = "UMLAGEFAEHIG") {
 }
 
 async function fillInvoiceCostForm() {
-  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property-weg" } });
-  await screen.findByRole("option", { name: "WEG Bereich · WEG · 01.01.2026 – offen" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope-weg" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Kategorie *" }), { target: { value: "cat-water" } });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-weg");
+  await screen.findByRole("option", { hidden: true, name: "WEG Bereich · WEG · 01.01.2026 – offen" });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope-weg");
+  chooseOption(screen.getByRole("combobox", { name: "Kategorie *" }), "cat-water");
   fireEvent.change(screen.getByLabelText("Rechnungsdatum *", { exact: true }), { target: { value: "2026-07-01" } });
   fireEvent.change(screen.getByLabelText("Leistungszeitraum von *", { exact: true }), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("Leistungszeitraum bis *", { exact: true }), { target: { value: "2026-12-31" } });
@@ -154,8 +155,8 @@ it.each([
 ])("submits canonical apportionability for the visible choice %s", async (label, canonical) => {
   const create = await openInvoiceCostForPayload();
   await fillInvoiceCostForm();
-  const option = screen.getByRole("option", { name: label }) as HTMLOptionElement;
-  fireEvent.change(screen.getByRole("combobox", { name: "Umlagefähigkeit *" }), { target: { value: option.value } });
+  const option = screen.getByRole("option", { hidden: true, name: label }) as HTMLOptionElement;
+  chooseOption(screen.getByRole("combobox", { name: "Umlagefähigkeit *" }), option.value);
   fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
   await screen.findByText("Saved invoice cost");
   expect(create).toHaveBeenCalledTimes(1);
@@ -176,10 +177,10 @@ it.each([
 ])("keeps the category default %s selected and submits it without manual apportionability changes", async (label, canonical) => {
   const create = await openInvoiceCostForPayload(canonical);
   const select = screen.getByRole("combobox", { name: "Umlagefähigkeit *" });
-  expect(select).toHaveValue(canonical);
-  expect((screen.getByRole("option", { name: label }) as HTMLOptionElement).selected).toBe(true);
+  expect(nativeSelect(select)).toHaveValue(canonical);
+  expect((screen.getByRole("option", { hidden: true, name: label }) as HTMLOptionElement).selected).toBe(true);
   await fillInvoiceCostForm();
-  expect(select).toHaveValue(canonical);
+  expect(nativeSelect(select)).toHaveValue(canonical);
   fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
   await screen.findByText("Saved invoice cost");
   expect(create).toHaveBeenCalledTimes(1);

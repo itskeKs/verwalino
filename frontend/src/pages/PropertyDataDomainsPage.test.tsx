@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -19,8 +20,8 @@ it("retains the creation key after a lost response and explains when the grants 
     .mockResolvedValue({ id: "domain", label: "Shared house", enforcement_status: "PREPARATION" });
   renderPage("/gebaeudedaten-rechte");
   expect(screen.getByText(/Diese Freigaben bestimmen bei aktivem Quellschutz/)).toBeVisible();
-  await screen.findByRole("option", { name: /House/ });
-  fireEvent.change(screen.getByLabelText("Objekt", { selector: "select" }), { target: { value: "property" } });
+  await screen.findByRole("option", { hidden: true, name: /House/ });
+  chooseOption(screen.getByLabelText("Objekt", { selector: '[role="combobox"]' }), "property");
   fireEvent.change(screen.getByLabelText("Bezeichnung"), { target: { value: "Shared house" } });
   fireEvent.change(screen.getByLabelText("Begründung"), { target: { value: "Reviewed audience" } });
   fireEvent.click(screen.getByRole("button", { name: "Datenbereich vorbereiten" }));
@@ -45,8 +46,8 @@ it("retries a grant with one key, then reloads durable revocation", async () => 
   });
   renderPage("/gebaeudedaten-rechte/domain");
   await screen.findByRole("heading", { name: "Shared house" });
-  await screen.findByRole("option", { name: "Clerk (clerk@example.test)" });
-  fireEvent.change(screen.getByLabelText("Teammitglied", { selector: "select" }), { target: { value: "member" } });
+  await screen.findByRole("option", { hidden: true, name: "Clerk (clerk@example.test)" });
+  chooseOption(screen.getByLabelText("Teammitglied", { selector: '[role="combobox"]' }), "member");
   fireEvent.change(screen.getByLabelText("Begründung"), { target: { value: "Reviewed audience" } });
   fireEvent.click(screen.getByRole("button", { name: "Teamfreigabe vorbereiten" }));
   await screen.findByText("Error: Reply lost");

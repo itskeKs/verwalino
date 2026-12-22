@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Invoice document detail page -- view, verify integrity, extraction review,
  * create cost entry from extraction, new version upload.
@@ -736,10 +737,10 @@ export function InvoiceDocumentDetailPage() {
             Die erkannten Felder wurden vorbelegt. Bitte prüfen und
             ergänzen Sie die Daten, bevor Sie den Entwurf speichern.
           </p>
-          <form onSubmit={handleCostSubmit} className="form-grid">
+          <form onSubmit={handleCostSubmit} className="select-caption-grid form-grid">
             <label>
               Objekt *
-              <select
+              <Select
                 aria-label="Objekt *"
                 required
                 value={costForm.property_id}
@@ -753,11 +754,11 @@ export function InvoiceDocumentDetailPage() {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Kategorie *
-              <select
+              <Select
                 aria-label="Kategorie *"
                 required
                 value={costForm.cost_category_id}
@@ -782,7 +783,7 @@ export function InvoiceDocumentDetailPage() {
                     {c.code} {c.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum *
@@ -879,7 +880,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Umlagefähigkeit *
-              <select
+              <Select
                 aria-label="Umlagefähigkeit *"
                 required
                 value={costForm.tenant_apportionable}
@@ -893,7 +894,7 @@ export function InvoiceDocumentDetailPage() {
                 <option value="UMLAGEFAEHIG">Voll umlagefähig</option>
                 <option value="TEILWEISE_PRUEFEN">Teilweise umlagefähig</option>
                 <option value="NICHT_UMLAGEFAEHIG">Nicht umlagefähig</option>
-              </select>
+              </Select>
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />
             {amountError && <p role="alert" className="error-text form-full-width">{amountError}</p>}
