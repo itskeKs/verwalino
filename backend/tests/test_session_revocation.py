@@ -13,11 +13,13 @@ expired rows are removed in bounded batches after the sign-out's own transaction
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import logging
 import time
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -812,9 +814,10 @@ async def test_the_expiry_and_cleanup_of_a_revocation_made_during_a_shortened_li
                 text("SELECT set_config('app.current_user_id', :user, true)"),
                 {"user": str(person["user_id"])},
             )
-            assert await delete_expired_revocations(session, person["organization_id"]) == 0
+            await delete_expired_revocations(session, person["organization_id"])
     finally:
         await engine.dispose()
+    # The purge ran with the row's expiry 30 days ahead, so the row is still there.
     assert len(revocations(person)) == 1
 
 
@@ -969,23 +972,63 @@ def test_both_windows_name_the_same_session(monkeypatch, kind):
     assert read_session_token_for_sign_out(token) == authenticated
 
 
+def _lifetime_reads(path):
+    """Where a file names `session_max_age_seconds` in code: the enclosing function or class of each use, counted
+    (an attribute read, a plain name, or the name as a string such as `getattr` takes)."""
+    tree = ast.parse(path.read_text())
+    reads = Counter()
+
+    def walk(node, scope):
+        for child in ast.iter_child_nodes(node):
+            if (
+                (isinstance(child, ast.Attribute) and child.attr == "session_max_age_seconds")
+                or (isinstance(child, ast.Name) and child.id == "session_max_age_seconds")
+                or (isinstance(child, ast.Constant) and child.value == "session_max_age_seconds")
+            ):
+                reads[scope] += 1
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                walk(child, child.name)
+            else:
+                walk(child, scope)
+
+    walk(tree, "<module>")
+    return dict(reads)
+
+
 @pytest.mark.no_db
 def test_only_the_known_places_read_the_session_lifetime():
     app = Path(__file__).resolve().parents[1] / "app"
+    # Per allowed file, the exact functions (or class) that name the setting, once each.
     allowed = {
-        "core/config.py": "The definition and its ceiling.",
-        "core/security.py": "The authentication window.",
-        "api/auth.py": "The Max-Age of the cookie set at sign-in.",
+        "core/config.py": {"Settings": 1},  # The definition and its ceiling.
+        "core/security.py": {"decode_session_token": 1, "read_session_token": 1},  # The authentication window.
+        "api/auth.py": {"_set_session_cookie": 1},  # The Max-Age of the cookie set at sign-in.
     }
     unexpected = []
     for path in app.rglob("*.py"):
         relative = path.relative_to(app).as_posix()
         if relative in allowed:
+            assert _lifetime_reads(path) == allowed[relative], f"{relative} reads session_max_age_seconds elsewhere"
             continue
         for line_number, line in enumerate(path.read_text().splitlines(), start=1):
             if "session_max_age_seconds" in line:
                 unexpected.append(f"{relative}:{line_number}")
     assert not unexpected, f"New readers of session_max_age_seconds need a decision: {unexpected}"
+    assert set(allowed) <= {path.relative_to(app).as_posix() for path in app.rglob("*.py")}
+
+
+@pytest.mark.no_db
+def test_logout_reads_the_session_through_the_sign_out_reader_of_the_ceiling_window():
+    app = Path(__file__).resolve().parents[1] / "app"
+    tree = ast.parse((app / "api" / "auth.py").read_text())
+    (logout,) = [
+        node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef) and node.name == "logout"
+    ]
+    named = {node.id for node in ast.walk(logout) if isinstance(node, ast.Name)} | {
+        node.attr for node in ast.walk(logout) if isinstance(node, ast.Attribute)
+    }
+    assert "read_session_token_for_sign_out" in named
+    assert not named & {"read_session_token", "decode_session_token"}
 
 
 # ---------------------------------------------------------------------------

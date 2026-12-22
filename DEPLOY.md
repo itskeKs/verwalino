@@ -422,12 +422,13 @@ This optional key is read from the API process environment:
 It is not a `.env.selfhost` key, and neither `docker-compose.prod.yml` nor `infra/docker-compose.yml`
 forwards it: a custom deployment passes it to the API container itself, like `HV_DIAGNOSTICS_DIR`.
 
-Signing out ends only the presented session. A sign-out is recorded for any validly signed
-session cookie up to 30 days old, regardless of `HV_SESSION_MAX_AGE_SECONDS` at that moment.
-Authentication continues to follow the value in force. The database remembers the sign-out
-for 30 days plus five minutes after the cookie's issue, so raising the value (including
-restoring it after a temporary reduction) revives no cookie that was signed out on this
-build or a later one.
+Signing out ends only the presented session. A validly signed session cookie up to 30 days
+old is accepted by the sign-out regardless of `HV_SESSION_MAX_AGE_SECONDS` at that moment,
+and the sign-out is recorded unless the user no longer exists or the organization is being
+erased (such sessions cannot authenticate anyway). Authentication continues to follow the
+value in force. A recorded sign-out is kept for at least 30 days plus five minutes after the
+cookie's issue, so raising the value (including restoring it after a temporary reduction)
+revives no cookie that was signed out on this build or a later one.
 The retention does not change with the value (one row of about 100 bytes per sign-out).
 A sign-out made on an earlier build (v0.5.1 and before) was remembered only for the maximum
 age of that time plus five minutes, and its row may already be
