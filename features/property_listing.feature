@@ -1,4 +1,5 @@
 # Paging at fifty rows needs 55 properties; the hosted free plan allows 20, so the claim holds in selfhost mode only.
+# Returning restores the submitted search and filters. Free text never enters the navigation URL.
 @browser @selfhost
 Feature: Property list paging and bounded filters
   Long result sets page in without duplicates. The bank-account property
@@ -17,7 +18,7 @@ Feature: Property list paging and bounded filters
     When the manager switches to the mobile property list
     And the manager opens "000-Hof Nord" and returns to all properties
     Then the property search shows "000-Hof Nord" as its only match
-    When the manager clears the property search
+    When the manager empties the property search without submitting
     Then all four return search properties are visible
 
   Scenario: The property list pages from fifty to fifty-five unique rows

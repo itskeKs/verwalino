@@ -1,5 +1,5 @@
 import { ListBackLink } from "../components/ListBackLink";
-import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
@@ -37,7 +37,7 @@ function useRequestKey() {
 
 function DomainList() {
   const listReturnState = useListReturnState();
-  const page = useUrlPagedList<Domain>("/api/person-data-domains/page");
+  const page = useHistoryPagedList<Domain>("/api/person-data-domains/page");
   const [person, setPerson] = useState<Contact | null>(null);
   const [reason, setReason] = useState<ReasonCode>("INITIAL_SETUP");
   const [busy, setBusy] = useState(false);

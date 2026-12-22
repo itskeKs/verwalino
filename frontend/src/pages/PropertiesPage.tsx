@@ -2,7 +2,7 @@
  * Properties list -- shows all Objekte (properties) with inline creation.
  */
 
-import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
 import { settlementPeriodPattern } from "../lib/settlementPeriod";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -51,7 +51,7 @@ export function PropertiesPage() {
   // During the cooling-off period of a pending deletion the API refuses every write: say so up front instead of on save.
   const { coolingOff } = useOrganizationLifecycle();
   const lock = coolingOff ? { disabled: true, "aria-describedby": "properties-read-only-reason" } : {};
-  const page = useUrlPagedList<Property>("/api/properties/page");
+  const page = useHistoryPagedList<Property>("/api/properties/page");
   const properties = page.items;
   const reload = page.reload;
   const loading = page.loading;

@@ -19,6 +19,8 @@ import {
   DISTRIBUTION_KEY_LABELS,
 } from "../lib/costVocabulary";
 
+const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
+
 describe("costVocabulary", () => {
   describe("apportionability labels", () => {
     it("has entries for full, partial, none", () => {
@@ -224,7 +226,7 @@ describe("T40 filtered list CSV", () => {
       { ...row("out", "-575.00"), status: "confirmed" },
     ];
     const query = "?status=confirmed&property_id=property&keep=a%2Fb#selection";
-    render(<MemoryRouter initialEntries={["/kosten" + query]}><CostEntriesPage /><CurrentUrl /></MemoryRouter>);
+    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/kosten" + query]}><CostEntriesPage /><CurrentUrl /></MemoryRouter></AuthCtx.Provider>);
     await loaded();
     const table = screen.getByRole("table");
     const tableBefore = table.innerHTML;

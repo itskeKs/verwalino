@@ -2,7 +2,7 @@
  * Persons list page -- shows all Personen with inline creation/editing.
  */
 
-import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -42,7 +42,7 @@ const EMPTY_FORM: PersonFormData = {
 };
 
 export function PersonsPage() {
-  const page = useUrlPagedList<Person>("/api/persons/page", { keepOnReload: true });
+  const page = useHistoryPagedList<Person>("/api/persons/page", { keepOnReload: true });
   return <Persons key={page.accessDenied ? "denied" : "available"} page={page} />;
 }
 

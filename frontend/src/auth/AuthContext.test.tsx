@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { AuthProvider } from "./AuthContext";
 import { useAuth } from "./useAuth";
 
@@ -33,9 +34,9 @@ describe("AuthProvider", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(session)));
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <SessionProbe />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await screen.findByText("admin");
@@ -50,9 +51,9 @@ describe("AuthProvider", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ detail: "Invalid credentials" }, 401)));
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <SessionProbe />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await screen.findByText("anonymous");
@@ -70,9 +71,9 @@ describe("AuthProvider", () => {
     );
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <SessionProbe />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await screen.findByText("anonymous");
@@ -121,7 +122,7 @@ describe("AuthProvider", () => {
         </>
       );
     }
-    render(<AuthProvider><SecondStepProbe /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><SecondStepProbe /></AuthProvider></MemoryRouter>);
     await screen.findByText("anonymous");
 
     await screen.getByRole("button", { name: "recovery" }).click();
@@ -141,19 +142,28 @@ describe("AuthProvider: a session that ended", () => {
   const principal = { user_id: "user-1", organization_id: "org-1", role: "admin" };
 
   function Ended() {
+    const location = useLocation();
     const { loading, session: current, sessionEnded, logout, reloadSession } = useAuth();
     return (
       <>
         <span>{loading ? "loading" : current ? "signed in" : sessionEnded ? "ended" : "anonymous"}</span>
+        <output data-testid="address">{location.pathname}{location.search}</output>
+        <output data-testid="state">{JSON.stringify(location.state)}</output>
         <button onClick={() => logout()}>logout</button>
         <button onClick={() => reloadSession()}>reload</button>
       </>
     );
   }
 
+  function renderEnded() {
+    return render(<MemoryRouter initialEntries={[{
+      pathname: "/personen", search: "?filter=example", state: { listSearch: "previous" },
+    }]}><AuthProvider><Ended /></AuthProvider></MemoryRouter>);
+  }
+
   async function holdASession() {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(principal)));
-    const view = render(<AuthProvider><Ended /></AuthProvider>);
+    const view = renderEnded();
     await screen.findByText("signed in");
     return view;
   }
@@ -161,8 +171,10 @@ describe("AuthProvider: a session that ended", () => {
   it("reports an ended session when a tab that held one is refused with 401", async () => {
     (await holdASession()).unmount();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
-    render(<AuthProvider><Ended /></AuthProvider>);
+    renderEnded();
     await screen.findByText("ended");
+    expect(screen.getByTestId("address").textContent).toBe("/");
+    expect(screen.getByTestId("state").textContent).toBe("null");
   });
 
   it("reports an ended session when reloading the session is refused with 401", async () => {
@@ -170,6 +182,8 @@ describe("AuthProvider: a session that ended", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
     screen.getByRole("button", { name: "reload" }).click();
     await screen.findByText("ended");
+    expect(screen.getByTestId("address").textContent).toBe("/");
+    expect(screen.getByTestId("state").textContent).toBe("null");
   });
 
   it("reports nothing after the user's own Abmelden", async () => {
@@ -177,17 +191,27 @@ describe("AuthProvider: a session that ended", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 })));
     screen.getByRole("button", { name: "logout" }).click();
     await screen.findByText("anonymous");
+    expect(screen.getByTestId("address").textContent).toBe("/");
+    expect(screen.getByTestId("state").textContent).toBe("null");
     first.unmount();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
-    render(<AuthProvider><Ended /></AuthProvider>);
+    renderEnded();
     await screen.findByText("anonymous");
+  });
+
+  it.each(["/passwort-zuruecksetzen", "/einladung", "/signup/confirm"])("preserves the public link %s even after a held session expires", async path => {
+    (await holdASession()).unmount();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<MemoryRouter initialEntries={[path + "?token=example"]}><AuthProvider><Ended /></AuthProvider></MemoryRouter>);
+    await screen.findByText("ended");
+    expect(screen.getByTestId("address").textContent).toBe(path + "?token=example");
   });
 
   it("does not call a failed probe an ended session", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     (await holdASession()).unmount();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Interner Fehler" }, 500)));
-    render(<AuthProvider><Ended /></AuthProvider>);
+    renderEnded();
     await screen.findByText("anonymous");
   });
 
@@ -195,7 +219,7 @@ describe("AuthProvider: a session that ended", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
-    render(<AuthProvider><Ended /></AuthProvider>);
+    renderEnded();
     await screen.findByText("anonymous");
   });
 });

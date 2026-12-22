@@ -1,3 +1,4 @@
+import { AuthCtx } from "../auth/useAuth";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -5,6 +6,8 @@ import { CostEntryDetailPage } from "./CostEntryDetailPage";
 import * as api from "../api/endpoints";
 import { ApiError } from "../api/client";
 import type { CostEntry } from "../api/types";
+
+const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
 
 vi.mock("../api/endpoints", () => ({ getCostEntry: vi.fn(), updateCostEntry: vi.fn(), confirmCostEntry: vi.fn(), rejectCostEntry: vi.fn(), createCostEntryCorrection: vi.fn(), listCostCategories: vi.fn(), listProperties: vi.fn(), listInvoiceDocuments: vi.fn() }));
 const entry: CostEntry = {
@@ -27,9 +30,9 @@ beforeEach(() => {
   vi.mocked(api.createCostEntryCorrection).mockResolvedValue({ ...entry, id: "new-cost" });
 });
 function show() {
-  render(<MemoryRouter initialEntries={["/kosten/cost"]}><Routes>
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/kosten/cost"]}><Routes>
     <Route path="/kosten/:entryId" element={<CostEntryDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></AuthCtx.Provider>);
 }
 const expectedBody = {
   gross_amount: "100.00", vat_amount: "0.00", vat_rate: "0.00", invoice_date: "2026-12-15",
@@ -140,9 +143,9 @@ function chain(...items: CostEntry[]) {
   vi.mocked(api.getCostEntry).mockImplementation(async id => structuredClone(items.find(item => item.id === id) ?? entry));
 }
 function showAt(id: string) {
-  render(<MemoryRouter initialEntries={[`/kosten/${id}`]}><Routes>
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={[`/kosten/${id}`]}><Routes>
     <Route path="/kosten/:entryId" element={<CostEntryDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></AuthCtx.Provider>);
 }
 it("tells a rejected correction that the confirmed version counts and corrects from that version (#991)", async () => {
   chain(confirmed, rejected);

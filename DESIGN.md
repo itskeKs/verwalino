@@ -954,10 +954,14 @@ New screens follow these page structures and use a German noun as their `h1`.
   first, the single primary action last, labelled "+ Neues Objekt" (legacy) or an icon `Button` "Neues Mandat".
 - **List page** (`PropertiesPage.tsx`, `MandatePage.tsx`): header, optional import panel, `ListSearch`
   (explicit "Suchen" submit), error line, inline create/edit card, table card, "Weitere laden" for the
-  next cursor page. Empty and loading text replace the table (see [States](#states)).
-- **Detail page** (`PropertyDetailPage.tsx`, `MandateDetailPage.tsx`): back link ("← Alle Objekte";
-  kit pages use an `ArrowLeft` icon link), `h1` (kit pages put a `Badge` beside it), action buttons, then
-  stacked cards, each with an `h2` or `CardTitle`: key-value `info-table` first, then related lists and
+  next cursor page. Clearing the search field immediately restores the first page. Lists with detail pages store
+  the submitted search in their history entry for the current user and organization. Free text never
+  enters the navigation URL. Empty and loading text replace the table (see [States](#states)).
+- **Detail page** (`PropertyDetailPage.tsx`, `MandateDetailPage.tsx`): back link ("← Alle Objekte"
+  or an `ArrowLeft` icon link on kit pages). Returning from a row restores the submitted search and
+  filters. A direct visit links back to the bare list. The header has an `h1` and action buttons.
+  Kit pages put a `Badge` beside the heading. Stacked cards follow, each with an `h2` or `CardTitle`.
+  The key-value `info-table` comes first, then related lists and
   panels, each with its own "+ Neue ..." action. Loading replaces the page only on its first load
   (`if (loading && !data) return <p>Lade…</p>`). The property, person and unit detail pages retain
   loaded data and mounted panels during a save refresh. These six save surfaces disable browser

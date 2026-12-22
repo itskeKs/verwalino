@@ -25,9 +25,13 @@ Synthetic [before/after captures](../../DESIGN.md) show the affected selectors.
 ## Returning from a detail page
 
 Properties, people, team rights and both building and contact data domain lists
-keep the search submitted with „Suchen“ in the URL as `q`. Submitting an empty
-field removes `q` and shows the unfiltered first page. Opening the list from
-the navigation starts with an empty search.
+store the search submitted with „Suchen“ in the current history entry. Each
+submission replaces that entry. Reload and browser Back and Forward restore
+the search for the same user and organization. Free text stays out of the
+list address and links. The list discards an incoming `q` parameter.
+Clearing the field, including with ×, immediately shows the unfiltered first
+page. Opening the list from the navigation starts with an empty search.
+Signing out replaces the current entry with the app’s start address.
 
 Opening a row and following the detail page’s back link restores the first
 page of matches, including after visiting a unit and returning to its property.

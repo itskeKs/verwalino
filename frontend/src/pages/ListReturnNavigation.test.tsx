@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import * as endpoints from "../api/endpoints";
+import { AuthProvider } from "../auth/AuthContext";
+import { AuthCtx, useAuth, type AuthContextValue } from "../auth/useAuth";
+import { listRoutePaths } from "../lib/listNavigation.test-support";
+import { openItemsSessionKey } from "../lib/openItemsNavigation";
 import { PropertiesPage } from "./PropertiesPage";
 import { PropertyDetailPage } from "./PropertyDetailPage";
 import { UnitDetailPage } from "./UnitDetailPage";
@@ -23,7 +28,9 @@ import { SettlementDetailPage } from "./SettlementDetailPage";
 import { BankAccountsPage } from "./BankAccountsPage";
 import { BankTransactionsPage } from "./BankTransactionsPage";
 
-vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: "OWNER_ADMIN", user_id: "user", organization_id: "org" } }) }));
+const session = { role: "OWNER_ADMIN", user_id: "user", organization_id: "org" };
+const auth: AuthContextValue = { loading: false, session, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
+const sessionKey = openItemsSessionKey(session);
 vi.mock("../components/AttachmentsPanel", () => ({ AttachmentsPanel: () => null }));
 vi.mock("../components/DsgvoPanel", () => ({ DsgvoPanel: () => null }));
 vi.mock("../components/MeterPanel", () => ({ MeterPanel: () => null }));
@@ -78,33 +85,33 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const routes = [
-  { path: "/objekte", list: PropertiesPage, detail: PropertyDetailPage, param: "propertyId", back: /Alle Objekte/, search: "Objekte suchen" },
-  { path: "/personen", list: PersonsPage, detail: PersonDetailPage, param: "personId", back: /Alle Personen/, search: "Personen suchen" },
-  { path: "/berechtigungen/teamrechte", list: AccountingScopesPage, detail: AccountingScopesPage, param: "scopeId", back: /Alle Teamrechte/, search: "Bereiche suchen" },
-  { path: "/gebaeudedaten-rechte", list: PropertyDataDomainsPage, detail: PropertyDataDomainsPage, param: "domainId", back: /Zurück zu den Datenbereichen/, search: "Datenbereiche suchen" },
-  { path: "/kontaktdaten-rechte", list: PersonDataDomainsPage, detail: PersonDataDomainsPage, param: "domainId", back: /Zurück zu den Datenbereichen/, search: "Datenbereiche suchen" },
-  { path: "/zahlungen", list: PaymentsPage, detail: PaymentDetailPage, param: "paymentId", back: /Alle Zahlungen/, filter: "status=draft" },
-  { path: "/kosten", list: CostEntriesPage, detail: CostEntryDetailPage, param: "entryId", back: /Alle Kostenpositionen/, filter: "status=needs_review" },
-  { path: "/versammlungen", list: MeetingsPage, detail: MeetingDetailPage, param: "meetingId", back: /Alle Versammlungen/, filter: "status=PLANNED" },
-  { path: "/mahnungen", list: DunningNoticesPage, detail: DunningNoticeDetailPage, param: "dunningId", back: /Alle Mahnungen/, filter: "status=draft" },
-  { path: "/abrechnungen", list: SettlementsPage, detail: SettlementDetailPage, param: "runId", back: /Alle Abrechnungen/, filter: "status=finalized" },
-  { path: "/bankkonten", list: BankAccountsPage, detail: BankTransactionsPage, param: "id", suffix: "/umsaetze", back: /Bankkonten/, filter: "ohne_abrechnungskreis=1" },
+  { path: listRoutePaths.PropertiesPage, list: PropertiesPage, detail: PropertyDetailPage, param: "propertyId", back: /Alle Objekte/, search: "Objekte suchen" },
+  { path: listRoutePaths.PersonsPage, list: PersonsPage, detail: PersonDetailPage, param: "personId", back: /Alle Personen/, search: "Personen suchen" },
+  { path: listRoutePaths.AccountingScopesPage, list: AccountingScopesPage, detail: AccountingScopesPage, param: "scopeId", back: /Alle Teamrechte/, search: "Bereiche suchen" },
+  { path: listRoutePaths.PropertyDataDomainsPage, list: PropertyDataDomainsPage, detail: PropertyDataDomainsPage, param: "domainId", back: /Zurück zu den Datenbereichen/, search: "Datenbereiche suchen" },
+  { path: listRoutePaths.PersonDataDomainsPage, list: PersonDataDomainsPage, detail: PersonDataDomainsPage, param: "domainId", back: /Zurück zu den Datenbereichen/, search: "Datenbereiche suchen" },
+  { path: listRoutePaths.PaymentsPage, list: PaymentsPage, detail: PaymentDetailPage, param: "paymentId", back: /Alle Zahlungen/, filter: "status=draft" },
+  { path: listRoutePaths.CostEntriesPage, list: CostEntriesPage, detail: CostEntryDetailPage, param: "entryId", back: /Alle Kostenpositionen/, filter: "status=needs_review" },
+  { path: listRoutePaths.MeetingsPage, list: MeetingsPage, detail: MeetingDetailPage, param: "meetingId", back: /Alle Versammlungen/, filter: "status=PLANNED" },
+  { path: listRoutePaths.DunningNoticesPage, list: DunningNoticesPage, detail: DunningNoticeDetailPage, param: "dunningId", back: /Alle Mahnungen/, filter: "status=draft" },
+  { path: listRoutePaths.SettlementsPage, list: SettlementsPage, detail: SettlementDetailPage, param: "runId", back: /Alle Abrechnungen/, filter: "status=finalized" },
+  { path: listRoutePaths.BankAccountsPage, list: BankAccountsPage, detail: BankTransactionsPage, param: "id", suffix: "/umsaetze", back: /Bankkonten/, filter: "ohne_abrechnungskreis=1" },
 ];
 
 function Navigation({ path }: { path: string }) {
   const location = useLocation();
   const navigate = useNavigate();
-  return <><output data-testid="location">{location.pathname}{location.search}</output><Link to={path}>List navigation</Link><button onClick={() => navigate(-1)}>Browser back</button><button onClick={() => navigate(1)}>Browser forward</button></>;
+  return <><output data-testid="location">{location.pathname}{location.search}</output><output data-testid="location-state">{JSON.stringify(location.state ?? null)}</output><Link to={path}>List navigation</Link><Link to="/">Start navigation</Link><button onClick={() => navigate(-1)}>Browser back</button><button onClick={() => navigate(1)}>Browser forward</button></>;
 }
 
 function show(route: typeof routes[number], initial: string | { pathname: string; state: unknown }) {
   const List = route.list;
   const Detail = route.detail;
-  render(<MemoryRouter initialEntries={[initial]}><Navigation path={route.path} /><Routes>
+  render(<MemoryRouter initialEntries={[initial]}><AuthCtx.Provider value={auth}><Navigation path={route.path} /><Routes>
     <Route path={route.path} element={<List />} />
     <Route path={route.path + "/:" + route.param + (route.suffix ?? "")} element={<Detail />} />
     <Route path="/objekte/:propertyId/einheiten/:unitId" element={<UnitDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></AuthCtx.Provider></MemoryRouter>);
 }
 
 function row(path: string) {
@@ -116,21 +123,32 @@ async function openRow(path: string) {
 }
 
 it.each(routes)("returns to the searched or filtered $path list", async route => {
-  const query = route.filter ?? "q=Sonnenhof";
-  const listAddress = route.path + "?" + query;
+  const listAddress = route.path + (route.filter ? "?" + route.filter : "");
   const selected = route.path + "/match" + (route.suffix ?? "");
   const excluded = route.path + "/other" + (route.suffix ?? "");
   show(route, listAddress);
   await waitFor(() => expect(row(selected)).toBeInTheDocument());
+  if (route.search) {
+    await submitSearch(route.search, "Sonnenhof", excluded);
+    expect(screen.getByTestId("location").textContent).toBe(listAddress);
+  }
   expect(row(excluded)).toBeUndefined();
-  if (route.search) expect(screen.getByRole("searchbox", { name: route.search })).toHaveValue("Sonnenhof");
   await openRow(selected);
-  fireEvent.click(await screen.findByRole("link", { name: route.back }));
+  expect(screen.getByTestId("location-state")).not.toHaveTextContent("q=");
+  const back = await screen.findByRole("link", { name: route.back });
+  expect(back).toHaveAttribute("href", listAddress);
+  fireEvent.click(back);
   await waitFor(() => expect(row(selected)).toBeInTheDocument());
   expect(screen.getByTestId("location")).toHaveTextContent(listAddress);
   expect(row(excluded)).toBeUndefined();
   if (route.search) expect(screen.getByRole("searchbox", { name: route.search })).toHaveValue("Sonnenhof");
 });
+
+async function submitSearch(label: string, value: string, excluded: string) {
+  fireEvent.change(screen.getByRole("searchbox", { name: label }), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Suchen" }));
+  await waitFor(() => expect(row(excluded)).toBeUndefined());
+}
 
 it("submits and clears the property query, keeps other URL parameters and restores on browser navigation", async () => {
   show(routes[0], "/objekte?tab=example");
@@ -139,25 +157,28 @@ it("submits and clears the property query, keeps other URL parameters and restor
   fireEvent.change(search, { target: { value: " Sonnenhof " } });
   fireEvent.click(screen.getByRole("button", { name: "Suchen" }));
   await waitFor(() => expect(row("/objekte/other")).toBeUndefined());
-  expect(screen.getByTestId("location")).toHaveTextContent("/objekte?tab=example&q=Sonnenhof");
+  expect(screen.getByTestId("location").textContent).toBe("/objekte?tab=example");
   await openRow("/objekte/match");
   fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
   expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("Sonnenhof");
   fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
   fireEvent.click(await screen.findByRole("link", { name: /Alle Objekte/ }));
+  // Native search input clear dispatches a change with an empty value.
   fireEvent.change(screen.getByRole("searchbox", { name: "Objekte suchen" }), { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: "Suchen" }));
   await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/objekte\?tab=example$/);
 });
 
 it("forwards the list address through a unit hop and resets it via list navigation", async () => {
-  show(routes[0], "/objekte?q=Sonnenhof");
+  show(routes[0], "/objekte");
+  await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
+  await submitSearch("Objekte suchen", "Sonnenhof", "/objekte/other");
   await openRow("/objekte/match");
   await openRow("/objekte/match/einheiten/unit");
   fireEvent.click(await screen.findByRole("link", { name: /← Sonnenhof/ }));
   fireEvent.click(await screen.findByRole("link", { name: /Alle Objekte/ }));
-  expect(screen.getByTestId("location")).toHaveTextContent("/objekte?q=Sonnenhof");
+  expect(screen.getByTestId("location").textContent).toBe("/objekte");
+  expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("Sonnenhof");
   fireEvent.click(screen.getByRole("link", { name: "List navigation" }));
   expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("");
   await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
@@ -165,9 +186,11 @@ it("forwards the list address through a unit hop and resets it via list navigati
 
 it.each([
   { pathname: "/objekte/match", state: null },
-  { pathname: "/objekte/match", state: { listReturn: { pathname: "/personen", search: "?q=Sonnenhof" } } },
-  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "//invalid" } } },
-  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "?q=broken#hash" } } },
+  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "?tab=example", sessionKey: "foreign:user:OWNER_ADMIN" }, listSearch: { pathname: "/objekte", sessionKey, query: "Sonnenhof" } } },
+  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "?tab=example" } } },
+  { pathname: "/objekte/match", state: { listReturn: { pathname: "/personen", search: "?q=Sonnenhof", sessionKey } } },
+  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "//invalid", sessionKey } } },
+  { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "?q=broken#hash", sessionKey } } },
 ])("returns a deep or unrelated property entry to the bare list (%j)", async entry => {
   show(routes[0], entry);
   fireEvent.click(await screen.findByRole("link", { name: /Alle Objekte/ }));
@@ -192,10 +215,120 @@ it("retains the filtered bank list when opening imports from either row action",
   expect(row("/bankkonten/other/umsaetze")).toBeUndefined();
 });
 
-it("removes an explicitly empty query from the list address on submission", async () => {
-  show(routes[0], "/objekte?q=&tab=example");
+
+it("removes an incoming free-text parameter without searching for it", async () => {
+  show(routes[0], "/objekte?q=Sonnenhof&tab=example");
   await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
   expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("");
-  fireEvent.click(screen.getByRole("button", { name: "Suchen" }));
-  expect(screen.getByTestId("location")).toHaveTextContent(/^\/objekte\?tab=example$/);
+  expect(screen.getByTestId("location").textContent).toBe("/objekte?tab=example");
+  expect(api.get).not.toHaveBeenCalledWith("/api/properties/page?q=Sonnenhof", expect.anything());
+});
+
+it("preserves filters but discards a legacy free-text parameter on a filter-only list", async () => {
+  const route = routes[6];
+  show(route, "/kosten?q=Sonnenhof&status=needs_review");
+  await waitFor(() => expect(row("/kosten/match")).toBeInTheDocument());
+  expect(row("/kosten/other")).toBeUndefined();
+  expect(screen.getByTestId("location").textContent).toBe("/kosten?status=needs_review");
+  await openRow("/kosten/match");
+  const back = await screen.findByRole("link", { name: route.back });
+  expect(back).toHaveAttribute("href", "/kosten?status=needs_review");
+  fireEvent.click(back);
+  expect(screen.getByTestId("location").textContent).toBe("/kosten?status=needs_review");
+});
+
+it("discards another session's filter-only return address", async () => {
+  const route = routes[6];
+  show(route, { pathname: "/kosten/match", state: { listReturn: {
+    pathname: "/kosten", search: "?status=needs_review", sessionKey: "org:foreign:OWNER_ADMIN",
+  } } });
+  const back = await screen.findByRole("link", { name: route.back });
+  expect(back).toHaveAttribute("href", "/kosten");
+  fireEvent.click(back);
+  await waitFor(() => expect(row("/kosten/other")).toBeInTheDocument());
+});
+
+it("replaces the list entry after each submitted search", async () => {
+  const { history, location } = window;
+  const previous = { state: history.state, url: location.href };
+  const mount = () => render(<BrowserRouter><AuthCtx.Provider value={auth}><PropertiesPage /></AuthCtx.Provider></BrowserRouter>);
+  try {
+    history.replaceState(null, "", "/objekte");
+    const length = history.length;
+    const view = mount();
+    for (let i = 0; i < 3; i++) {
+      await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
+      await submitSearch("Objekte suchen", "Sonnenhof", "/objekte/other");
+      if (i < 2) fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    }
+    expect(history.length).toBe(length);
+    expect(location.search).toBe("");
+    view.unmount();
+    mount();
+    await waitFor(() => expect(row("/objekte/match")).toBeInTheDocument());
+    expect(screen.getByRole("searchbox")).toHaveValue("Sonnenhof");
+    expect(row("/objekte/other")).toBeUndefined();
+  } finally {
+    history.replaceState(previous.state, "", previous.url);
+  }
+});
+
+it.each([
+  { sessionKey: "foreign:user:OWNER_ADMIN", query: "Sonnenhof" },
+  { sessionKey: "org:foreign:OWNER_ADMIN", query: "Sonnenhof" },
+  { sessionKey, query: 42 },
+  { sessionKey, query: "x".repeat(101) },
+])("ignores invalid search state on a list and on its detail (%j)", async invalid => {
+  const listSearch = { pathname: "/objekte", ...invalid };
+  show(routes[0], { pathname: "/objekte", state: { listSearch } });
+  await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
+  expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("");
+  cleanup();
+  show(routes[0], { pathname: "/objekte/match", state: { listReturn: { pathname: "/objekte", search: "?q=Sonnenhof&tab=example", sessionKey }, listSearch } });
+  const back = await screen.findByRole("link", { name: /Alle Objekte/ });
+  expect(back).toHaveAttribute("href", "/objekte?tab=example");
+  fireEvent.click(back);
+  expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("");
+  await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
+});
+
+function SignedInPersons() {
+  const { session, loading, login, logout } = useAuth();
+  if (loading) return null;
+  if (!session) return <button onClick={() => void login("second@example.test", "secret")}>Sign in B</button>;
+  return <><button onClick={() => void logout()}>Sign out</button><Routes>
+    <Route path="/personen" element={<PersonsPage />} />
+    <Route path="/" element={<p>Start</p>} />
+  </Routes></>;
+}
+
+it("clears the signed-out address and ignores A's older submitted search when B signs in on the same tab", async () => {
+  vi.spyOn(endpoints, "getCurrentSession").mockResolvedValue(session);
+  vi.spyOn(endpoints, "logout").mockResolvedValue(undefined);
+  vi.spyOn(endpoints, "login").mockResolvedValue({ ...session, user_id: "second" });
+  render(<MemoryRouter initialEntries={["/personen"]}><AuthProvider><Navigation path="/personen" /><SignedInPersons /></AuthProvider></MemoryRouter>);
+  await waitFor(() => expect(row("/personen/other")).toBeInTheDocument());
+  await submitSearch("Personen suchen", "Sonnenhof", "/personen/other");
+  fireEvent.click(screen.getByRole("link", { name: "Start navigation" }));
+  await screen.findByText("Start");
+  fireEvent.click(screen.getByRole("link", { name: "List navigation" }));
+  await waitFor(() => expect(row("/personen/other")).toBeInTheDocument());
+  await submitSearch("Personen suchen", "Sonnenhof", "/personen/other");
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  const signIn = await screen.findByRole("button", { name: "Sign in B" });
+  expect(screen.getByTestId("location").textContent).toBe("/");
+  expect(screen.getByTestId("location-state").textContent).toBe("null");
+  fireEvent.click(signIn);
+  await screen.findByText("Start");
+  fireEvent.click(screen.getByRole("link", { name: "List navigation" }));
+  await waitFor(() => expect(row("/personen/other")).toBeInTheDocument());
+  expect(screen.getByRole("searchbox", { name: "Personen suchen" })).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  await screen.findByText("Start");
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/personen"));
+  expect(screen.getByTestId("location-state")).toHaveTextContent("Sonnenhof");
+  expect(screen.getByRole("searchbox", { name: "Personen suchen" })).toHaveValue("");
+  await waitFor(() => expect(row("/personen/other")).toBeInTheDocument());
 });

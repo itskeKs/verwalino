@@ -632,20 +632,20 @@ const exampleUnit: Unit = {
 };
 
 describe("Teilungserklärung entry points and legal shares", () => {
-  function renderWithRole(children: ReactNode, role = "CLERK") {
+  function renderWithRole(children: ReactNode, role = "CLERK", path = "/") {
     vi.spyOn(declarationApi, "getCurrentSession").mockResolvedValue({
       user_id: "user-1",
       organization_id: "org-1",
       role,
     });
     vi.spyOn(declarationApi, "getMyOrganization").mockResolvedValue({ id: "org-1", name: "Test" });
-    return render(<AuthProvider>{children}</AuthProvider>);
+    return render(<MemoryRouter initialEntries={[path]}><AuthProvider>{children}</AuthProvider></MemoryRouter>);
   }
 
   it("offers a new-property import from the property list", async () => {
     vi.spyOn(declarationApi, "listProperties").mockResolvedValue([]);
     renderWithRole(
-      <MemoryRouter><PropertiesPage /></MemoryRouter>,
+      <PropertiesPage />,
     );
 
     expect(await screen.findByRole("link", { name: "Teilungserklärung importieren" })).toHaveAttribute(
@@ -659,9 +659,8 @@ describe("Teilungserklärung entry points and legal shares", () => {
     vi.spyOn(declarationApi, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [{ id: "doc-1", doc_type: "DECLARATION", title: "TE", document_date: null, deed_reference: null, page_count: 1, archived_at: null }], document_relations: [], rules_by_topic: { HEATING: [] }, open_rule_topics: [] });
     const updateUnitSpy = vi.spyOn(declarationApi, "updateUnit").mockResolvedValue(exampleUnit);
     renderWithRole(
-      <MemoryRouter initialEntries={["/objekte/property-1"]}>
-        <Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>
-      </MemoryRouter>,
+      <Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>,
+      "CLERK", "/objekte/property-1",
     );
 
     expect(await screen.findByText("95,464 / 1.000.000")).toBeVisible();
@@ -679,7 +678,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
 
   it("does not expose property write actions to read-only users", async () => {
     vi.spyOn(api, "get").mockResolvedValue({ items: [exampleProperty], next_cursor: null });
-    renderWithRole(<MemoryRouter><PropertiesPage /></MemoryRouter>, "READ_ONLY");
+    renderWithRole(<PropertiesPage />, "READ_ONLY");
     expect((await screen.findAllByRole("link", { name: "Talstraße 112" }))[0]).toBeVisible();
     expect(screen.queryByRole("link", { name: "Teilungserklärung importieren" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Bearbeiten" })).toBeNull();
@@ -689,7 +688,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
     vi.spyOn(declarationApi, "getProperty").mockResolvedValue(exampleProperty);
     vi.spyOn(declarationApi, "listUnits").mockResolvedValue([exampleUnit]);
     vi.spyOn(declarationApi, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });
-    renderWithRole(<MemoryRouter initialEntries={["/objekte/property-1"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>, "READ_ONLY");
+    renderWithRole(<Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>, "READ_ONLY", "/objekte/property-1");
 
     expect(await screen.findByRole("link", { name: "Dokumente & Wissen öffnen" })).toHaveAttribute("href", "/objekte/property-1/wissen");
     expect(screen.queryByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toBeNull();

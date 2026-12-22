@@ -1,4 +1,6 @@
 """Property list paging and bounded filters through the real UI."""
+import re
+
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
@@ -49,7 +51,9 @@ def open_and_return(browser_world, name):
     async def run():
         page = browser_world.page
         await page.get_by_role("link", name=name, exact=True).click()
-        await page.get_by_role("link", name="← Alle Objekte", exact=True).click()
+        back = page.get_by_role("link", name="← Alle Objekte", exact=True)
+        await expect(back).to_have_attribute("href", "/objekte")
+        await back.click()
     browser_world.run(run())
 
 
@@ -59,7 +63,10 @@ def restored_search(browser_world, name):
         page = browser_world.page
         await expect(field(page, "Objekte suchen")).to_have_value(name)
         await expect(page.locator("tbody tr")).to_have_count(1)
-        await expect(page.get_by_role("link", name=name, exact=True)).to_be_visible()
+        await expect(page).to_have_url(re.compile(r"/objekte$"))
+        row = page.get_by_role("link", name=name, exact=True)
+        await expect(row).to_have_attribute("href", re.compile(r"^/objekte/[^/?#]+$"))
+        await expect(row).to_be_visible()
     browser_world.run(run())
 
 
@@ -68,12 +75,11 @@ def mobile_property_list(browser_world):
     browser_world.run(resize_window(browser_world.page, 360, 800))
 
 
-@when("the manager clears the property search")
+@when("the manager empties the property search without submitting")
 def clear_search(browser_world):
     async def run():
         page = browser_world.page
         await field(page, "Objekte suchen").fill("")
-        await button(page.get_by_role("search"), "Suchen").click()
     browser_world.run(run())
 
 

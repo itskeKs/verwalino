@@ -1,5 +1,5 @@
 import { ListBackLink } from "../components/ListBackLink";
-import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
 import { formatDate, formatDateTime } from "../lib/format";
 import { ScopeControl } from "../components/ScopeControl";
@@ -90,7 +90,7 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
 
 function ScopeList() {
   const listReturnState = useListReturnState();
-  const page = useUrlPagedList<Scope>("/api/accounting-scopes/page");
+  const page = useHistoryPagedList<Scope>("/api/accounting-scopes/page");
   return <>
     <CreateScope onCreated={page.reload} />
     <ListSearch label="Bereiche suchen" initialValue={page.query} onSearch={page.setQuery} />

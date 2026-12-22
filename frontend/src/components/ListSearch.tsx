@@ -4,7 +4,11 @@ export function ListSearch({ label, onSearch, initialValue = "" }: { label: stri
   const [value, setValue] = useState(initialValue);
   useEffect(() => { setValue(initialValue); }, [initialValue]);
   return <form role="search" className="list-search" onSubmit={event => { event.preventDefault(); onSearch(value.trim()); }}>
-    <label>{label}<input type="search" value={value} maxLength={100} onChange={event => setValue(event.target.value)} /></label>
+    <label>{label}<input type="search" value={value} maxLength={100} onChange={event => {
+      const next = event.target.value;
+      setValue(next);
+      if (next === "") onSearch("");
+    }} /></label>
     <button className="btn" type="submit">Suchen</button>
   </form>;
 }

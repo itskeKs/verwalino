@@ -1,7 +1,7 @@
 import { Link, type LinkProps } from "react-router-dom";
-import { useListReturnAddress } from "../lib/listNavigation";
+import { useListReturnLink } from "../lib/listNavigation";
 
-export function ListBackLink({ to, ...props }: Omit<LinkProps, "to"> & { to: string }) {
-  const address = useListReturnAddress(to);
-  return <Link {...props} to={address} />;
+export function ListBackLink({ to, ...props }: Omit<LinkProps, "to" | "state"> & { to: string }) {
+  const link = useListReturnLink(to);
+  return <Link {...props} {...link} />;
 }

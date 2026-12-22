@@ -8,9 +8,11 @@
  * probe can say the session ended instead of showing a plain sign-in (issue #779).
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { isStandaloneAuthPath } from "./publicAuthPaths";
 import { AuthCtx, type AuthState } from "./useAuth";
 
 const HELD_SESSION_KEY = "verwalino.session-held";
@@ -40,6 +42,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session: null,
   });
 
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const leaveEndedSession = useEffectEvent(() => {
+    if (!isStandaloneAuthPath(pathname) && pathname !== "/setup") {
+      navigate("/", { replace: true, state: null });
+    }
+  });
+
   // On mount: probe the backend to see if the session cookie is still valid.
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         // 401 means not authenticated -- that is expected.
         if (!cancelled) {
-          setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
+          const sessionEnded = refusedSession(err);
+          if (sessionEnded) leaveEndedSession();
+          setState({ loading: false, session: null, sessionEnded });
         }
         // Rethrow unexpected errors so they surface.
         if (err instanceof ApiError && err.status !== 401) {
@@ -88,8 +100,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutFn = useCallback(async () => {
     await endpoints.logout();
     noteSession(false);
+    navigate("/", { replace: true, state: null });
     setState({ loading: false, session: null });
-  }, []);
+  }, [navigate]);
 
   const reloadSessionFn = useCallback(async () => {
     try {
@@ -97,9 +110,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       noteSession(true);
       setState({ loading: false, session });
     } catch (err) {
+      navigate("/", { replace: true, state: null });
       setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
     }
-  }, []);
+  }, [navigate]);
 
   return (
     <AuthCtx.Provider
