@@ -1003,8 +1003,8 @@ link per member.
 
 | Joint correction | 1280 px | 360 px |
 | --- | --- | --- |
-| Before, tenant correction actions (synthetic API responses) | [1280 px](docs/assets/design/settlement-correction-group/before-1280.png) | [360 px](docs/assets/design/settlement-correction-group/before-360.png) |
-| Joint comparison (synthetic API responses) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
+| Before, correction draft of the first tenant with „Korrekturen gemeinsam finalisieren“ beside „Finalisieren“ | [1280 px](docs/assets/design/settlement-correction-group/before-1280.png) | [360 px](docs/assets/design/settlement-correction-group/before-360.png) |
+| Joint comparison after „Gemeinsam prüfen“: 49,59 € and 50,41 € become 39,67 € and 40,33 € (dialog scrolled to the comparison at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
 
 Readers can review saved results and evidence. Creation, editing, calculation,
 preview, finalization and correction controls are hidden for them. A missing
