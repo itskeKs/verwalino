@@ -18,6 +18,7 @@ QA_FINALIZATION_MARGIN_SECONDS = 10
 # The longest a session cookie can be valid, whatever an operator configures (issue #976): a sign-out is recorded
 # until a token issued at the same moment could no longer verify under any permitted maximum age, so raising
 # `session_max_age_seconds` later cannot make a signed-out token valid again. A larger value is refused at start-up.
+# Sign-out verifies a session cookie through this ceiling independently of the configured maximum age (issue #1365).
 SESSION_MAX_AGE_CEILING_SECONDS = 30 * 24 * 3600
 
 
