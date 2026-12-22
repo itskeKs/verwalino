@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { MasterDataEditor } from "../components/MasterDataEditor";
@@ -248,4 +249,14 @@ it("editor blocks duplicate writes and ignores a completion after its route gene
   expect(onSaved).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Anderes Objekt" })).toBeEnabled();
+});
+
+it("returns focus to mandate editing when dismissed", async () => {
+  const user = userEvent.setup();
+  setup(); mount("/mandate/mandate", <MandateDetailPage />, "OWNER_ADMIN", "/mandate/:mandateId");
+  const opener = await screen.findByRole("button", { name: "Mandat bearbeiten" });
+  await user.click(opener);
+  expect(screen.getByRole("dialog", { name: "Mandat bearbeiten" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
 });

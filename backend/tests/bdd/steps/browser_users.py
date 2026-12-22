@@ -2,7 +2,9 @@
 from urllib.parse import urlsplit
 
 from playwright.async_api import expect
-from pytest_bdd import then, when
+from pytest_bdd import parsers, then, when
+
+from tests.bdd.steps.browser_common import browser_step, button
 
 EMAIL = "team-audit@example.invalid"
 NAME = "Katharina Muster-Beispielhausen"
@@ -113,3 +115,50 @@ def duplicate_retains_inputs(browser_world):
             await expect(form.locator(selector)).to_have_value(value)
         await expect(form.get_by_role("button", name="Benutzer anlegen", exact=True)).to_be_enabled()
     browser_world.run(run())
+
+
+def second_edit(page):
+    return button(page, "Benutzer bearbeiten").nth(1)
+
+
+@when(parsers.parse("the administrator tabs to the second user edit button in {design} at {width:d} pixels"))
+def tab_to_second_user(browser_world, world, request, design, width):
+    client = world.actor
+    original = world.look(client, "/api/auth/preferences")
+    assert original.status_code == 200
+    request.addfinalizer(lambda: world.run(client.patch("/api/auth/preferences", json=original.json())))
+    assert world.act("PATCH", "/api/auth/preferences", json={"design_theme": design}).status_code == 200
+
+    async def run():
+        page = browser_world.page
+        await page.set_viewport_size({"width": width, "height": 900})
+        await browser_world.visit("/users")
+        await expect(page.locator(".app-layout")).to_have_attribute("data-design-theme", design)
+        await expect(second_edit(page)).to_be_enabled()
+        await button(page, "Zweiten Faktor zurücksetzen").first.focus()
+        await page.keyboard.press("Tab")
+        await expect(second_edit(page)).to_be_focused()
+
+    browser_world.run(run())
+
+
+@then("Escape, Cancel and the close icon each return focus to the edit button and Tab continues in that row")
+@browser_step
+async def close_user_editor(browser_world):
+    page = browser_world.page
+    dialog = page.get_by_role("dialog", name="Benutzer bearbeiten")
+    for dismissal in ("Escape", "Abbrechen", "Schließen"):
+        await page.keyboard.press("Enter")
+        await expect(dialog).to_be_visible()
+        if dismissal == "Escape":
+            await page.keyboard.press("Escape")
+        else:
+            await page.keyboard.press("Shift+Tab")
+            if dismissal == "Abbrechen":
+                await page.keyboard.press("Shift+Tab")
+            await expect(button(dialog, dismissal)).to_be_focused()
+            await page.keyboard.press("Enter")
+        await expect(dialog).to_be_hidden()
+        await expect(second_edit(page)).to_be_focused()
+    await page.keyboard.press("Tab")
+    await expect(button(page, "Passwort zurücksetzen").nth(1)).to_be_focused()

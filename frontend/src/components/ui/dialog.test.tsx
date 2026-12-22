@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
+
+function Rows({ onCloseAutoFocus, conditional = false }: { onCloseAutoFocus?: (event: Event) => void; conditional?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [secondRow, setSecondRow] = useState<"enabled" | "removed" | "disabled">("enabled");
+  return <main>
+    <h1>Konten</h1>
+    <div><button onClick={() => setOpen(true)}>Bearbeiten</button></div>
+    {secondRow !== "removed" && <div><button disabled={secondRow === "disabled"} onClick={() => setOpen(true)}>Bearbeiten</button></div>}
+    <button>Weiter</button>
+    {(!conditional || open) && <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogTitle>Bearbeiten</DialogTitle>
+        <DialogDescription>Kontodaten ändern</DialogDescription>
+        <form onSubmit={event => { event.preventDefault(); setOpen(false); }}>
+          <label>Name<input /></label>
+          <button type="submit">Speichern</button>
+          <button type="button" onClick={() => setOpen(false)}>Abbrechen</button>
+          <button type="button" onClick={() => { setSecondRow("removed"); setOpen(false); }}>Entfernen</button>
+          <button type="button" onClick={() => { setSecondRow("disabled"); setOpen(false); }}>Deaktivieren</button>
+        </form>
+      </DialogContent>
+    </Dialog>}
+  </main>;
+}
+
+async function openSecondRow(user: ReturnType<typeof userEvent.setup>) {
+  const second = screen.getAllByRole("button", { name: "Bearbeiten" })[1];
+  await user.tab();
+  await user.tab();
+  expect(second).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const dialog = screen.getByRole("dialog", { name: "Bearbeiten" });
+  expect(within(dialog).getByLabelText("Name")).toHaveFocus();
+  return { second, dialog };
+}
+
+it.each(["Escape", "Abbrechen", "Schließen", "overlay", "Speichern"])("returns focus to the second row on %s and continues tabbing", async dismissal => {
+  const user = userEvent.setup();
+  render(<Rows />, { reactStrictMode: true });
+  const { second, dialog } = await openSecondRow(user);
+  if (dismissal === "Escape") await user.keyboard("{Escape}");
+  else if (dismissal === "overlay") await user.click(dialog.previousElementSibling!);
+  else await user.click(within(dialog).getByRole("button", { name: dismissal }));
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(second).toHaveFocus());
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Weiter" })).toHaveFocus();
+});
+
+it.each(["Entfernen", "Deaktivieren"])("focuses the main heading when the opener is unavailable after %s", async action => {
+  const user = userEvent.setup();
+  render(<Rows />, { reactStrictMode: true });
+  const { dialog } = await openSecondRow(user);
+  await user.click(within(dialog).getByRole("button", { name: action }));
+  expect(dialog).not.toBeInTheDocument();
+  const heading = screen.getByRole("heading", { name: "Konten" });
+  await waitFor(() => expect(heading).toHaveFocus());
+  expect(heading).toHaveAttribute("tabindex", "-1");
+});
+
+it("honors a caller that cancels close autofocus", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn((event: Event) => event.preventDefault());
+  render(<Rows onCloseAutoFocus={onClose} />, { reactStrictMode: true });
+  await openSecondRow(user);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(document.body).toHaveFocus();
+});
+
+it("preserves focus deliberately placed outside the closing dialog", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn(() => screen.getByRole("button", { name: "Weiter" }).focus());
+  render(<Rows onCloseAutoFocus={onClose} />, { reactStrictMode: true });
+  await openSecondRow(user);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "Weiter" })).toHaveFocus();
+});
+
+it("restores focus when the entire dialog root is conditionally unmounted", async () => {
+  const user = userEvent.setup();
+  render(<Rows conditional />, { reactStrictMode: true });
+  const { second, dialog } = await openSecondRow(user);
+  await user.keyboard("{Escape}");
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(second).toHaveFocus());
+});
