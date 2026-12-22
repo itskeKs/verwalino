@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AssignmentProposal, ExtractionRevision } from '../../api/intake';
@@ -15,8 +16,8 @@ const review: InvoiceReview = { id: 'review-1', assignment_proposal_id: proposal
 const props = { logicalId: 'logical', proposal, extraction, ready: true, parentBusy: false, parentGeneration: 0, onDenied: vi.fn() };
 async function fill() {
   await screen.findByLabelText('Belegart geprüft');
-  fireEvent.change(screen.getByLabelText('Belegart geprüft'), { target: { value: 'invoice' } });
-  fireEvent.change(screen.getByLabelText('Währung geprüft'), { target: { value: 'EUR' } });
+  chooseOption(screen.getByLabelText('Belegart geprüft'), 'invoice');
+  chooseOption(screen.getByLabelText('Währung geprüft'), 'EUR');
   fireEvent.change(screen.getByLabelText('Leistungszeitraum von'), { target: { value: '2026-09-01' } });
   fireEvent.change(screen.getByLabelText('Leistungszeitraum bis'), { target: { value: '2026-09-30' } });
   fireEvent.change(screen.getByLabelText('Begründung der Feldprüfung'), { target: { value: 'Verified against original' } });
@@ -27,7 +28,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); props.
 it('keeps type, currency and missing period explicit and resets acknowledgement after field edits', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json(empty))); render(<InvoiceReviewPanel {...props} />);
   expect(await screen.findByLabelText('Aussteller geprüft')).toHaveValue('Synthetic Utility');
-  expect(screen.getByLabelText('Belegart geprüft')).toHaveValue(''); expect(screen.getByLabelText('Währung geprüft')).toHaveValue('');
+  expect(nativeSelect(screen.getByLabelText('Belegart geprüft'))).toHaveValue(''); expect(nativeSelect(screen.getByLabelText('Währung geprüft'))).toHaveValue('');
   expect(screen.getByLabelText('Leistungszeitraum von')).toHaveValue('');
   expect(screen.getByLabelText('Umsatzsteuerbetrag (optional)')).toHaveValue('');
   await fill(); expect(screen.getByRole('button', { name: 'Feldprüfung speichern' })).toBeEnabled();
@@ -39,7 +40,7 @@ it('requires explicit credit signs and transmits exact decimal strings with unkn
   const requests: RequestInit[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(empty); }));
   render(<InvoiceReviewPanel {...props} />); await fill();
-  fireEvent.change(screen.getByLabelText('Belegart geprüft'), { target: { value: 'credit_note' } }); fireEvent.click(screen.getByRole('checkbox'));
+  chooseOption(screen.getByLabelText('Belegart geprüft'), 'credit_note'); fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button', { name: 'Feldprüfung speichern' })); await screen.findByText(/Gutschriften negative Beträge/); expect(requests).toHaveLength(0);
   fireEvent.change(screen.getByLabelText('Bruttobetrag geprüft'), { target: { value: '-119,00' } }); fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button', { name: 'Feldprüfung speichern' })); await screen.findByText(/Keine bestätigte Antwort/);
@@ -66,7 +67,7 @@ it('sends a credit note typed with the thousands dot as a negative decimal', asy
   const requests: RequestInit[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => { if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(empty); }));
   render(<InvoiceReviewPanel {...props} />); await fill();
-  fireEvent.change(screen.getByLabelText('Belegart geprüft'), { target: { value: 'credit_note' } });
+  chooseOption(screen.getByLabelText('Belegart geprüft'), 'credit_note');
   fireEvent.change(screen.getByLabelText('Bruttobetrag geprüft'), { target: { value: '-1.234,56' } }); fireEvent.change(screen.getByLabelText('Umsatzsteuerbetrag (optional)'), { target: { value: '-197,12' } });
   acknowledge(); fireEvent.click(screen.getByRole('button', { name: 'Feldprüfung speichern' }));
   await waitFor(() => expect(requests).toHaveLength(1)); expect(JSON.parse(String(requests[0].body))).toMatchObject({ gross_amount: '-1234.56', vat_amount: '-197.12', document_kind: 'credit_note' });

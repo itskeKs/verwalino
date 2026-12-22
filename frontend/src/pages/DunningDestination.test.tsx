@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -62,9 +63,9 @@ it("requires an explicit account selection when several accounts are eligible", 
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
   const select = await screen.findByLabelText("Zielkonto für die Zahlung");
-  expect(screen.getByRole("option", { name: /Mietkonto/ })).toBeTruthy();
-  expect(screen.getByRole("option", { name: /Zweitkonto/ })).toBeTruthy();
-  fireEvent.change(select, { target: { value: "b" } });
+  expect(screen.getByRole("option", { hidden: true, name: /Mietkonto/ })).toBeTruthy();
+  expect(screen.getByRole("option", { hidden: true, name: /Zweitkonto/ })).toBeTruthy();
+  chooseOption(select, "b");
   fireEvent.click(screen.getByRole("button", { name: "Mahnung ausgeben" }));
   await waitFor(() =>
     expect(api.post).toHaveBeenLastCalledWith("/api/dunning/notice/issue", { bank_account_id: "b" }),

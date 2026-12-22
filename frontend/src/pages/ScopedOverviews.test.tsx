@@ -1,5 +1,6 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { DashboardPage } from "./DashboardPage";
 import { FristenmonitorPage } from "./FristenmonitorPage";
@@ -30,10 +31,11 @@ it("changes monitor scope without retaining another scope's rows or accepting an
     .mockResolvedValueOnce([{ ...row, reference: "WEG-Frist", kind: "WEG_JAHRESABRECHNUNG" }]);
   render(<FristenmonitorPage />);
   await screen.findByRole("alert");
-  await screen.findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "rental" } });
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" }).closest(".form-full-width")).not.toBeNull();
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "rental");
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "rental");
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "weg" } });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "weg");
   await screen.findByText("WEG-Frist");
   await act(async () => finishOld([row]));
   expect(screen.queryByText("Mietkreis-Frist")).toBeNull();
@@ -45,8 +47,8 @@ it("dashboard recovers with a scoped result and does not invent a WEG tenant-deb
     .mockResolvedValueOnce([{ ...row, reference: "WEG-Frist", kind: "WEG_JAHRESABRECHNUNG" }]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   await screen.findByRole("alert");
-  await screen.findByRole("option", { name: /WEG-Kreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "weg" } });
+  await screen.findByRole("option", { hidden: true, name: /WEG-Kreis/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "weg");
   await screen.findByRole("button", { name: /Akte öffnen: WEG-Jahresabrechnung.*WEG-Frist/ });
   expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "weg");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -59,11 +61,11 @@ it("dashboard takes the scope type from the real selector: zero is not reported 
   vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<MemoryRouter><DashboardPage /></MemoryRouter>);
   const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
-  await screen.findByRole("option", { name: /WEG-Kreis/ });
-  fireEvent.change(selector, { target: { value: "weg" } });
+  await screen.findByRole("option", { hidden: true, name: /WEG-Kreis/ });
+  chooseOption(selector, "weg");
   await screen.findByText("Für diesen Bereich nicht ausgewiesen");
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
-  fireEvent.change(selector, { target: { value: "rental" } });
+  chooseOption(selector, "rental");
   await screen.findByText("keine offenen Posten");
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("0")).toBeInTheDocument();
 });

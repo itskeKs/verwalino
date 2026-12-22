@@ -234,13 +234,16 @@ class BrowserWorld:
         await self.page.goto(path)
 
     async def select(self, label, value, scope=None):
+        from tests.bdd.steps.browser_common import choose, native
+
         field = (scope or self.page).get_by_role("combobox", name=label, exact=True)
+        carrier = await native(field)
         try:
-            await field.locator(f'option[value="{value}"]').wait_for(state="attached")
+            await carrier.locator(f'option[value="{value}"]').wait_for(state="attached")
         except PlaywrightTimeoutError as error:
-            error.add_note(f"Options for {label}: {await field.locator('option').all_text_contents()}\nAlerts: {await self.page.get_by_role('alert').all_text_contents()}")
+            error.add_note(f"Options for {label}: {await carrier.locator('option').all_text_contents()}\nAlerts: {await self.page.get_by_role('alert').all_text_contents()}")
             raise
-        await field.select_option(value)
+        await choose(field, value)
 
     async def scope(self, scope=None, scope_id=None, label="Abrechnungskreis"):
         target = scope or self.page

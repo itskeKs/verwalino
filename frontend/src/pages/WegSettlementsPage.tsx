@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * WEG-Jahresabrechnung list + create (M4). Requires a linked Wirtschaftsplan
  * (Soll source for the Abrechnungsspitze).
@@ -95,24 +96,24 @@ function WegList({ session }: { session: LoginResponse | null }) {
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
             <p className="empty-hint">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <p>Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
             <label>
               WEG-Objekt *
-              <select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>
+              <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>
                 <option value="">-- Objekt wählen --</option>
                 {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>)}
-              </select>
+              </Select>
             </label>
             <label>
               Wirtschaftsplan (Soll) *
-              <select aria-label="Wirtschaftsplan (Soll) *" required value={form.economic_plan_id} onChange={(e) => {
+              <Select aria-label="Wirtschaftsplan (Soll) *" required value={form.economic_plan_id} onChange={(e) => {
                 const plan = plansForProperty.find(p => p.id === e.target.value);
                 setForm({ ...form, economic_plan_id: e.target.value, period_start: plan?.period_start ?? "", period_end: plan?.period_end ?? "" });
               }}>
                 <option value="">-- Wirtschaftsplan wählen --</option>
                 {(form.property_id ? plansForProperty : []).map((p) => <option key={p.id} value={p.id}>{planLabel(p)}</option>)}
-              </select>
+              </Select>
             </label>
             <label>
               Zeitraum von *

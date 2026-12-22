@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -100,20 +101,20 @@ it.each([403, 409])("shows %s rather than a zero or empty report and supports re
 });
 it("selects read scopes of any type and discards obsolete responses", async () => {
   show(); await screen.findByText("Ada Mieter");
-  await screen.findByRole("option", { name: /Mietkreis/ });
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
   const selector = screen.getByRole("combobox", { name: "Abrechnungskreis" });
   let finish!: (value: DepositAccount[]) => void;
   deposits = url => url.includes("rental") ? new Promise(resolve => { finish = resolve; }) : Promise.resolve([{ ...account, tenant_name: "Neuer Kreis" }]);
-  fireEvent.change(selector, { target: { value: "rental" } });
+  chooseOption(selector, "rental");
   expect(screen.queryByText("Ada Mieter")).toBeNull();
   await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/payments/deposits?accounting_scope_id=rental"));
-  fireEvent.change(selector, { target: { value: "separate" } });
+  chooseOption(selector, "separate");
   await screen.findByText("Neuer Kreis");
   await act(async () => finish([{ ...account, tenant_name: "Veraltet" }]));
   expect(screen.queryByText("Veraltet")).toBeNull();
   expect(api.get).toHaveBeenCalledWith("/api/payments/deposits?accounting_scope_id=separate");
   expect(api.get).toHaveBeenCalledWith("/api/accounting-scopes/page?capability=read&financial_creation=true&q=", expect.any(Object));
-  fireEvent.change(selector, { target: { value: "" } });
+  chooseOption(selector, "");
   await screen.findByText("Neuer Kreis");
   expect(api.get).toHaveBeenLastCalledWith("/api/payments/deposits");
 });

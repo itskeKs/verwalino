@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { AuthCtx } from "../auth/useAuth";
 import { api, ApiError } from "../api/client";
 import { afterEach, expect, it, vi } from 'vitest';
@@ -44,8 +45,8 @@ it('links both references on an imported payout draft before booking', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
   const cost = await screen.findByLabelText('Bestätigter Kostenbeleg *');
   await waitFor(() => expect(cost).not.toBeDisabled());
-  fireEvent.change(cost, { target: { value: 'cost' } });
-  fireEvent.change(screen.getByLabelText('Beschluss-Sammlung *'), { target: { value: 'resolution' } });
+  chooseOption(cost, 'cost');
+  chooseOption(screen.getByLabelText('Beschluss-Sammlung *'), 'resolution');
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
   await screen.findByRole('button', { name: 'Buchen' });
   expect(payment.reserve_cost_entry_id).toBe('cost');

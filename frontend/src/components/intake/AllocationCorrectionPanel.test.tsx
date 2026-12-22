@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AllocationCorrectionPanel } from './AllocationCorrectionPanel';
@@ -43,11 +44,11 @@ it('requires explicit successor IDs and prevents selections that overfill a prop
   const first = screen.getByRole('combobox', { name: /Nachfolger für Teil 1/ });
   const second = screen.getByRole('combobox', { name: /Nachfolger für Teil 2/ });
   expect(confirm).toBeDisabled();
-  fireEvent.change(first, { target: { value: 'line-2' } });
-  fireEvent.change(second, { target: { value: 'line-2' } });
+  chooseOption(first, 'line-2');
+  chooseOption(second, 'line-2');
   expect(confirm).toBeDisabled();
   expect(screen.getByRole('alert')).toHaveTextContent('übersteigen den Betrag');
-  fireEvent.change(second, { target: { value: 'line-1' } });
+  chooseOption(second, 'line-1');
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
   await waitFor(() => expect(requests[0]).toMatchObject({ bank_coverage_successors: { 'old-1': 'line-2', 'old-2': 'line-1' } }));

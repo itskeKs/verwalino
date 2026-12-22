@@ -5,6 +5,7 @@
  * Synthetic records remain. PASS requires actual browser execution by Root.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -89,13 +90,12 @@ async function eventually(check) {
 }
 async function selectLabel(scope, label, option) {
   const control = field(scope, label);
-  await control.getByRole('option', { name: option, exact: true }).waitFor({ state: 'attached' });
-  await control.selectOption({ label: option });
+  await choose(control, { label: option });
 }
 async function selectCode(scope, label, code) {
   const control = field(scope, label);
   await eventually(async () => {
-    const options = await control.getByRole('option').evaluateAll(items =>
+    const options = await carrier(control).locator('option').evaluateAll(items =>
       items.map(item => ({ value: item.value, label: item.label })));
     const matches = options.filter(item => item.value === code);
     assert.equal(matches.length, 1, `${label}: one live ${code} option required`);
@@ -161,7 +161,7 @@ async function selectCode(scope, label, code) {
   }
   async function selectObserved(label, id, humanText) {
     await eventually(async () => {
-      const options = await field(page, label).getByRole('option').evaluateAll(items =>
+      const options = await carrier(field(page, label)).locator('option').evaluateAll(items =>
         items.map(item => ({ value: item.value, label: item.label })));
       const matches = options.filter(item => item.value === id);
       assert.equal(matches.length, 1, `${label}: one observed record required`);
@@ -327,7 +327,7 @@ async function selectCode(scope, label, code) {
   await grantForm.waitFor();
   await field(grantForm, 'Teammitglied suchen').fill('test@example.de');
   await eventually(async () => {
-    const options = await field(grantForm, 'Teammitglied').getByRole('option').evaluateAll(items =>
+    const options = await carrier(field(grantForm, 'Teammitglied')).locator('option').evaluateAll(items =>
       items.map(item => ({ value: item.value, label: item.label })));
     const matches = options.filter(item => item.value === principal.user_id);
     assert.equal(matches.length, 1);
@@ -343,8 +343,8 @@ async function selectCode(scope, label, code) {
   assert.deepEqual([...grant.capabilities].sort(), ['approve', 'confirm', 'prepare', 'read']);
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   await page.goto(base + '/belege');
   await field(page, 'Belegdatei').setInputFiles({ name: filename, mimeType: 'application/pdf', buffer: receiptPdf() });
@@ -355,7 +355,7 @@ async function selectCode(scope, label, code) {
   await button(page, 'Kostenposition erstellen').click();
   await selectLabel(page, 'Objekt *', propertyName);
   await eventually(async () => {
-    const labels = (await field(page, 'Kategorie *').getByRole('option').allTextContents()).map(value => value.trim());
+    const labels = (await carrier(field(page, 'Kategorie *')).locator('option').allTextContents()).map(value => value.trim());
     const matches = labels.filter(label => /\b(Kaltwasser|Wasserversorgung|Wasser)\b/i.test(label)
       && !/Abwasser|Warmwasser|Schmutzwasser|Niederschlagswasser/i.test(label));
     assert.equal(matches.length, 1, `Prerequisite: exactly one canonical cold-water category; observed ${JSON.stringify(matches)}`);
@@ -369,7 +369,7 @@ async function selectCode(scope, label, code) {
   await field(page, 'USt-Satz (%)').fill('0');
   await field(page, 'Belegnummer').fill(receiptNumber);
   await selectLabel(page, 'Umlagefähigkeit *', 'Voll umlagefähig');
-  assert.equal(await field(page, 'Umlagefähigkeit *').inputValue(), 'UMLAGEFAEHIG');
+  assert.equal(await carrier(field(page, 'Umlagefähigkeit *')).inputValue(), 'UMLAGEFAEHIG');
   await selectScope();
   const { response: costResponse, json: cost } = await observe('POST', '/api/cost-entries',
     () => button(page, 'Entwurf erstellen').click(), 201);

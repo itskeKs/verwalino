@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ContextDecisionPanel } from './ContextDecisionPanel';
@@ -107,9 +108,9 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
           <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
         <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
         <fieldset disabled={blocked || submitted || !ready} className="min-w-0 space-y-3">
-          <div className="grid min-w-0 gap-3 md:grid-cols-2">
-            <div><label htmlFor="review-kind">Belegart geprüft</label><select id="review-kind" className={inputClass} value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></select></div>
-            <div><label htmlFor="review-currency">Währung geprüft</label><select id="review-currency" className={inputClass} value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></select></div>
+          <div className="select-caption-grid grid min-w-0 gap-3 md:grid-cols-2">
+            <div><label htmlFor="review-kind">Belegart geprüft</label><Select id="review-kind" className="w-full select-padded" value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></Select></div>
+            <div><label htmlFor="review-currency">Währung geprüft</label><Select id="review-currency" className="w-full select-padded" value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></Select></div>
             {fields.map(field => <div key={field.key} className="min-w-0"><label htmlFor={`review-${field.key}`}>{field.label}</label>
               <input id={`review-${field.key}`} className={inputClass} type={field.type ?? 'text'} maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} /></div>)}
           </div>

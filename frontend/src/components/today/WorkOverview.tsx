@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -300,15 +301,15 @@ export function WorkOverview({
       {!showingDossier && <>
         <div className="today-context">
           {organizationName && <span className="today-org">{organizationName}</span>}
-          <label className="today-property">
+          <label className="select-caption-row today-property">
             Objekt
-            <select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
+            <Select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
               setPropertyId(event.target.value);
               changePage(0);
             }}>
               <option value="">Alle Objekte</option>
               {properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
-            </select>
+            </Select>
           </label>
           <span className="today-muted">Aufgaben bis {formatDate(dueUntil)}</span>
         </div>

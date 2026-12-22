@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -27,10 +28,10 @@ it('allows every listed model, explains unknown prices and clears a saved key', 
   const key = await screen.findByLabelText('API-Schlüssel');
   fireEvent.change(key,{target:{value:'synthetic-entered-key'}});
   fireEvent.click(screen.getByRole('button',{name:'Modelle laden'}));
-  await within(screen.getByLabelText('Informationen extrahieren')).findByRole('option',{name:'evaluated-model · geprüft'});
+  await within(nativeSelect(screen.getByLabelText('Informationen extrahieren'))).findByRole('option',{ hidden: true,name:'evaluated-model · geprüft'});
   // Both model roles list the same provider models.
-  expect(within(screen.getByLabelText('Dokumente einlesen')).getByRole('option',{name:'evaluated-model · geprüft'})).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Informationen extrahieren'),{target:{value:'future-model-with-a-long-name-2026-11-07'}});
+  expect(within(nativeSelect(screen.getByLabelText('Dokumente einlesen'))).getByRole('option',{ hidden: true,name:'evaluated-model · geprüft'})).toBeInTheDocument();
+  chooseOption(screen.getByLabelText('Informationen extrahieren'), 'future-model-with-a-long-name-2026-11-07');
   expect(screen.getByText(/Für das Modell „Informationen extrahieren“ ist kein Preis bekannt/)).toBeVisible();
   fireEvent.click(screen.getByLabelText('Teilungserklärungen importieren sowie Rechnungen und Dokumente im Posteingang auswerten'));
   fireEvent.click(screen.getByLabelText('Fragen zum Objektwissen'));
@@ -50,7 +51,7 @@ it('retains a typed key and chosen model after a failed save', async () => {
   fireEvent.click(screen.getByRole('button',{name:'KI-Einstellungen speichern'}));
   await screen.findByRole('alert');
   expect(key).toHaveValue('synthetic-replacement');
-  expect(screen.getByLabelText('Informationen extrahieren')).toHaveValue('gpt-5.6-luna');
+  expect(nativeSelect(screen.getByLabelText('Informationen extrahieren'))).toHaveValue('gpt-5.6-luna');
 });
 
 it.each(['CLERK', 'READ_ONLY'])('keeps personal settings and hides organization actions from %s', async role => {
@@ -67,13 +68,13 @@ it('switches provider and endpoint without carrying the old key or model to disc
   byUrl({...initial, key_set:true, model:'gpt-5.6-luna'});
   const discover = vi.spyOn(api,'post').mockResolvedValue({models:[{id:'local-very-long-model-name',evaluated:false,price_known:false}]});
   renderSettings();
-  fireEvent.change(await screen.findByLabelText('Anbieter'), {target:{value:'openai_compatible'}});
-  expect(screen.getByLabelText('Informationen extrahieren')).toHaveValue('');
+  chooseOption(await screen.findByLabelText('Anbieter'), 'openai_compatible');
+  expect(nativeSelect(screen.getByLabelText('Informationen extrahieren'))).toHaveValue('');
   expect(screen.getByRole('button',{name:'Modelle laden'})).toBeDisabled();
   fireEvent.change(screen.getByLabelText('API-Basis-URL'), {target:{value:'http://localhost:11434/v1'}});
   fireEvent.change(screen.getByLabelText('API-Schlüssel'), {target:{value:'synthetic-local-placeholder'}});
   fireEvent.click(screen.getByRole('button',{name:'Modelle laden'}));
-  await within(screen.getByLabelText('Dokumente einlesen')).findByRole('option',{name:'local-very-long-model-name'});
+  await within(nativeSelect(screen.getByLabelText('Dokumente einlesen'))).findByRole('option',{ hidden: true,name:'local-very-long-model-name'});
   expect(discover).toHaveBeenCalledWith('/api/organizations/org-a/ai-settings/models', {provider:'openai_compatible',base_url:'http://localhost:11434/v1',api_key:'synthetic-local-placeholder'});
 });
 

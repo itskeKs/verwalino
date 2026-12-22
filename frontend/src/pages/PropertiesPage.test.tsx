@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -53,8 +54,8 @@ it("explicitly labels the management select without including its option text", 
   expect(select).toHaveAttribute("aria-label", "Verwaltungsart *");
   expect(select).toHaveAccessibleName("Verwaltungsart *");
   expect(select).toHaveTextContent("Mietobjekt");
-  fireEvent.change(select, { target: { value: "WEG" } });
-  expect(select).toHaveValue("WEG");
+  chooseOption(select, "WEG");
+  expect(nativeSelect(select)).toHaveValue("WEG");
 });
 
 it("names the settlement start and shows the inclusive month pattern", async () => {
@@ -62,7 +63,7 @@ it("names the settlement start and shows the inclusive month pattern", async () 
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
   const month = screen.getByRole("combobox", { name: "Beginn des Abrechnungszeitraums" });
-  fireEvent.change(month, { target: { value: "4" } });
+  chooseOption(month, "4");
   expect(screen.getByText("01.04. bis 31.03.")).toBeVisible();
 });
 
@@ -72,8 +73,8 @@ it("saves the property state and allows the nationwide fallback", async () => {
   render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
   const state = screen.getByRole("combobox", { name: "Bundesland" });
-  expect(state).toHaveValue("");
-  fireEvent.change(state, { target: { value: "BY" } });
+  expect(nativeSelect(state)).toHaveValue("");
+  chooseOption(state, "BY");
   fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Bayerisches Mietobjekt" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(post).toHaveBeenCalled());

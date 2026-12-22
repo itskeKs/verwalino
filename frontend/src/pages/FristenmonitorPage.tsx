@@ -93,7 +93,7 @@ export function FristenmonitorPage() {
       </div>
 
       <div className="form-grid max-w-xl">
-        <AccountingScopeSelector capability="read" value={scopeId} onChange={id => { if (id !== scopeId) { setResult(null); setScopeId(id); } }} />
+        <div className="form-full-width"><AccountingScopeSelector capability="read" value={scopeId} onChange={id => { if (id !== scopeId) { setResult(null); setScopeId(id); } }} /></div>
       </div>
       <p className="text-sm text-muted-foreground">
         {loading ? "Fristen werden geladen." : error ? "Fristenübersicht nicht verfügbar." : actionCount > 0

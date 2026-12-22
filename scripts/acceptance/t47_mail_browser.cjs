@@ -5,6 +5,7 @@
  * Requires Chrome, Playwright, uv and pdftotext. No fixtures or API mutations.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -52,14 +53,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -300,7 +300,7 @@ let browser;
   const [settingsResponse] = await Promise.all([page.waitForResponse(isApi('GET', '/api/dunning/settings')),
     button(page, '+ Neue Mahnung').click()]);
   const settings = await successfulJson(settingsResponse);
-  await selectLabel(page, 'Empfaengertyp *', 'Mieter');
+  await selectLabel(page, 'Empfängertyp *', 'Mieter');
   await selectId(page, 'Mieter *', tenant.id);
   await selectId(page, 'Mietvertrag *', lease.id);
   for (const [label, value] of [['Zeitraum von *', '2026-01-01'], ['Zeitraum bis *', '2026-01-31'],
@@ -381,7 +381,7 @@ let browser;
   assert.ok(issued.issued_at);
   const panel = page.getByRole('region', { name: 'E-Mail-Versand', exact: true });
   await panel.getByText('Noch keine Versandversuche.', { exact: true }).waitFor();
-  await field(panel, 'E-Mail-Empfänger').selectOption(person.id);
+  await choose(field(panel, 'E-Mail-Empfänger'), person.id);
   await panel.getByText('E-Mail: tenant@example.invalid', { exact: true }).waitFor();
   page.once('dialog', async dialog => {
     assert.equal(dialog.type(), 'confirm'); assert.ok(dialog.message().includes('tenant@example.invalid'));

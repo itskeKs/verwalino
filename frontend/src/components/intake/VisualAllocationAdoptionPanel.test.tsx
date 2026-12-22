@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AllocationAdoptionPanel } from './AllocationAdoptionPanel';
@@ -10,10 +11,10 @@ const result = { id: 'set', kind: 'intake_reviewed', source_variant: 'visual', s
 async function fill() {
   await waitFor(() => expect(screen.getByRole('radio', { name: 'Freigegebener Auszug' })).toBeEnabled());
   fireEvent.click(screen.getByRole('radio', { name: 'Freigegebener Auszug' }));
-  await screen.findByRole('option', { name: /Seiten 1–2/ });
-  fireEvent.change(screen.getByRole('combobox', { name: 'Geprüfter Auszug' }), { target: { value: 'artifact' } });
-  await screen.findByRole('option', { name: /MIET Review/ });
-  fireEvent.change(screen.getByRole('combobox', { name: 'Freigabe im Abrechnungskreis' }), { target: { value: 'publication' } });
+  await screen.findByRole('option', { hidden: true, name: /Seiten 1–2/ });
+  chooseOption(screen.getByRole('combobox', { name: 'Geprüfter Auszug' }), 'artifact');
+  await screen.findByRole('option', { hidden: true, name: /MIET Review/ });
+  chooseOption(screen.getByRole('combobox', { name: 'Freigabe im Abrechnungskreis' }), 'publication');
   fireEvent.click(screen.getByRole('button', { name: 'Übernahme mit Auszug prüfen' }));
   await screen.findByLabelText('Begründung der Übernahme mit Auszug');
   fireEvent.change(screen.getByLabelText('Begründung der Übernahme mit Auszug'), { target: { value: 'Retain this reviewed source' } });
@@ -69,7 +70,7 @@ it('clears preview and acknowledgments on refresh and never restores a denied pe
   deny = true; view.rerender(<AllocationAdoptionPanel {...props} parentGeneration={2} />);
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Dieselbe Übernahme mit Auszug erneut senden' })).not.toBeInTheDocument());
   deny = false; view.rerender(<AllocationAdoptionPanel {...props} parentGeneration={3} />);
-  await screen.findByRole('option', { name: /Seiten 1–2/ });
+  await screen.findByRole('option', { hidden: true, name: /Seiten 1–2/ });
   expect(screen.queryByRole('button', { name: 'Dieselbe Übernahme mit Auszug erneut senden' })).not.toBeInTheDocument();
 });
 it('discards a late failed POST after a concurrent authorization denial without resurrecting its retry', async () => {
@@ -83,7 +84,7 @@ it('discards a late failed POST after a concurrent authorization denial without 
   finish(json({}, 503));
   await waitFor(() => expect(screen.queryByText(/Keine bestätigte Antwort/)).not.toBeInTheDocument());
   deny = false; view.rerender(<AllocationAdoptionPanel {...props} parentGeneration={2} />);
-  await screen.findByRole('option', { name: /Seiten 1–2/ });
+  await screen.findByRole('option', { hidden: true, name: /Seiten 1–2/ });
   expect(screen.queryByRole('button', { name: 'Dieselbe Übernahme mit Auszug erneut senden' })).not.toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Geprüfter Auszug' })).toBeEnabled();
 });

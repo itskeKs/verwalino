@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import type { CommercialPreallocationIn } from '../api/types';
 import { commercialRuleValidation } from '../lib/commercialPreallocation';
 
@@ -21,12 +22,12 @@ export function CommercialPreallocationInputs({ options, rules, onChange, disabl
       const errorId = `commercial-${option.id}-error`;
       return <fieldset key={option.id} disabled={disabled} style={{ minWidth: 0, marginBottom: '1rem' }}>
         <legend>{option.label}</legend>
-        <div className="form-grid">
-          <label>Vorwegabzug<select aria-label="Vorwegabzug" value={mode} onChange={event => update(option.id, {
+        <div className="select-caption-grid form-grid">
+          <label>Vorwegabzug<Select aria-label="Vorwegabzug" value={mode} onChange={event => update(option.id, {
             commercial_share_percent: event.target.value === 'percent' ? '' : null,
             commercial_amount: event.target.value === 'fixed' ? '' : null,
             commercial_reason: event.target.value === 'none' ? null : rule?.commercial_reason ?? '',
-          })}><option value="none">Kein Vorwegabzug</option><option value="percent">Prozent</option><option value="fixed">Festbetrag</option></select></label>
+          })}><option value="none">Kein Vorwegabzug</option><option value="percent">Prozent</option><option value="fixed">Festbetrag</option></Select></label>
           {mode !== 'none' && rule && <label>{mode === 'percent' ? 'Gewerbeanteil (%)' : 'Festbetrag (EUR)'}<input type="text" inputMode="decimal"
             value={(mode === 'percent' ? rule.commercial_share_percent : rule.commercial_amount) ?? ''}
             aria-invalid={error?.field === 'value'} aria-describedby={error?.field === 'value' ? errorId : undefined}

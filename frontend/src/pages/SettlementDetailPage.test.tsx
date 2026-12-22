@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 /**
  * Tests for SettlementDetailPage.tsx — validates that BK-Zusatzeingaben
  * (needsConsumption, needsPersonCount, needsExternalInput, needsManualInput)
@@ -374,7 +375,7 @@ describe('commercial preallocation inputs', () => {
     draft(true, [rule]);
     const mode = await screen.findByLabelText('Vorwegabzug', { exact: true });
     const saved = { ...rule, commercial_share_percent: '45.00' };
-    if (edit === 'removal') fireEvent.change(mode, { target: { value: 'none' } });
+    if (edit === 'removal') chooseOption(mode, 'none');
     else fireEvent.change(screen.getByLabelText('Gewerbeanteil (%)', { exact: true }), { target: { value: '45,00' } });
     vi.mocked(api.computeSettlement).mockResolvedValueOnce(withRules(edit === 'removal' ? [] : [saved]));
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
@@ -383,7 +384,7 @@ describe('commercial preallocation inputs', () => {
       commercial_preallocations: [edit === 'removal'
         ? { ...rule, commercial_share_percent: null, commercial_reason: null } : saved],
     }));
-    expect(mode).toHaveValue(edit === 'removal' ? 'none' : 'percent');
+    expect(nativeSelect(mode)).toHaveValue(edit === 'removal' ? 'none' : 'percent');
     const sibling = { ...rule, commercial_share_percent: '40.00' };
     vi.mocked(api.computeSettlement).mockResolvedValueOnce(withRules([sibling]));
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
@@ -403,13 +404,13 @@ describe('commercial preallocation inputs', () => {
     draft(true, [rule, untouched]);
     const modes = await screen.findAllByLabelText('Vorwegabzug', { exact: true });
     expect(modes).toHaveLength(2);
-    fireEvent.change(modes[0], { target: { value: 'none' } });
+    chooseOption(modes[0], 'none');
     const removal = { ...rule, commercial_share_percent: null, commercial_reason: null };
     vi.mocked(api.previewSettlement).mockResolvedValue(withRules([untouched]));
     fireEvent.click(screen.getByRole('button', { name: 'Vorschau' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Berechnen' })).toBeEnabled());
     expect(api.previewSettlement).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ commercial_preallocations: [removal] }));
-    expect(modes[0]).toHaveValue('none');
+    expect(nativeSelect(modes[0])).toHaveValue('none');
 
     vi.mocked(api.computeSettlement).mockRejectedValueOnce(new ApiError(409, 'Regel bereits finalisiert'));
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
@@ -425,14 +426,14 @@ describe('commercial preallocation inputs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Berechnen' })).toBeEnabled());
     expect(api.computeSettlement).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ commercial_preallocations: [removal] }));
-    expect(modes[0]).toHaveValue('none');
-    expect(modes[1]).toHaveValue('percent');
+    expect(nativeSelect(modes[0])).toHaveValue('none');
+    expect(nativeSelect(modes[1])).toHaveValue('percent');
   });
 
   it('refuses a blank reason, retains inputs on server refusal and sends exact percentage intent', async () => {
     draft();
     const mode = await screen.findByLabelText('Vorwegabzug', { exact: true });
-    fireEvent.change(mode, { target: { value: 'percent' } });
+    chooseOption(mode, 'percent');
     fireEvent.change(screen.getByLabelText('Gewerbeanteil (%)', { exact: true }), { target: { value: '50,00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Begründung');
@@ -450,12 +451,15 @@ describe('commercial preallocation inputs', () => {
   it('supports a German fixed amount and explicit removal', async () => {
     draft();
     const mode = await screen.findByLabelText('Vorwegabzug', { exact: true });
-    fireEvent.change(mode, { target: { value: 'fixed' } });
+    vi.mocked(api.computeSettlement).mockResolvedValueOnce(withRules([{ ...rule, commercial_share_percent: null, commercial_amount: '600.00' }]));
+    chooseOption(mode, 'fixed');
     fireEvent.change(screen.getByLabelText('Festbetrag (EUR)', { exact: true }), { target: { value: '600,00' } });
     fireEvent.change(screen.getByLabelText('Begründung', { exact: true }), { target: { value: reason } });
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith('run-1', expect.objectContaining({ commercial_preallocations: [expect.objectContaining({ commercial_share_percent: null, commercial_amount: '600.00' })] })));
-    fireEvent.change(mode, { target: { value: 'none' } });
+    await waitFor(() => expect(mode).toBeEnabled());
+    expect(nativeSelect(mode)).toHaveValue('fixed');
+    chooseOption(mode, 'none');
     fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
     await waitFor(() => expect(api.computeSettlement).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ commercial_preallocations: [expect.objectContaining({ commercial_share_percent: null, commercial_amount: null, commercial_reason: null })] })));
   });

@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { api } from "../api/client";
 import { formatUploadLimit, MAX_UPLOAD_BYTES } from "../lib/uploads";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -400,7 +401,7 @@ describe("Teilungserklärung upload wizard", () => {
     expect(firstUpload.get("sequence_no")).toBe("1");
     expect(secondUpload.get("sequence_no")).toBe("2");
     expect(screen.getByRole("button", { name: "Import starten" })).toBeEnabled();
-    fireEvent.change(screen.getAllByLabelText("Dokumenttyp")[0], { target: { value: "AMENDMENT" } });
+    chooseOption(screen.getAllByLabelText("Dokumenttyp")[0], "AMENDMENT");
     fireEvent.click(screen.getByRole("button", { name: "eins.pdf nach unten verschieben" }));
 
     await waitFor(() => expect(declarationApi.updateDeclarationDocument).toHaveBeenCalled());

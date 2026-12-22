@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { WegActionStep } from "../components/WegSettlementContext";
 import { api, ApiError } from "../api/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -635,7 +636,7 @@ it('refetches the computation table after a reserve correction', async () => {
   vi.spyOn(endpoints, 'addReserveOverride').mockResolvedValue({ id: 'correction' });
   // The panel renders after the ledger loads; wait instead of reading it synchronously.
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'OPENING' } });
+  chooseOption(screen.getByLabelText('Art'), 'OPENING');
   fireEvent.change(screen.getByLabelText(/^(Betrag|Korrigierter Anfangsbestand)/), { target: { value: '500,00' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
@@ -770,12 +771,12 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   expect(section).toHaveTextContent("Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.");
   expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
-  await waitFor(() => expect(within(choice).getAllByRole("option")).toHaveLength(2));
+  await waitFor(() => expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true })).toHaveLength(2));
   // Only the accepted resolution is offered, with the day of its meeting and its TOP.
-  expect(within(choice).getAllByRole("option")[1]).toHaveTextContent("20.04.2027 · TOP 3 · Die Jahresabrechnung 2026 wird beschlossen.");
+  expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true })[1]).toHaveTextContent("20.04.2027 · TOP 3 · Die Jahresabrechnung 2026 wird beschlossen.");
   const button = within(section).getByRole("button", { name: "Beschluss zuordnen" });
   expect(button).toBeDisabled();
-  fireEvent.change(choice, { target: { value: "accepted" } });
+  chooseOption(choice, "accepted");
   fireEvent.click(button);
   expect(await within(section).findByText("Die Abrechnungsspitze ist am 20.04.2027 beschlossen.")).toBeVisible();
   const put = fetchMock.mock.calls.filter(([url, init]) => url === `/api/weg-settlements/${runId}/resolution` && init?.method === "PUT");
@@ -802,8 +803,8 @@ it("offers only a resolution that is entered in the Beschluss-Sammlung or belong
   install([unitStatement()]); show();
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
-  await waitFor(() => expect(within(choice).getAllByRole("option").length).toBeGreaterThan(1));
-  expect(within(choice).getAllByRole("option").slice(1).map(option => option.textContent)).toEqual([
+  await waitFor(() => expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true }).length).toBeGreaterThan(1));
+  expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true }).slice(1).map(option => option.textContent)).toEqual([
     "20.04.2027 · ohne TOP · Gehalten.", "01.06.2027 · ohne TOP · Eingetragen."]);
 });
 
@@ -822,8 +823,8 @@ it("names the Beschluss-Sammlung date of a resolution in the choice and shows a 
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Berta Neu" }));
   const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
   const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
-  await waitFor(() => expect(within(choice).getAllByRole("option")[1]).toHaveTextContent("04.05.2027 · ohne TOP · Beschlossen."));
-  fireEvent.change(choice, { target: { value: "accepted" } });
+  await waitFor(() => expect(within(nativeSelect(choice)).getAllByRole("option", { hidden: true })[1]).toHaveTextContent("04.05.2027 · ohne TOP · Beschlossen."));
+  chooseOption(choice, "accepted");
   fireEvent.click(within(section).getByRole("button", { name: "Beschluss zuordnen" }));
   expect(await screen.findByText(/Der Beschlussbezug ist bereits festgeschrieben\./)).toBeVisible();
   expect(screen.getByRole("alert")).toHaveFocus();
@@ -927,11 +928,11 @@ it("opens the declaration of a cost without a payment and sends the declared dat
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
   expect(await screen.findByText(/liegt keine Zahlung vor/)).toBeVisible();
   expect(computeBodies(fetchMock)[0].cost_payments).toBeUndefined();
-  fireEvent.change(await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege · Rechnung RE-1/ }), { target: { value: "paid" } });
+  chooseOption(await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege · Rechnung RE-1/ }), "paid");
   fireEvent.change(screen.getByLabelText(/Zahlungsdatum · Gartenpflege/), { target: { value: "2024-12-30" } });
-  expect(await screen.findByRole("option", { name: "Girokonto" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "Kaution" })).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: /^Gemeinschaftskonto · Gartenpflege/ }), { target: { value: "giro" } });
+  expect(await screen.findByRole("option", { hidden: true, name: "Girokonto" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { hidden: true, name: "Kaution" })).toBeNull();
+  chooseOption(screen.getByRole("combobox", { name: /^Gemeinschaftskonto · Gartenpflege/ }), "giro");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await waitFor(() => expect(computes()).toBe(2));
   expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: "2024-12-30", bank_account_id: "giro" }]);
@@ -941,11 +942,11 @@ it("declares a cost as not paid in the year without a date and an account, and r
   const { fetchMock, computes } = refuseFirstCompute(); show();
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
   const choose = await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege/ });
-  fireEvent.change(choose, { target: { value: "paid" } });
+  chooseOption(choose, "paid");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   expect(await screen.findByText(/Gartenpflege: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto/)).toBeVisible();
   expect(computes()).toBe(1);
-  fireEvent.change(choose, { target: { value: "unpaid" } });
+  chooseOption(choose, "unpaid");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await waitFor(() => expect(computes()).toBe(2));
   expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: null, bank_account_id: null }]);

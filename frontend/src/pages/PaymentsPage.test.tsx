@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { api, ApiError } from "../api/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -37,7 +38,7 @@ async function openCreate() {
 }
 function expectExplicitSelect(labelText: string) {
   const label = Array.from(document.querySelectorAll("label")).find(item => item.firstChild?.textContent?.trim() === labelText);
-  const select = label?.querySelector("select");
+  const select = label?.querySelector<HTMLButtonElement>('[role="combobox"]');
   expect(select).toHaveAttribute("aria-label", labelText);
   expect(screen.getByLabelText(labelText, { exact: true })).toBe(select);
   expect(select).toHaveAccessibleName(labelText);
@@ -51,18 +52,18 @@ it.each(["Bankkonto *", "Zahlungstyp *", "Richtung *", "Mieter", "Mietvertrag"])
 it("offers the reserve share payment type with its umlaut", async () => {
   await openCreate();
   const type = expectExplicitSelect("Zahlungstyp *");
-  expect(within(type).getByRole("option", { name: "Rücklagenanteil" })).toHaveValue("RUECKLAGENANTEIL");
+  expect(within(nativeSelect(type)).getByRole("option", { hidden: true, name: "Rücklagenanteil" })).toHaveValue("RUECKLAGENANTEIL");
 });
 it("explicitly names Eigentümer after switching to an owner payment type", async () => {
   await openCreate();
-  const type = Array.from(document.querySelectorAll("label")).find(item => item.firstChild?.textContent?.trim() === "Zahlungstyp *")!.querySelector("select")!;
-  fireEvent.change(type, { target: { value: "HAUSGELD_VORSCHUSS" } });
+  const type = Array.from(document.querySelectorAll("label")).find(item => item.firstChild?.textContent?.trim() === "Zahlungstyp *")!.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+  chooseOption(type, "HAUSGELD_VORSCHUSS");
   expectExplicitSelect("Eigentümer");
 });
 it('offers a reserve withdrawal without an owner or tenant counterparty', async () => {
   await openCreate();
-  fireEvent.change(expectExplicitSelect('Zahlungstyp *'), { target: { value: 'RUECKLAGENENTNAHME' } });
-  expect(screen.getByLabelText('Zahlungstyp *', { exact: true })).toHaveValue('RUECKLAGENENTNAHME');
+  chooseOption(expectExplicitSelect('Zahlungstyp *'), 'RUECKLAGENENTNAHME');
+  expect(nativeSelect(screen.getByLabelText('Zahlungstyp *', { exact: true }))).toHaveValue('RUECKLAGENENTNAHME');
   expect(await screen.findByLabelText('Bestätigter Kostenbeleg *')).toBeInTheDocument();
   expect(screen.getByLabelText('Beschluss-Sammlung *')).toBeInTheDocument();
   expect(screen.queryByLabelText('Eigentümer', { exact: true })).not.toBeInTheDocument();
@@ -74,8 +75,8 @@ it('shows the German app refusal when a manual reserve payout has no evidence', 
   fetchMock.mockImplementation((url, init) => String(url).includes('/cost-entries') || String(url).includes('/meetings/register/')
     ? Promise.resolve(json([])) : original(url, init));
   await openCreate();
-  fireEvent.change(screen.getByLabelText('Bankkonto *', { exact: true }), { target: { value: 'deposit-account' } });
-  fireEvent.change(screen.getByLabelText('Zahlungstyp *', { exact: true }), { target: { value: 'RUECKLAGENENTNAHME' } });
+  chooseOption(screen.getByLabelText('Bankkonto *', { exact: true }), 'deposit-account');
+  chooseOption(screen.getByLabelText('Zahlungstyp *', { exact: true }), 'RUECKLAGENENTNAHME');
   fireEvent.change(screen.getByLabelText('Betrag *', { exact: true }), { target: { value: '1200.00' } });
   fireEvent.change(screen.getByLabelText('Wertstellungsdatum *', { exact: true }), { target: { value: '2025-02-01' } });
   await waitFor(() => expect(screen.getByLabelText('Bestätigter Kostenbeleg *')).toBeEnabled());
@@ -86,16 +87,16 @@ it('shows the German app refusal when a manual reserve payout has no evidence', 
 });
 it.each(["IN", "OUT"])("supports KAUTION %s through the existing payment fields", async direction => {
   await openCreate();
-  fireEvent.change(expectExplicitSelect("Bankkonto *"), { target: { value: "deposit-account" } });
-  fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "KAUTION" } });
-  fireEvent.change(expectExplicitSelect("Richtung *"), { target: { value: direction } });
-  fireEvent.change(expectExplicitSelect("Mieter"), { target: { value: "tenant" } });
-  fireEvent.change(expectExplicitSelect("Mietvertrag"), { target: { value: "lease" } });
-  expect(screen.getByLabelText("Bankkonto *", { exact: true })).toHaveValue("deposit-account");
-  expect(screen.getByLabelText("Zahlungstyp *", { exact: true })).toHaveValue("KAUTION");
-  expect(screen.getByLabelText("Richtung *", { exact: true })).toHaveValue(direction);
-  expect(screen.getByLabelText("Mieter", { exact: true })).toHaveValue("tenant");
-  expect(screen.getByLabelText("Mietvertrag", { exact: true })).toHaveValue("lease");
+  chooseOption(expectExplicitSelect("Bankkonto *"), "deposit-account");
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), "KAUTION");
+  chooseOption(expectExplicitSelect("Richtung *"), direction);
+  chooseOption(expectExplicitSelect("Mieter"), "tenant");
+  chooseOption(expectExplicitSelect("Mietvertrag"), "lease");
+  expect(nativeSelect(screen.getByLabelText("Bankkonto *", { exact: true }))).toHaveValue("deposit-account");
+  expect(nativeSelect(screen.getByLabelText("Zahlungstyp *", { exact: true }))).toHaveValue("KAUTION");
+  expect(nativeSelect(screen.getByLabelText("Richtung *", { exact: true }))).toHaveValue(direction);
+  expect(nativeSelect(screen.getByLabelText("Mieter", { exact: true }))).toHaveValue("tenant");
+  expect(nativeSelect(screen.getByLabelText("Mietvertrag", { exact: true }))).toHaveValue("lease");
   expect(screen.getByLabelText("Betrag *", { exact: true })).toBeRequired();
   expect(screen.getByLabelText("Wertstellungsdatum *", { exact: true })).toBeRequired();
 });
@@ -166,7 +167,7 @@ describe("T40 filtered list CSV", () => {
   const exportCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(route + "/export.csv"));
   async function loaded() { await screen.findByRole("status", { name: outputName }); }
 
-  it.each(["userEvent", "fireEvent"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
+  it.each(["list", "change event"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
     function CurrentUrl() {
       const location = useLocation();
       return <span data-testid="current-url">{location.search}{location.hash}</span>;
@@ -181,9 +182,9 @@ describe("T40 filtered list CSV", () => {
     const table = screen.getByRole("table");
     const tableBefore = table.innerHTML;
     const status = screen.getByRole("combobox", { name: "Statusfilter" });
-    expect(status).toHaveValue("booked");
-    if (method === "userEvent") await userEvent.setup().selectOptions(status, "booked");
-    else fireEvent.change(status, { target: { value: "booked" } });
+    expect(nativeSelect(status)).toHaveValue("booked");
+    if (method === "list") chooseOption(status, "booked");
+    else chooseOption(nativeSelect(status), "booked");
     await loaded();
     expect(screen.queryByText("Lade...")).not.toBeInTheDocument();
     expect(screen.getByRole("table")).toBe(table);
@@ -212,13 +213,13 @@ describe("T40 filtered list CSV", () => {
     open();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "+ Neue Zahlung" }));
-    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "KAUTION" } });
+    chooseOption(expectExplicitSelect("Zahlungstyp *"), "KAUTION");
     const amount = screen.getByLabelText("Betrag *", { exact: true });
     fireEvent.change(amount, { target: { value: "1.500,00" } });
     fireEvent.submit(amount.closest("form")!);
     expect(fetchMock).toHaveBeenCalledWith(route, expect.objectContaining({ method: "POST" }));
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Zahlungstypfilter" }), { target: { value: "KAUTION" } });
+    chooseOption(screen.getByRole("combobox", { name: "Zahlungstypfilter" }), "KAUTION");
     await screen.findByText("Keine Zahlungen vorhanden.");
     const beforeSave = fetchMock.mock.calls.length;
     await act(async () => {
@@ -328,7 +329,7 @@ describe("T40 filtered list CSV", () => {
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((url: string, options?: RequestInit) => url === route ? old.promise : defaultFetch(url, options));
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
     await loaded();
     await act(async () => { if (outcome === "resolve") old.resolve(response([row("old", "999.00")])); else old.reject(new Error("Veralteter Fehler")); });
     expect(screen.queryByText(/Veralteter Fehler/)).not.toBeInTheDocument();
@@ -341,7 +342,7 @@ describe("T40 filtered list CSV", () => {
     const pending = deferred<Response>(); open(); await loaded();
     fetchMock.mockImplementationOnce(() => pending.promise);
     fireEvent.click(csv()); fireEvent.click(csv()); expect(exportCalls()).toHaveLength(1);
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
     await loaded();
     await act(async () => { if (outcome === "resolve") pending.resolve(new Response("old")); else pending.reject(new Error("Veralteter Export")); });
     expect(click).not.toHaveBeenCalled(); expect(createUrl).not.toHaveBeenCalled();
@@ -353,7 +354,7 @@ describe("T40 filtered list CSV", () => {
     const old = deferred<Response>(); const latest = deferred<Response>();
     open(); await loaded();
     fetchMock.mockImplementationOnce(() => old.promise); fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
     await loaded();
     fetchMock.mockImplementationOnce(() => latest.promise); fireEvent.click(csv());
     await act(async () => old.reject(new Error("Alter Exportfehler")));
@@ -367,7 +368,7 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementationOnce(async () => { throw new Error("Aktuelle Liste fehlgeschlagen"); });
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
     await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
@@ -392,7 +393,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     fireEvent.click(csv());
-    fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value } });
+    chooseOption(screen.getByRole("combobox", { name: label }), value);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     await act(async () => pendingExport.resolve(new Response("old")));
     expect(click).not.toHaveBeenCalled(); expect(csv()).toBeDisabled();
@@ -410,7 +411,7 @@ describe("T40 filtered list CSV", () => {
       return defaultFetch(url, options);
     });
     open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+    chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
     await loaded();
     await act(async () => { if (outcome === "resolve") oldLookup.resolve(response([{ id: "old", name: "Veraltetes Haus" }])); else oldLookup.reject(new Error("Alter Lookupfehler")); });
     expect(screen.queryByText(/Veraltetes Haus|Alter Lookupfehler/)).not.toBeInTheDocument();
@@ -431,7 +432,7 @@ describe("T40 filtered list CSV", () => {
     open(); await loaded();
     const button = csv();
     act(() => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Statusfilter" }), { target: { value: "booked" } });
+      chooseOption(nativeSelect(screen.getByRole("combobox", { name: "Statusfilter" })), "booked");
       fireEvent.click(button);
     });
     await loaded(); expect(exportCalls()).toHaveLength(0);
@@ -491,12 +492,12 @@ function stubUnitPayments(extra: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
-const unitOptions = (select: HTMLElement) => within(select).getAllByRole("option").map(option => option.textContent);
+const unitOptions = (select: HTMLElement) => within(nativeSelect(select)).getAllByRole("option", { hidden: true }).map(option => option.textContent);
 async function chooseOwnerPayment(owner: string) {
   await openCreate();
-  fireEvent.change(expectExplicitSelect("Bankkonto *"), { target: { value: "giro" } });
-  fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "HAUSGELD_VORSCHUSS" } });
-  fireEvent.change(expectExplicitSelect("Eigentümer"), { target: { value: owner } });
+  chooseOption(expectExplicitSelect("Bankkonto *"), "giro");
+  chooseOption(expectExplicitSelect("Zahlungstyp *"), "HAUSGELD_VORSCHUSS");
+  chooseOption(expectExplicitSelect("Eigentümer"), owner);
   return expectExplicitSelect("Einheit");
 }
 
@@ -505,16 +506,16 @@ it("offers the units the chosen owner ever held in the property of the account, 
   const unit = await chooseOwnerPayment("bernd");
   // Unit 3 is offered although the ownership ended in 2025; the unit of another property and the corrected entry are not.
   expect(unitOptions(unit)).toEqual(["Nicht angegeben", "2", "3"]);
-  expect(unit).toHaveValue("");
+  expect(nativeSelect(unit)).toHaveValue("");
 });
 
 it("preselects the only unit the owner ever held in the property, and keeps „Nicht angegeben“ available", async () => {
   stubUnitPayments();
   const unit = await chooseOwnerPayment("anna");
   expect(unitOptions(unit)).toEqual(["Nicht angegeben", "1"]);
-  expect(unit).toHaveValue("u1");
-  fireEvent.change(unit, { target: { value: "" } });
-  expect(unit).toHaveValue("");
+  expect(nativeSelect(unit)).toHaveValue("u1");
+  chooseOption(unit, "");
+  expect(nativeSelect(unit)).toHaveValue("");
 });
 
 it("sends the chosen unit with the new payment, or none when „Nicht angegeben“ stays", async () => {
@@ -522,7 +523,7 @@ it("sends the chosen unit with the new payment, or none when „Nicht angegeben�
   const unit = await chooseOwnerPayment("bernd");
   fireEvent.change(screen.getByPlaceholderText("700,00"), { target: { value: "20,00" } });
   fireEvent.change(document.querySelector("input[type=date]")!, { target: { value: "2026-03-02" } });
-  fireEvent.change(unit, { target: { value: "u3" } });
+  chooseOption(unit, "u3");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
   const body = () => JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === "POST")![1]!.body as string);
@@ -542,11 +543,11 @@ it("sends no unit when the owner holds several and none was chosen", async () =>
 it("offers no unit for a rent payment or a reserve withdrawal, and forgets the unit when the owner changes", async () => {
   stubUnitPayments();
   const unit = await chooseOwnerPayment("bernd");
-  fireEvent.change(unit, { target: { value: "u2" } });
-  fireEvent.change(expectExplicitSelect("Eigentümer"), { target: { value: "anna" } });
-  expect(expectExplicitSelect("Einheit")).toHaveValue("u1");
+  chooseOption(unit, "u2");
+  chooseOption(expectExplicitSelect("Eigentümer"), "anna");
+  expect(nativeSelect(expectExplicitSelect("Einheit"))).toHaveValue("u1");
   for (const type of ["KALTMIETE", "RUECKLAGENENTNAHME"]) {
-    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: type } });
+    chooseOption(expectExplicitSelect("Zahlungstyp *"), type);
     expect(screen.queryByLabelText("Einheit")).not.toBeInTheDocument();
   }
 });
@@ -574,7 +575,7 @@ it("keeps the successful draft accessible beside the account type warning", asyn
   });
   try {
     await openCreate();
-    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "KAUTION" } });
+    chooseOption(expectExplicitSelect("Zahlungstyp *"), "KAUTION");
     const amount = screen.getByLabelText("Betrag *", { exact: true });
     fireEvent.change(amount, { target: { value: "1.500,00" } });
     fireEvent.submit(amount.closest("form")!);

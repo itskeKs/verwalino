@@ -13,6 +13,7 @@
  * reread using the same session to obtain bytes hidden by Chrome's PDF viewer.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -58,14 +59,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, label, optionLabel) {
   const select = page.getByRole('combobox', { name: label, exact: true });
-  await select.getByRole('option', { name: optionLabel, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: optionLabel });
+  await choose(select, { label: optionLabel });
 }
 async function selectObservedId(page, label, id) {
   const select = field(page, label);
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${label}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);

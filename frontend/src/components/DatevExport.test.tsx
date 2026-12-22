@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import * as endpoints from "../api/endpoints";
@@ -25,7 +26,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function selection() {
   const user = userEvent.setup();
-  await user.selectOptions(screen.getByLabelText("DATEV-Objekt *"), "p1");
+  chooseOption(screen.getByLabelText("DATEV-Objekt *"), "p1");
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-12-31" } });
   return user;
@@ -34,7 +35,7 @@ async function configure() {
   const user = await selection();
   await user.click(screen.getByRole("button", { name: "DATEV-Quellen laden" }));
   await screen.findByLabelText("Bankkonto Objektbank *");
-  await user.selectOptions(screen.getByLabelText("Kontenrahmen *"), "SKR04");
+  chooseOption(screen.getByLabelText("Kontenrahmen *"), "SKR04");
   fireEvent.change(screen.getByLabelText("Wirtschaftsjahresbeginn *"), { target: { value: "2026-01-01" } });
   for (const [label, value] of [["Beraternummer *", "00123"], ["Mandantennummer *", "00456"], ["Sachkontenlänge *", "4"], ["Bankkonto Objektbank *", "1234"], ["Zahlungstyp KALTMIETE *", "5678"], ["Kategorie Wasser (WASSER) Konto *", "2345"], ["Kategorie Wasser (WASSER) Gegenkonto *", "6789"]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -47,7 +48,7 @@ async function ready() { const user = await configure(); await user.click(screen
 describe("DATEV export", () => {
   it("starts without defaults, requires a whole-property selection and export scope capability", async () => {
     render(<DatevExport properties={properties} />);
-    expect(screen.getByLabelText("Kontenrahmen *")).toHaveValue("");
+    expect(nativeSelect(screen.getByLabelText("Kontenrahmen *"))).toHaveValue("");
     expect(screen.getByLabelText("Wirtschaftsjahresbeginn *")).toHaveValue("");
     expect(screen.getByLabelText("Sachkontenlänge *")).toHaveValue(null);
     expect(screen.getByRole("button", { name: "DATEV-Quellen laden" })).toBeDisabled();
@@ -69,8 +70,8 @@ describe("DATEV export", () => {
     expect(datev.previewDatev).toHaveBeenCalledWith({ property_id: "p1", accounting_scope_id: null, period_start: "2026-01-01", period_end: "2026-12-31", fiscal_year_start: "2026-01-01", chart: "SKR04", advisor_number: "00123", client_number: "00456", account_length: 4, bank_accounts: { b1: "1234" }, payment_accounts: { KALTMIETE: "5678" }, category_accounts: { c1: { account: "2345", counter_account: "6789" } }, gross_accounts_reviewed: true });
   });
   it("clears mappings and review when changing either chart without inserting real accounts", async () => {
-    render(<DatevExport properties={properties} />); const user = await ready();
-    await user.selectOptions(screen.getByLabelText("Kontenrahmen *"), "SKR03");
+    render(<DatevExport properties={properties} />); await ready();
+    chooseOption(screen.getByLabelText("Kontenrahmen *"), "SKR03");
     expect(screen.getByLabelText("Bankkonto Objektbank *")).toHaveValue("");
     expect(screen.getByLabelText("Zahlungstyp KALTMIETE *")).toHaveValue("");
     expect(screen.getByLabelText("Kategorie Wasser (WASSER) Konto *")).toHaveValue("");
@@ -78,8 +79,8 @@ describe("DATEV export", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
   it.each(["DATEV-Objekt *", "Zeitraum von *", "Zeitraum bis *", "Abrechnungskreis"])("clears sources and mappings on %s change", async label => {
-    render(<DatevExport properties={properties} />); const user = await ready();
-    if (label === "DATEV-Objekt *" || label === "Abrechnungskreis") await user.selectOptions(screen.getByLabelText(label), label === "Abrechnungskreis" ? "s1" : "p2");
+    render(<DatevExport properties={properties} />); await ready();
+    if (label === "DATEV-Objekt *" || label === "Abrechnungskreis") chooseOption(screen.getByLabelText(label), label === "Abrechnungskreis" ? "s1" : "p2");
     else fireEvent.change(screen.getByLabelText(label), { target: { value: "2026-02-01" } });
     expect(screen.queryByLabelText("Bankkonto Objektbank *")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
@@ -155,12 +156,12 @@ describe("DATEV export", () => {
   it("integrates on ReportsPage using its property list without fetching properties twice", async () => {
     const list = vi.spyOn(endpoints, "listProperties").mockResolvedValue(properties);
     render(<ReportsPage />);
-    await screen.findByRole("option", { name: "p1" });
+    await screen.findByRole("option", { hidden: true, name: "p1" });
     expect(screen.queryByRole("region", { name: "DATEV-Export" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "DATEV-Export öffnen" }));
     const section = screen.getByRole("region", { name: "DATEV-Export" });
-    expect(within(section).getByRole("option", { name: "p1" })).toBeInTheDocument();
+    expect(within(section).getByRole("option", { hidden: true, name: "p1" })).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "DATEV-Export schließen" }));
     expect(screen.queryByRole("region", { name: "DATEV-Export" })).toBeNull();

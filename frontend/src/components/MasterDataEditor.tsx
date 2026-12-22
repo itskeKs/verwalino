@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
@@ -77,12 +78,12 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
       <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description ?? "Stammdaten ändern. Historische Buchungen bleiben erhalten."}</DialogDescription>
-        <form onSubmit={submit} className="form-grid">
+        <form onSubmit={submit} className={`form-grid ${fields.some(field => field.options) ? "select-caption-grid" : ""}`}>
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             {fields.map(field => <label key={field.key}>{field.label}
-              {field.options ? <select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>
+              {field.options ? <Select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>
                 {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select> : <input type={field.type ?? "text"} maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
+              </Select> : <input type={field.type ?? "text"} maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
             </label>)}
             {error && <p role="alert" className="error-text">{error}</p>}
             <div className="form-actions">
