@@ -129,9 +129,20 @@ if tool == "git":
     elif sub == "checkout":
         open(head, "w").write("0123456789abcdef" if rest[-1].startswith("refs/tags/") else rest[-1])
         if env.get("FAKE_CHECKOUT_REWRITES"):
+            infra = env["FAKE_CHECKOUT_REWRITES"]
             link_name, _, link_target = env.get("FAKE_TAG_SYMLINK", "").partition("=")
+            if os.path.islink(infra):
+                # A checkout replaces a symlink in the tree by the directory of the commit.
+                os.unlink(infra)
+                os.mkdir(infra)
+            elif rest[-1].startswith("refs/tags/") and env.get("FAKE_TAG_INFRA_SYMLINK"):
+                for name in public_caddy_snippets:
+                    os.unlink(os.path.join(infra, name))
+                os.rmdir(infra)
+                os.symlink(env["FAKE_TAG_INFRA_SYMLINK"], infra)
+                sys.exit(0)
             for name in public_caddy_snippets:
-                path = os.path.join(env["FAKE_CHECKOUT_REWRITES"], name)
+                path = os.path.join(infra, name)
                 if os.path.lexists(path):
                     os.unlink(path)
                 if rest[-1].startswith("refs/tags/") and name == link_name:
@@ -151,7 +162,13 @@ if tool == "git":
         if env.get("FAKE_REAL_ARCHIVE"):
             os.execv(env["REAL_GIT"], [env["REAL_GIT"], "-C", env["FAKE_ROOT"], "archive", "HEAD", *rest[2:]])
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+            link_name, _, link_target = env.get("FAKE_TAG_SYMLINK", "").partition("=")
             for name in rest[2:]:
+                if os.path.basename(name) == link_name:
+                    info = tarfile.TarInfo(name)
+                    info.type, info.linkname = tarfile.SYMTYPE, link_target
+                    archive.addfile(info)
+                    continue
                 data = open(os.path.join(env["FAKE_ROOT"], name), "rb").read()
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
@@ -1252,6 +1269,28 @@ class DeployTests(ServerCase):
         self.assert_untouched()
         self.assertFalse((self.srv / "logs/.deploy.lock").exists())
 
+    def test_symlink_in_place_of_the_infra_directory_fails_the_release_without_touching_its_target(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        for name in PUBLIC_CADDY_SNIPPETS:
+            (outside / name).write_text("# outside the checkout\n")
+            (outside / name).chmod(0o600)
+        result = self.public_caddy_release(FAKE_TAG_INFRA_SYMLINK=str(outside))
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                self.assertEqual(stat.S_IMODE((outside / name).stat().st_mode), 0o600)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("release/infra is a symlink", result.stdout + result.stderr)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        self.assertFalse(any("validate" in call["args"] for call in self.calls("docker")))
+        self.assertFalse((self.base / "release/infra").is_symlink())
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                self.assertEqual(stat.S_IMODE((self.base / "release/infra" / name).stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
     def test_restore_reports_a_public_caddy_snippet_whose_mode_cannot_be_set_and_keeps_the_exit_code(self):
         result = self.public_caddy_release(FAKE_CHMOD_FAILS_AFTER_RESTORE="Caddyfile")
         self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
@@ -1394,6 +1433,23 @@ class StagingDeployTests(ServerCase):
         self.assertEqual(self.staging.read_bytes(), before)
         self.assertEqual(self.config.read_bytes(), self.production)
         self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_symlink_in_the_staging_export_fails_the_deploy_without_touching_its_target(self):
+        secret = self.base / "private.env"
+        secret.write_text("SECRET=1\n")
+        secret.chmod(0o600)
+        before = self.staging.read_bytes()
+        for name in ("Caddyfile.site", "prod-init.sh"):
+            with self.subTest(name=name):
+                result = self.deploy(FAKE_TAG_SYMLINK=f"{name}={secret}")
+                self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o600)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{name} is a symlink", result.stdout + result.stderr)
+                self.assertIn('FAILED at step "export staging runtime files"', result.stdout)
+                self.assertEqual(self.calls("docker"), [])
+                self.assertEqual(self.staging.read_bytes(), before)
+                self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+                shutil.rmtree(self.srv / "staging")
 
     def test_staging_pins_main_image_and_runs_only_its_project_without_checkout_or_backup(self):
         result = self.deploy()

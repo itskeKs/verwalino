@@ -241,10 +241,10 @@ main() {
         git_app archive "$staging_sha" infra/docker-compose.staging.yml infra/db/prod-init.sh \
             infra/Caddyfile infra/Caddyfile.staging infra/Caddyfile.site | tar -x -C "$ROOT/staging"
         # Postgres runs init scripts as another uid; undo the deploy user's umask.
-        chmod 755 "$ROOT/staging/infra/db" "$ROOT/staging/infra/db/prod-init.sh"
+        chmod 755 "$ROOT/staging/infra/db"
+        set_regular_file_modes 755 "$ROOT/staging/infra/db" prod-init.sh || exit 1
         # The isolated Caddy validator cannot bypass the operator-owned files' modes.
-        chmod 644 "$ROOT/staging/infra/Caddyfile" "$ROOT/staging/infra/Caddyfile.staging" \
-            "$ROOT/staging/infra/Caddyfile.site"
+        set_regular_file_modes 644 "$ROOT/staging/infra" Caddyfile Caddyfile.staging Caddyfile.site || exit 1
         if [[ -f "$ROOT/config/Caddyfile.hosted" ]]; then
             step='validate hosted proxy extension'
             validate_hosted_proxy "$ROOT/staging/infra"
@@ -373,19 +373,30 @@ main() {
         )
     }
 
-    normalise_public_caddy_modes() {
-        local name status=0
-        # Git writes changed files as 0640 under umask 027, which the isolated Caddy validator cannot read.
-        # chmod follows a symlink out of the checkout and the proxy would mount it, so a symlink fails the release.
-        for name in Caddyfile Caddyfile.staging Caddyfile.site; do
-            if [[ -L "$APP/infra/$name" ]]; then
-                printf 'deploy: %s is a symlink; a public Caddy snippet must be a regular file.\n' "$APP/infra/$name" >&2
+    # Sets the mode of the named files below a directory of the tag. chmod follows a symlink, so a symlink in
+    # place of a file or of the directory itself would change a file outside the tree, which the proxy would
+    # mount: that fails the call. A file the tree lacks is skipped; every file is tried.
+    set_regular_file_modes() {
+        local mode=$1 dir=$2 name status=0
+        shift 2
+        if [[ -L "$dir" ]]; then
+            printf 'deploy: %s is a symlink; it must be a real directory.\n' "$dir" >&2
+            return 1
+        fi
+        for name in "$@"; do
+            if [[ -L "$dir/$name" ]]; then
+                printf 'deploy: %s is a symlink; it must be a regular file.\n' "$dir/$name" >&2
                 status=1
-            elif [[ -f "$APP/infra/$name" ]]; then
-                chmod 644 "$APP/infra/$name" || status=1
+            elif [[ -f "$dir/$name" ]]; then
+                chmod "$mode" "$dir/$name" || status=1
             fi
         done
         return "$status"
+    }
+
+    normalise_public_caddy_modes() {
+        # Git writes changed files as 0640 under umask 027, which the isolated Caddy validator cannot read.
+        set_regular_file_modes 644 "$APP/infra" Caddyfile Caddyfile.staging Caddyfile.site
     }
 
     validate_hosted_proxy() {
