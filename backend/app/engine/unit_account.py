@@ -17,8 +17,9 @@ No database, no clock, no float: explicit inputs and outputs, `Decimal` money, l
 from __future__ import annotations
 
 import uuid
+from collections import OrderedDict
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -39,6 +40,10 @@ KIND_HAUSGELD, KIND_LEVY = "HAUSGELD", "LEVY"
 
 class UnitCreditError(ValueError):
     """The crediting rule has no weight it may use; the caller refuses instead of guessing one."""
+
+
+class HausgeldPlanAmbiguous(ValueError):
+    """A receipt reaches an open Hausgeld claim of competing finalized plans."""
 
 
 @dataclass(frozen=True)
@@ -153,12 +158,107 @@ def _by_weight(amount: Decimal, weights: Mapping[uuid.UUID, Decimal]) -> tuple[U
     return tuple(UnitCredit(unit, share) for unit, share in zip(units, shares, strict=True) if share != ZERO)
 
 
+@dataclass(eq=False)
+class _OpenClaim:
+    item: OpenItem
+    debtors: frozenset[uuid.UUID]
+    remaining: Decimal
+    ambiguous: bool = False
+
+
+class _AllocationWalk:
+    """Each debtor has an ordered queue of the same shared open claims."""
+
+    def __init__(self, account: UnitAccount, alternatives: Sequence[UnitAccount]):
+        self._by_payer: dict[uuid.UUID, OrderedDict[_OpenClaim, None]] = {}
+        entries = [(entry, False) for entry in account.items]
+        entries += [(entry, True) for alternative in alternatives for entry in alternative.items]
+        entries = [(entry, ambiguous) for entry, ambiguous in entries if entry.item.soll and entry.item.open_amount > ZERO
+                   and entry.item.payment_type in CLAIM_TYPES and entry.item.due_date]
+        entries.sort(key=lambda pair: (pair[0].item.due_date, CLAIM_TYPES.index(pair[0].item.payment_type),
+                                      pair[0].item.period_year, pair[0].item.period_month))
+        for entry, ambiguous in entries:
+            item = entry.item
+            if entry.debtors:
+                claim = _OpenClaim(item, entry.debtors, item.open_amount, ambiguous)
+                for debtor in entry.debtors:
+                    self._by_payer.setdefault(debtor, OrderedDict())[claim] = None
+
+    def allocate(self, payment: OwnerPayment, share: UnitCredit, *, consume: bool) -> list[UnitCredit]:
+        remaining = share.amount
+        result = []
+        settled = []
+        for claim in self._by_payer.get(payment.payer, ()):
+            item = claim.item
+            if not remaining or item.due_date > payment.value_date:
+                break
+            if claim.ambiguous:
+                if consume:
+                    raise HausgeldPlanAmbiguous()
+                # A reversed original and its mirror have no live claim to settle.
+                break
+            amount = min(remaining, claim.remaining)
+            result.append(UnitCredit(share.unit_id, amount,
+                                     (item.period_year, item.period_month, item.payment_type), item.due_date))
+            remaining -= amount
+            if consume:
+                claim.remaining -= amount
+                if not claim.remaining:
+                    settled.append(claim)
+        # Delete after iteration. OrderedDict unlinks even a claim in the middle of
+        # another debtor's queue, so reversed receipts never revisit settled claims.
+        for claim in settled:
+            for debtor in claim.debtors:
+                del self._by_payer[debtor][claim]
+        if remaining:
+            result.append(UnitCredit(share.unit_id, remaining))
+        return result
+
+
+class _OpenLevyWeight:
+    """Own levy amounts due so far, after pinned and allocated money of this payer."""
+
+    def __init__(self, dues: Mapping[date, Decimal]):
+        self._soll = dues
+        self._open = {due: max(ZERO, amount) for due, amount in dues.items()}
+        self._dues = sorted(dues)
+        self.reset()
+
+    def reset(self) -> None:
+        """The period-less pass starts earlier in time, retaining pinned balances."""
+        self._index = 0
+        self._total = ZERO
+        self._day: date | None = None
+
+    def set_paid(self, due: date, amount: Decimal) -> None:
+        if due in self._open:
+            still = max(ZERO, self._soll[due] - amount)
+            if self._day is not None and due <= self._day:
+                self._total += still - self._open[due]
+            self._open[due] = still
+
+    def on(self, day: date) -> Decimal:
+        while self._index < len(self._dues) and self._dues[self._index] <= day:
+            self._total += self._open[self._dues[self._index]]
+            self._index += 1
+        self._day = day
+        return self._total
+
+    def credit(self, due: date, amount: Decimal) -> None:
+        covered = min(self._open.get(due, ZERO), amount)
+        if covered:
+            self._open[due] -= covered
+            if self._day is not None and due <= self._day:
+                self._total -= covered
+
+
 def credit_to_units(
     payments: Sequence[OwnerPayment],
     own_soll: Sequence[OwnSoll],
     holdings: Sequence[OwnerPeriodInput],
     unit_mea: Mapping[uuid.UUID, Decimal | None],
     claims_by_unit: Mapping[uuid.UUID, Sequence[ExpectedCharge]],
+    *, ambiguous_claims: Mapping[uuid.UUID, Sequence[Sequence[ExpectedCharge]]] | None = None,
 ) -> dict[uuid.UUID, tuple[UnitCredit, ...]]:
     """Credit every booked owner payment of a property to units, to the cent.
 
@@ -172,69 +272,64 @@ def credit_to_units(
     its value date, with Hausgeld first on equal dates. Any surplus stays a
     credit. No surplus is transferred between units, claims or debtor groups.
     Reversed originals are calculated for their Storno's mirror but neither
-    counts in the history. Each pass is ordered by value date, booking time, id.
+    changes the balances. Competing Hausgeld claims are matched against pinned
+    money per alternative; a receipt reaching one that is open refuses the read.
+    Each pass is ordered by value date, booking time, id.
     """
-    own: dict[tuple[uuid.UUID, uuid.UUID], list[OwnSoll]] = {}
+    month_weights: dict[tuple[uuid.UUID, str, int, int], dict[uuid.UUID, Decimal]] = {}
+    own_levies: dict[tuple[uuid.UUID, uuid.UUID], dict[date, Decimal]] = {}
     for row in own_soll:
-        own.setdefault((row.owner_id, row.unit_id), []).append(row)
-    units_of_soll: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for owner, unit in own:
-        units_of_soll.setdefault(owner, set()).add(unit)
+        year, month = (row.due_date.year, row.due_date.month) if row.kind == KIND_LEVY else (row.year, row.month)
+        weights = month_weights.setdefault((row.owner_id, row.kind, year, month), {})
+        weights[row.unit_id] = weights.get(row.unit_id, ZERO) + row.amount
+        if row.kind == KIND_LEVY:
+            dues = own_levies.setdefault((row.owner_id, row.unit_id), {})
+            dues[row.due_date] = dues.get(row.due_date, ZERO) + row.amount
+    levy_units: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for owner, unit in own_levies:
+        levy_units.setdefault(owner, []).append(unit)
     held_by_unit: dict[uuid.UUID, list[OwnerPeriodInput]] = {}
     for holding in holdings:
         held_by_unit.setdefault(holding.unit_id, []).append(holding)
     reversed_ids = {p.reverses_id for p in payments if p.reverses_id is not None}
     ordered = sorted(payments, key=lambda p: (p.value_date, p.booked_at, p.payment_id))
     credits: dict[uuid.UUID, tuple[UnitCredit, ...]] = {}
-    history: dict[uuid.UUID, list[PaymentInput]] = {}
-    own_levies: dict[tuple[uuid.UUID, uuid.UUID], dict[date, Decimal]] = {}
-    for row in own_soll:
-        if row.kind == KIND_LEVY:
-            dues = own_levies.setdefault((row.owner_id, row.unit_id), {})
-            dues[row.due_date] = dues.get(row.due_date, ZERO) + row.amount
+    pinned_history: dict[uuid.UUID, list[PaymentInput]] = {}
+    pinned_levy_totals: dict[tuple[uuid.UUID, uuid.UUID, int, int], Decimal] = {}
+    levy_claims: dict[tuple[uuid.UUID, int, int], list[ExpectedCharge]] = {}
+    for unit, charges in claims_by_unit.items():
+        for charge in charges:
+            if charge.payment_type == PT_SONDERZAHLUNG:
+                levy_claims.setdefault((unit, charge.period_year, charge.period_month), []).append(charge)
+    levy_weights = {key: _OpenLevyWeight(dues) for key, dues in own_levies.items()}
+    walks: dict[uuid.UUID, _AllocationWalk] = {}
 
     def soll_in_month(p: OwnerPayment, kind: str, year: int, month: int) -> dict[uuid.UUID, Decimal]:
-        def due_in_month(row: OwnSoll) -> bool:
-            if row.kind != kind:
-                return False
-            return (row.due_date.year, row.due_date.month) == (year, month) if kind == KIND_LEVY else (row.year, row.month) == (year, month)
+        return {unit: amount for unit, amount in month_weights.get((p.payer, kind, year, month), {}).items() if amount > ZERO}
 
-        weights: dict[uuid.UUID, Decimal] = {}
-        for unit in units_of_soll.get(p.payer, ()):
-            amount = sum((row.amount for row in own[p.payer, unit] if due_in_month(row)), ZERO)
-            if amount > 0:
-                weights[unit] = amount
-        return weights
+    def update_pinned_levy(p: OwnerPayment, unit: uuid.UUID, payment: PaymentInput) -> None:
+        weight = levy_weights.get((p.payer, unit))
+        charges = levy_claims.get((unit, payment.period_year, payment.period_month))
+        if weight is None or not charges:
+            return
+        key = p.payer, unit, payment.period_year, payment.period_month
+        total = pinned_levy_totals.get(key, ZERO) + payment.signed_amount
+        pinned_levy_totals[key] = total
+        # Match the net pinned money in its month against whole unit claims before capping
+        # the payer's own weight. Paying one whole levy must not consume two co-owner shares.
+        aggregate = replace(payment, amount=abs(total), direction="IN" if total >= ZERO else "OUT")
+        account = unit_account(charges, [aggregate], held_by_unit.get(unit, ()), as_of=p.value_date,
+                               period=(p.value_date, p.value_date))
+        for entry in account.items:
+            item = entry.item
+            if item.soll and owes_claim(entry.debtors, p.payer):
+                weight.set_paid(item.due_date, item.ist)
 
     def open_levy(p: OwnerPayment) -> dict[uuid.UUID, Decimal]:
-        """Own levy weight, capped at zero for each due claim separately. A credit counts by its effective claim type."""
+        """Keep open own levy weights as the receipts advance through the due dates."""
         weights = {}
-        for unit in units_of_soll.get(p.payer, ()):
-            dues = own_levies.get((p.payer, unit))
-            if not dues:
-                continue
-            pinned = []
-            allocated: dict[date, Decimal] = {}
-            for previous in history.get(unit, ()):
-                if previous.owner_profile_id != p.payer or previous.payment_type != PT_SONDERZAHLUNG:
-                    continue
-                if isinstance(previous, _UnitPaymentInput) and previous.claim_due_date is not None:
-                    due = previous.claim_due_date
-                    allocated[due] = allocated.get(due, ZERO) + previous.signed_amount
-                elif previous.period_year is not None and previous.period_month is not None:
-                    pinned.append(previous)
-            if pinned:
-                # Match pinned money against whole unit claims before capping the payer's own
-                # weight. Paying one whole levy must not consume two co-owner shares.
-                charges = [c for c in claims_by_unit.get(unit, ()) if c.payment_type == PT_SONDERZAHLUNG]
-                account = unit_account(charges, pinned, held_by_unit.get(unit, ()), as_of=p.value_date,
-                                       period=(p.value_date, p.value_date))
-                for entry in account.items:
-                    item = entry.item
-                    if item.soll and owes_claim(entry.debtors, p.payer):
-                        allocated[item.due_date] = allocated.get(item.due_date, ZERO) + item.ist
-            still = sum((max(ZERO, amount - allocated.get(due, ZERO))
-                         for due, amount in dues.items() if due <= p.value_date), ZERO)
+        for unit in levy_units.get(p.payer, ()):
+            still = levy_weights[p.payer, unit].on(p.value_date)
             if still > ZERO:
                 weights[unit] = still
         return weights
@@ -261,42 +356,42 @@ def credit_to_units(
 
     def allocate(p: OwnerPayment, share: UnitCredit) -> list[UnitCredit]:
         unit = share.unit_id
-        account = unit_account(claims_by_unit.get(unit, ()), history.get(unit, ()), held_by_unit.get(unit, ()),
-                               as_of=p.value_date, period=(p.value_date, p.value_date))
-        eligible = sorted((entry.item for entry in account.items if entry.item.soll and entry.item.open_amount > ZERO
-                           and entry.item.payment_type in CLAIM_TYPES
-                           and entry.item.due_date is not None and entry.item.due_date <= p.value_date
-                           and owes_claim(entry.debtors, p.payer)),
-                          key=lambda item: (item.due_date, CLAIM_TYPES.index(item.payment_type), item.period_year, item.period_month))
-        remaining = share.amount
-        result = []
-        for item in eligible:
-            amount = min(remaining, item.open_amount)
-            result.append(UnitCredit(unit, amount, (item.period_year, item.period_month, item.payment_type), item.due_date))
-            remaining -= amount
-            if not remaining:
-                break
-        if remaining:
-            result.append(UnitCredit(unit, remaining))
-        return result
+        if unit not in walks:
+            def read(charges):
+                return unit_account(charges, pinned_history.get(unit, ()), held_by_unit.get(unit, ()),
+                                    as_of=p.value_date, period=(p.value_date, p.value_date))
 
-    def place(p: OwnerPayment) -> None:
+            account = read(claims_by_unit.get(unit, ()))
+            alternatives = [read(charges) for charges in (ambiguous_claims or {}).get(unit, ())]
+            walks[unit] = _AllocationWalk(account, alternatives)
+        return walks[unit].allocate(p, share, consume=p.payment_id not in reversed_ids)
+
+    def place(p: OwnerPayment, *, pinned: bool) -> None:
         placed = split(p)
         if needs_allocation(p):
             placed = tuple(credit for share in placed for credit in allocate(p, share))
         credits[p.payment_id] = placed
-        if p.payment_id not in reversed_ids:
-            for share in placed:
-                history.setdefault(share.unit_id, []).append(credit_input(
-                    share, p.payment_id, p.payment_type, p.period_year, p.period_month, p.payer, p.value_date))
+        if p.payment_id in reversed_ids:
+            return
+        for share in placed:
+            key = p.payer, share.unit_id
+            if pinned:
+                payment = credit_input(share, p.payment_id, p.payment_type, p.period_year, p.period_month, p.payer, p.value_date)
+                pinned_history.setdefault(share.unit_id, []).append(payment)
+                if payment.payment_type == PT_SONDERZAHLUNG:
+                    update_pinned_levy(p, share.unit_id, payment)
+            elif share.claim and share.claim[2] == PT_SONDERZAHLUNG and key in levy_weights:
+                levy_weights[key].credit(share.claim_due_date, share.amount)
 
     originals = [p for p in ordered if p.reverses_id is None]
     for p in originals:
         if p.period_year is not None and p.period_month is not None:
-            place(p)
+            place(p, pinned=True)
+    for weight in levy_weights.values():
+        weight.reset()
     for p in originals:
         if p.period_year is None or p.period_month is None:
-            place(p)
+            place(p, pinned=False)
     for p in ordered:
         if p.reverses_id is None:
             continue
@@ -426,8 +521,7 @@ def unit_account(
     items then carry the dated payment changes that the interest of a dunning notice is computed from (#1127).
     """
     groups: dict[frozenset[uuid.UUID] | None, tuple[list[ExpectedCharge], list[PaymentInput]]] = {}
-    # The walk reads this account after each receipt. Index both exact and month-only
-    # matches once per read so each earlier credit need not scan every charge again.
+    # Index both exact and month-only matches so each credit need not scan every charge.
     by_debtor = {}
     for charge in sorted(charges, key=_due):
         due = _due(charge)

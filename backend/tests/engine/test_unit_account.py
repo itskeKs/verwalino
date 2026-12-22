@@ -22,6 +22,8 @@ from decimal import Decimal
 
 import pytest
 
+import app.engine.unit_account as unit_engine
+
 from app.engine.types import OwnerPeriodInput
 from app.engine.unit_account import (
     KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitCredit, UnitCreditError, credit_input, credit_key, credit_to_units, needs_allocation,
@@ -1076,6 +1078,79 @@ def test_three_hundred_payments_over_thirty_six_monthly_claims():
                    for year in (2025, 2026, 2027) for month in range(1, 13)]}
     payments = [pay(BERND, 'HAUSGELD_VORSCHUSS', '5.00', date(2027, 12, 31), unit=U3) for _ in range(300)]
     assert check_walk(rng, held, [], claims, payments) == 288  # 36 × 40 / 5, with 60 left over
+
+
+def test_eligible_claims_are_built_and_visited_once_as_receipts_grow(monkeypatch):
+    held = [OwnerPeriodInput(U3, CARLA, START, None), OwnerPeriodInput(U3, BERND, date(2025, 1, 1), None)]
+    real_account, real_get = unit_engine.unit_account, unit_engine.OpenItem.__getattribute__
+    builds = visits = 0
+
+    def account(*args, **kwargs):
+        nonlocal builds
+        builds += 1
+        return real_account(*args, **kwargs)
+
+    def get(item, name):
+        nonlocal visits
+        if name == 'due_date':
+            visits += 1
+        return real_get(item, name)
+
+    monkeypatch.setattr(unit_engine, 'unit_account', account)
+    monkeypatch.setattr(unit_engine.OpenItem, '__getattribute__', get)
+
+    def work(n):
+        nonlocal builds, visits
+        builds = visits = 0
+        dates = [date(2025, 1, 1) + timedelta(days=i) for i in range(n)]
+        claims = {U3: [ExpectedCharge(d.year, d.month, 'SONDERZAHLUNG', Decimal('1.01'), due_date=d) for d in dates]}
+        soll = [OwnSoll(BERND, U3, KIND_LEVY, d.year, d.month, d, Decimal('1.01')) for d in dates]
+        # Unnamed receipts use the open-levy fallback, including one overpayment.
+        payments = [pay(BERND, 'SONDERZAHLUNG', '1.01', date(2026, 12, 31)) for _ in range(n + 1)]
+        # Carla alone owes an earlier claim. Each reversed receipt reaches past it,
+        # but must not rescan the settled co-owned claims.
+        claims[U3].append(ExpectedCharge(2024, 12, 'SONDERZAHLUNG', Decimal('0.01'), due_date=date(2024, 12, 1)))
+        pairs = []
+        for _ in range(n):
+            original = pay(CARLA, 'SONDERZAHLUNG', '1.01', date(2026, 12, 31), unit=U3)
+            pairs.extend([original, pay(CARLA, 'SONDERZAHLUNG', '1.01', original.value_date,
+                                        unit=U3, out=True, reverses=original.payment_id)])
+        credited = credit_to_units(payments + pairs, soll, held, MEA, claims)
+        assert all([c.claim_due_date for c in credited[p.payment_id]] == [date(2024, 12, 1), None] for p in pairs)
+        assert [credited[p.payment_id][0].claim_due_date for p in payments] == [*dates, None]
+        return builds, visits
+
+    small, large = work(60), work(120)
+    assert small[0] <= 2 and large[0] <= 2
+    assert 0 < small[1] <= 1200 and large[1] <= 2 * small[1] + 10
+
+
+def test_pinned_levy_fallback_only_reads_affected_months(monkeypatch):
+    held = [OwnerPeriodInput(U3, BERND, START, None)]
+    real_account = unit_engine.unit_account
+    visits = 0
+
+    def account(charges, payments, *args, **kwargs):
+        nonlocal visits
+        visits += len(charges) + len(payments)
+        return real_account(charges, payments, *args, **kwargs)
+
+    monkeypatch.setattr(unit_engine, 'unit_account', account)
+
+    def work(n):
+        nonlocal visits
+        visits = 0
+        months = [(2020 + i // 12, i % 12 + 1) for i in range(n)]
+        claims = {U3: [ExpectedCharge(y, m, 'SONDERZAHLUNG', Decimal('1'), due_date=date(y, m, 1))
+                       for y, m in months]}
+        soll = [OwnSoll(BERND, U3, KIND_LEVY, y, m, date(y, m, 1), Decimal('1')) for y, m in months]
+        # Each payment has a month with no levy of its own, so it uses the open levy weight.
+        payments = [pay(BERND, 'SONDERZAHLUNG', '1', date(2030, 1, 1), year=2030, month=1) for _ in months]
+        credit_to_units(payments, soll, held, MEA, claims)
+        return visits
+
+    small, large = work(30), work(60)
+    assert small <= 60 and large <= 2 * small + 2
 
 
 def test_a_pinned_payment_covers_the_first_whole_levy_before_the_second_own_weight():

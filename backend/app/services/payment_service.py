@@ -47,7 +47,7 @@ from app.engine.payment_transition import (
 from app.engine.reserve_ledger import hausgeld_paid_month
 from app.engine.rounding import distribute_amount
 from app.engine.unit_account import (
-    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_input, credit_to_units,
+    HausgeldPlanAmbiguous, KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_input, credit_to_units,
     needs_allocation,
     unit_account as engine_unit_account, unit_expected_charges,
 )
@@ -309,6 +309,11 @@ class PropertyCredits(NamedTuple):
     levies: dict[uuid.UUID, list[ExpectedCharge]]
 
 
+def _ambiguous_plan_error() -> HTTPException:
+    return HTTPException(409, {'code': 'hausgeld_plan_ambiguous',
+        'message': 'Mehrere finalisierte Wirtschaftspläne gelten im selben Abrechnungsmonat. Bitte klären Sie den gültigen Plan über eine Korrektur.'})
+
+
 class PaymentService:
     def __init__(self, session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID):
         self._session = session
@@ -322,6 +327,7 @@ class PaymentService:
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
         self._credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None], PropertyCredits] = {}
+        self._shared_credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None], PropertyCredits] = {}
 
     async def account_type_warning(self, payment: Payment) -> PaymentAccountWarning | None:
         if payment.payment_type not in _PAYMENT_ACCOUNT_PAIRS:
@@ -1238,10 +1244,12 @@ class PaymentService:
     async def _property_credits(self, property_id: uuid.UUID, sphere, plan=None) -> PropertyCredits:
         """The credits of every booked owner payment of the property, read once per property, accounting scope and plan (#1125).
 
-        Read within one request: a second unit of the same property reuses what the first one computed. The plan is the one
-        the account is read with: where two finalized plans cover a month, the weights of that month are the plan's own.
+        Read within one request: accounts of the same property and scope reuse one allocation unless the
+        selected plan can resolve competing finalized plans covering the same month.
         """
         key = (property_id, sphere.id if sphere is not None else None, plan.id if plan is not None else None)
+        if key[:2] in self._shared_credit_cache:
+            return self._shared_credit_cache[key[:2]]
         if key in self._credit_cache:
             return self._credit_cache[key]
         rows = [p for p in await self._repo.list_owner_payments_for_property(property_id)
@@ -1260,14 +1268,17 @@ class PaymentService:
             period_year=p.period_year, period_month=p.period_month, unit_id=p.unit_id, reverses_id=p.reverses_id)
             for p in rows]
         allocate = any(needs_allocation(p) and row.reversed_by_id is None for p, row in zip(payments, rows))
-        weights, claims = await self._hausgeld_basis(property_id, rows, plan, allocate=allocate)
+        weights, claims, alternatives, competing = await self._hausgeld_basis(property_id, rows, plan, allocate=allocate)
         own_soll += weights
         # Pinned levy payments also need whole claims for the open-levy fallback weight.
         unit_levies = self._unit_levies(levies)
         for unit_id, charges in unit_levies.items():
             claims.setdefault(unit_id, []).extend(charges)
         try:
-            credits = credit_to_units(payments, own_soll, history, {u.id: u.mea for u in units}, claims)
+            credits = credit_to_units(payments, own_soll, history, {u.id: u.mea for u in units}, claims,
+                                      ambiguous_claims=alternatives)
+        except HausgeldPlanAmbiguous as error:
+            raise _ambiguous_plan_error() from error
         except UnitCreditError as error:
             raise HTTPException(422, {
                 'code': 'unit_mea_missing',
@@ -1275,41 +1286,47 @@ class PaymentService:
                            'Bitte tragen Sie die MEA der Einheiten ein, damit seine Zahlungen ohne Einheit zugeordnet werden können.'}) from error
         result = PropertyCredits({p.id: p for p in rows}, credits, history, unit_levies)
         self._credit_cache[key] = result
+        if not competing:
+            self._shared_credit_cache[key[:2]] = result
         return result
 
     async def _hausgeld_basis(
         self, property_id: uuid.UUID, rows, preferred, *, allocate: bool,
-    ) -> tuple[list[OwnSoll], dict[uuid.UUID, list[ExpectedCharge]]]:
+    ) -> tuple[list[OwnSoll], dict[uuid.UUID, list[ExpectedCharge]], dict[uuid.UUID, list[list[ExpectedCharge]]], bool]:
         """Read each needed plan once for both own weights and whole-unit allocation.
 
         Only the weight of an unnamed payment needs the owner walk and can
         refuse a history the frozen lines cannot follow.
         """
         claims: dict[uuid.UUID, list[ExpectedCharge]] = {}
+        alternatives: dict[uuid.UUID, list[list[ExpectedCharge]]] = {}
+        competing = False
         weighted = [p for p in rows if p.unit_id is None and p.reverses_id is None and p.payment_type != 'SONDERZAHLUNG']
         if not weighted and not allocate:
-            return [], claims
+            return [], claims, alternatives, competing
         plans = [plan for plan in await self._plans.list_by_property(property_id)
                  if plan.status == 'finalized' and plan.superseded_by_id is None]
 
         @cache
-        def plan_of(month):
+        def plans_of(month):
+            nonlocal competing
             covering = [plan for plan in plans if (plan.period_start.year, plan.period_start.month) <= month
                         <= (plan.period_end.year, plan.period_end.month)]
-            if len(covering) > 1 and preferred is not None and preferred.id in {plan.id for plan in covering}:
-                covering = [preferred]
             if len(covering) > 1:
-                raise HTTPException(409, {'code': 'hausgeld_plan_ambiguous',
-                    'message': 'Mehrere finalisierte Wirtschaftspläne gelten im selben Abrechnungsmonat. Bitte klären Sie den gültigen Plan über eine Korrektur.'})
-            return covering[0] if covering else None
+                competing = True
+                if preferred is not None and preferred.id in {plan.id for plan in covering}:
+                    return [preferred]
+            return covering
 
         wanted: dict[uuid.UUID, set[uuid.UUID]] = {}
         for p in weighted:
             month = ((p.period_year, p.period_month) if p.period_year is not None and p.period_month is not None
                      else (p.value_date.year, p.value_date.month))
-            selected = plan_of(month)
-            if selected:
-                wanted.setdefault(selected.id, set()).add(p.owner_profile_id)
+            covering = plans_of(month)
+            if len(covering) > 1:
+                raise _ambiguous_plan_error()
+            if covering:
+                wanted.setdefault(covering[0].id, set()).add(p.owner_profile_id)
         soll: list[OwnSoll] = []
         for plan in plans:
             if not allocate and plan.id not in wanted:
@@ -1323,8 +1340,17 @@ class PaymentService:
                 # The walk sees whole plans across year boundaries. Frozen unit amounts need no owner walk.
                 for unit, lines in lines_of.items():
                     charges = self._unit_charges_of(plan, lines, prop, unit, plan.period_start, plan.period_end)
-                    claims.setdefault(unit, []).extend(
-                        c for c in charges if plan_of((c.period_year, c.period_month)).id == plan.id)
+                    ambiguous = []
+                    for charge in charges:
+                        covering = plans_of((charge.period_year, charge.period_month))
+                        if len(covering) > 1:
+                            ambiguous.append(charge)
+                        elif covering and covering[0].id == plan.id:
+                            claims.setdefault(unit, []).append(charge)
+                    if ambiguous:
+                        # Each alternative is matched against pinned payments separately. The
+                        # walk only refuses when one of the resulting open claims is reached.
+                        alternatives.setdefault(unit, []).append(ambiguous)
             for payer in sorted(wanted.get(plan.id, ()), key=str):
                 for unit, lines in sorted(lines_of.items(), key=lambda pair: str(pair[0])):
                     if not any(ln.owner_profile_id == payer for ln in lines) and not any(
@@ -1333,7 +1359,7 @@ class PaymentService:
                         continue
                     soll += [OwnSoll(payer, unit, KIND_HAUSGELD, charge.period_year, charge.period_month, charge.due_date, charge.amount)
                              for charge in self._owner_charges(plan, prop, lines, history, payer, plan.period_start, plan.period_end)]
-        return soll, claims
+        return soll, claims, alternatives, competing
 
     @staticmethod
     def owner_payments_property(sphere, plan, property_id=None):

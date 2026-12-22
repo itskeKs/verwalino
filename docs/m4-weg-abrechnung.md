@@ -502,6 +502,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" use the
   assigned month or the month of the claim settled by a receipt without a period, so the account of a unit can show a payment in December that the statement
   counts in the following year.
+  The booked payment type also stays the basis of the statement. For example, a period-less `SONDERZAHLUNG`
+  receipt of 100,00 € can settle 40,00 € of older Hausgeld and 60,00 € of a levy in the unit account.
+  The statement counts the full 100,00 € under levy payments according to its booked type.
   **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
   statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
   let *Y* have been finalized by an engine from `m4.4.0` to `m4.11.0`, which credited a payment by its assigned

@@ -34,13 +34,18 @@ async def test_a_single_receipt_can_supply_december_and_leave_a_january_credit(m
     holding = OwnerPeriodInput(unit.id, owner, DECEMBER, None)
     service = PaymentService(None, uuid4(), uuid4())
     monkeypatch.setattr(service._repo, 'list_owner_payments_for_property', AsyncMock(return_value=[p]))
-    monkeypatch.setattr(service._plans, 'list_by_property', AsyncMock(return_value=[]))
+    plans = [SimpleNamespace(id=uuid4(), period_start=date(year, 1, 1), period_end=date(year, 12, 31),
+                             status='finalized', superseded_by_id=None) for year in (2026, 2027)]
+    monkeypatch.setattr(service._plans, 'list_by_property', AsyncMock(return_value=plans))
+    monkeypatch.setattr(service, '_owner_plan_inputs', AsyncMock(return_value=([], [], None)))
     monkeypatch.setattr(SettlementRunRepository, 'ownership_for_property', AsyncMock(return_value=[holding]))
     monkeypatch.setattr(SettlementRunRepository, 'units_for_property', AsyncMock(return_value=[unit]))
     monkeypatch.setattr(SpecialLevyService, 'property_allocations', AsyncMock(return_value=[(levy, DECEMBER)]))
-    basis = await service._property_credits(prop, None)
+    basis = await service._property_credits(prop, None, plans[0])
+    assert await service._property_credits(prop, None, plans[1]) is basis
     assert await service._property_credits(prop, None) is basis
     service._repo.list_owner_payments_for_property.assert_awaited_once_with(prop)
+    service._plans.list_by_property.assert_awaited_once_with(prop)
     for year, expected in [(2026, [(12, 'SONDERZAHLUNG', 200, 0)]), (2027, [(None, 'HAUSGELD_VORSCHUSS', 50, -50)])]:
         account, _ = service._unit_account_of(unit, basis, [], date(year, 1, 1), date(year, 12, 31), JANUARY, False)
         assert [(i.period_month, i.payment_type, i.ist, i.open_amount) for i in account.open_items] == expected
@@ -94,35 +99,72 @@ async def test_batch_and_draft_recheck_agree_with_the_live_unit_account(worker_t
 
 
 @pytest.mark.no_db
-async def test_whole_plans_compete_only_when_a_receipt_needs_claims(monkeypatch):
+@pytest.mark.parametrize('amount, pinned, named, conflict', [
+    ('60', '0', True, False),    # Earlier levy consumes the receipt.
+    ('100', '0', True, True),   # Receipt reaches the ambiguous Hausgeld claim.
+    ('100', '50', True, False),  # Both candidate claims are covered by pinned money.
+    ('100', '40', True, True),  # Only one candidate claim is covered by pinned money.
+    ('60', '0', False, True),   # Unit-less Hausgeld needs the ambiguous monthly weights.
+])
+async def test_whole_plans_compete_only_when_a_receipt_needs_claims(monkeypatch, amount, pinned, named, conflict):
     service = PaymentService(None, uuid4(), uuid4())
     unit, owner, prop = uuid4(), uuid4(), uuid4()
 
     def plan(year, **kwargs):
         return SimpleNamespace(id=uuid4(), period_start=date(year, 1, 1), period_end=date(year, 12, 31),
-                               monthly_due_day=1, status='finalized', superseded_by_id=kwargs.get('replacement'))
+                               monthly_due_day=5, status='finalized', superseded_by_id=kwargs.get('replacement'))
 
     old, first, other, next_year = plan(2025, replacement=uuid4()), plan(2026), plan(2026), plan(2027)
     plans = AsyncMock(return_value=[old, first, other, next_year])
     monkeypatch.setattr(service._plans, 'list_by_property', plans)
+    holding = OwnerPeriodInput(unit, owner, DECEMBER.replace(year=2025), None)
 
     async def inputs(selected):
         assert selected is not old
         annual = Decimal('480') if selected is first else Decimal('600')
-        return [OwnerAdvanceChargeInput(owner, unit, annual)], [], SimpleNamespace(federal_state=None)
+        return [OwnerAdvanceChargeInput(owner, unit, annual)], [holding], SimpleNamespace(federal_state=None)
+
+    def receipt(value, kind, day, *, month=None, unit_id=unit):
+        return SimpleNamespace(id=uuid4(), period_year=day.year if month else None, period_month=month,
+                               payment_type=kind, unit_id=unit_id, direction='IN', amount=Decimal(value),
+                               status='booked', booked_at=datetime.combine(day, datetime.min.time()),
+                               owner_profile_id=owner, value_date=day, reversed_by_id=None, reverses_id=None)
 
     monkeypatch.setattr(service, '_owner_plan_inputs', inputs)
-    named = SimpleNamespace(unit_id=unit, reverses_id=None)
-    assert await service._hausgeld_basis(prop, [named], None, allocate=False) == ([], {})
-    plans.assert_not_awaited()
-    with pytest.raises(HTTPException) as conflict:
-        await service._hausgeld_basis(prop, [named], None, allocate=True)
-    assert conflict.value.status_code == 409 and conflict.value.detail['code'] == 'hausgeld_plan_ambiguous'
-    own, claims = await service._hausgeld_basis(prop, [named], first, allocate=True)
-    assert own == []
-    assert [(c.period_year, c.period_month, c.amount) for c in claims[unit]] == [
-        (year, month, amount) for year, amount in [(2026, 40), (2027, 50)] for month in range(1, 13)]
-    assert claims[unit][0].due_date == date(2026, 1, 2)  # New Year’s Day moves the due date.
+    day = date(2026, 1, 20)
+    payment = receipt(amount, 'SONDERZAHLUNG' if named else 'HAUSGELD_VORSCHUSS', day, unit_id=unit if named else None)
+    rows = [payment]
+    if Decimal(pinned):
+        rows.append(receipt(pinned, 'HAUSGELD_VORSCHUSS', day, month=1))
+    levy = SimpleNamespace(unit_id=unit, owner_profile_id=owner, special_levy_id=uuid4(), amount=Decimal('60'))
+    monkeypatch.setattr(service._repo, 'list_owner_payments_for_property', AsyncMock(return_value=rows))
+    monkeypatch.setattr(SettlementRunRepository, 'ownership_for_property', AsyncMock(return_value=[holding]))
+    monkeypatch.setattr(SettlementRunRepository, 'units_for_property', AsyncMock(return_value=[SimpleNamespace(id=unit, mea=Decimal('100'))]))
+    monkeypatch.setattr(SpecialLevyService, 'property_allocations', AsyncMock(return_value=[(levy, date(2026, 1, 1))]))
+    if named:
+        assert (await service._hausgeld_basis(prop, [payment], None, allocate=False))[:2] == ([], {})
+        plans.assert_not_awaited()
+    if conflict:
+        with pytest.raises(HTTPException) as error:
+            await service._property_credits(prop, None)
+        assert error.value.status_code == 409 and error.value.detail['code'] == 'hausgeld_plan_ambiguous'
+    else:
+        basis = await service._property_credits(prop, None)
+        assert basis.credits[payment.id][0].amount == 60
+        assert basis.credits[payment.id][0].claim == (2026, 1, 'SONDERZAHLUNG')
+    if named and conflict:
+        own, claims = (await service._hausgeld_basis(prop, rows, first, allocate=True))[:2]
+        assert own == []
+        assert [(c.period_year, c.period_month, c.amount) for c in claims[unit]] == [
+            (year, month, value) for year, value in [(2026, 40), (2027, 50)] for month in range(1, 13)]
+        # A due day of 1 in January 2026 moves past New Year's Day.
+        first.monthly_due_day = 1
+        claims = (await service._hausgeld_basis(prop, rows, first, allocate=True))[1]
+        assert claims[unit][0].due_date == date(2026, 1, 2)
+        first.monthly_due_day = 5
+        preferred = await service._property_credits(prop, None, first)
+        assert [(share.claim[2] if share.claim else None, share.amount) for share in preferred.credits[payment.id]] == [
+            ('SONDERZAHLUNG', 60), (None if Decimal(pinned) else 'HAUSGELD_VORSCHUSS', 40)]
 
 
 @pytest.mark.no_db
