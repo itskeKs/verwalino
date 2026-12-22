@@ -319,17 +319,13 @@ async def test_multiple_levies_and_actual_payment_matching(levy_db, levy_fixture
         assert late.status_code == 201, late.text
         assert late.json()['principal_amount'] == '2600.00'
         assert {item['due_date'] for item in late.json()['included_items']} == {'2026-06-15', '2026-06-25'}
-        # No levy is due in May. The unit credit therefore names the only open levy month
-        # on the value date (June). Both windows see that credit against the June claims.
+        # A payment pinned to May stays there even when June is the only open levy month.
         await book_payment(api, ids, '6000.00', period_month=5)
         for start in ('2026-05-01', '2026-06-01'):
-            settled = await api.post('/api/dunning/owner', json=dunning_body(
+            notice = await api.post('/api/dunning/owner', json=dunning_body(
                 ids, period_start=start, reference_date='2026-06-26'))
-            assert settled.status_code == 422, settled.text
-            assert settled.json()['detail'] == (
-                'Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum '
-                'zum Stichtag keine überfälligen Beträge.'
-            )
+            assert notice.status_code == 201, notice.text
+            assert notice.json()['principal_amount'] == '2600.00'
 
 
 @pytest.mark.asyncio

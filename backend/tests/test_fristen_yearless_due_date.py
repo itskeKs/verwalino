@@ -177,12 +177,12 @@ async def test_the_monitor_counts_levy_refunds_before_and_after_the_first_levy_o
 
 @pytest.mark.parametrize('cutoff', [date(2026, 6, 18), date(2026, 6, 22)])
 async def test_a_yearless_receipt_credited_to_a_levy_counts_on_either_side_of_its_value_date(cutoff):
-    unit, payment_id, levy = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    unit, payment_id = uuid.uuid4(), uuid.uuid4()
     payment = SimpleNamespace(id=payment_id, period_year=None, period_month=None, payment_type='SONDERZAHLUNG',
                               value_date=date(2026, 6, 20), owner_profile_id=OWNER, reversed_by_id=None, reverses_id=None)
-    basis = PropertyCredits({payment_id: payment}, {payment_id: (UnitCredit(unit, D('300.00'), (2026, 6)),)},
+    basis = PropertyCredits({payment_id: payment}, {payment_id: (UnitCredit(unit, D('300.00'), (2026, 6, 'SONDERZAHLUNG')),)},
                             [OwnerPeriodInput(unit, OWNER, date(2026, 1, 1), None)],
-                            [(SimpleNamespace(unit_id=unit, special_levy_id=levy, amount=D('300.00')), date(2026, 6, 15))])
+                            {unit: [ExpectedCharge(2026, 6, 'SONDERZAHLUNG', D('300.00'), due_date=date(2026, 6, 15))]})
     service = PaymentService(None, uuid.uuid4(), uuid.uuid4())
     result, _ = service._unit_account_of(SimpleNamespace(id=unit), basis, [], date(2026, 6, 1), date(2026, 6, 30),
                                          cutoff, False, for_dunning=True)

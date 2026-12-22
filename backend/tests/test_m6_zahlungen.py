@@ -2843,22 +2843,21 @@ class TestHausgeldBooking:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("named", [{"value_date": "2026-01-05"}, {"value_date": "2026-01-05", "period_year": 2026}])
-    async def test_a_payment_that_names_no_month_credits_no_month_so_every_month_stays_offered(self, client_a_admin, named):
-        # The unit account files a booked payment without a month as a position of its own (the statement never files it
-        # under a month), and a month is booked only when its open amount in that account is 0,00 or less (#1126; before,
-        # the booking read such a payment as paying the month of its value date, #566).
+    async def test_a_receipt_without_a_complete_period_settles_january_first(self, client_a_admin, named):
+        # January is due and open, so the booking form must prevent a second payment.
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
         await _single_hausgeld(client_a_admin, world, **named)
         offer = (await client_a_admin.get(base)).json()
-        assert _anna_booked(offer, world) == {month: False for month in ALL_MONTHS}
+        assert _anna_booked(offer, world) == {month: month == 1 for month in ALL_MONTHS}
         statement = (await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
             "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})).json()
         january = next(item for item in statement["open_items"] if item["period_month"] == 1)
-        assert (january["soll"], january["ist"], january["open_amount"]) == ("600.00", "0.00", "600.00")
-        assert statement["ist_total"] == "600.00"  # the payment is in the account, as a position of its own
+        assert (january["soll"], january["ist"], january["open_amount"]) == ("600.00", "600.00", "0.00")
+        assert statement["ist_total"] == "600.00"
         again = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
-        assert again.status_code == 201, again.text
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
 
     @pytest.mark.asyncio
     async def test_the_buyer_of_a_unit_gets_the_months_from_the_transfer_on_the_first(self, client_a_admin):
@@ -3256,7 +3255,7 @@ class TestHausgeldBookingDraft:
                              ids=["no period", "year only", "month only"])
     async def test_a_draft_without_a_month_is_refused_with_a_sentence_that_does_not_promise_the_month(
             self, client_a_admin, named):
-        # Booked as it is, such a payment is a position of its own in the unit account and leaves its month open (part B),
+        # An older claim can take this receipt before the month of its value date,
         # so the refusal must not send the user to book it and then book the month here (one receipt twice, review of #1175).
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
@@ -3269,8 +3268,8 @@ class TestHausgeldBookingDraft:
         assert detail["code"] == "HAUSGELD_MONTH_DRAFT"
         assert detail["message"] == (
             "Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner "
-            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt "
-            "der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
+            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung wird "
+            "zuerst die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
             "und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.")
         assert "buchen oder verwerfen Sie ihn" not in detail["message"]
         assert await _booked(client_a_admin, world, status="booked") == []  # January was not booked either
@@ -3287,7 +3286,7 @@ class TestHausgeldBookingDraft:
         assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT"
         message = refused.json()["detail"]["message"]
         assert message.startswith("Für Einheit 2 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat:")
-        assert "gilt der Monat hier nicht als bezahlt" in message
+        assert "zuerst die älteste offene Forderung beglichen" in message
 
     @pytest.mark.asyncio
     async def test_a_month_held_by_a_draft_with_and_one_without_a_month_gets_the_sentence_for_the_one_without(
@@ -3301,8 +3300,7 @@ class TestHausgeldBookingDraft:
 
     @pytest.mark.asyncio
     async def test_booking_a_draft_without_a_month_as_it_is_leaves_its_month_offered_at_the_full_amount(self, client_a_admin):
-        # The documented consequence behind the refusal sentence, pinned so that nobody changes it unnoticed: a booked
-        # payment without a month is a position of its own (issue #1126, part B), not a payment of the month it is dated in.
+        # January takes the payment first, so March remains open even though the draft held March.
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
         draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02")
@@ -3315,7 +3313,9 @@ class TestHausgeldBookingDraft:
         in_march = next(item for item in statement["open_items"] if item["period_month"] == 3)
         assert (in_march["soll"], in_march["ist"], in_march["open_amount"]) == ("600.00", "0.00", "600.00")
         own = [item for item in statement["open_items"] if item["period_month"] is None]
-        assert [(item["soll"], item["ist"], item["open_amount"]) for item in own] == [("0.00", "600.00", "-600.00")]
+        assert own == []
+        january = next(item for item in statement["open_items"] if item["period_month"] == 1)
+        assert (january["ist"], january["open_amount"]) == ("600.00", "0.00")
         assert statement["ist_total"] == "600.00"
 
     @pytest.mark.asyncio

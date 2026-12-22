@@ -499,8 +499,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
   boundaries); finalized ones keep their figures, digest and PDF. The Hausgeld account of a unit
-  (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
-  assigned month, so the account of a unit can show a payment in December that the statement
+  (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" use the
+  assigned month or the month of the claim settled by a receipt without a period, so the account of a unit can show a payment in December that the statement
   counts in the following year.
   **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
   statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
@@ -1099,10 +1099,8 @@ the payer as `owner_profile_id`), all or none.
   20,00 € of Bernd to units 2 and 3, 20,00 € of Carla to unit 2): March of unit 2 (40,00 − 20,00 − 20,00) and of unit 3
   (20,00 − 20,00) are booked, and with Bernd's payment alone unit 2's March is offered with 20,00 €. A Storno is credited
   back to the same unit, so the month is offered again with its open amount, and a month with a Storno and a new booking
-  counts as booked by the new booking. A payment that names no month is no credit of any month: the account files it as a
-  position of its own (it is not the statement's, either), so its value-date month stays offered; before #1126 the action
-  read it as paying that month (#566). No migration and no reconciliation: months booked before are payments per owner
-  without a unit, and the account credits them as before.
+  counts as booked by the new booking. A receipt without a complete period pays the oldest eligible claim first (§2.4b).
+  Its value-date month stays on offer if earlier claims took the whole receipt.
 - **Owner change within the year.** The row of a month is the unit's, whoever owns it; its debtors follow the ownership
   history on the due date: the owner on an installment's due date owes it in full (#898), no month is split. Karl until
   15 July, Lena from 16 July, 400.00 a month, due on the 1st: one row of 400,00 € for every month, Karl the debtor of
@@ -1135,18 +1133,15 @@ the payer as `owner_profile_id`), all or none.
   unit only, owner of two units; the draft names the unit or none; period month and year, none, year only or month only,
   and a period month other than the value-date month), follows every way out the refusal names and asserts that the month
   is paid exactly once, and that a month a draft does not hold is bookable and is not changed by booking that draft.
-  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date where its payer owes that month, but booked
-  as it is it settles no month: a booked payment without a period year and month is a position of its own in the unit's
-  account (§2.4b), so the month would be offered again at its full amount and booking it here would record the receipt
-  twice (a draft of 600,00 € dated 02.03.2026 without a month, booked under „Zahlungen“, leaves March open with 600,00 € next
-  to a position of its own of 600,00 €; booking March here afterwards gives a year's Ist of 1.200,00 € for one receipt). The refusal of such a month, same status and code, therefore does not promise that booking the draft settles
-  it: „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
+  **A draft without a month** (either period field missing) holds the value-date month where its payer owes it.
+  This guards against booking twice. Once booked, the receipt may settle an earlier claim. For example, a draft of
+  600,00 € dated 02.03.2026 holds March, but January takes the full amount if 600,00 € is still due for January.
+  The refusal uses the same status and code and explains the choice. „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung wird zuerst die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
   and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
   it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
   for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
   sentence that is true for both and does not promise that booking alone settles the month: „Entwurf unter „Zahlungen“ mit Monat
-  buchen oder verwerfen“ (`HausgeldBooking.tsx`). What counts as booked is not
-  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
+  buchen oder verwerfen“ (`HausgeldBooking.tsx`). A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
   (OUT), another payment type and a discarded draft hold nothing; a month without any payment has `draft: false`, not an
   unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so
   two identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
@@ -1244,19 +1239,27 @@ since #1126 (§2.4a) and owner dunning since #1127 (§2.4c); the annual settleme
   open, the page marks it „Eigentümer unbekannt“, no payment settles it, and it counts as overdue. The response adds
   `owners`, the owners of the unit in the period (and of every due date it lists) with their inclusive dates, which the
   page shows as „Eigentümer im Zeitraum: …“.
-- **Placing a credit.** The account never chooses which claim a credit settles; the credit carries it. A credit counts under the
-  key of its own period (period year, month and type), except a credit that `credit_to_units` weighed by the levy its payer still
-  had open (step 3): that one carries the levy claim it was weighed by (`UnitCredit.levy_claim`, the (year, month) of the levy's
-  due date) and counts under it (`credit_key`), so the levy shows what was paid and is settled (the owner decision of 2026-12-07:
-  both units' levies are settled). A credit counts in the group of its key's claim when the payer is one of that claim's debtors;
-  otherwise it is a credit of the group the payer belonged to on the value date, else on the last day he held the unit before it
-  (else the first day after). Inside a group the matching is the existing one (`account_statement`: the same key, the oldest due
-  first, so two levies due in one month are one claim whose older part is paid first); the unit account sets no surplus off, and
-  nothing ever crosses a group. A payment without a period year and month is no payment of a month, as in every statement: it is
-  a position of its own (a credit) of the payer's group, apart from the credit that names a levy claim. That includes a payment
-  without a period dated in the due month of a levy: it is weighed by that month's levy (M is the month of its value date) but
-  names no claim. A surplus beyond the levy stays a credit on its claim (negative open amount). A reversed payment and its Storno
-  count for nothing, so the levy is open again with exactly its old amount.
+- **Placing a credit.** Under the owner decision of 8 December 2026 (#1180), a booked incoming
+  `HAUSGELD_VORSCHUSS` or `SONDERZAHLUNG` without both period fields pays the oldest open claim first.
+  This also applies when it names a unit. The unit split below comes first. Each unit's share can settle Hausgeld
+  and levies of that unit, regardless of the receipt type. A claim must be due by the value date and the payer must
+  be among its owners on the due date. A gap in ownership rules the claim out.
+- Payments with a complete period keep their own month and type, even if no levy falls in that month. They count
+  first, regardless of value date. Then receipts without a period run by value date, booking time and payment id.
+  The account determines the remaining open amounts. Claims run by due date, Hausgeld before levy on a tie
+  (claims have no creation order), then year and month. Levies due on different days of one month remain separate.
+  Each takes at most its positive open amount. A Storno mirrors every segment with the opposite sign. Neither
+  the reversed original nor its Storno reduces the claims available to later receipts.
+- Each segment carries the claim's year, month and type (`UnitCredit.claim`, `credit_key`). The due date distinguishes
+  debtor groups within a month. The segment belongs to the claim's report period even across a year boundary.
+  A report covering part of a month includes a levy segment only when it includes the levy’s due date.
+  Only the remainder appears separately with negative „Offen“, selected by value date in the payer's group
+  (on that day, otherwise the latest previous holding or the first later one). Refunds, `RUECKLAGENANTEIL` and
+  `NACHZAHLUNG` do not enter this allocation. No payment row or finalized annual statement changes.
+- The unit account, Fristenmonitor, bank suggestion, owner dunning and „Hausgeld buchen“ read this allocation.
+  It uses live levy amounts and frozen unit lines across finalized, non-superseded plans in the selected scope.
+  For overlapping months the requested plan wins if it covers the month, otherwise ambiguity gives
+  `hausgeld_plan_ambiguous`. At issue a dunning draft still overlays its frozen charges for the recheck.
 
 **The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
 with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
@@ -1267,21 +1270,10 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
    weight of a unit is the payer's own Soll in M on it: for a `SONDERZAHLUNG` his levy due in M, for every other type his Hausgeld
    Soll of M (the owner walk on that unit's lines alone, which includes the planned reserve). The units with a weight above 0,00
    receive the payment, one in full, several by `distribute_amount` over the weights. A `SONDERZAHLUNG` with no levy due in M
-   (a levy paid after its due month without a period, owner decision of 2026-12-07) is weighed by the levy the payer still has
-   open per unit on the value date: his levy due on or before it minus what his earlier `SONDERZAHLUNG` payments credited the
-   unit, never below 0,00. *Earlier* is by value date, on one date by booking time, then by id: the payments are walked in that
-   order, whatever the order they were booked in, and what a payment finds open is what the payments before it left open (a
-   reversed payment and its Storno count for nothing, so a Storno takes the payment out of what later payments find). This walk
-   also says which levy claim the credit settles. A claim is a levy's due month (the key every account matches by; levies due in
-   one month are one claim); it is open on a unit when what the payer owes of it there by the value date exceeds what the account
-   counts under it, that is the credits of his earlier payments counted under its key, by their period or by the claim they were
-   weighed by. When exactly one claim is open on a unit, the credit of that unit names it, and so does the Storno's mirror.
-   When no claim is open although the unit's pool is (a refund that no claim holds reopened it), the credit names none. When
-   claims of two or more different months are open on the unit at once, the credit names none and stays a position of its own,
-   both levies staying open, whatever the amount, also when the payment covers all of them in full or equals one of them: that
-   is the owner's open question (A: the oldest open claim first, a payment that covers more than the oldest goes on to the next;
-   B: leave it as it is), decided in one function, `levy_claim_to_settle` (option A also changes how the payment is split over
-   the claims).
+   uses the payer's open levy weight per unit. For each levy due by the value date, subtract the payer's
+   earlier credits counted against that levy from their own Soll, floor at zero, then sum. The credited claim
+   type matters. A surplus without a claim reduces no weight. In the first pass a payment with a period sees
+   only earlier payments with a period. In the second pass all pinned months have already been counted.
    Where no unit has a weight (no finalized plan or levy covers M, which is unknown and never 0,00, or the payer owes nothing in
    M and has no open levy), the units he holds on the value date receive it by their MEA, else those he held on the last day he
    held any before it, else those he holds from the first day he holds any after it (a buyer paying ahead). A payer who never
@@ -1298,7 +1290,7 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
 
 Worked from the domain (the example of #1051: unit 2 belongs to Bernd and Carla, 50 : 50, MEA 400, and owes 40,00 EUR a
 month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the plan lines are per owner, so Bernd's own Soll is
-20,00 EUR on each unit and Carla's 20,00 EUR on unit 2):
+20,00 EUR on each unit and Carla's 20,00 EUR on unit 2). Levy examples assume other due Hausgeld is paid.
 
 | Payment | Credits |
 |---|---|
@@ -1308,11 +1300,15 @@ month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the p
 | Bernd 400,00 EUR Sonderzahlung for June, levy 200,00 EUR per unit | 200,00 / 200,00 EUR |
 | the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open), counted under that levy: with Carla's 200,00 EUR both units' levies are settled (unit 2 400,00 of 400,00, unit 3 200,00 of 200,00) |
 | a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200), each a credit position of its own in the payer's group; the settled levies stay settled |
-| Bernd 500,00 EUR on 15.07.2026, no period | 250,00 / 250,00 EUR (the open levy is 200 : 200): unit 3's levy of 200,00 EUR shows Ist 250,00 and a credit of −50,00 EUR |
-| a second levy of 1.000,00 EUR due 01.09.2026; Bernd 400,00 EUR on 15.07. and 400,00 EUR on 15.10., Carla 200,00 EUR on each day, no period | 15.07.: only the levy of June is due, 200,00 / 200,00 EUR under June, Carla 200,00 EUR on unit 2 under June. 15.10.: June is paid, September is the one open claim, 200,00 / 200,00 EUR under September, Carla 200,00 EUR on unit 2. Every levy of both units is settled, no position without a period, whatever the order the four payments were booked in |
-| the same, then the Storno of Bernd's payment of 15.07. | the payment of 15.07. and its Storno count for nothing, so on 15.10. June and September are both open on unit 3: 200,00 EUR do not name one, the credit stays a position of its own and both levies are open with 200,00 EUR (the owner's open question; a replacement booked with the value date 15.07. restores the two settled levies, one dated after 15.10. does not) |
-| two levies of 200,00 EUR due 01.06. and 20.06.2026 (one claim, June); Bernd 200,00 EUR on 25.07. and 200,00 EUR on 15.08., no period | each 200,00 EUR counts under June and the account's matching pays the older levy first: after the first payment the levy of 01.06. is settled and the one of 20.06. is open with 200,00 EUR, after the second both are settled |
-| levies of 200,00 EUR due 01.03. and 01.06.2026, both open; Bernd 200,00 EUR or 400,00 EUR on 15.07., no period | the credit of 200,00 or 400,00 EUR stays a position of its own and both levies stay open (several claims open on the unit: the owner's open question, also where the payment covers both) |
+| Bernd 500,00 EUR on 15.07.2026, no period, open weight 200 : 200 | 250,00 EUR each. Unit 3 shows Ist 200,00 EUR on its levy and a separate credit of 50,00 EUR |
+| Two levies of 200,00 EUR on 01.06. and 20.06.2026, receipts of 200,00 EUR on 25.07. and 15.08. | The first settles 01.06., the second settles 20.06. |
+| (a) Bernd alone, two levies of 200,00 EUR due 01.06. and 01.07.2026, receipt of 400,00 EUR on 15.07. without a period | Each shows Ist 200,00 EUR and Offen 0,00 EUR. Neither is overdue or dunnable |
+| (b) As above, 500,00 EUR | Both settled, one credit with Offen −100,00 EUR |
+| (c) As above, 150,00 EUR | June still owes 50,00 EUR and July 200,00 EUR |
+| (d) Hausgeld of 40,00 EUR each for March and April, two receipts of 40,00 EUR on 10.04., one naming March | The named receipt pays March, the other April, in either booking order |
+| (e) Reverse (a) | Both levies reopen at 200,00 EUR each |
+| (f) Hausgeld of 40,00 EUR due 01.06., levy of 200,00 EUR due 15.06., receipt of 100,00 EUR on 20.06. | Hausgeld settled, levy Ist 60,00 EUR and Offen 140,00 EUR |
+| (g) Levy of 200,00 EUR due 01.12.2026 paid on 05.01.2027 without a period | December shows Offen 0,00 EUR, no row in 2027 |
 | Bernd 30,00 EUR Rücklagenanteil for March | 15,00 / 15,00 EUR, each a credit under its own type |
 | refund of 40,00 EUR for March (OUT) | −20,00 / −20,00 EUR |
 | 1.234,57 EUR over own Soll 1.000,00 and 333,33 EUR | 925,93 / 308,64 EUR (exact 925,9298… and 308,6401…) |
