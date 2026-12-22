@@ -114,8 +114,9 @@
 .today .btn:disabled { opacity: .6; }
 .today .link { color: var(--today-forest); }
 .today button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
-/* Buttons without a box of their own keep the outer ring: an inset one would cross their text or icon. */
-.today :is(.link-button, .dialog-close):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
+/* Filled buttons and buttons without a box keep the outer ring: inside a filled button it reads as a
+   smaller button, and without a box it would cross the text or icon. */
+.today :is(.btn--primary, .link-button, .dialog-close):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
 
 .today-context {
   display: flex;

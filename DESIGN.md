@@ -180,9 +180,10 @@ tile of the work overview („Kennzahlen“) is one link that fills its whole ce
 focus mark the full tile, also when a neighbour is taller.
 
 - Navigation links, summaries and Heute buttons draw the ring inside their edges
-  to avoid clipping. Inset button outlines use the button’s text colour. Buttons without
-  a box of their own there (`.link-button`, the dialog close icon) keep the outer ring,
-  because an inset ring would cross their text or icon. White
+  to avoid clipping. Inset button outlines use the button’s text colour. Filled
+  primary buttons and buttons without a box of their own there (`.link-button`, the dialog
+  close icon) keep the outer ring: inside a filled button a ring reads as a smaller button,
+  and without a box it would cross the text or icon. White
   against the forest fill (#234535) gives 10.64:1, rising to 12.80:1 on primary
   hover (#19382a). This includes sticky actions and split-dialog buttons.
   Warm uses light navigation ink on the dark bar. The drawer
