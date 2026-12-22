@@ -10,3 +10,15 @@ Feature: User creation
     When the administrator creates the read-only user using the keyboard
     Then the new user appears with the selected read-only role
     And trying to create the same user again preserves all entered fields
+
+  Scenario Outline: Editing the second user row preserves keyboard focus in <design> at <width> pixels
+    Given an administrator of "Verwaltung Alpha" is signed in
+    When the administrator tabs to the second user edit button in <design> at <width> pixels
+    Then Escape, Cancel and the close icon each return focus to the edit button and Tab continues in that row
+
+    Examples:
+      | design | width |
+      | klar   | 1280  |
+      | klar   | 360   |
+      | warm   | 1280  |
+      | warm   | 360   |

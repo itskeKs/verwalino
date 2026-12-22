@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
@@ -240,4 +241,15 @@ it("formats a lease task context with the date in German and the unit named once
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, property_name: "Haus", unit_number: "M1", lease_label: "Vertrag ab 2025-01-01 · Einheit M1" }], next_offset: null });
   show();
   expect(await screen.findByText("Haus · Einheit M1 · Vertrag ab 01.01.2025")).toBeVisible();
+});
+
+it("returns focus to task creation when dismissed", async () => {
+  const user = userEvent.setup();
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task, { ...task, id: "second", title: "Zähler ablesen" }], next_offset: null });
+  show(); await screen.findByText("Zähler ablesen");
+  const opener = screen.getByRole("button", { name: "Aufgabe anlegen" });
+  await user.click(opener);
+  expect(screen.getByRole("dialog", { name: "Aufgabe anlegen" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
 });

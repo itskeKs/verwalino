@@ -1,24 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { api, ApiError, getLastErrorRequestId } from '../api/client';
 import { createUser } from '../api/endpoints';
+import type { User } from '../api/types';
 import { UsersPage } from './UsersPage';
 
 vi.mock('../api/client', async (original) => ({ ...await original<typeof import('../api/client')>(), getLastErrorRequestId: vi.fn() }));
 
 const auth = vi.hoisted(() => ({ role: 'OWNER_ADMIN' }));
+const users = vi.hoisted(() => ({ items: [] as User[] }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: {
   user_id: 'actor', organization_id: 'organization', role: auth.role,
 } }) }));
 vi.mock('../api/endpoints', () => ({ createUser: vi.fn() }));
 vi.mock('../hooks/usePagedList', () => ({ usePagedList: () => ({
-  items: [], loading: false, error: null, nextCursor: null,
+  items: users.items, loading: false, error: null, nextCursor: null,
   setQuery: vi.fn(), loadMore: vi.fn(), reload: vi.fn(),
 }) }));
 
-beforeEach(() => { vi.clearAllMocks(); auth.role = 'OWNER_ADMIN'; vi.mocked(getLastErrorRequestId).mockReturnValue(null); });
+beforeEach(() => { vi.clearAllMocks(); auth.role = 'OWNER_ADMIN'; users.items = []; vi.mocked(getLastErrorRequestId).mockReturnValue(null); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('UsersPage error boundaries', () => {
@@ -169,4 +171,21 @@ describe('manual problem reports', () => {
     render(<MemoryRouter><UsersPage /></MemoryRouter>);
     expect(screen.queryByRole('button', { name: 'Problem melden' })).not.toBeInTheDocument();
   });
+});
+
+it('returns focus to the second user edit action after dismissal', async () => {
+  users.items = [
+    { id: 'first', display_name: 'Anna', email: 'anna@example.invalid', role: 'CLERK', is_active: true },
+    { id: 'second', display_name: 'Eva', email: 'eva@example.invalid', role: 'CLERK', is_active: true },
+  ];
+  const user = userEvent.setup();
+  render(<MemoryRouter><UsersPage /></MemoryRouter>);
+  const opener = within(screen.getByRole('row', { name: /Eva/ })).getByRole('button', { name: 'Benutzer bearbeiten' });
+  opener.focus();
+  await user.keyboard('{Enter}');
+  const dialog = screen.getByRole('dialog', { name: 'Benutzer bearbeiten' });
+  expect(within(dialog).getByText(/Eva · eva@example.invalid/)).toBeVisible();
+  await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(opener).toHaveFocus());
 });

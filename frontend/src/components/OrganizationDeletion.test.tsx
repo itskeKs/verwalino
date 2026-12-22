@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { OrganizationDeletion } from "./OrganizationDeletion";
@@ -9,16 +10,45 @@ afterEach(() => vi.resetAllMocks());
 type Retained = Record<string, { count: number; until: string; basis: string }>;
 const row = (count: number, until = "2034-12-31") => ({ count, until, basis: "GoBD / ADR-0012; required dependencies" });
 
-async function openPreview(retained: Retained, persons: number) {
-  vi.mocked(api.post).mockResolvedValue({
+function previewResponse(retained: Retained, persons: number) {
+  return {
     status: "requested", organization_name: "Verwaltung Nord GmbH", notice: "Hinweis.",
     retention: { retained, erased: { person: persons }, erased_fields: ["Ungebundene Namen"] },
-  });
+  };
+}
+
+async function openPreview(retained: Retained, persons: number) {
+  vi.mocked(api.post).mockResolvedValue(previewResponse(retained, persons));
   render(<OrganizationDeletion changed={vi.fn()} download={vi.fn()} exporting={false} exportFeedback={null} exceeded={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Organisation löschen" }));
   const dialog = await screen.findByRole("dialog");
   return within(dialog);
 }
+
+it("returns keyboard focus to the deletion button after an asynchronous preview is dismissed", async () => {
+  const user = userEvent.setup();
+  render(<OrganizationDeletion changed={vi.fn()} download={vi.fn()} exporting={false} exportFeedback={null} exceeded={null} />);
+  const opener = screen.getByRole("button", { name: "Organisation löschen" });
+  await user.tab();
+  expect(opener).toHaveFocus();
+  // The second Enter activates the restored button without another focusin.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let resolve!: (value: ReturnType<typeof previewResponse>) => void;
+    vi.mocked(api.post).mockReturnValue(new Promise(res => { resolve = res; }));
+    await user.keyboard("{Enter}");
+    expect(opener).toBeDisabled();
+    // Model focus loss when the browser disables the pending button.
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute("tabindex");
+    expect(document.body).toHaveFocus();
+    resolve(previewResponse({ audit_event: row(1) }, 2));
+    await screen.findByRole("dialog");
+    expect(opener).toBeEnabled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
+  }
+});
 
 it("says what each retention number counts and until when the records are kept", async () => {
   const dialog = await openPreview({ user: row(1), audit_event: row(6), payment: row(1234, "2033-06-30") }, 2);

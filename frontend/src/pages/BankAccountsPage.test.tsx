@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { BankAccountsPage } from "./BankAccountsPage";
@@ -316,4 +317,19 @@ it("shows the refusal of an emptied IBAN in the edit dialog, keeps the stored IB
   expect(await screen.findByRole("status")).toHaveTextContent("Bankkonto gespeichert.");
   expect(bodies[1]).toEqual({ iban: "DE02120300000000202051", bank_name: "Postbank" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["Bankkonto bearbeiten", "Abrechnungskreis zuordnen"])("returns focus to the second account's %s action after dismissal", async action => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => input.startsWith("/api/bank-accounts")
+    ? json([openAccount, { ...openAccount, id: "second", label: "Zweites Konto" }])
+    : json({ items: [], next_cursor: null })));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  const row = await screen.findByRole("row", { name: /Zweites Konto/ });
+  const opener = within(row).getByRole("button", { name: action });
+  await user.click(opener);
+  const dialog = screen.getByRole("dialog", { name: action });
+  await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  expect(dialog).not.toBeInTheDocument();
+  await waitFor(() => expect(opener).toHaveFocus());
 });
