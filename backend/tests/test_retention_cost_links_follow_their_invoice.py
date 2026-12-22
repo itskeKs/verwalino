@@ -105,7 +105,21 @@ def test_the_edge_raises_only_costs_already_kept_and_changes_no_legal_basis(repl
         read_on(connection, date(2020, 6, 15))
         parent = migration.patched(definition(connection), reverse=True)
         connection.execute(text(renamed(parent, PREVIOUS)))
-        raised = changed(plan(connection, org), plan(connection, org, PREVIOUS))
+        # read_on controls undated links, but each cost's retained scope binding was created
+        # today. Give those bindings the same historical clock in both plans so their FK
+        # cannot mask the later allocation_set deadline carried by the invoice.
+        source = connection.scalar(text(
+            "SELECT pg_get_functiondef('public.retention_source_until(text,jsonb)'::regprocedure)"))
+        base = 'public.retention_base_until(item)'
+        assert source.count(base) == 1
+        connection.execute(text(source.replace(base, """public.retention_base_until(
+            CASE WHEN entity_type='accounting_scope_binding' AND item->>'cost_entry_id' IS NOT NULL
+              THEN item - 'created_at' ELSE item END)""")))
+        previous = plan(connection, org, PREVIOUS)
+        costs = ends(previous, 'cost_entry')
+        assert costs[old['costs'][1]['cost_entry_id']] == date(2028, 12, 31)
+        assert costs[new['costs'][1]['cost_entry_id']] == END_2029
+        raised = changed(plan(connection, org), previous)
         assert all(before < after for before, after in raised.values())
         assert {key for kind, key in raised if kind == 'cost_entry'} == {
             allocation['costs'][1]['cost_entry_id'] for allocation in (old, new)}
