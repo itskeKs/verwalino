@@ -66,7 +66,9 @@ run with `make test-browser`; parsing and duplicate imports are covered by
 Choose a transaction's arrow to inspect its „Umsatzakte“ (transaction file).
 The selected account, booking and value dates, counterparty and signed amount
 stay visible alongside its allocation proposals. On a phone the file replaces
-the list; „Zurück zu den Umsätzen“ returns to the same filter and page.
+the list. „Zurück zu den Umsätzen“ returns to the same filter and page.
+„Weiter“ appears when another page follows. „Zurück“ returns to the previous
+page even if the current page failed to load.
 For write roles, the file offers „Vorschlag übernehmen“ (accept
 suggestion), „Aufteilen“ (split), and „Ignorieren“ (ignore), with the consequence
 of each action beside it. Suggestions that

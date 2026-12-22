@@ -634,6 +634,25 @@ carry a count (“Aufgaben werden geladen…” shows), so the deadlines alone a
 total. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
 an overdue task on a later page appears once that page is loaded.
 
+The empty queue says “Keine fälligen Vorgänge.”, “Keine passenden Vorgänge.”
+with a search or filter, or “Auf dieser Seite gibt es keine Treffer.” on a
+paged result. In task views, “Alle Aufgaben” links to `/aufgaben` with a gap
+after the message. The link has a 44 px tap target and can wrap to its own line.
+The empty queue before ([360 px](docs/assets/design/work-overview/before-empty-360.png),
+[1280 px](docs/assets/design/work-overview/before-empty-1280.png)) carried a reload
+button; after ([360 px](docs/assets/design/work-overview/after-empty-360.png),
+[1280 px](docs/assets/design/work-overview/after-empty-1280.png)) the message and
+the link share one row with a 12 px column gap.
+Only a failed task load offers “Aufgaben erneut laden”, inside the alert.
+Retry moves focus to “Fällig”. Every completion attempt refreshes the list.
+If completion fails, the alert stays visible even if the task disappears.
+
+The work overview, `/aufgaben` and the bank transaction list show each paging
+button only when its destination exists. The latter two use “Zurück” and
+“Weiter”. The clicked button stays visible and disabled while its page loads.
+After a failed load the next page is unknown, so the forward button disappears.
+The previous page remains reachable if a later page fails or an action empties it.
+
 On desktop the first row opens automatically, including its statement when applicable.
 The dossier and `/aufgaben` show lease dates as “Vertrag ab 01.01.2025” and name the
 unit once. For a mixed property, a task linked to a lease has no Hausgeld section.
@@ -1438,8 +1457,9 @@ Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-tab
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
 settlement details. Property details keep the units table in an `overflow-x-auto`
 container, wrap the unit actions, and allow upload fields to shrink; the upload action
-fits the card below 480 px. Dashboard due tasks wrap long text and pagination actions
-and use the existing `.btn` style for reload, completion and pagination.
+fits the card below 480 px. On the dashboard, “Fällig” stays on one line while the
+page count wraps. Completion, pagination and the retry button in the load error
+alert use the existing `.btn` style.
 The dashboard's rent KPI form allows its labels to shrink so long property options
 stay within the card, including before a property is selected.
 
@@ -2054,7 +2074,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 |---|---|---|
 | Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade…", "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden…". One ellipsis character `…`, never three dots. |
 | Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
-| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Noch keine Mandate angelegt." (16 "Noch keine ..."); "Keine fälligen Aufgaben in diesem Zeitraum." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
+| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Noch keine Mandate angelegt." (16 "Noch keine ..."); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |

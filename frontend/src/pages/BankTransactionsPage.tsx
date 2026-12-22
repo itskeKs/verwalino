@@ -82,6 +82,7 @@ function AccountTransactions({ id }: { id: string }) {
   const [items, setItems] = useState<BankTransactionWithSuggestions[]>([]);
   const [status, setStatus] = useState<BankTransactionStatus | "">("NEU");
   const [offsets, setOffsets] = useState([0]);
+  const [pagingDirection, setPagingDirection] = useState<"previous" | "next" | null>(null);
   const offset = offsets[offsets.length - 1];
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -105,6 +106,9 @@ function AccountTransactions({ id }: { id: string }) {
   const importLock = useRef(false);
   const fileVersion = useRef(0);
   const statusSelect = useRef<HTMLSelectElement>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const showPrevious = offsets.length > 1 || (loading && pagingDirection === "previous");
+  const showNext = (!listError && nextOffset !== null) || (loading && pagingDirection === "next");
   const mounted = useRef(false);
   const accessVersion = useRef(0);
   const showImport = canWrite && searchParams.get("import") === "1";
@@ -173,7 +177,10 @@ function AccountTransactions({ id }: { id: string }) {
         setListError(errorMessage(error));
       }
     }).finally(() => {
-      if (!cancelled) setLoading(false);
+      if (!cancelled) {
+        setLoading(false);
+        setPagingDirection(null);
+      }
     });
     return () => { cancelled = true; };
   }, [id, status, offset, revision, loseAccess]);
@@ -240,6 +247,7 @@ function AccountTransactions({ id }: { id: string }) {
     setListError(null);
     setItems([]);
     setNextOffset(null);
+    setPagingDirection(null);
   }
 
   function changeStatus(value: BankTransactionStatus | "") {
@@ -417,7 +425,7 @@ function AccountTransactions({ id }: { id: string }) {
         onSubmit={lines => void mutate(editing, lines)} />}
       <div className="today-workspace">
       <section className="today-queue" aria-label="Umsatzliste" hidden={showingDossier}>
-      <div className="today-list-heading"><h2>Umsätze</h2></div>
+      <div className="today-list-heading"><h2 ref={listHeading} tabIndex={-1}>Umsätze</h2></div>
       <label htmlFor="bank-transaction-status">Status</label>
       <select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
         <option value="">Alle</option>
@@ -443,12 +451,22 @@ function AccountTransactions({ id }: { id: string }) {
               disabled={mutating} onClick={() => selectTransaction(item)}><ArrowRight size={17} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
         </table>}
-      <div className="form-actions">
-        <button className="btn" disabled={loading || offsets.length <= 1} onClick={() => { resetList(); setOffsets(value => value.slice(0, -1)); }}>Zurück</button>
-        <button className="btn" disabled={loading || listError !== null || nextOffset === null} onClick={() => {
-          if (nextOffset !== null) { resetList(); setOffsets(value => [...value, nextOffset]); }
-        }}>Weiter</button>
-      </div>
+      {(showPrevious || showNext) && <div className="form-actions">
+        {showPrevious && <button className="btn" disabled={loading} onClick={() => {
+          listHeading.current?.focus();
+          resetList();
+          setPagingDirection("previous");
+          setOffsets(value => value.slice(0, -1));
+        }}>Zurück</button>}
+        {showNext && <button className="btn" disabled={loading} onClick={() => {
+          if (nextOffset !== null) {
+            listHeading.current?.focus();
+            resetList();
+            setPagingDirection("next");
+            setOffsets(value => [...value, nextOffset]);
+          }
+        }}>Weiter</button>}
+      </div>}
       </section>
       {(!mobile || showingDossier) && <section className="today-dossier bank-review-dossier" aria-label="Umsatzakte" ref={dossierPanel}>
         {showingDossier && <button className="today-back" type="button" onClick={() => navigate(-1)} disabled={mutating}><ArrowLeft size={17} aria-hidden="true" />Zurück zu den Umsätzen</button>}

@@ -21,6 +21,14 @@ export class ApiError extends Error {
   }
 }
 
+// Track explicit API details separately from HTTP status text without changing ApiError.
+const errorsWithDetail = new WeakSet<ApiError>();
+
+export function errorMessage(error: unknown, serverFallback?: string): string {
+  if (serverFallback && error instanceof ApiError && error.status >= 500 && !errorsWithDetail.has(error)) return serverFallback;
+  return error instanceof Error ? error.message : String(error);
+}
+
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
   const items = Array.isArray(detail.missing_dependencies) ? detail.missing_dependencies : detail.entity ? [detail] : [];
   return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "—"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "—"}`).join("\n\n") || undefined;
@@ -51,14 +59,14 @@ function withRequestId(response: Response, detail: string): string {
 }
 
 async function responseError(response: Response): Promise<ApiError> {
-  let detail = response.statusText;
+  let detail: string | undefined;
   let code: string | undefined;
   let technicalDetails: string | undefined;
   let payload: unknown;
   try {
     const body = await response.json();
     if (typeof body.detail === "string" && body.detail) {
-      detail = body.detail;
+      detail = body.detail as string;
       // Legacy endpoints send uppercase machine codes as the entire detail.
       if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(detail)) code = detail;
     } else if (body.detail) {
@@ -74,7 +82,9 @@ async function responseError(response: Response): Promise<ApiError> {
   } catch {
     // Use the status text when the response body cannot be parsed.
   }
-  return new ApiError(response.status, withRequestId(response, detail), code, technicalDetails, payload);
+  const error = new ApiError(response.status, withRequestId(response, detail ?? response.statusText), code, technicalDetails, payload);
+  if (detail && response.status >= 500) errorsWithDetail.add(error);
+  return error;
 }
 
 async function request<T>(

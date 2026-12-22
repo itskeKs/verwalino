@@ -116,11 +116,14 @@ def open_pages(browser_world, width, tmp_path):
             ), "Desktop queue and dossier have different top edges"
         complete = page.get_by_role("button", name=re.compile(r"^Erledigen: "))
         assert await complete.evaluate("e => e.classList.contains('btn')")
-        await complete.click()
+        async with page.expect_response(
+            lambda response: response.request.method == "GET" and "/api/tasks?" in response.url
+        ) as refresh:
+            await complete.click()
+        assert (await refresh.value).ok
         await expect(region).to_be_visible()
-        await expect(task_row).to_have_count(0)
-        await region.get_by_role("button", name="Aufgaben erneut laden", exact=True).click()
-        await expect(region.get_by_role("button", name="Aufgaben erneut laden", exact=True)).to_be_enabled()
+        await expect(region.get_by_text("Keine passenden Vorgänge.", exact=True)).to_be_visible()
+        await expect(region.get_by_role("button", name="Aufgaben erneut laden")).to_have_count(0)
         await expect(task_row).to_have_count(0)
     b.run(run())
     d["responsive_failures"] = failures

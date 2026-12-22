@@ -106,6 +106,78 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
   fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
   await waitFor(() => expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 })));
 });
+it.each([{ items: [] }, { items: [task] }])("does not render paging controls on an unpaged task list ($items.length rows)", async ({ items }) => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items, next_offset: null });
+  show();
+  await screen.findByText(items.length ? task.title : "Keine Aufgaben gefunden.");
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+});
+it("shows only available task pages, preserves clicked controls while loading and permits returning from a failed page", async () => {
+  const firstPage = { items: [task], next_offset: 50 };
+  const lastPage = { items: [{ ...task, id: "last", title: "Letzte Aufgabe" }], next_offset: null };
+  let finish!: (page: typeof lastPage) => void;
+  let fail!: (error: Error) => void;
+  vi.mocked(endpoints.listTasks)
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValue(firstPage);
+  show();
+  const next = await screen.findByRole("button", { name: "Weiter" });
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+  fireEvent.click(next);
+  expect(screen.getByRole("button", { name: "Weiter" })).toBe(next);
+  expect(next).toBeDisabled();
+  expect(screen.getByRole("heading", { name: "Aufgaben" })).toHaveFocus();
+  await act(async () => finish(lastPage));
+  await screen.findByText("Letzte Aufgabe");
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  const previous = screen.getByRole("button", { name: "Zurück" });
+  fireEvent.click(previous);
+  expect(screen.getByRole("button", { name: "Zurück" })).toBe(previous);
+  expect(previous).toBeDisabled();
+  await screen.findByText(task.title);
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  await act(async () => fail(new Error("Offline")));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Offline");
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  await screen.findByText(task.title);
+  expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
+});
+it("hides forward on refresh failure even when the last successful page had a next offset", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockRejectedValueOnce(new ApiError(503, "Service Unavailable"))
+    .mockResolvedValue({ items: [task], next_offset: 50 });
+  show();
+  await screen.findByRole("button", { name: "Weiter" });
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service Unavailable");
+  expect(screen.getByText(task.title)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Weiter" })).toBeEnabled();
+});
+it("offers a way back when completing the final task on a later page", async () => {
+  const last = { ...task, id: "last", title: "Letzte Aufgabe" };
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockResolvedValueOnce({ items: [last], next_offset: null })
+    .mockResolvedValueOnce({ items: [], next_offset: null })
+    .mockResolvedValue({ items: [task], next_offset: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
+  await screen.findByText(last.title);
+  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible();
+  expect(screen.queryByText(last.title)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  expect(await screen.findByText(task.title)).toBeVisible();
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+});
 it("retains rows on refresh failure, displays the actual network error and retries", async () => {
   show(); await screen.findByText(task.title);
   vi.mocked(endpoints.listTasks).mockRejectedValueOnce(new TypeError("Netzwerk offline"));
