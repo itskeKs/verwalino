@@ -82,7 +82,7 @@ beforeEach(() => {
     return [];
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { paged["/api/properties"] = property; cleanup(); vi.restoreAllMocks(); });
 
 const routes = [
   { path: listRoutePaths.PropertiesPage, list: PropertiesPage, detail: PropertyDetailPage, param: "propertyId", back: /Alle Objekte/, search: "Objekte suchen" },
@@ -104,7 +104,7 @@ function Navigation({ path }: { path: string }) {
   return <><output data-testid="location">{location.pathname}{location.search}</output><output data-testid="location-state">{JSON.stringify(location.state ?? null)}</output><Link to={path}>List navigation</Link><Link to="/">Start navigation</Link><button onClick={() => navigate(-1)}>Browser back</button><button onClick={() => navigate(1)}>Browser forward</button></>;
 }
 
-function show(route: typeof routes[number], initial: string | { pathname: string; state: unknown }) {
+function show(route: typeof routes[number], initial: string | { pathname: string; search?: string; state: unknown }) {
   const List = route.list;
   const Detail = route.detail;
   render(<MemoryRouter initialEntries={[initial]}><AuthCtx.Provider value={auth}><Navigation path={route.path} /><Routes>
@@ -167,6 +167,29 @@ it("submits and clears the property query, keeps other URL parameters and restor
   fireEvent.change(screen.getByRole("searchbox", { name: "Objekte suchen" }), { target: { value: "" } });
   await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
   expect(screen.getByTestId("location")).toHaveTextContent(/^\/objekte\?tab=example$/);
+});
+
+it("returns from WEG ownership assignment to the single searched property", async () => {
+  paged["/api/properties"] = { ...property, management_type: "WEG" };
+  show(routes[0], "/objekte");
+  await waitFor(() => expect(row("/objekte/other")).toBeInTheDocument());
+  await submitSearch("Objekte suchen", "Sonnenhof", "/objekte/other");
+  await openRow("/objekte/match");
+  fireEvent.click(await screen.findByRole("link", { name: /Eigentümer zuweisen/ }));
+  await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/objekte/match/einheiten/unit"));
+  fireEvent.click(await screen.findByRole("link", { name: /← Sonnenhof/ }));
+  fireEvent.click(await screen.findByRole("link", { name: /Alle Objekte/ }));
+  await waitFor(() => expect(row("/objekte/match")).toBeInTheDocument());
+  expect(screen.getByRole("searchbox", { name: "Objekte suchen" })).toHaveValue("Sonnenhof");
+  expect(row("/objekte/other")).toBeUndefined();
+});
+
+it("keeps history state when consuming the unit ownership query", async () => {
+  const pathname = "/objekte/match/einheiten/unit";
+  const state = { listReturn: { pathname: "/objekte", search: "", sessionKey }, extra: "kept" };
+  show(routes[0], { pathname, search: "?eigentum=neu", state });
+  await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(pathname));
+  expect(JSON.parse(screen.getByTestId("location-state").textContent!)).toEqual(state);
 });
 
 it("forwards the list address through a unit hop and resets it via list navigation", async () => {

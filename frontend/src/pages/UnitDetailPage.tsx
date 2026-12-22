@@ -5,7 +5,7 @@
 
 import { useForwardListReturnState } from "../lib/listNavigation";
 import { Fragment, useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useParams, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   getUnit,
   deleteUnit,
@@ -109,6 +109,7 @@ export function UnitDetailPage() {
 function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; unitId?: string }) {
   const listReturnState = useForwardListReturnState("/objekte");
   const navigate = useNavigate();
+  const location = useLocation();
   const { session } = useAuth();
   const canWriteOwnership = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
 
@@ -216,14 +217,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     const requested = requestedOwner.current;
     if (requested === undefined || loading || !unit) return;
     requestedOwner.current = undefined;
-    setQuery({}, { replace: true });
+    setQuery({}, { replace: true, state: location.state });
     if (!canWriteOwnership) return;
     const known = ownerProfiles.some(profile => profile.id === requested);
     setOwnerFormError(null);
     setOwnerForm({ owner_profile_id: known ? requested : "", valid_from: "", valid_to: "", mea_share: "" });
     showEntryForm.current = known ? "date" : "owner";
     setShowOwnerForm(true);
-  }, [loading, unit, ownerProfiles, canWriteOwnership, setQuery]);
+  }, [loading, unit, ownerProfiles, canWriteOwnership, setQuery, location.state]);
   useEffect(() => {
     if (!showOwnerForm || !showEntryForm.current) return;
     const target = showEntryForm.current === "date" ? ownerFrom.current : ownerSelect.current;
