@@ -180,6 +180,13 @@ back to the document body. If the control is gone, disabled or cannot take focus
 `h1` in `main` receives focus with `tabindex="-1"`, outside the normal Tab order. The dialog
 respects a caller that cancels close autofocus or moves focus elsewhere.
 
+The task list right after „Bearbeiten“ of the second task was opened with Enter and closed with Escape,
+with synthetic data on the test database:
+
+| State | Before, 1280 px | After, 1280 px | Before, 360 px | After, 360 px |
+|---|---|---|---|---|
+| Focus after closing | [View](docs/assets/design/dialog-focus/before-task-edit-closed-1280.png) | [View](docs/assets/design/dialog-focus/after-task-edit-closed-1280.png) | [View](docs/assets/design/dialog-focus/before-task-edit-closed-360.png) | [View](docs/assets/design/dialog-focus/after-task-edit-closed-360.png) |
+
 ## Layout
 
 ### Organization quota card
