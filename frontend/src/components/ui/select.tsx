@@ -66,7 +66,15 @@ function labelTop(button: HTMLButtonElement, top: number, left: number, right: n
   return top;
 }
 
-function positionList(button: HTMLButtonElement, list: HTMLElement) {
+function scrollActiveRow(list: HTMLElement, top: number, bottom: number) {
+  const row = list.querySelector('[data-active="true"]');
+  if (!row) return;
+  const target = row.getBoundingClientRect();
+  if (target.top < top) list.scrollTop += target.top - top;
+  else if (target.bottom > bottom) list.scrollTop += target.bottom - bottom;
+}
+
+function positionList(button: HTMLButtonElement, list: HTMLElement, initial = false) {
   const rect = button.getBoundingClientRect();
   if (!triggerVisible(button, rect)) return false;
   const fieldStyle = getComputedStyle(button);
@@ -113,6 +121,19 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   list.style.maxHeight = `min(20rem, ${available}px)`;
   list.style.top = `${flip ? Math.min(viewBottom, anchor) - listGap - list.getBoundingClientRect().height : Math.max(viewTop, rect.bottom + listGap)}px`;
   list.scrollTop = scrollTop;
+  if (initial) {
+    // Measure the rows in the initial scrollport, including the active choice
+    // when it is below the first screen of options.
+    const placed = list.getBoundingClientRect();
+    const top = placed.top + list.clientTop + (parseFloat(listStyle.paddingTop) || 0);
+    const bottom = top + Math.min(rowSpace, (placed.height || available) - 2 * list.clientTop - padding);
+    scrollActiveRow(list, top, bottom);
+    for (const row of Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))) {
+      const target = row.getBoundingClientRect();
+      if ((row.getAttribute("data-active") === "true" || target.bottom > top && target.top < bottom)
+          && target.height > bottom - top) return false;
+    }
+  }
   return true;
 }
 
@@ -136,6 +157,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const [snapshot, setSnapshot] = useState({ options: [] as ReturnType<typeof readOptions>, selected: -1, label: "", valid: true });
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [announceSelection, setAnnounceSelection] = useState(false);
+  const opening = useRef<{ fallback?: () => void; scrollTrigger?: boolean }>({});
   const [invalid, setInvalid] = useState(false);
   const [implicitLabel, setImplicitLabel] = useState<string>();
   const search = useRef({ text: "", time: 0 });
@@ -261,8 +284,12 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     }
   }, [open, enabled, active, last]);
 
-  function show(index = current) {
+  function show(index = current, request: typeof opening.current = {}) {
     if (button.current?.matches(":disabled")) return;
+    if (!open) {
+      opening.current = request;
+      setAnnounceSelection(false);
+    }
     setActive(index);
     setOpen(true);
   }
@@ -278,9 +305,28 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     const popup = list.current;
     const trigger = button.current;
     if (typeof popup.showPopover === "function") popup.showPopover();
+    const request = opening.current;
+    opening.current = {};
+    let fits = positionList(trigger, popup, true);
+    if (!fits && request.scrollTrigger && typeof trigger.scrollIntoView === "function") {
+      // Centering may still leave both sides too short in a shallow viewport.
+      // Try the edges of the scrollport, which may have its own scroll padding.
+      for (const block of ["center", "start", "end"] as const) {
+        trigger.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
+        popup.scrollTop = 0;
+        fits = positionList(trigger, popup, true);
+        if (fits) break;
+      }
+    }
+    if (!fits) {
+      if (request.fallback) {
+        setAnnounceSelection(true);
+        request.fallback();
+      } else close();
+      return () => { if (typeof popup.hidePopover === "function") popup.hidePopover(); };
+    }
     const update = () => { if (!positionList(trigger, popup)) close(); };
     const onScroll = (event: Event) => { if (event.target !== popup) update(); };
-    update();
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
         close();
@@ -318,14 +364,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     // Pointer-driven activation follows scrolling; only keyboard navigation
     // should scroll the active row into view.
     if (listPointer.current?.ownsHighlight) return;
-    const row = document.getElementById(`${uid}-option-${active}`);
-    if (row) {
-      const bounds = popup.getBoundingClientRect();
-      const target = row.getBoundingClientRect();
-      if (target.top < bounds.top) popup.scrollTop += target.top - bounds.top;
-      if (target.bottom > bounds.bottom) popup.scrollTop += target.bottom - bounds.bottom;
-    }
-  }, [open, active, uid, snapshot.options]);
+    const bounds = popup.getBoundingClientRect();
+    scrollActiveRow(popup, bounds.top + popup.clientTop, bounds.bottom - popup.clientTop);
+  }, [open, active, snapshot.options]);
 
   function handleKey(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.currentTarget.matches(":disabled")) return;
@@ -347,18 +388,18 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         break;
       case "ArrowDown":
         if (open && !event.altKey) setActive(move(1));
-        else if (!open) show();
+        else if (!open) show(current, event.altKey ? {} : { fallback: () => choose(enabled.find(choice => choice > snapshot.selected) ?? last) });
         break;
       case "ArrowUp":
         if (open && event.altKey) choose(active);
         else if (open) setActive(move(-1));
-        else show(first);
+        else show(first, { fallback: () => choose(enabled.findLast(choice => choice < snapshot.selected) ?? first) });
         break;
       case "Home":
-        show(first);
+        show(first, { fallback: () => choose(first) });
         break;
       case "End":
-        show(last);
+        show(last, { fallback: () => choose(last) });
         break;
       case "PageUp":
         if (open) setActive(move(-10));
@@ -434,7 +475,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           event.preventDefault();
           event.currentTarget.focus({ preventScroll: true });
           if (open) close();
-          else show();
+          else show(current, { scrollTrigger: true });
         }
       }} onPointerCancel={event => { pointer.current = null; props.onPointerCancel?.(event); }} onClick={event => {
         onClick?.(event);
@@ -443,7 +484,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         // and a touch tap toggle on click.
         if (!event.defaultPrevented && !labelClick.current && (pointer.current !== "mouse" || event.detail === 0)) {
           if (open) close();
-          else show();
+          else show(current, { scrollTrigger: true });
         }
         labelClick.current = false;
         pointer.current = null;
@@ -481,7 +522,13 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         listPointer.current = { x, y, ownsHighlight: true };
         if (event.target instanceof Element) activatePointerRow(event.target);
       }} onPointerLeave={() => { listPointer.current = null; }}
-      onScroll={() => {
+      onWheel={event => {
+        listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
+      }} onPointerDown={event => {
+        if (event.pointerType === "mouse") {
+          listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
+        }
+      }} onScroll={() => {
         const coordinates = listPointer.current;
         if (coordinates?.ownsHighlight) activatePointerRow(document.elementFromPoint(coordinates.x, coordinates.y));
       }} onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
@@ -495,6 +542,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       })}
       {!snapshot.options.length && <span className="ui-select-empty">Keine Einträge</span>}
     </span>}
+    <span className="sr-only" aria-live="polite" aria-atomic="true">{announceSelection ? snapshot.label : ""}</span>
     {invalid && <span id={`${uid}-error`} role="alert" className="error-text">Bitte wählen Sie einen Eintrag aus.</span>}
   </span>;
 });

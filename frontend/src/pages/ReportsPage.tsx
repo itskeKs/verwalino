@@ -211,7 +211,7 @@ export function ReportsPage() {
       setLookupError(null); setLookupLoading(true); setLookupAttempt(attempt => attempt + 1);
     }}>Objekte erneut laden</button></div>}
     <form noValidate onSubmit={event => { event.preventDefault(); void showReport(); }} className="mb-6 space-y-4">
-      <div><label htmlFor="report-property">Objekt *</label>
+      <div><label htmlFor="report-property" className="inline-block align-middle mr-[8px] mb-[8px]">Objekt *</label>
         <Select id="report-property" required value={propertyId} disabled={lookupLoading} onChange={event => {
           invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
         }}>

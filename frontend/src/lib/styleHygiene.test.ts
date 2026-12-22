@@ -381,9 +381,7 @@ describe('accessible control styling', () => {
     dashboard.root.walkRules('.today-property', rule => {
       rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
     });
-    expect(declarations).toMatchObject({ 'padding-block': '8px' });
-    // The label gets its gap from the shared caption rule.
-    expect(declarations.gap).toBeUndefined();
+    expect(declarations).toMatchObject({ gap: '8px', 'padding-block': '8px' });
   });
 
   it('lets a figure tile link fill its cell and keeps a scrolled-to focus ring inside the main area', () => {

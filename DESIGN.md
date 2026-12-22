@@ -1093,10 +1093,9 @@ New screens follow these page structures and use a German noun as their `h1`.
   text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
-  The shared `--field-caption-gap` (8 px) leaves room for the focus outline between visible captions
-  and text inputs or selects. Wrapping labels, adjacent captions in a grid or flex layout, and
-  grouped search legends use this clearance. Loose sibling labels have clearance both inline and
-  when the field wraps below them. Caption spacing is shared with the public authentication forms.
+  Leave at least 8 px between a select and its visible caption beside or above it where the focus
+  ring would touch the caption. Preserve existing local form layouts; form-wide spacing is tracked
+  in #1401.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
@@ -1144,7 +1143,7 @@ get the 44 px minimum on wider screens. Stacked phone filters fill the row.
 The two Costs filters share it when two 10 rem columns and their gap fit.
 AI settings fields use the same 2.5 rem height with the shared minimum.
 SearchChoice associates one visible label with each control and omits the
-duplicate group announcement. Its caption gap is 8 px. PropertySelector
+duplicate group announcement. Its caption gap is 0.35 rem. PropertySelector
 uses the same typography as surrounding text inputs and leaves 8 px between
 the search label, input and select. On „Fristen“ the accounting scope spans
 both grid columns. „Umsatz aufteilen“ uses up to 48 rem so the payment type
@@ -1163,8 +1162,9 @@ boundaries; a word longer than the available width may break.
 
 The selected row has a check mark and weight 600. Pointer movement and
 keyboard navigation move a single active row. Scrolling the list updates the active row under
-a stationary pointer when the pointer owns the highlight. Keyboard navigation keeps its active
-row until the pointer moves or presses another enabled choice. It has a full-width accent fill
+a stationary pointer after pointer-driven scrolling, including wheel and scrollbar use
+when the list was opened with the keyboard. Keyboard navigation keeps its active row until
+the pointer moves, presses or scrolls over another enabled choice. It has a full-width accent fill
 (the work overview uses its selection colour) and a 3 px inset bar in the ring
 colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
 Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that
@@ -1181,8 +1181,10 @@ refused on submit takes focus and shows the shared 3 px ring at 2 px offset. The
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
 more room there, leaving 8 px above the caption or the unlabelled field.
-The list stays closed when neither side has room for a complete row including the list border
-and padding.
+The list stays closed when neither side has room for the tallest initially visible choice,
+including the selected choice scrolled into view, and the list border and padding. In this case,
+Arrow Up and Down, Home and End select directly and announce the selected value. A mouse press
+or touch tap scrolls the field into view and retries opening.
 Placement accounts for explicit, wrapping and ARIA labels that intersect the
 list horizontally. A grouped search keeps its legend and search control clear.
 In dialogs the top-layer list can extend past the dialog edge. It stays within

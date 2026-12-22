@@ -626,7 +626,7 @@ export function DunningNoticeDetailPage() {
 
       {canIssue && bankChoices && (
         <div style={{ marginBottom: "1rem", maxWidth: "32rem" }}>
-          <label htmlFor="dunning-bank-account" style={{ display: "block" }}>
+          <label htmlFor="dunning-bank-account" style={{ display: "block", marginBottom: "0.25rem" }}>
             Zielkonto für die Zahlung
           </label>
           <Select

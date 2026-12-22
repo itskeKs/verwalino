@@ -509,24 +509,125 @@ describe("shared select", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
-  it.each([[43, false], [44, true]])("requires room for a complete row including the list border (%i px)", (room, opens) => {
+  function limitedSpace(room: number, heights: number[]) {
     vi.stubGlobal("innerHeight", 800);
     vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { width: 360, height: 40 + 32 + room * 2, offsetLeft: 0, offsetTop: 450 }));
-    render(<Select aria-label="Haus">{options}</Select>);
     const trigger = field();
     vi.spyOn(HTMLElement.prototype, "clientTop", "get").mockReturnValue(1);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this === trigger) return new DOMRect(30, 466 + room, 280, 40);
-      if (this.getAttribute("role") === "listbox") return new DOMRect(30, 0, 280, 212);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(30, 0, 280, 2 + heights.reduce((total, height) => total + height, 0));
       if (this.getAttribute("role") === "option") {
-        const index = Array.from(this.parentElement!.children).indexOf(this);
-        // The first option wraps. A shorter complete option can still fit.
-        return new DOMRect(30, index === 0 ? 1 : 61 + (index - 1) * 42, 280, index === 0 ? 60 : 42);
+        const index = Number(this.dataset.index);
+        const list = this.closest<HTMLElement>('[role="listbox"]')!;
+        return new DOMRect(30, 1 + heights.slice(0, index).reduce((total, height) => total + height, 0) - list.scrollTop, 280, heights[index]);
       }
       return new DOMRect();
     });
+  }
+
+  it.each([[43, false], [44, false], [62, true]])("requires space for the tall initial row and both borders (%i px)", (room, opens) => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    limitedSpace(room, [60, 42, 42, 42, 42]);
     key("Enter");
-    expect(trigger).toHaveAttribute("aria-expanded", String(opens));
+    expect(field()).toHaveAttribute("aria-expanded", String(opens));
+  });
+
+  it("measures the tallest initially visible choice even when the first row fits", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    limitedSpace(64, [42, 80, 42, 42, 42]);
+    key("Enter");
+    expect(field()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("measures the selected row when it is scrolled into the initial view", () => {
+    render(<Select aria-label="Haus" defaultValue="b">{options}</Select>);
+    limitedSpace(64, [42, 42, 42, 42, 90]);
+    key("Enter");
+    expect(field()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens for a short selected row when a taller early row is outside the initial view", () => {
+    render(<Select aria-label="Haus" defaultValue="b">{options}</Select>);
+    limitedSpace(44, [90, 42, 42, 42, 42]);
+    key("Enter");
+    expect(field()).toHaveAttribute("aria-expanded", "true");
+    expect(active()).toHaveTextContent("Amselweg");
+  });
+
+  it.each([["ArrowDown", "l", "Lindenhof 3"], ["ArrowUp", "", "Alle Objekte"], ["Home", "", "Alle Objekte"], ["End", "b", "Amselweg"]])("commits and announces %s when there is no space to open", (name, value, label) => {
+    const changed = vi.fn();
+    render(<Select aria-label="Haus" defaultValue={name === "ArrowDown" ? "" : "l"} onChange={changed}>{options}</Select>);
+    limitedSpace(30, [42, 42, 42, 42, 42]);
+    field().focus();
+    key(name);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(carrier()).toHaveValue(value);
+    expect(field()).toHaveTextContent(label);
+    expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent(label);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(field()).toHaveFocus();
+  });
+
+  it("scrolls the pressed trigger into view before retrying an opening that does not fit", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
+    const trigger = field();
+    const original = rects.getMockImplementation()!;
+    const scroll = vi.fn(() => rects.mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 466, 280, 40);
+      return original.call(this);
+    }));
+    Object.defineProperty(trigger, "scrollIntoView", { value: scroll });
+    fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(screen.getByRole("listbox")).toBeVisible();
+    expect(trigger).toHaveFocus();
+    expect(carrier()).toHaveValue("");
+  });
+
+  it.each(["start", "end"] as const)("retries %s alignment if centering the pressed trigger leaves too little list space", alignment => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
+    const trigger = field();
+    const original = rects.getMockImplementation()!;
+    const scroll = vi.fn(({ block }: ScrollIntoViewOptions) => {
+      if (block === alignment) rects.mockImplementation(function (this: HTMLElement) {
+        if (this === trigger) return new DOMRect(30, alignment === "start" ? 466 : 526, 280, 40);
+        return original.call(this);
+      });
+    });
+    Object.defineProperty(trigger, "scrollIntoView", { value: scroll });
+    fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+    expect(scroll.mock.calls.map(([request]) => request.block)).toEqual(alignment === "start" ? ["center", "start"] : ["center", "start", "end"]);
+    expect(screen.getByRole("listbox")).toBeVisible();
+    expect(carrier()).toHaveValue("");
+  });
+
+  it.each(["wheel", "scrollbar"])("updates keyboard-opened rows after %s scrolling under a stationary pointer", method => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    const next = screen.getByRole("option", { name: "Lindenhof 3" });
+    const hit = vi.fn((): Element => next);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hit });
+    try {
+      if (method === "wheel") fireEvent.wheel(list, { clientX: 75, clientY: 100, deltaY: 42 });
+      else fireEvent.pointerDown(list, { pointerType: "mouse", clientX: 75, clientY: 100 });
+      list.scrollTop = 42;
+      fireEvent.scroll(list);
+      expect(hit).toHaveBeenCalledWith(75, 100);
+      expect(active()).toBe(next);
+      expect(carrier()).toHaveValue("");
+      hit.mockReturnValue(document.body);
+      fireEvent.scroll(list);
+      expect(active()).toBe(next);
+      key("End");
+      fireEvent.scroll(list);
+      expect(active()).toHaveTextContent("Amselweg");
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   it("moves the single active state on pointer movement without changing selection", () => {
