@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Unit detail page -- shows ownership history and lease agreements.
  * Overlap errors from DB EXCLUDE constraints are displayed as user-friendly messages.
@@ -84,12 +85,12 @@ function AdvanceModePicker({ mode, allowLegacy, disabled, onChange }: {
   onChange: (mode: AdvanceMode | null) => void;
 }) {
   return <label>Vorauszahlungsart
-    <select aria-label="Vorauszahlungsart" value={mode ?? ""} disabled={disabled}
+    <Select aria-label="Vorauszahlungsart" value={mode ?? ""} disabled={disabled}
       onChange={event => onChange((event.target.value || null) as AdvanceMode | null)}>
       {allowLegacy && <option value="">Bisherige Vorauszahlungsart</option>}
       <option value="COMBINED">Gemeinsam inkl. Heizkosten</option>
       <option value="SEPARATE">Betriebs- und Heizkosten getrennt</option>
-    </select>
+    </Select>
   </label>;
 }
 
@@ -139,7 +140,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const [query, setQuery] = useSearchParams();
   const requestedOwner = useRef(ownershipEntryOwner(query));
   const ownerFormCard = useRef<HTMLDivElement>(null);
-  const ownerSelect = useRef<HTMLSelectElement>(null);
+  const ownerSelect = useRef<HTMLButtonElement>(null);
   const ownerFrom = useRef<HTMLInputElement>(null);
   const showEntryForm = useRef<"owner" | "date" | null>(null);
 
@@ -405,7 +406,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <form onSubmit={handleOwnerSubmit} className="form-grid">
             <label>
               Eigentümer *
-              <select
+              <Select
                 ref={ownerSelect}
                 aria-label="Eigentümer *"
                 required
@@ -416,7 +417,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 {ownerProfiles.map((op) => (
                   <option key={op.id} value={op.id}>{personName(op.person_id)}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Gültig ab *
@@ -545,7 +546,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <form onSubmit={handleLeaseSubmit} className="form-grid">
             <label>
               <span id="lease-tenant-label">Mieter *</span>
-              <select
+              <Select
                 aria-labelledby="lease-tenant-label"
                 required
                 disabled={editingLease !== null}
@@ -556,7 +557,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 {tenantProfiles.map((tp) => (
                   <option key={tp.id} value={tp.id}>{personName(tp.person_id)}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Vertragsbeginn *
@@ -1165,9 +1166,9 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         </DialogDescription>
         <form onSubmit={submitStaffel} noValidate>
           <label>Erste Erhöhung ab<Input type="date" value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
-          <label>Erhöhungsart<select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
+          <label>Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>
-          </select></label>
+          </Select></label>
           {staffelMode === "amount"
             ? <label>Erhöhung (EUR)<Input inputMode="decimal" value={staffelAmount} disabled={saving} onChange={event => setStaffelAmount(event.target.value)} /></label>
             : <label>Erhöhung (%)<Input inputMode="decimal" value={staffelPercent} disabled={saving} onChange={event => setStaffelPercent(event.target.value)} /></label>}

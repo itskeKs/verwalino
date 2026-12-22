@@ -107,7 +107,7 @@
 .today .today-muted { color: var(--today-muted-ink); }
 .today .today-overdue { color: var(--today-red); }
 .today :is(h1, h2, h3, p, a, dt, dd, li, small, strong, label, button, span) { overflow-wrap: anywhere; }
-.today :is(.btn, select, input[type="search"]) { border-radius: 0; }
+.today :is(.btn, .ui-select-trigger, input[type="search"]) { border-radius: 0; }
 .today :is(.btn, .today-back) { min-height: 44px; }
 .today .btn--primary { background: var(--today-forest); color: white; }
 .today .btn--primary:hover { background: #19382a; }
@@ -129,8 +129,8 @@
 .today-context > * { min-width: 0; }
 .today-org { font-weight: 600; color: var(--today-ink); }
 .today-property { display: flex; gap: 3px; align-items: center; color: var(--today-ink); }
-.today-property select {
-  max-width: min(240px, 52vw);
+.today-property .ui-select { max-width: min(240px, 52vw); }
+.today-property :is(.ui-select-trigger, .ui-select-carrier) {
   min-height: 36px;
   padding: 3px 4px;
   border: 0;
@@ -178,7 +178,8 @@
 .today-scope > div { padding-block-start: 4px; max-width: min(100%, 560px); }
 .today-scope fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .today-scope :is(legend, p, button) { grid-column: 1 / -1; }
-.today-scope fieldset input[type="search"], .today-scope fieldset select { margin: 0; min-height: 40px; }
+.today-scope fieldset input[type="search"], .today-scope fieldset :is(.ui-select-trigger, .ui-select-carrier) { min-height: 40px; }
+.today-scope fieldset input[type="search"], .today-scope fieldset .ui-select-trigger { margin: 0; }
 
 .today-workspace {
   display: grid;
@@ -327,7 +328,8 @@
 .app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid hsl(var(--ui-input)); border-radius: 0; }
 .today[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
 .today[data-layout="mobile"] .today-org { flex-basis: 100%; }
-.today[data-layout="mobile"] .today-property select { min-height: 44px; max-width: 34vw; }
+.today[data-layout="mobile"] .today-property .ui-select { max-width: 34vw; }
+.today[data-layout="mobile"] .today-property .ui-select-trigger { min-height: 44px; }
 .today[data-layout="mobile"] .today-long-date, .today[data-layout="mobile"] .today-subtitle { display: none; }
 .today[data-layout="mobile"] .today-heading { grid-template-columns: minmax(0, 1fr); margin-block: 10px; gap: 9px; }
 .app-layout[data-page="today"][data-navigation="mobile"] .today-heading h1, .today[data-layout="mobile"] .today-heading h1 { font-size: 1.85rem; }
@@ -338,7 +340,7 @@
 .today[data-layout="mobile"] .today-totals strong { font-size: 1.35rem; }
 .today[data-layout="mobile"] .today-financial { margin-block: 3px 8px; }
 .today[data-layout="mobile"] .today-scope summary { min-height: 44px; }
-.today[data-layout="mobile"] .today-scope input, .today[data-layout="mobile"] .today-scope select, .today[data-layout="mobile"] .today-controls .today-search input[type="search"] { font-size: 16px; }
+.today[data-layout="mobile"] .today-scope input, .today[data-layout="mobile"] .today-scope :is(.ui-select-trigger, .ui-select-carrier), .today[data-layout="mobile"] .today-controls .today-search input[type="search"] { font-size: 16px; }
 .today[data-layout="mobile"] .today-workspace { display: block; min-height: 0; }
 .today[data-layout="mobile"][data-dossier="true"] { display: flex; flex-direction: column; min-height: calc(100dvh - 62px); }
 .today[data-layout="mobile"][data-dossier="true"] .today-workspace { flex: 1; }

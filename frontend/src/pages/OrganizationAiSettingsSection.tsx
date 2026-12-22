@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { useEffect, useState, type FormEvent } from 'react';
 import { getAiSettings, listAiModels, saveAiSettings } from '../api/endpoints';
 import { ApiError } from '../api/client';
@@ -16,13 +17,13 @@ function ModelSelect({ id, label, value, models, hint, onChange }: {
 }) {
   return <div>
     <Label htmlFor={id}>{label}</Label>
-    <select id={id} className="w-full min-w-0 rounded-md border border-input bg-background p-2 text-sm" value={value ?? ''} aria-describedby={`${id}-hint`} onChange={event => {
+    <Select id={id} className="w-full select-small" value={value ?? ''} aria-describedby={`${id}-hint`} onChange={event => {
       onChange(models.find(item => item.id === event.target.value), event.target.value || null);
     }}>
       <option value="">Bitte Modelle laden und auswählen</option>
       {value && !models.some(item => item.id === value) && <option value={value}>{value}</option>}
       {models.map(model => <option key={model.id} value={model.id}>{model.id}{model.evaluated ? ' · geprüft' : ''}</option>)}
-    </select>
+    </Select>
     <p id={`${id}-hint`} className="text-sm text-muted-foreground mt-2">{hint}</p>
   </div>;
 }
@@ -102,12 +103,12 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
       <form onSubmit={event => void submit(event)} className="mt-5">
         <fieldset disabled={busy} className="space-y-5 min-w-0">
           <div><Label htmlFor="ai-provider">Anbieter</Label>
-            <select id="ai-provider" className="w-full min-w-0 rounded-md border border-input bg-background p-2 text-sm" value={settings.provider} onChange={event => {
+            <Select id="ai-provider" className="w-full select-small" value={settings.provider} onChange={event => {
               setSettings({...settings, provider:event.target.value as OrganizationAiSettings['provider'], base_url:null, request_timeout_seconds:null, model:null, document_model:null, key_set:false, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false});
               setKey(''); setModels([]); setRemoveKey(false); setConfirmation(false); setConfirmationError(null); setMessage('Bitte geben Sie für den neuen Anbieter einen eigenen Schlüssel ein und laden Sie dessen Modelle.');
             }}>
               <option value="openai">OpenAI</option><option value="openai_compatible">OpenAI-kompatible API</option><option value="anthropic">Anthropic</option>
-            </select>
+            </Select>
           </div>
           {settings.provider === 'openai_compatible' && <div>
             <Label htmlFor="ai-base-url">API-Basis-URL</Label>

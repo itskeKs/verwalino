@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -30,7 +31,7 @@ it("preserves the capture key after a lost response and shows concrete findings"
 it("requires acknowledgment and retries review with its original key",async()=>{
   const post = vi.spyOn(api,"post").mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce({id:"review-1",reviewed_at:"2026-10-02T15:01:00Z",finding_count:1});
   setup();
-  fireEvent.change(await screen.findByLabelText("Gespeicherten Stand auswählen"),{target:{value:snapshot.id}});
+  chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
   await screen.findByText("Ein ausdrücklicher Datenbereich fehlt.");
   const button = screen.getByRole("button",{name:"Stand als geprüft vermerken"});
   expect(button).toBeDisabled();
@@ -49,7 +50,7 @@ it("reports stale evidence explicitly and supports failed history recovery",asyn
   fireEvent.click(screen.getByRole("button",{name:"Gespeicherte Prüfstände laden"}));
   await screen.findByLabelText("Gespeicherten Stand auswählen");
   get.mockResolvedValue({items:[item],next_cursor:null});
-  fireEvent.change(screen.getByLabelText("Gespeicherten Stand auswählen"),{target:{value:snapshot.id}});
+  chooseOption(screen.getByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
   await screen.findByText("Ein ausdrücklicher Datenbereich fehlt.");
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button",{name:"Stand als geprüft vermerken"}));
@@ -62,7 +63,7 @@ it("distinguishes projected combined rights from existing grants and keeps activ
     references:{strict_audience:[]},audience:[{grant_id:"grant-1",user_id:"team-1",effective_capabilities:["read"],capabilities:["read"]}],
   }],next_cursor:null} : {items:[snapshot],next_cursor:null});
   render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
-  fireEvent.change(await screen.findByLabelText("Gespeicherten Stand auswählen"),{target:{value:snapshot.id}});
+  chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
   await screen.findByText("Keine gemeinsam ausreichenden Berechtigungen.");
   expect(screen.getByText("Teamkennung team-1: Lesen")).toBeInTheDocument();
   expect(screen.getByText(/Kein Teammitglied kann diesen Eintrag/)).toBeInTheDocument();
@@ -74,7 +75,7 @@ it("renders the saved combined audience in readable language",async()=>{
     ...item,findings:[],references:{strict_audience:[{user_id:"team-2",capabilities:["prepare","read"]}]},
   }],next_cursor:null} : {items:[snapshot],next_cursor:null});
   render(<MemoryRouter><AccessCoveragePanel /></MemoryRouter>);
-  fireEvent.change(await screen.findByLabelText("Gespeicherten Stand auswählen"),{target:{value:snapshot.id}});
+  chooseOption(await screen.findByLabelText("Gespeicherten Stand auswählen"), snapshot.id);
   expect(await screen.findByText("Teamkennung team-2: Vorbereiten, Lesen")).toBeInTheDocument();
   expect(screen.getByText(/Diese Vorschau erteilt keine Freigaben/)).toBeInTheDocument();
 });

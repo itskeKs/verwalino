@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AllocationTreatmentPanel } from './AllocationTreatmentPanel';
@@ -10,7 +11,11 @@ const empty = { items: [], next_before_revision: null };
 const props = { logicalId: 'logical', allocationId: 'allocation', ready: true, parentBusy: false, parentGeneration: 0 };
 // Flush the effects from creating the draft before checking whether it is editable.
 const renderTreatment = () => act(async () => render(<AllocationTreatmentPanel {...props} />));
-function choice(label: string, value: string) { fireEvent.change(screen.getByLabelText(label + ' · Zeile 1'), { target: { value } }); }
+function choice(label: string, value: string) {
+  const field = screen.getByLabelText(label + ' · Zeile 1');
+  if (field.getAttribute("role") === "combobox") chooseOption(field, value);
+  else fireEvent.change(field, { target: { value } });
+}
 async function waitForEditableTreatment() {
   await waitFor(() => expect(screen.getByLabelText('Aufwandsart · Zeile 1')).toBeEnabled());
 }
@@ -30,7 +35,7 @@ it('starts without defaults and validates exact negative partial cents with ackn
     if (init?.method === 'POST') { requests.push(init); return json({}, 503); } return json(url.includes('treatment-preview') ? preview : empty);
   }));
   await renderTreatment();
-  for (const label of ['Aufwandsart', 'Steuerbehandlung', 'Mieteranteil', 'Eigentümerverteilung']) expect(screen.getByLabelText(label + ' · Zeile 1')).toHaveValue('');
+  for (const label of ['Aufwandsart', 'Steuerbehandlung', 'Mieteranteil', 'Eigentümerverteilung']) expect(nativeSelect(screen.getByLabelText(label + ' · Zeile 1'))).toHaveValue('');
   await fill(); choice('Exakter Mieterbetrag', '10,00'); expect(screen.getByRole('checkbox')).not.toBeChecked();
   fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Behandlungsprüfung speichern' }));
   await screen.findByText(/Bitte jede Behandlungsart/); expect(requests).toHaveLength(0);
@@ -145,7 +150,7 @@ it('does not automatically reuse treatment on a changed category snapshot', asyn
   const reset = await screen.findByRole('button', { name: 'Neue Behandlungsgrundlage übernehmen' });
   expect(screen.getByLabelText('Exakter Mieterbetrag · Zeile 1')).toHaveValue('-10,00');
   expect(screen.getByRole('button', { name: 'Behandlungsprüfung speichern' })).toBeDisabled();
-  fireEvent.click(reset); expect(screen.getByLabelText('Aufwandsart · Zeile 1')).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();
+  fireEvent.click(reset); expect(nativeSelect(screen.getByLabelText('Aufwandsart · Zeile 1'))).toHaveValue(''); expect(screen.getByRole('checkbox')).not.toBeChecked();
 });
 
 it('clears an inaccessible retained treatment and cannot resurrect its retry', async () => {
@@ -155,6 +160,6 @@ it('clears an inaccessible retained treatment and cannot resurrect its retry', a
   deny = true; rendered.rerender(<AllocationTreatmentPanel {...props} parentGeneration={1} />);
   await waitFor(() => expect(screen.queryByLabelText('Aufwandsart · Zeile 1')).not.toBeInTheDocument());
   deny = false; rendered.rerender(<AllocationTreatmentPanel {...props} parentGeneration={2} />);
-  await screen.findByLabelText('Aufwandsart · Zeile 1'); expect(screen.getByLabelText('Aufwandsart · Zeile 1')).toHaveValue('');
+  await screen.findByLabelText('Aufwandsart · Zeile 1'); expect(nativeSelect(screen.getByLabelText('Aufwandsart · Zeile 1'))).toHaveValue('');
   expect(screen.queryByRole('button', { name: 'Dieselbe Behandlungsprüfung erneut senden' })).not.toBeInTheDocument();
 });

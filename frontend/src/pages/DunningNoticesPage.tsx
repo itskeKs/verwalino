@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Dunning notices list page -- Mahnungen with filters, creation form,
  * and navigation to detail view.
@@ -412,30 +413,30 @@ export function DunningNoticesPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Mahnstatus"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Mahnstufe"
           value={levelFilter}
           onChange={(e) => setFilter("level", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {LEVEL_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>}
 
       {source && creationFormOpen && listError && <p role="alert" className="error-text">Auswahl nicht verfügbar: {listError} <button className="btn" onClick={reload}>Erneut laden</button></p>}
@@ -469,7 +470,7 @@ export function DunningNoticesPage() {
             {/* Recipient type toggle */}
             <label>
               Empfängertyp *
-              <select
+              <Select
                 required
                 aria-label="Empfängertyp *"
                 value={recipientType}
@@ -482,7 +483,7 @@ export function DunningNoticesPage() {
               >
                 <option value="tenant">Mieter</option>
                 <option value="owner">Eigentümer</option>
-              </select>
+              </Select>
             </label>
 
             {recipientType === "tenant" ? (
@@ -490,7 +491,7 @@ export function DunningNoticesPage() {
                 <div>
                   <label>
                     Mieter *
-                    <select
+                    <Select
                       required
                       value={tenantForm.tenant_profile_id}
                       onChange={(e) =>
@@ -508,13 +509,13 @@ export function DunningNoticesPage() {
                           {tenantOption(tp)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   {selectedTenant && <p className="muted mt-1">{tenantOption(selectedTenant)}</p>}
                 </div>
                 <label>
                   Mietvertrag *
-                  <select
+                  <Select
                     required
                     value={tenantForm.lease_agreement_id}
                     onChange={(e) =>
@@ -534,7 +535,7 @@ export function DunningNoticesPage() {
                         </option>
                       );
                     })}
-                  </select>
+                  </Select>
                 </label>
                 {selectedTenant && selectedLease && <p className="muted col-span-full">{getPersonName(selectedTenant.person_id)} · {leaseContexts.get(selectedLease.id)}</p>}
                 <label>
@@ -606,7 +607,7 @@ export function DunningNoticesPage() {
               <>
                 <label>
                   WEG-Objekt *
-                  <select aria-label="WEG-Objekt *" value={ownerProperty}
+                  <Select aria-label="WEG-Objekt *" value={ownerProperty}
                     onChange={e => {
                       setOwnerPropertyId(e.target.value);
                       setOwnerForm({ ...ownerForm, unit_id: "", economic_plan_id: null, accounting_scope_id: null });
@@ -614,11 +615,11 @@ export function DunningNoticesPage() {
                     }}>
                     <option value="">-- WEG-Objekt wählen --</option>
                     {properties.filter(p => p.management_type === "WEG" || p.management_type === "MISCH").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Einheit *
-                  <select
+                  <Select
                     required
                     aria-label="Einheit *"
                     disabled={!ownerProperty}
@@ -633,7 +634,7 @@ export function DunningNoticesPage() {
                         Einheit {unit.number}{unit.location ? ` · ${unit.location}` : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Zeitraum von *
@@ -659,7 +660,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Wirtschaftsplan
-                  <select
+                  <Select
                     value={ownerForm.economic_plan_id ?? ""}
                     onChange={(e) =>
                       setOwnerForm({
@@ -675,7 +676,7 @@ export function DunningNoticesPage() {
                         {ep.plan_year} ({formatDate(ep.period_start)} - {formatDate(ep.period_end)})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Stichtag

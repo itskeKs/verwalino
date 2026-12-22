@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatDateTime } from "../lib/format";
@@ -124,10 +125,10 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
     {data && canSend && !data.blocker && <div style={{ marginTop: "1rem" }}>
       <label htmlFor={selectId}>E-Mail-Empfänger</label>{" "}
-      <select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
+      <Select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
         <option value="">Bitte Person auswählen</option>
         {data.recipients.map(item => <option key={item.person_id} value={item.person_id}>{item.name}</option>)}
-      </select>
+      </Select>
       {recipient && <p>E-Mail: {recipient.email || "Keine E-Mail-Adresse hinterlegt – Versand nicht möglich."}</p>}
       {!data.recipients.length && <p>Keine Empfänger für dieses Dokument vorhanden.</p>}
       {blocked && <p>Ausgang unklar – vor erneutem Versand prüfen</p>}

@@ -389,7 +389,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       <ChevronDown size="1em" className="ui-select-arrow" aria-hidden="true" />
     </button>
     {/* The carrier owns form association, values, constraints and native input/change/invalid events. */}
-    <select ref={carrier} name={name} form={form} value={value} defaultValue={defaultValue} autoComplete={autoComplete} onInput={onInput} aria-hidden="true" tabIndex={-1}
+    <select className="ui-select-carrier" ref={carrier} name={name} form={form} value={value} defaultValue={defaultValue} autoComplete={autoComplete} onInput={onInput} aria-hidden="true" tabIndex={-1}
       disabled={disabled} required={required} onChange={event => { onChange?.(event); sync(); }}
       onInvalid={event => {
         onInvalid?.(event);

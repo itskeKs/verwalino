@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { AuthCtx } from "../auth/useAuth";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -43,16 +44,16 @@ const expectedBody = {
 it.each(["edit", "correction"])("exposes exact native labels and canonical preselection in %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed", tenant_distribution_key: "VERBRAUCH" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
-  expect(screen.getByLabelText("Verteilerschl. Mieter", { exact: true })).toHaveValue("CONSUMPTION");
-  expect(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true })).toHaveValue("AREA");
-  expect(screen.getByLabelText("Umlagefähigkeit", { exact: true })).toHaveValue("full");
+  expect(nativeSelect(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }))).toHaveValue("CONSUMPTION");
+  expect(nativeSelect(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }))).toHaveValue("AREA");
+  expect(nativeSelect(screen.getByLabelText("Umlagefähigkeit", { exact: true }))).toHaveValue("full");
 });
 it.each(["edit", "correction"])("sends only canonical database vocabulary through %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
-  fireEvent.change(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }), { target: { value: "CONSUMPTION" } });
-  fireEvent.change(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }), { target: { value: "AREA" } });
-  fireEvent.change(screen.getByLabelText("Umlagefähigkeit", { exact: true }), { target: { value: "full" } });
+  chooseOption(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }), "CONSUMPTION");
+  chooseOption(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }), "AREA");
+  chooseOption(screen.getByLabelText("Umlagefähigkeit", { exact: true }), "full");
   const submit = screen.getByRole("button", { name: mode === "edit" ? /^Speichern$/ : /^Korrektur erstellen$/ });
   fireEvent.click(submit);
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;

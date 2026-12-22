@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -32,9 +33,9 @@ it("explicitly labels the WEG property select without including property options
   const select = screen.getByRole("combobox", { name: "WEG-Objekt *" });
   expect(select).toHaveAttribute("aria-label", "WEG-Objekt *");
   expect(select).toHaveAccessibleName("WEG-Objekt *");
-  expect(select).toHaveTextContent("WEG Haus (WEG)");
-  fireEvent.change(select, { target: { value: property.id } });
-  expect(select).toHaveValue(property.id);
+  expect(nativeSelect(select)).toHaveTextContent("WEG Haus (WEG)");
+  chooseOption(select, property.id);
+  expect(nativeSelect(select)).toHaveValue(property.id);
 });
 
 it("prefills property periods and refreshes them when the start year changes", async () => {
@@ -51,9 +52,9 @@ it("prefills property periods and refreshes them when the start year changes", a
   renderPage();
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   fireEvent.change(screen.getByLabelText("Wirtschaftsjahr *"), { target: { value: "2025" } });
-  await screen.findByRole("option", { name: "2025/2026" });
+  await screen.findByRole("option", { hidden: true, name: "2025/2026" });
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01");
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-03-31");
 });
@@ -72,10 +73,10 @@ it("keeps dates that still fit the offered period when the property changes", as
   renderPage();
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01"));
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-06-01" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april2" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april2");
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-06-01");
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2027-03-31");
 });
@@ -126,7 +127,7 @@ it("keeps the amount and sets the offered period when the amount is typed before
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: "3000.00" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01"));
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2027-03-31");
   expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("3000.00");
@@ -184,13 +185,13 @@ it.each([
   renderPage();
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01"));
   expect(screen.getByLabelText("Zeitraum von *")).not.toHaveAttribute("readonly");
   expect(screen.getByLabelText("Zeitraum bis *")).not.toHaveAttribute("readonly");
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: start } });
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: end } });
-  expect(screen.getByRole("combobox", { name: "Abrechnungszeitraum" })).toHaveValue("");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungszeitraum" }))).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/economic-plans", expect.objectContaining({
     property_id: "april", period_start: start, period_end: end,
@@ -209,7 +210,7 @@ async function fillNewPlan() {
   renderPage();
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01"));
   return post;
 }

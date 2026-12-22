@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState } from "react";
 import { getPropertyYearReport, getPropertyYearReportCsv, getAnlageVSummary, getAnlageVSummaryCsv, anlageVCsvUrl, listProperties } from "../api/endpoints";
 import type { AnlageVSummary, Property, PropertyYearReport, PropertyYearReportQuery } from "../api/types";
@@ -211,12 +212,12 @@ export function ReportsPage() {
     }}>Objekte erneut laden</button></div>}
     <form noValidate onSubmit={event => { event.preventDefault(); void showReport(); }} className="mb-6 space-y-4">
       <div><label htmlFor="report-property">Objekt *</label>
-        <select id="report-property" required value={propertyId} disabled={lookupLoading} onChange={event => {
+        <Select id="report-property" required value={propertyId} disabled={lookupLoading} onChange={event => {
           invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
         }}>
           <option value="">Bitte wählen</option>
           {properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
-        </select>
+        </Select>
       </div>
       <div><label htmlFor="report-year">Jahr *</label>
         <input id="report-year" type="number" min="1" max="9999" step="1" required value={year} onChange={event => { invalidate(); setYear(event.target.value); }} />

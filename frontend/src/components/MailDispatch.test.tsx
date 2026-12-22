@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -11,7 +12,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 function view(role = "OWNER_ADMIN", documentId = "doc1", kind: MailKind = "dunning") {
   return <AuthCtx.Provider value={{ loading: false, session: { user_id: "u1", organization_id: "o1", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MailDispatch kind={kind} documentId={documentId} /></AuthCtx.Provider>;
 }
-function select(personId = "p1") { fireEvent.change(screen.getByLabelText("E-Mail-Empfänger"), { target: { value: personId } }); }
+function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Empfänger"), personId); }
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -108,9 +109,9 @@ it("discards stale document loads after navigation", async () => {
   let resolve!: (response: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url.endsWith("doc1") ? new Promise<Response>(yes => { resolve = yes; }) : Promise.resolve(json({ recipients: [{ ...recipients[0], name: "Neues Dokument" }], attempts: [] }))));
   const { rerender } = render(view()); rerender(view("OWNER_ADMIN", "doc2"));
-  await screen.findByRole("option", { name: "Neues Dokument" });
+  await screen.findByRole("option", { hidden: true, name: "Neues Dokument" });
   await act(async () => resolve(json({ recipients, attempts: [attempt] })));
-  expect(screen.queryByRole("option", { name: "Anna Beispiel" })).toBeNull();
+  expect(screen.queryByRole("option", { hidden: true, name: "Anna Beispiel" })).toBeNull();
   expect(send()).toBeDisabled();
 });
 
@@ -146,7 +147,7 @@ it("ignores late POST responses after switching documents", async () => {
   rerender(view("OWNER_ADMIN", "doc2")); await screen.findByLabelText("E-Mail-Empfänger");
   await act(async () => resolve(json(attempt)));
   expect(screen.queryByText("SMTP angenommen (kein Zustellnachweis)")).toBeNull();
-  expect(screen.getByLabelText("E-Mail-Empfänger")).toHaveValue(""); expect(send()).toBeDisabled();
+  expect(nativeSelect(screen.getByLabelText("E-Mail-Empfänger"))).toHaveValue(""); expect(send()).toBeDisabled();
 });
 
 

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -51,10 +52,10 @@ function ReviewForm({ source }: { source: PendingSource }) {
     {!source.can_admit && <p>Die Quelle kann nicht freigegeben werden. Sie können sie für die spätere Aktivierung sperren, ohne ihre Herkunft umzuschreiben.</p>}
     {!source.quiescent && <p role="status">Am verknüpften Import wird noch gearbeitet. Bitte nach Abschluss neu laden.</p>}
     <div className="review-decision"><label htmlFor={`decision-${source.id}`}>Entscheidung für die spätere Aktivierung</label>
-    <select id={`decision-${source.id}`} value={decision} disabled={busy || submitted || !source.quiescent} onChange={e => { setDecision(e.target.value as ReviewCommand["decision"]); setConfirmed(false); }}>
+    <Select id={`decision-${source.id}`} value={decision} disabled={busy || submitted || !source.quiescent} onChange={e => { setDecision(e.target.value as ReviewCommand["decision"]); setConfirmed(false); }}>
       <option value="ADMITTED" disabled={!source.can_admit}>Quelle freigeben</option>
       <option value="QUARANTINED">Quelle sperren</option>
-    </select></div>
+    </Select></div>
     <details><summary>Original identifizieren</summary><p className="break-all">SHA-256: {source.content_sha256}</p></details>
     <div className="review-reason"><label htmlFor={`reason-${source.id}`}>Begründung der Einstufung</label>
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></div>

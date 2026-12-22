@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -63,7 +64,7 @@ it("renders notes as plaintext, completes, reopens and confirms deletion", async
   show(); await screen.findByText(task.title); expect(screen.getByText(task.note)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: true }));
-  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  chooseOption(screen.getByLabelText("Status"), "completed");
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [{ ...task, completed: true }], next_offset: null });
   fireEvent.click(await screen.findByRole("button", { name: "Erneut laden" }));
   fireEvent.click(await screen.findByRole("button", { name: "Wiederöffnen" }));
@@ -87,8 +88,8 @@ it("opens observed property/unit context with human names and no POST until expl
   show("CLERK", "/aufgaben?property_id=p&unit_id=u&create=1");
   const dialog = await screen.findByRole("dialog", { name: "Aufgabe anlegen" });
   expect(within(dialog).getByText(/Fester Kontext: Gartenhaus · Einheit 42/)).toBeVisible();
-  expect(screen.getByLabelText("Objekt")).toHaveValue("p"); expect(screen.getByLabelText("Objekt")).toBeDisabled();
-  expect(screen.getByLabelText("Einheit")).toHaveValue("u"); expect(screen.getByLabelText("Einheit")).toBeDisabled();
+  expect(nativeSelect(screen.getByLabelText("Objekt"))).toHaveValue("p"); expect(screen.getByLabelText("Objekt")).toBeDisabled();
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveValue("u"); expect(screen.getByLabelText("Einheit")).toBeDisabled();
   expect(endpoints.createTask).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Titel *"), { target: { value: "Kontrolle" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
@@ -98,7 +99,7 @@ it("ignores obsolete status replies and paginates using the server offset", asyn
   let finish!: (page: { items: Task[]; next_offset: number | null }) => void;
   vi.mocked(endpoints.listTasks).mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue({ items: [{ ...task, title: "Erledigte Kontrolle", completed: true }], next_offset: 50 });
   show(); await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledOnce());
-  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  chooseOption(screen.getByLabelText("Status"), "completed");
   await screen.findByText("Erledigte Kontrolle");
   await act(async () => finish({ items: [{ ...task, title: "Private alte Antwort" }], next_offset: null }));
   expect(screen.queryByText("Private alte Antwort")).toBeNull();
@@ -196,9 +197,9 @@ it("keeps an old inactive assignee while clearing the due date and all parents",
   show(); await screen.findByText(task.title); await waitFor(() => expect(screen.getByRole("button", { name: "Bearbeiten" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
   expect(screen.getByRole("combobox", { name: "Zuständig" })).toHaveTextContent("Eva (bisherige Zuordnung)");
-  expect(screen.getByRole("option", { name: "Mietvertrag ab 01.01.2025 (offen)" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { hidden: true, name: "Mietvertrag ab 01.01.2025 (offen)" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Fällig am"), { target: { value: "" } });
-  fireEvent.change(screen.getByLabelText("Objekt"), { target: { value: "" } });
+  chooseOption(screen.getByLabelText("Objekt"), "");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, expect.objectContaining({ due_date: null, assigned_user_id: "inactive", property_id: null, unit_id: null, lease_agreement_id: null })));
 });
@@ -225,10 +226,10 @@ it("keeps pending forms open for Escape and close, and retains contents after ne
   await act(async () => fail(new TypeError("offline")));
   expect(screen.getByRole("alert")).toHaveTextContent("offline"); expect(screen.getByLabelText("Titel *")).toHaveValue("Unverloren");
 });
-it("keeps exact native select names independent of their option text", async () => {
+it("keeps exact select names independent of their option text", async () => {
   show(); await screen.findByText(task.title);
   for (const label of ["Status", "Objektfilter", "Zuständigkeitsfilter"])
-    expect(screen.getByLabelText(label, { selector: "select" })).toHaveAttribute("aria-label", label);
+    expect(screen.getByLabelText(label, { selector: '[role="combobox"]' })).toHaveAttribute("aria-label", label);
   await waitFor(() => expect(screen.getByRole("button", { name: "Aufgabe anlegen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe anlegen" });

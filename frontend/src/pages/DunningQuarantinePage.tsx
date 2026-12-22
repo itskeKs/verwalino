@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -44,9 +45,9 @@ function ObservationCard({ row }: { row: Observation }) {
       : <form onSubmit={event => void review(event)}>
         <fieldset disabled={busy} className="space-y-3 border-0 p-0">
           <label className="block">Grund für die weitere Quarantäne
-            <select className="block w-full min-w-0 rounded-md border p-2" value={reason} onChange={event => setReason(event.target.value as Reason)}>
+            <Select className="w-full select-tight" value={reason} onChange={event => setReason(event.target.value as Reason)}>
               {Object.entries(reasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            </Select>
           </label>
           <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             <span>Ich bestätige die weitere Quarantäne. Dies erteilt keine Freigabe und bestätigt keinen historischen Abrechnungskontext.</span>

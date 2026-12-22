@@ -14,6 +14,7 @@ td > .ui-select {
 .ui-select > select {
   grid-area: 1 / 1;
   visibility: hidden;
+  justify-self: stretch;
   pointer-events: none;
   /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
      field gets a fixed cushion: the widest option never touches the app's arrow. */
@@ -178,3 +179,17 @@ td > .ui-select {
     min-height: 44px;
   }
 }
+
+/* Size the hidden option text with the same metrics as the visible field. */
+.compact-filter > :is(.ui-select-trigger, select) {
+  padding: .4rem .5rem;
+  font-size: .85rem;
+}
+
+:is(.select-tight, .select-small, .select-padded) > :is(.ui-select-trigger, select) {
+  padding: .5rem;
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.select-padded > :is(.ui-select-trigger, select) { padding-inline: .75rem; }
+.select-small > :is(.ui-select-trigger, select) { font-size: .875rem; line-height: 1.25rem; }

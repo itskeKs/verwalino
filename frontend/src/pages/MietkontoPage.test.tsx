@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -45,8 +46,8 @@ it("classifies unit balances at the selected cutoff and displays the resolved du
     }],
   });
   const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
+  chooseOption(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  chooseOption(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   fireEvent.change(screen.getByLabelText("Fällig am *"), { target: { value: "2026-07-02" } });
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
@@ -71,7 +72,7 @@ it("keeps the full-year balance and labels only the selected cutoff's due part a
   });
   const user = userEvent.setup();
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
+  chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
   const today = new Date();
   const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   expect(screen.getByLabelText("Fällig am *")).toHaveValue(localDate);
@@ -107,7 +108,7 @@ it.each([
   });
   const user = userEvent.setup();
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
+  chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const paid = (await screen.findByText("Ist gesamt", { exact: true })).closest("tr")!;
   expect(paid).toHaveTextContent("1.000,00 €");
@@ -123,7 +124,7 @@ it("shows no row for other accounting scopes when none of their payments counts"
   });
   const user = userEvent.setup();
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
+  chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   await screen.findByText("Ist gesamt", { exact: true });
   expect(screen.queryByText(/anderen Abrechnungskreisen/)).not.toBeInTheDocument();
@@ -150,7 +151,7 @@ describe("Mietkonto saldo (Soll minus Ist)", () => {
     render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
     const lease = await screen.findByRole("combobox", { name: /^Mietvertrag \*$/ });
     expect(lease).toHaveAccessibleName("Mietvertrag *");
-    await user.selectOptions(lease, "lease-t12");
+    chooseOption(lease, "lease-t12");
     await user.clear(screen.getByLabelText("Zeitraum von *"));
     await user.type(screen.getByLabelText("Zeitraum von *"), "2025-01-01");
     await user.clear(screen.getByLabelText("Zeitraum bis *"));
@@ -167,23 +168,27 @@ describe("Mietkonto saldo (Soll minus Ist)", () => {
 });
 
 
-it("gives native unit account selectors exact accessible names and lists the units of WEG objects", async () => {
+it("gives unit account selectors exact accessible names and lists the units of WEG objects", async () => {
   vi.mocked(api.listUnits).mockResolvedValueOnce([
     { id: "unit-10", property_id: "prop-1", number: "10" }, { id: "unit-2", property_id: "prop-1", number: "2" },
     { id: "unit-rent", property_id: "prop-rent", number: "1" }] as never);
   vi.mocked(api.listProperties).mockResolvedValueOnce([...SONNENHOF as never[], { id: "prop-rent", name: "Mietshaus", management_type: "MIET" }] as never);
-  const user = userEvent.setup();
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
   const view = await screen.findByRole("combobox", { name: "Ansicht" });
-  await user.selectOptions(view, "unit");
+  chooseOption(view, "unit");
+  fireEvent.keyDown(view, { key: "Enter" });
   expect(screen.getByRole("option", { name: "Einheit (Hausgeld)" })).toBeVisible();
+  fireEvent.keyDown(view, { key: "Escape" });
   const unit = screen.getByRole("combobox", { name: "Einheit *" });
   expect(unit).toBeVisible();
   // The units of WEG objects only, by number in natural order: 2 before 10, never the rented house.
-  expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual([
+  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual([
     "-- Einheit wählen --", "Sonnenhof · Einheit 2", "Sonnenhof · Einheit 10"]);
+  const picker = screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/);
+  fireEvent.keyDown(picker, { key: "Enter" });
   expect(screen.getByRole("option", { name: "Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)" })).toBeVisible();
-  expect(screen.queryByRole("option", { name: /kein --/ })).not.toBeInTheDocument();
+  fireEvent.keyDown(picker, { key: "Escape" });
+  expect(screen.queryByRole("option", { hidden: true, name: /kein --/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: "Eigentümer *" })).not.toBeInTheDocument();
 });
 
@@ -193,10 +198,10 @@ it("loads frozen levy dues for a unit without an economic plan using an explicit
   vi.mocked(api.listProperties).mockResolvedValueOnce(SONNENHOF);
   vi.mocked(api.unitStatement).mockResolvedValueOnce({ soll_total: "3000.00", ist_total: "0.00", balance: "3000.00", due_balance: "3000.00", not_yet_due_balance: "0.00", open_items: [], owners: [] });
   const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
-  await screen.findByRole("option", { name: "Sonnenhof · Einheit 2" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
+  chooseOption(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof · Einheit 2" });
+  chooseOption(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   await waitFor(() => expect(api.unitStatement).toHaveBeenCalledWith("unit-2", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String)));
   expect(await screen.findByText("3.000,00 € (Rückstand)")).toBeVisible();
@@ -221,25 +226,25 @@ async function openUnitView() {
     { id: "plan-other", property_id: "prop-other", plan_year: 2026, status: "finalized", monthly_due_day: 1,
       period_start: "2026-01-01", period_end: "2026-12-31" }] as never);
   const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
-  await screen.findByRole("option", { name: "Sonnenhof · Einheit 2" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
+  chooseOption(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  await screen.findByRole("option", { hidden: true, name: "Sonnenhof · Einheit 2" });
+  chooseOption(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   return user;
 }
 
 it("says what a unit account without a plan shows and which payments count", async () => {
-  const user = await openUnitView();
+  await openUnitView();
   expect(screen.getByText(PAYMENTS)).toBeVisible();
-  await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   expect(screen.getByText(PAYMENTS)).toBeVisible();
-  await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
+  chooseOption(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
   expect(screen.queryByText(/Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt/)).not.toBeInTheDocument();
 });
 
 it("offers only the plans of the unit's WEG object", async () => {
   await openUnitView();
   const plans = screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/);
-  expect(within(plans).getAllByRole("option").map(option => (option as HTMLOptionElement).value)).toEqual(["", "plan-26"]);
+  expect(within(nativeSelect(plans)).getAllByRole("option", { hidden: true }).map(option => (option as HTMLOptionElement).value)).toEqual(["", "plan-26"]);
 });
 
 it("repeats the note above the loaded account and keeps one copy of it", async () => {
@@ -249,7 +254,7 @@ it("repeats the note above the loaded account and keeps one copy of it", async (
       open_amount: "-400.00", due_date: null, is_due: true }],
   });
   const user = await openUnitView();
-  await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const account = (await screen.findByRole("heading", { name: "Kontoauszug" })).closest(".card") as HTMLElement;
   expect(within(account).getByText(PAYMENTS)).toBeVisible();
@@ -312,7 +317,7 @@ it("names the plan's due day and the rule and explains each Hausgeld row whose d
     open_items: [row(1, "2026-01-02"), row(2, "2026-02-02"), row(4, "2026-04-01"), row(5, "2026-05-15", "SONDERZAHLUNG")],
   });
   const user = await openUnitView();
-  await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
+  chooseOption(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
   expect(screen.getByText(`Fälligkeit: jeweils zum 1. des Monats. ${RULE}`)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const rowOf = async (period: string) => (await screen.findByText(period)).closest("tr")!;

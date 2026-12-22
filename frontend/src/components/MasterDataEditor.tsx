@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
@@ -80,9 +81,9 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
         <form onSubmit={submit} className="form-grid">
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             {fields.map(field => <label key={field.key}>{field.label}
-              {field.options ? <select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>
+              {field.options ? <Select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>
                 {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select> : <input type={field.type ?? "text"} maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
+              </Select> : <input type={field.type ?? "text"} maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
             </label>)}
             {error && <p role="alert" className="error-text">{error}</p>}
             <div className="form-actions">

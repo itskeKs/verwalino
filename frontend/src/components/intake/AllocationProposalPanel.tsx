@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { AllocationTreatmentPanel } from './AllocationTreatmentPanel';
 import { ApiError } from '../../api/client';
@@ -105,7 +106,7 @@ export function AllocationProposalPanel({ logicalId, contextDecisionId, ready, p
         <p aria-live="polite">Umsatzsteuersumme: {draft.preview.vat_amount === null ? 'unbekannt; alle Zeilen bleiben unbekannt' : `${vatSum === null ? 'unvollständig' : formatMoney(vatSum)} · Soll: ${formatMoney(centsFromDecimal(draft.preview.vat_amount))}`}</p>
         <fieldset disabled={blocked || submitted || !canPropose} className="space-y-4 min-w-0">
           {draft.lines.map((line, index) => <div key={line.key} className="space-y-2 min-w-0 rounded-md border border-border p-3"><h3>Zeile {index + 1}</h3>
-            <label className="block" htmlFor={`allocation-category-${line.key}`}>Kostenart · Zeile {index + 1}</label><select id={`allocation-category-${line.key}`} className={inputClass} value={line.category} onChange={event => edit(index, 'category', event.target.value)}><option value="">Bitte wählen</option>{view.categories.map(category => <option key={category.id} value={category.id}>{category.code} · {category.label}</option>)}</select>
+            <label className="block" htmlFor={`allocation-category-${line.key}`}>Kostenart · Zeile {index + 1}</label><Select id={`allocation-category-${line.key}`} className="w-full select-padded" value={line.category} onChange={event => edit(index, 'category', event.target.value)}><option value="">Bitte wählen</option>{view.categories.map(category => <option key={category.id} value={category.id}>{category.code} · {category.label}</option>)}</Select>
             <label className="block" htmlFor={`allocation-description-${line.key}`}>Beschreibung · Zeile {index + 1}</label><input id={`allocation-description-${line.key}`} className={inputClass} maxLength={1000} value={line.description} onChange={event => edit(index, 'description', event.target.value)} />
             <div className="grid gap-3 md:grid-cols-2"><div><label htmlFor={`allocation-gross-${line.key}`}>Brutto · Zeile {index + 1}</label><input id={`allocation-gross-${line.key}`} className={inputClass} maxLength={19} value={line.gross} onChange={event => edit(index, 'gross', event.target.value)} /></div>
               <div><label htmlFor={`allocation-vat-${line.key}`}>Umsatzsteuer · Zeile {index + 1}</label><input id={`allocation-vat-${line.key}`} className={inputClass} maxLength={19} value={line.vat} disabled={draft.preview.vat_amount === null} placeholder={draft.preview.vat_amount === null ? 'unbekannt' : ''} onChange={event => edit(index, 'vat', event.target.value)} /></div></div>

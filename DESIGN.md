@@ -80,7 +80,7 @@ Two styling layers coexist:
 Follow [Components](#components) for the permitted styling layers and their source files, and
 [Colour](#colour) for token use.
 
-The property creation/edit form offers an optional native select labelled
+The property creation/edit form offers an optional shared select labelled
 “Bundesland”, with all sixteen states. “Nicht festgelegt – bundesweite Feiertage”
 represents an empty value. The adjacent hint explains that statewide holidays
 control rent due dates and municipality-only holidays are excluded. Existing
@@ -798,7 +798,7 @@ transaction again clears it. Readers can inspect the file;
 missing account context disables the actions and shows the load or error state.
 
 The split dialog retains the account, booking date, sign and counterparty.
-The full selected tenancy label wraps below its native select, and the actual
+The full selected tenancy label wraps below its shared select, and the actual
 remaining amount is shown before the booking action. A rejected split keeps
 typed rows; “Abbrechen” returns to the selected open transaction without a
 write. The booking action explains whether it books payments, assigns the
@@ -1094,17 +1094,19 @@ New screens follow these page structures and use a German noun as their `h1`.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
-  Single-choice fields use the shared Select as they migrate; checkboxes and file inputs use native elements.
+  Single-choice fields use the shared Select. Checkboxes and file inputs use native elements.
 
 Form-grid tracks, direct children and fieldsets may shrink below their content's
-intrinsic width. Native controls stay within their grid cell at 360 px even when
+intrinsic width. Controls stay within their grid cell at 360 px even when
 an unselected option has a long property name. Tasks filters, Letters forms and person document uploads
-use this shared behavior. Standalone native selectors in Reports, Costs, Special
+use this shared behavior. Standalone selectors in Reports, Costs, Special
 Levies, Meetings, Resolution Register and Payments are capped at their available
-width while retaining their natural desktop width when it fits. Option text remains complete in the native list, and focus
+width while retaining their natural desktop width when it fits. Option text remains complete in the shared list, and focus
 indicators remain visible without horizontal page scrolling.
 
 ### Shared select (#1475)
+
+The shared `Select` is the only single-choice dropdown control, including on phones.
 
 `components/ui/select.tsx` accepts the single-choice select props and ordinary
 `option` and `optgroup` children. A labelled button with the combobox role holds the
@@ -1170,10 +1172,7 @@ first invalid control in form order, including native fields. A caller's prevent
 | Task dialog, refused submit | [1280](docs/assets/design/select/task-dialog-required-after-1280.png) | |
 | Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | |
 
-The first migration covers „Objekt für Mietkennzahlen“ and „Mietmonat“ in the
-dashboard, „Zuständig“ in the task editor and „Kategorie“ in the economic-plan
-cost table. The other single-choice controls remain native until the second
-migration. The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
+The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
 „Versammlungsstatus“ are exposed to assistive technology.
 
 The Tasks create/edit dialog allows both its form grid item and its fieldset to
@@ -2171,8 +2170,8 @@ imports and on a design token nothing reads.
   `DunningBatch.tsx`), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
   New code uses `ui/dialog.tsx`.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
-  `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a native
-  `select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
+  `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
+  `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
   searches, errors as `role="alert"`, "Weitere laden" for more pages.
 - **Upload.** Native `<input type="file">` (the browser's own button text is visible) in a `.form-grid`
   form: `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
@@ -4341,7 +4340,7 @@ replace and remove behavior; removal turns both functions off. Errors keep usefu
 inputs, and a confirmed save clears the typed key and states that the next request
 or job uses the change. Keys are never read back or stored in browser persistence.
 
-All provider-listed model IDs remain selectable in two native selects fed from the
+All provider-listed model IDs remain selectable in two shared selects fed from the
 same list: „Dokumente einlesen“ (the document reading model) and „Informationen
 extrahieren“ (the extraction model, also used for property questions); each has one
 sentence of help. The same model may be chosen for both, and saving keeps the choice
@@ -4745,7 +4744,7 @@ Synthetic draft with three proposals, the reload after the first decision held b
 | After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
 
 
-Provider selection uses the same settings card and native select. API-Basis-URL appears
+Provider selection uses the same settings card and shared select. API-Basis-URL appears
 for compatible APIs; German copy explains local/self-hosted use and provider data
 retention. These synthetic captures cover the provider selector and updated import
 notice at desktop and 360 px:

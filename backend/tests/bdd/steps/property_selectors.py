@@ -138,7 +138,8 @@ async def check_selector(browser):
             await page.keyboard.press('Shift+Tab')
             await page.keyboard.press('Tab')
             await expect(selector).to_be_focused()
-            await page.keyboard.type(label)
+            # Space commits the active row. The first word uniquely identifies each fixture.
+            await page.keyboard.type(label.split()[0])
             await page.keyboard.press('Enter')
             await expect(await native(selector)).to_have_value(record.id)
         else:
@@ -246,7 +247,7 @@ async def check_task_dialog(browser):
             await expect((await native(selector)).locator(f'option[value="{home.id}"]')).to_have_text(home.name)
             await page.keyboard.press('Shift+Tab')
             await page.keyboard.press('Tab')
-            await page.keyboard.type(home.name)
+            await page.keyboard.type(home.name.split()[0])
             await page.keyboard.press('Enter')
         await expect(await native(selector)).to_have_value(home.id if home else '')
         await expect(selector).to_be_focused()
@@ -299,7 +300,7 @@ async def check_task_dialog(browser):
     await note.fill(values['note'])
     await due.fill(values['due_date'])
     await tab_to_task_control(page, selector)
-    await page.keyboard.type(properties[0].name)
+    await page.keyboard.type(properties[0].name.split()[0])
     await page.keyboard.press('Enter')
     await expect(await native(selector)).to_have_value(properties[0].id)
     await tab_to_task_control(page, dialog.get_by_role('button', name='Speichern', exact=True))

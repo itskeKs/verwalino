@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Settlement runs list page -- Abrechnungen (BK) with filter by property and status.
  *
@@ -287,23 +288,23 @@ export function SettlementsPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Statusfilter"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Objekte</option>
           {properties.map((p) => (
@@ -311,7 +312,7 @@ export function SettlementsPage() {
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {error && <p className="error-text">{error}</p>}
@@ -321,16 +322,16 @@ export function SettlementsPage() {
         <section aria-label="BK-Sammellauf" className="card" style={{ marginBottom: "1rem" }}>
           <h2>BK-Sammellauf</h2>
           <form onSubmit={handleBatchSubmit} noValidate>
-            <fieldset disabled={batchSaving} className="form-grid [&>*]:min-w-0 [&_select]:w-full" style={{ border: 0, padding: 0, margin: 0 }}>
+            <fieldset disabled={batchSaving} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full" style={{ border: 0, padding: 0, margin: 0 }}>
               <label>
                 Objekt *
-                <select aria-label="Objekt *" required value={batchForm.property_id} onChange={e => {
+                <Select aria-label="Objekt *" required value={batchForm.property_id} onChange={e => {
                   setBatchScopeValid(true);
                   changeBatchForm({ ...batchForm, property_id: e.target.value, accounting_scope_id: null, period_start: "", period_end: "" });
                 }}>
                   <option value="">-- Objekt wählen --</option>
                   {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                </Select>
               </label>
               <SettlementPeriodSelect key={`period-${batchForm.property_id}`} propertyId={batchForm.property_id}
                 start={batchForm.period_start} end={batchForm.period_end}
@@ -360,10 +361,10 @@ export function SettlementsPage() {
       {showForm && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Abrechnung anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
+          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
               Objekt *
-              <select
+              <Select
                 aria-label="Objekt *"
                 required
                 value={form.property_id}
@@ -377,11 +378,11 @@ export function SettlementsPage() {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Mietvertrag *
-              <select
+              <Select
                 aria-label="Mietvertrag *"
                 required
                 value={form.lease_agreement_id}
@@ -395,7 +396,7 @@ export function SettlementsPage() {
                     {getLeaseLabel(l.id)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <SettlementPeriodSelect key={`period-${form.property_id}-${form.lease_agreement_id}`} propertyId={form.property_id}
               lease={propertyLeases.find(lease => lease.id === form.lease_agreement_id)}

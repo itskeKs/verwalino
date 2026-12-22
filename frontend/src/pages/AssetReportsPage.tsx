@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Vermoegensbericht (§28 IV WEG) list + create (M4).
  */
@@ -73,10 +74,10 @@ export function AssetReportsPage() {
           <form onSubmit={handleSubmit} className="form-grid">
             <label>
               WEG-Objekt *
-              <select required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
+              <Select required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
                 <option value="">-- Objekt wählen --</option>
                 {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>)}
-              </select>
+              </Select>
             </label>
             <label>Zeitraum von *
               <input type="date" required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />

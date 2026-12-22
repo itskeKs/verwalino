@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
@@ -164,7 +165,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>
-        <label className="min-w-0">Immobilie für Abrechnungskreis<select className="w-full" value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setScopeId(null); setScopeValid(!e.target.value); }}><option value="">Ohne expliziten Abrechnungskreis</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="min-w-0">Immobilie für Abrechnungskreis<Select className="w-full" value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setScopeId(null); setScopeValid(!e.target.value); }}><option value="">Ohne expliziten Abrechnungskreis</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
         {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} kind="MIET" capability="prepare" value={scopeId}
           onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} />}
       </fieldset>

@@ -194,7 +194,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'The enclosing search control has the focus-within ring.',
     declarations: { outline: '0' },
   },
-  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, input, textarea, select):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
+  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, input, textarea, .ui-select-trigger):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
     reason: 'Show focus on expanded actions and programmatically focused headings, with spacing for the settlement layout.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px', 'box-shadow': 'none' },
   },
@@ -397,7 +397,7 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, .ui-select-trigger:disabled, textarea:disabled') {
+        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, .ui-select-trigger:disabled, textarea:disabled') {
           rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {

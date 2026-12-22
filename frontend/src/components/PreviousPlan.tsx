@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
@@ -147,7 +148,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.required && <p>Vorjahres-Lesekreis und neuer Vorbereitungskreis sind ausdrücklich und unabhängig auszuwählen.</p>}
       <fieldset disabled={creating || uncertain} style={{ border: 0, padding: 0 }}>
-        <label>Objekt für Vorjahresplan<select value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setSourceScope(null); setTargetScope(null); setSourceValid(true); setTargetValid(true); }}><option value="">Bitte wählen</option>{choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label>Objekt für Vorjahresplan<Select value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setSourceScope(null); setTargetScope(null); setSourceValid(true); setTargetValid(true); }}><option value="">Bitte wählen</option>{choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
         <label>Zieljahr<input inputMode="numeric" value={year} placeholder="z. B. 2027" onChange={e => { invalidate(); setYear(e.target.value); }} /></label>
         <p>{validYear ? "Der neue Plan beginnt im Zieljahr. Der Abrechnungszeitraum richtet sich nach dem Objekt." : "Bitte geben Sie das Zieljahr als ganze Zahl von 2 bis 9998 an."}</p>
         {propertyId && <>

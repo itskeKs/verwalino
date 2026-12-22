@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 /**
  * "Hausgeld buchen" on a finalized economic plan: one row per month of one unit (#1126), built by the server from the
  * unit's account: the amount is what the unit still owes for the month and the debtors are the owners of the unit on its
@@ -194,31 +195,31 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
               <div className="form-grid">
                 <label>
                   Bankkonto
-                  <select aria-label="Bankkonto" value={accountId} onChange={e => setAccountId(e.target.value)}>
+                  <Select aria-label="Bankkonto" value={accountId} onChange={e => setAccountId(e.target.value)}>
                     <option value="">-- Bankkonto wählen --</option>
                     {accounts.map(account => (
                       <option key={account.id} value={account.id}>{account.label}{account.iban ? ` (${formatIban(account.iban)})` : ""}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Einheit
-                  <select aria-label="Einheit" value={unitId} onChange={e => { setUnitPick(e.target.value); setPayerPick(""); setResult(null); setError(null); }}>
+                  <Select aria-label="Einheit" value={unitId} onChange={e => { setUnitPick(e.target.value); setPayerPick(""); setResult(null); setError(null); }}>
                     <option value="">-- Einheit wählen --</option>
                     {units.map(([id, count]) => (
                       <option key={id} value={id}>{unitLabel(id)} – {monthsLabel(count)}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 {unitId !== "" && (
                   <label>
                     Zahler
-                    <select aria-label="Zahler" value={payerId} onChange={e => { setPayerPick(e.target.value); setResult(null); setError(null); }}>
+                    <Select aria-label="Zahler" value={payerId} onChange={e => { setPayerPick(e.target.value); setResult(null); setError(null); }}>
                       <option value="">-- Zahler wählen --</option>
                       {payers.map(id => (
                         <option key={id} value={id}>{ownerLabel(id)}</option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 )}
               </div>

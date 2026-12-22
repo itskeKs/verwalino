@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
@@ -76,7 +77,7 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
     <fieldset className="form-grid" disabled={busy} style={{ border: 0, minWidth: 0 }}>
       <PropertySelector value={property} onChange={id => { setProperty(id); setUnits([]); }} label="Objekt" required emptyLabel="Bitte wählen" />
       <label>Bezeichnung<input required maxLength={255} value={label} onChange={e => setLabel(e.target.value)} /></label>
-      <label>Verwaltungsart<select aria-label="Verwaltungsart" value={kind} onChange={e => { setKind(e.target.value); setUnits([]); if (e.target.value === "SEV") setWhole(false); }}><option>WEG</option><option>MIET</option><option>SEV</option></select></label>
+      <label>Verwaltungsart<Select aria-label="Verwaltungsart" value={kind} onChange={e => { setKind(e.target.value); setUnits([]); if (e.target.value === "SEV") setWhole(false); }}><option>WEG</option><option>MIET</option><option>SEV</option></Select></label>
       <SearchChoice endpoint="/api/mandates/page" value={mandate} onChange={setMandate} label="Mandat (optional)" display={item => `${item.label} (${item.mandate_type})`} />
       <label>Gültig ab<input required type="date" value={start} onChange={e => setStart(e.target.value)} /></label>
       <label>Gültig bis (optional)<input type="date" min={start} value={end} onChange={e => setEnd(e.target.value)} /></label>

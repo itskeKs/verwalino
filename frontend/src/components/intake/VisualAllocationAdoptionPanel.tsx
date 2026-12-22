@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { centsFromDecimal, formatDateTime, formatMoney } from '../../lib/format';
@@ -98,12 +99,12 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
     <button className="btn" disabled={busy || sending || parentBusy} onClick={() => setRefresh(value => value + 1)}>Auszüge neu laden</button>
     {(busy || sending) && <p role="status">Prüfe Auszug und Kostenübernahme…</p>}{error && <p role="alert" className="error-text">{error}</p>}
     {!unknown && authorized && <>
-      <label className="block">Geprüfter Auszug<select className="block w-full min-w-0" value={artifact} disabled={blocked} onChange={event => {
+      <label className="block">Geprüfter Auszug<Select className="w-full min-w-0" value={artifact} disabled={blocked} onChange={event => {
         const id = event.target.value; setArtifact(id); setDisclosure(''); setDisclosures([]); setDisclosureCursor(null); setPreview(null); if (id) void load('disclosures', id);
-      }}><option value="">Auszug auswählen</option>{artifacts.map(item => <option key={item.id} value={item.id}>Seiten {item.page_start}–{item.page_end} · {formatDateTime(item.created_at)} · {item.content_sha256.slice(0, 12)}</option>)}</select></label>
+      }}><option value="">Auszug auswählen</option>{artifacts.map(item => <option key={item.id} value={item.id}>Seiten {item.page_start}–{item.page_end} · {formatDateTime(item.created_at)} · {item.content_sha256.slice(0, 12)}</option>)}</Select></label>
       {artifactCursor && <button className="btn" disabled={blocked} onClick={() => void load('artifacts', artifact, artifactCursor)}>Weitere Auszüge laden</button>}
       {artifact && <>
-        <label className="block">Freigabe im Abrechnungskreis<select className="block w-full min-w-0" value={disclosure} disabled={blocked} onChange={event => { setDisclosure(event.target.value); setPreview(null); setCosts(false); setRetained(false); }}><option value="">Freigabe auswählen</option>{available.map(item => <option key={item.receipt.id} value={item.receipt.id}>{item.destination?.label ?? 'Freigegebener Abrechnungskreis'} · {formatDateTime(item.receipt.created_at)}</option>)}</select></label>
+        <label className="block">Freigabe im Abrechnungskreis<Select className="w-full min-w-0" value={disclosure} disabled={blocked} onChange={event => { setDisclosure(event.target.value); setPreview(null); setCosts(false); setRetained(false); }}><option value="">Freigabe auswählen</option>{available.map(item => <option key={item.receipt.id} value={item.receipt.id}>{item.destination?.label ?? 'Freigegebener Abrechnungskreis'} · {formatDateTime(item.receipt.created_at)}</option>)}</Select></label>
         {disclosureCursor && <button className="btn" disabled={blocked} onClick={() => void load('disclosures', artifact, disclosureCursor)}>Weitere Freigaben laden</button>}
         {!busy && !available.length && <p>Keine nutzbare Freigabe geladen. Prüfen Sie die Freigaben dieses Auszugs.</p>}
       </>}

@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
 import type { LetterDocument } from '../api/letters';
@@ -155,7 +156,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
         <form onSubmit={event => { void submitHandover(event); }} className="space-y-4">
           <fieldset disabled={saving} className="min-w-0 space-y-4">
             <div className="grid gap-2"><Label htmlFor={`${leaseId}-protocol-date`}>Übergabedatum</Label><Input id={`${leaseId}-protocol-date`} type="date" required value={handoverDate} onChange={event => { changed(); setHandoverDate(event.target.value); }} /></div>
-            <div className="grid gap-2"><Label htmlFor={`${leaseId}-type`}>Art</Label><select id={`${leaseId}-type`} className="w-full rounded-md border border-input p-2" value={type} onChange={event => { changed(); setType(event.target.value); }}><option>Einzug</option><option>Auszug</option></select></div>
+            <div className="grid gap-2"><Label htmlFor={`${leaseId}-type`}>Art</Label><Select id={`${leaseId}-type`} className="w-full select-tight" value={type} onChange={event => { changed(); setType(event.target.value); }}><option>Einzug</option><option>Auszug</option></Select></div>
             <div className="grid gap-2"><Label htmlFor={`${leaseId}-parties`}>Anwesende Parteien</Label><textarea id={`${leaseId}-parties`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={parties} onChange={event => { changed(); setParties(event.target.value); }} /></div>
             {meterLoading && <p role="status">Zählerstände werden geladen…</p>}
             {meterError && <div><p role="alert" className="error-text">{meterError}</p><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div>}

@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -46,8 +47,8 @@ function show() {
 async function openFor(unit: string, payer?: string) {
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const select = await screen.findByLabelText("Einheit");
-  fireEvent.change(select, { target: { value: unit } });
-  if (payer) fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: payer } });
+  chooseOption(select, unit);
+  if (payer) chooseOption(screen.getByLabelText("Zahler"), payer);
 }
 
 const SELECT_ALL = "Alle offenen Monate auswählen";
@@ -66,9 +67,9 @@ it("offers the active accounts of the plan's property and the units with their o
   mocks(); show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const account = await screen.findByLabelText("Bankkonto");
-  expect(within(account).getAllByRole("option").map(o => o.textContent)).toEqual([
+  expect(within(nativeSelect(account)).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
     "-- Bankkonto wählen --", "Hausgeldkonto (DE02 1203 0000 0000 2020 51)"]);
-  const units = within(screen.getByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  const units = within(nativeSelect(screen.getByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
   expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – 12 offen", "Einheit 2 – 12 offen"]);
   expect(screen.queryByLabelText("Eigentümer")).not.toBeInTheDocument();
 });
@@ -76,8 +77,8 @@ it("offers the active accounts of the plan's property and the units with their o
 it("preselects the only unit and the only owner of a unit", async () => {
   mocks(months("u1", ["anna"], 1, 12, "600.00")); show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 12 offen"));
-  await waitFor(() => expect(screen.getByLabelText("Zahler")).toHaveDisplayValue("Anna Berg"));
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 12 offen"));
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue("Anna Berg"));
   await waitFor(() => expect(dataRows()).toHaveLength(12));
 });
 
@@ -98,33 +99,33 @@ it("shows twelve months of a unit with its open amount and the due day as value 
 
 it("lists the owners of a unit as payer and offers only the months the chosen payer owes", async () => {
   mocks(); show(); await openFor("u2");
-  expect(within(screen.getByLabelText("Zahler")).getAllByRole("option").map(o => o.textContent)).toEqual([
+  expect(within(nativeSelect(screen.getByLabelText("Zahler"))).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
     "-- Zahler wählen --", "Karl Weiß", "Lena Roth"]);
   // Until a payer is chosen no month is shown and the page says why.
   expect(dataRows).toThrow();
   expect(screen.getByText("Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "lena" } });
+  chooseOption(screen.getByLabelText("Zahler"), "lena");
   expect(dataRows().map(row => within(row).getByText(/ 2026$/).textContent)).toEqual([
     "Juli 2026", "August 2026", "September 2026", "Oktober 2026", "November 2026", "Dezember 2026"]);
   for (const row of dataRows()) expect(within(row).getByLabelText(/Betrag/)).toHaveValue("400,00");
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "karl" } });
+  chooseOption(screen.getByLabelText("Zahler"), "karl");
   expect(dataRows()).toHaveLength(6);
   expect(within(dataRows()[0]).getByText("Januar 2026")).toBeVisible();
 });
 
 it("offers a co-owned unit once a month with the full amount, paid by either co-owner", async () => {
   mocks(brandt); show(); await openFor("u2");
-  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 2 – 12 offen");
-  expect(within(screen.getByLabelText("Zahler")).getAllByRole("option").map(o => o.textContent)).toEqual([
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 2 – 12 offen");
+  expect(within(nativeSelect(screen.getByLabelText("Zahler"))).getAllByRole("option", { hidden: true }).map(o => o.textContent)).toEqual([
     "-- Zahler wählen --", "Bernd Brandt", "Carla Brandt"]);
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "carla" } });
+  chooseOption(screen.getByLabelText("Zahler"), "carla");
   expect(dataRows()).toHaveLength(12);
   for (const row of dataRows()) expect(within(row).getByLabelText(/Betrag/)).toHaveValue("40,00");
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "bernd" } });
+  chooseOption(screen.getByLabelText("Zahler"), "bernd");
   expect(dataRows()).toHaveLength(12);
   // The Stellplatz of Bernd alone has its own rows of 20,00 € and Bernd preselected.
-  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "u3" } });
-  expect(screen.getByLabelText("Zahler")).toHaveDisplayValue("Bernd Brandt");
+  chooseOption(screen.getByLabelText("Einheit"), "u3");
+  expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue("Bernd Brandt");
   expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("20,00");
 });
 
@@ -145,10 +146,10 @@ it("ticks only the open months of the chosen payer with one explicit control and
 it("starts unticked again after another payer or another unit is chosen", async () => {
   mocks(brandt); show(); await openFor("u2", "bernd"); selectAll();
   expect(screen.getByText("12 Zahlungen · 480,00 €")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "carla" } });
+  chooseOption(screen.getByLabelText("Zahler"), "carla");
   for (const row of dataRows()) expect(within(row).getByRole("checkbox")).not.toBeChecked();
   selectAll();
-  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "u3" } });
+  chooseOption(screen.getByLabelText("Einheit"), "u3");
   for (const row of dataRows()) expect(within(row).getByRole("checkbox")).not.toBeChecked();
 });
 
@@ -161,7 +162,7 @@ it("shows a booked month as booked and never submits it", async () => {
   expect(within(rows[0]).getByRole("checkbox")).not.toBeChecked();
   expect(within(rows[0]).queryByLabelText(/Betrag/)).not.toBeInTheDocument(); // the plan's values are not the booked ones
   expect(within(rows[2]).getByLabelText(/Betrag/)).toBeVisible();
-  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 10 offen");
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 10 offen");
   expect(post).not.toHaveBeenCalled();
 });
 
@@ -183,7 +184,7 @@ it("shows a month with a draft as a draft, offers no inputs for it and never sub
   // One sentence for a draft with and without a month: booking a draft without a month settles no month.
   expect(within(dataRows()[1]).getByText("Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen")).toBeVisible();
   expect(within(dataRows()[0]).queryByText("Entwurf")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
   selectAll();
   expect(within(dataRows()[1]).getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByText("11 Zahlungen · 6.600,00 €")).toBeVisible();
@@ -195,7 +196,7 @@ it("names a month that is both booked and a draft as booked and as a draft", asy
   const row = screen.getAllByRole("row")[1];
   expect(within(row).getByText("gebucht")).toBeVisible();
   expect(within(row).getByText("Entwurf")).toBeVisible();
-  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
 });
 
 it("counts drafts in the unit list and keeps the booked-only wording for a unit without any", async () => {
@@ -203,7 +204,7 @@ it("counts drafts in the unit list and keeps the booked-only wording for a unit 
     ...months("u3", ["lena"], 7, 7, "400.00", false, true), ...months("u3", ["lena"], 8, 12, "400.00")]);
   show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  const units = within(await screen.findByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  const units = within(nativeSelect(await screen.findByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
   expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – alle gebucht", "Einheit 2 – 2 Entwürfe", "Einheit 3 – 5 offen, 1 Entwurf"]);
 });
 
@@ -212,12 +213,12 @@ it("shows a month whose owner is unknown as such, cannot be ticked and is never 
   mocks([...months("u2", ["karl"], 1, 3, "400.00"), ...months("u2", null, 4, 4, "400.00"), ...months("u2", ["lena"], 5, 12, "400.00")]);
   const post = vi.spyOn(api, "post").mockResolvedValue([]); show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  expect(await screen.findByLabelText("Einheit")).toHaveDisplayValue("Einheit 2 – 11 offen, 1 Eigentümer unbekannt");
-  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveValue("u2"));
+  expect(nativeSelect(await screen.findByLabelText("Einheit"))).toHaveDisplayValue("Einheit 2 – 11 offen, 1 Eigentümer unbekannt");
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveValue("u2"));
   // Before a payer is chosen only the month nobody owes shows; it is no month of any payer.
   await waitFor(() => expect(dataRows()).toHaveLength(1));
   expect(within(dataRows()[0]).getByText("April 2026")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "karl" } });
+  chooseOption(screen.getByLabelText("Zahler"), "karl");
   const rows = dataRows();
   expect(rows).toHaveLength(4);
   const april = rows[3];
@@ -237,7 +238,7 @@ it("books the ticked months in one confirmed request naming the unit and the pay
   const post = vi.spyOn(api, "post").mockResolvedValue(created as never);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   selectAll();
   fireEvent.change(within(dataRows()[0]).getByLabelText(/Wertstellung/), { target: { value: "2026-01-05" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
@@ -258,7 +259,7 @@ it("books January to March of a co-owned unit paid by one co-owner", async () =>
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "carla");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   for (const index of [0, 1, 2]) fireEvent.click(within(dataRows()[index]).getByRole("checkbox"));
   expect(screen.getByText("3 Zahlungen · 120,00 €")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
@@ -274,7 +275,7 @@ it("sends only the ticked months and accepts a decimal comma amount", async () =
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "karl");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const rows = dataRows();
   fireEvent.click(within(rows[0]).getByRole("checkbox"));
   fireEvent.click(within(rows[1]).getByRole("checkbox"));
@@ -290,7 +291,7 @@ it.each([["1.250,50", "1250.50"], ["1250,5", "1250.50"], ["1250.50", "1250.50"]]
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "karl");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const first = within(dataRows()[0]).getByLabelText(/Betrag/);
   fireEvent.click(within(dataRows()[0]).getByRole("checkbox"));
   fireEvent.change(first, { target: { value: typed } });
@@ -307,7 +308,7 @@ it("opens a stored amount of a thousand or more with its thousands dot", async (
 
 it("refuses a thousands dot without the decimal comma instead of reading 1.250 as a decimal", async () => {
   mocks(); show(); await openFor("u2", "karl");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const first = within(dataRows()[0]).getByLabelText(/Betrag/);
   fireEvent.click(within(dataRows()[0]).getByRole("checkbox"));
   fireEvent.change(first, { target: { value: "1.250" } });
@@ -319,7 +320,7 @@ it("does not book when the confirmation is declined", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(false);
   show(); await openFor("u1"); selectAll();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
   expect(post).not.toHaveBeenCalled();
 });
@@ -328,7 +329,7 @@ it("posts nothing as long as no month is ticked, even after choosing the account
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
   expect(book).toBeDisabled();
   fireEvent.click(book);
@@ -342,11 +343,11 @@ it("blocks booking without an account, without a payer, without a ticked month a
   show(); await openFor("u2");
   // Two co-owners and none chosen: no month is shown, so none can be ticked.
   expect(screen.queryByRole("button", { name: SELECT_ALL })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "bernd" } });
+  chooseOption(screen.getByLabelText("Zahler"), "bernd");
   selectAll();
   const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
   expect(book).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   expect(book).toBeEnabled();
   const first = within(dataRows()[0]).getByLabelText(/Betrag/);
   for (const bad of ["0,00", "abc", "", "12,345"]) {
@@ -369,7 +370,7 @@ it("reports a refusal other than a conflict and keeps the entries so the booking
     .mockResolvedValueOnce([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.change(within(screen.getAllByRole("row")[2]).getByLabelText(/Betrag/), { target: { value: "590,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Das Bankkonto gehört nicht zum Objekt des Wirtschaftsplans.");
@@ -385,7 +386,7 @@ it("shows the sentence of a payer who does not owe the month and keeps the entri
   vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(422, "Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht."));
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "carla"); selectAll();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht.");
   expect(within(dataRows()[2]).getByRole("checkbox")).toBeChecked();
@@ -398,7 +399,7 @@ it("reloads the offer after a conflict and shows the real state instead of the s
     .mockResolvedValueOnce([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const offerCalls = () => get.mock.calls.filter(([path]) => path === "/api/economic-plans/plan-1/hausgeld-booking").length;
   expect(offerCalls()).toBe(1);
   // Meanwhile March was booked elsewhere.
@@ -414,7 +415,7 @@ it("reloads the offer after a conflict and shows the real state instead of the s
   const rows = dataRows();
   expect(within(rows[2]).getByText("gebucht")).toBeVisible();
   expect(within(rows[2]).getByRole("checkbox")).toBeDisabled();
-  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen");
+  expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue("Einheit 1 – 11 offen");
   // The reloaded state starts unticked; the user ticks again and the retry no longer names March.
   expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
   selectAll();
@@ -429,7 +430,7 @@ it("reloads the offer after booking so the months show as booked", async () => {
   const post = vi.spyOn(api, "post").mockResolvedValue(months("u1", ["anna"], 1, 12, "600.00") as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   get.mockImplementation(async path => {
     if (path === "/api/economic-plans/plan-1/hausgeld-booking") return months("u1", ["anna"], 1, 12, "600.00", true) as never;
     return accounts as never;
@@ -458,8 +459,8 @@ it("keeps twelve rows with long owner and unit names usable", async () => {
   vi.spyOn(api, "get").mockImplementation(async path => (path.startsWith("/api/bank-accounts") ? accounts : months("u1", ["anna"], 1, 12, "1234.56")) as never);
   render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveDisplayValue(`${longUnit} – 12 offen`));
-  await waitFor(() => expect(screen.getByLabelText("Zahler")).toHaveDisplayValue(long));
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue(`${longUnit} – 12 offen`));
+  await waitFor(() => expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue(long));
   await waitFor(() => expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("1.234,56"));
 });
 
@@ -469,9 +470,9 @@ it("handles many units: twenty units of twelve months are listed once each", asy
   vi.spyOn(api, "post").mockResolvedValue([] as never);
   render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  const units = within(await screen.findByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  const units = within(nativeSelect(await screen.findByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
   expect(units).toHaveLength(21);
   expect(units.slice(1, 4)).toEqual(["Einheit 1 – 12 offen", "Einheit 2 – 12 offen", "Einheit 3 – 12 offen"]); // natural order, not 1, 10, 11
-  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "unit-20" } });
+  chooseOption(screen.getByLabelText("Einheit"), "unit-20");
   expect(dataRows()).toHaveLength(12);
 });

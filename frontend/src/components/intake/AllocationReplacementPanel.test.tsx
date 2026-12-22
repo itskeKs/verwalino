@@ -1,3 +1,4 @@
+import { chooseOption } from "../../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AllocationReplacementPanel } from './AllocationReplacementPanel';
@@ -9,7 +10,7 @@ const props = { reviewId: 'review', enabled: true, parentBusy: false, generation
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 async function select() {
   fireEvent.click(screen.getByRole('button', { name: 'Bisherigen Beleg suchen' }));
-  await screen.findByRole('combobox'); fireEvent.change(screen.getByRole('combobox'), { target: { value: 'old' } });
+  await screen.findByRole('combobox'); chooseOption(screen.getByRole('combobox'), 'old');
   fireEvent.click(screen.getByRole('button', { name: 'Ersetzungsvorschau laden' }));
   await screen.findByLabelText('Begründung der Belegersetzung');
 }
@@ -68,7 +69,7 @@ it.each([404, 503])('clears cached source details only for authorization denial,
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('replacement-candidates') ? json({ items: [candidate], next_after: null }) : json({}, status)));
   render(<AllocationReplacementPanel {...props} />);
   fireEvent.click(screen.getByRole('button', { name: 'Bisherigen Beleg suchen' }));
-  await screen.findByRole('combobox'); fireEvent.change(screen.getByRole('combobox'), { target: { value: 'old' } });
+  await screen.findByRole('combobox'); chooseOption(screen.getByRole('combobox'), 'old');
   fireEvent.click(screen.getByRole('button', { name: 'Ersetzungsvorschau laden' }));
   await screen.findByRole('alert');
   if (status === 404) {

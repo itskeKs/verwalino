@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -107,8 +108,8 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
       {stale && !submitted && <p>Die Vergleichsgrundlage wurde geändert. Schließen Sie diesen Entwurf und wählen Sie die aktuellen Prüfstände neu aus.</p>}
       {!canCompare && !submitted && <p>Dieser Vergleich kann derzeit nur gelesen werden.</p>}
       <fieldset disabled={blocked || submitted || !canCompare || stale} className="space-y-3">
-        <label className="block" htmlFor="duplicate-verdict">Ergebnis des Belegvergleichs</label><select id="duplicate-verdict" className={inputClass} value={draft.verdict} onChange={event => setDraft({ ...draft, verdict: event.target.value as Draft['verdict'], acknowledged: false })}>
-          <option value="">Bitte wählen</option><option value="same_document">Derselbe Beleg</option>{!draft.candidate.evidence.match_reasons.includes('same_bytes_and_range') && <><option value="distinct_documents">Verschiedene Belege</option><option value="replacement_requested">Ausgangsbeleg soll Vergleichsbeleg ersetzen</option></>}</select>
+        <label className="block" htmlFor="duplicate-verdict">Ergebnis des Belegvergleichs</label><Select id="duplicate-verdict" className="w-full select-padded" value={draft.verdict} onChange={event => setDraft({ ...draft, verdict: event.target.value as Draft['verdict'], acknowledged: false })}>
+          <option value="">Bitte wählen</option><option value="same_document">Derselbe Beleg</option>{!draft.candidate.evidence.match_reasons.includes('same_bytes_and_range') && <><option value="distinct_documents">Verschiedene Belege</option><option value="replacement_requested">Ausgangsbeleg soll Vergleichsbeleg ersetzen</option></>}</Select>
         <p>Eine angefragte Ersetzung benötigt später eine gesonderte Korrekturverknüpfung.</p>
         <label className="block" htmlFor="duplicate-reason">Begründung des Belegvergleichs</label><textarea id="duplicate-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} />
         <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Beide Originale und die dargestellten Prüfstände verglichen.</label>

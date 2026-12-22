@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -273,7 +274,7 @@ it('refetches the computation table after a reserve correction', async () => {
   await screen.findByRole('heading', { name: 'Vermögensaufstellung' });
   // The panel renders after the ledger loads; wait instead of reading it synchronously.
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur erfassen' }));
-  fireEvent.change(screen.getByLabelText('Art'), { target: { value: 'OPENING' } });
+  chooseOption(screen.getByLabelText('Art'), 'OPENING');
   fireEvent.change(screen.getByLabelText(/^(Betrag|Korrigierter Anfangsbestand)/), { target: { value: '500,00' } });
   fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));

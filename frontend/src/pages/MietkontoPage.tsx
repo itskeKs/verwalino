@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Mietkonto page -- Soll/Ist/Saldo + offene Posten per lease or unit.
  *
@@ -250,10 +251,10 @@ export function MietkontoPage() {
       {/* Selection form */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Kontoauszug abrufen</h2>
-        <fieldset disabled={querying} className="form-grid [&>*]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { setResult(null); setError(null); }}>
+        <fieldset disabled={querying} className="form-grid [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { setResult(null); setError(null); }}>
           <label>
             Ansicht
-            <select
+            <Select
               aria-label="Ansicht"
               value={viewMode}
               onChange={(e) => {
@@ -264,13 +265,13 @@ export function MietkontoPage() {
             >
               <option value="lease">Mietvertrag (Mieter)</option>
               <option value="unit">Einheit (Hausgeld)</option>
-            </select>
+            </Select>
           </label>
 
           {viewMode === "lease" ? (
             <label>
               <span id="statement-lease-label">Mietvertrag *</span>
-              <select
+              <Select
                 aria-labelledby="statement-lease-label"
                 required
                 value={selectedLeaseId}
@@ -282,13 +283,13 @@ export function MietkontoPage() {
                     {getLeaseLabel(l)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           ) : (
             <>
               <label>
                 Einheit *
-                <select
+                <Select
                   required
                   aria-label="Einheit *"
                   value={selectedUnitId}
@@ -306,11 +307,11 @@ export function MietkontoPage() {
                       {property!.name} · Einheit {unit.number}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label>
                 Wirtschaftsplan (für Soll)
-                <select
+                <Select
                   value={selectedPlanId}
                   onChange={(e) => { setSelectedPlanId(e.target.value); setScopeId(null); }}
                 >
@@ -325,7 +326,7 @@ export function MietkontoPage() {
                         </option>
                       );
                     })}
-                </select>
+                </Select>
               </label>
             </>
           )}

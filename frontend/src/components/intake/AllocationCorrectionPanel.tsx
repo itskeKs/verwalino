@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -34,14 +35,14 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
         <p>Wählen Sie für jede bereits zugeordnete Position den passenden neuen Teil. Der Bankumsatz bleibt mit der bisherigen Position verknüpft.</p>
         {covered.map(cost => <label key={cost.id} className="block">
           Nachfolger für Teil {cost.position} ({formatMoney(centsFromDecimal(cost.amount))} zugeordnet)
-          <select className="block w-full min-w-0 rounded-md border border-input bg-background px-3 py-2"
+          <Select className="w-full select-padded"
             value={successors[cost.id] ?? ''} onChange={event => setSuccessors(previous => ({ ...previous, [cost.id]: event.target.value }))}>
             <option value="">Neuen Teil wählen</option>
             {proposed.map(line => <option key={line.id} value={line.id}
               disabled={(exactCents(line.amount) ?? 0n) < (exactCents(cost.amount) ?? 0n)}>
               Teil {line.position} · {formatMoney(centsFromDecimal(line.amount))}
             </option>)}
-          </select>
+          </Select>
         </label>)}
         {overCapacity && <p role="alert" className="error-text">Die übernommenen Bankumsätze übersteigen den Betrag eines neuen Teils.</p>}
       </div>}

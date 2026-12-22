@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Mandate detail -- Stammdaten des Mandats + Dokumente (Verträge/Unterlagen).
  *
@@ -223,7 +224,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                 {scope && <p className="form-full-width">Prüfen Sie, dass der gesamte Dateiinhalt für diesen Bereich bestimmt ist. Die Zuordnung und das Original werden unveränderlich gespeichert.</p>}
                 <label>
                   Art *
-                  <select
+                  <Select
                     required
                     value={docType}
                     onChange={(e) => setDocType(e.target.value as MandateDocType)}
@@ -231,7 +232,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                     {DOC_TYPE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <label>
                   Bezeichnung

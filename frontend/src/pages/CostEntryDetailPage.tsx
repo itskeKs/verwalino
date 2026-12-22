@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Cost entry detail page -- view, edit (drafts only), confirm, reject, correct.
  *
@@ -536,7 +537,7 @@ export function CostEntryDetailPage() {
           <form onSubmit={handleEditSubmit} className="form-grid">
             <label>
               Kategorie
-              <select
+              <Select
                 value={editForm.cost_category_id ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -551,7 +552,7 @@ export function CostEntryDetailPage() {
                     {c.code} {c.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum
@@ -652,7 +653,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Verteilerschl. Eigentümer
-              <select
+              <Select
                 aria-label="Verteilerschl. Eigentümer"
                 value={fromDbDistributionKey(editForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
@@ -667,11 +668,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Verteilerschl. Mieter
-              <select
+              <Select
                 aria-label="Verteilerschl. Mieter"
                 value={fromDbDistributionKey(editForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
@@ -686,11 +687,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit
-              <select
+              <Select
                 aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(editForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
@@ -705,7 +706,7 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagef. Betrag (Mieter)
@@ -756,7 +757,7 @@ export function CostEntryDetailPage() {
           <form onSubmit={handleCorrectionSubmit} className="form-grid">
             <label>
               Kategorie
-              <select
+              <Select
                 value={correctionForm.cost_category_id ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -771,7 +772,7 @@ export function CostEntryDetailPage() {
                     {c.code} {c.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum
@@ -872,7 +873,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Verteilerschl. Eigentümer
-              <select
+              <Select
                 aria-label="Verteilerschl. Eigentümer"
                 value={fromDbDistributionKey(correctionForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
@@ -887,11 +888,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Verteilerschl. Mieter
-              <select
+              <Select
                 aria-label="Verteilerschl. Mieter"
                 value={fromDbDistributionKey(correctionForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
@@ -906,11 +907,11 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit
-              <select
+              <Select
                 aria-label="Umlagefähigkeit"
                 value={fromDbApportionability(correctionForm.tenant_apportionable ?? "UMLAGEFAEHIG")}
                 onChange={(e) =>
@@ -925,7 +926,7 @@ export function CostEntryDetailPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagef. Betrag (Mieter)

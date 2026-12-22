@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -181,10 +182,10 @@ it.each([403, 409])("vendor and mandate editors preserve server error %s and all
   const next = setup({ failure });
   mount("/mandate/mandate", <MandateDetailPage />, "OWNER_ADMIN", "/mandate/:mandateId");
   fireEvent.click(await screen.findByRole("button", { name: "Mandat bearbeiten" }));
-  fireEvent.change(screen.getByLabelText("Verwaltungsart"), { target: { value: "WEG" } });
+  chooseOption(screen.getByLabelText("Verwaltungsart"), "WEG");
   fireEvent.click(screen.getByRole("button", { name: "Änderungen speichern" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(failure === 409 ? "Identität bereits verwendet" : "Keine Berechtigung");
-  expect(screen.getByLabelText("Verwaltungsart")).toHaveValue("WEG");
+  expect(nativeSelect(screen.getByLabelText("Verwaltungsart"))).toHaveValue("WEG");
   fireEvent.click(screen.getByRole("button", { name: "Änderungen speichern" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(next.writes[1]).toMatchObject({ method: "PATCH", body: { mandate_type: "WEG" } });

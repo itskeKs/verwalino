@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -76,9 +77,9 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
             <input className="min-w-0 w-full" type="password" autoComplete="new-password" minLength={12} maxLength={128} placeholder="Startpasswort *" value={password} onChange={e => setPassword(e.target.value)} required />
           </label>
           <label className="min-w-0">Rolle
-            <select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
+            <Select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
+            </Select>
           </label>
           <div className="form-actions">
             <Button type="submit" disabled={creating}>
@@ -134,9 +135,9 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
             <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
           </label>
           <label className="min-w-0">Rolle
-            <select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
+            <Select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
+            </Select>
           </label>
           <div className="form-actions">
             <Button type="submit" disabled={inviting}>
@@ -282,13 +283,13 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
         {error && <p role="alert" className="error-text">{error}</p>}
         <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
           {mode === "edit" ? <>
-            <label>Rolle<select value={role} disabled={self} onChange={event => {
+            <label>Rolle<Select value={role} disabled={self} onChange={event => {
               const value = event.target.value;
               if (isUserRole(value)) setRole(value);
             }}>
               {!initialRole && <option value="" disabled>Keine bekannte Rolle</option>}
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select></label>
+            </Select></label>
             <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
             {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung (409).</p>}
             {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: {user.email} verliert den Zugang.</label>}

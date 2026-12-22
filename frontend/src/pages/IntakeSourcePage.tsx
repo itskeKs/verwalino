@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDate, formatDateTime, formatDecimalMoney, formatPercent, shown } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -216,7 +217,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
     {documents?.length === 0 && <p>Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden.</p>}
     <div hidden={busy || !!error} className="space-y-5">
     {!!documents?.length && <div className="max-w-xl space-y-2"><label htmlFor="logical-source">Beleg auswählen</label>
-      <select id="logical-source" className={inputClass} value={selected} disabled={busy} onChange={event => {
+      <Select id="logical-source" className="w-full select-padded" value={selected} disabled={busy} onChange={event => {
         const value = event.target.value;
         if (initialLogical || focusExtraction) {
           const next = { ...reading, selected: value };
@@ -224,7 +225,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
         } else { setSelected(value); persist({ selected: value }); }
       }}>
         {documents.map((item, index) => <option key={item.id} value={item.id}>Beleg {index + 1} · {range(item)}</option>)}
-      </select>
+      </Select>
       {document && <p>{document.origin === 'inspection' ? 'Gesamtbeleg vorgeschlagen' : 'Manuell abgegrenzt'}</p>}</div>}
     {!!documents?.length && <SourcePartitionPanel refId={refId} documents={documents} parentBusy={busy || !!error} parentGeneration={generation} onDenied={onDenied} onCreated={refresh} selectedDocument={document} initialDraft={review?.draft} onDraftChange={changeDraft} />}
     {document && <Proposals key={document.id} document={document} focusExtraction={focusExtraction || undefined} onDenied={onDenied} parentBusy={busy || !!error} parentGeneration={generation} />}

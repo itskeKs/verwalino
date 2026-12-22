@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -38,14 +39,14 @@ it("loads only the existing page and sends changed role only, then reloads", asy
   expect(within(dialog).getByText(/Eva Beispiel.*eva@example.test/)).toBeVisible();
   expect(usersCalls()).toEqual([["/api/users/page?q=", expect.anything()]]);
   expect(vi.mocked(api.get).mock.calls.filter(([path]) => path === "/api/organizations/me")).toEqual([["/api/organizations/me"]]);
-  await userEvent.selectOptions(within(dialog).getByLabelText("Rolle"), "READ_ONLY");
+  chooseOption(within(dialog).getByLabelText("Rolle"), "READ_ONLY");
   await userEvent.click(within(dialog).getByRole("button", { name: "Änderungen speichern" }));
   expect(api.patch).toHaveBeenCalledExactlyOnceWith("/api/users/target%2Fid", { role: "READ_ONLY" });
   await waitFor(() => expect(reloads()).toBe(2));
 });
 it("does not send unchanged or missing roles", async () => {
   rows[0].role = undefined; show(); const dialog = await open();
-  expect(within(dialog).getByLabelText("Rolle")).toHaveValue("");
+  expect(nativeSelect(within(dialog).getByLabelText("Rolle"))).toHaveValue("");
   expect(within(dialog).getByRole("button", { name: "Änderungen speichern" })).toBeDisabled();
   await userEvent.click(within(dialog).getByLabelText("Aktiv"));
   await userEvent.click(within(dialog).getByLabelText(/Deaktivierung bestätigen/));
@@ -71,7 +72,7 @@ it("guards self-demotion and self-deactivation with a server-conflict explanatio
 });
 it.each([403, 404, 409, 422])("shows PATCH %s unchanged without retry", async status => {
   vi.mocked(api.patch).mockRejectedValueOnce(new ApiError(status, `Originalfehler ${status}`));
-  show(); const dialog = await open(); await userEvent.selectOptions(within(dialog).getByLabelText("Rolle"), "OWNER_ADMIN");
+  show(); const dialog = await open(); chooseOption(within(dialog).getByLabelText("Rolle"), "OWNER_ADMIN");
   await userEvent.click(within(dialog).getByRole("button", { name: "Änderungen speichern" }));
   expect(await within(dialog).findByText(`Originalfehler ${status}`, { exact: true })).toBeVisible();
   expect(api.patch).toHaveBeenCalledTimes(1); expect(reloads()).toBe(1);
@@ -107,7 +108,7 @@ it("locks pending actions and ignores completion after session replacement", asy
   let resolve!: (value: unknown) => void;
   vi.mocked(api.patch).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
   const view = show(); const dialog = await open();
-  await userEvent.selectOptions(within(dialog).getByLabelText("Rolle"), "READ_ONLY");
+  chooseOption(within(dialog).getByLabelText("Rolle"), "READ_ONLY");
   const submit = within(dialog).getByRole("button", { name: "Änderungen speichern" });
   fireEvent.click(submit); fireEvent.click(submit);
   expect(api.patch).toHaveBeenCalledTimes(1); expect(submit).toBeDisabled();

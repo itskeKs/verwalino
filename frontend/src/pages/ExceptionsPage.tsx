@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -20,10 +21,10 @@ export function ExceptionsPage() {
       <button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Fälle aktualisieren</button></header>
     <p>Beanspruchen und Zurückstellen dokumentieren die Bearbeitung. Die fachliche Sperre bleibt bestehen.</p>
     <div className="max-w-sm space-y-2"><label htmlFor="exception-filter">Bearbeitungsstand</label>
-      <select id="exception-filter" className="w-full rounded-md border border-input bg-background px-3 py-2" value={workflow}
+      <Select id="exception-filter" className="w-full select-padded" value={workflow}
         onChange={event => { setWorkflow(event.target.value as ExceptionWorkflow | ''); setCursor(undefined); }}>
         <option value="open">Offen</option><option value="snoozed">Zurückgestellt</option><option value="completed">Abgeschlossen</option><option value="">Alle</option>
-      </select></div>
+      </Select></div>
     {busy && <p role="status">Lade Klärungsfälle…</p>}
     {error && <p role="alert" className="error-text">Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.</p>}
     {page && !busy && <>

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
  *
@@ -317,23 +318,23 @@ export function CostEntriesPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Statusfilter"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Objekte</option>
           {properties.map((p) => (
@@ -341,7 +342,7 @@ export function CostEntriesPage() {
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
@@ -360,7 +361,7 @@ export function CostEntriesPage() {
           <form onSubmit={handleSubmit} className="form-grid">
             <label>
               Objekt *
-              <select
+              <Select
                 required
                 value={form.property_id}
                 onChange={(e) =>
@@ -373,11 +374,11 @@ export function CostEntriesPage() {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Kategorie *
-              <select
+              <Select
                 required
                 value={form.cost_category_id}
                 onChange={(e) => onCategoryChange(e.target.value)}
@@ -388,11 +389,11 @@ export function CostEntriesPage() {
                     {c.code} {c.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Dienstleister
-              <select
+              <Select
                 value={form.vendor_id ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -407,7 +408,7 @@ export function CostEntriesPage() {
                     {v.id.slice(0, 8)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Rechnungsdatum *
@@ -506,7 +507,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Verteilerschl. Eigentümer
-              <select
+              <Select
                 value={form.owner_distribution_key ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -520,11 +521,11 @@ export function CostEntriesPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Verteilerschl. Mieter
-              <select
+              <Select
                 value={form.tenant_distribution_key ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -538,11 +539,11 @@ export function CostEntriesPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähigkeit *
-              <select
+              <Select
                 required
                 value={form.tenant_apportionable}
                 onChange={(e) =>
@@ -554,7 +555,7 @@ export function CostEntriesPage() {
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Umlagefähiger Betrag (Mieter)

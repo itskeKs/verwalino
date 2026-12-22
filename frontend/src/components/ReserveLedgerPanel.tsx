@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
 import { reserveCostOptions, reserveResolutionOptions } from '../lib/reserveEvidence';
 import { useEffect, useId, useState, type FocusEvent } from 'react';
@@ -246,27 +247,27 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       <DialogTitle>{component === 'OPENING' ? 'Anfangsbestand korrigieren' : 'Rücklagenkorrektur'}</DialogTitle>
       <DialogDescription>{component === 'OPENING' ? 'Geben Sie den korrigierten Gesamtbestand ein. Die Differenz wird mit Ihrer Begründung im Rücklagenbuch festgehalten.' : 'Erfassen Sie eine begründete Differenz. Positive sonstige Korrekturen vermindern belegte Entnahmen; negative erhöhen sie.'}</DialogDescription>
       <form noValidate onSubmit={save}><fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
-        <label>Art<select aria-label="Art" value={component} onChange={e => { setComponent(e.target.value as typeof component); setAmount(e.target.value === 'OPENING' ? amountInputValue(ledger?.opening_balance) : ''); setPayment(''); setUnit(''); setFormError(''); setCost(''); setRegister(''); }}>
+        <label>Art<Select aria-label="Art" value={component} onChange={e => { setComponent(e.target.value as typeof component); setAmount(e.target.value === 'OPENING' ? amountInputValue(ledger?.opening_balance) : ''); setPayment(''); setUnit(''); setFormError(''); setCost(''); setRegister(''); }}>
           {(['ADJUSTMENT', 'OPENING', 'CONTRIBUTION', 'WITHDRAWAL', 'FUNDING'] as const).map(kind => <option key={kind} value={kind}>{kind === 'OPENING' ? 'Anfangsbestand korrigieren' : componentLabels[kind]}</option>)}
           {ledger?.entries.some(entry => entry.kind === 'UNASSIGNED') && <option value="PAYMENT_ASSIGNMENT">Gebuchte Zuführung</option>}
-        </select></label>
-        {component === 'CONTRIBUTION' && <><label>Einheit *<select required value={unit} onChange={e => setUnit(e.target.value)}>
+        </Select></label>
+        {component === 'CONTRIBUTION' && <><label>Einheit *<Select required value={unit} onChange={e => setUnit(e.target.value)}>
           <option value="">Bitte wählen</option>
           {ledger?.contribution_headroom?.map(item => <option key={item.unit_id} value={item.unit_id}>{item.unit_number}</option>)}
-        </select></label>
+        </Select></label>
           {unit && <p>Noch zuordenbar: {formatMoney(centsFromDecimal(ledger?.contribution_headroom?.find(item => item.unit_id === unit)?.remaining ?? '0.00'))}</p>}
           <p>Die Zuführungskorrektur ist auf den Rücklagenanteil des gebuchten Hausgelds dieser Einheit begrenzt. Bitte begründen Sie die Zuordnung.</p>
         </>}
         {component === 'PAYMENT_ASSIGNMENT' && ledger?.entries.some(entry => entry.kind === 'UNASSIGNED') &&
-          <label>Zahlung ohne Planbezug<select required value={payment} onChange={e => setPayment(e.target.value)}>
+          <label>Zahlung ohne Planbezug<Select required value={payment} onChange={e => setPayment(e.target.value)}>
             <option value="">Bitte wählen</option>
             {ledger.entries.filter(entry => entry.kind === 'UNASSIGNED').map(entry =>
               <option key={entry.payment_id} value={entry.payment_id}>{formatDate(entry.date)} · {formatMoney(centsFromDecimal(entry.amount))} · {entry.owner_name || entry.payment_note || 'Ohne Eigentümerzuordnung'}</option>)}
-          </select></label>}
+          </Select></label>}
         {component === 'FUNDING' ? sources ? <>
-          <label>Gebuchte Auszahlung *<select aria-label="Gebuchte Auszahlung *" required value={payment} onChange={e => setPayment(e.target.value)}><option value="">Bitte wählen</option>{sources.payments.map(p => <option key={p.id} value={p.id}>{formatDate(p.value_date)} · {formatMoney(centsFromDecimal(p.amount))}{p.note ? ` · ${p.note}` : ''}</option>)}</select></label>
-          <label>Bestätigter Kostenbeleg *<select aria-label="Bestätigter Kostenbeleg *" required value={cost} onChange={e => setCost(e.target.value)}><option value="">Bitte wählen</option>{reserveCostOptions(sources.costs, cost).map(c => <option key={c.id} value={c.id}>{c.document_number || formatDate(c.invoice_date)} · {formatMoney(centsFromDecimal(c.gross_amount))}</option>)}</select></label>
-          <label>Beschluss-Sammlung *<select aria-label="Beschluss-Sammlung *" required value={register} onChange={e => setRegister(e.target.value)}><option value="">Bitte wählen</option>{reserveResolutionOptions(sources.register, register).map(r => <option key={r.id} value={r.id}>Nr. {r.sequence_number} · {r.wording.slice(0, 120)}</option>)}</select></label>
+          <label>Gebuchte Auszahlung *<Select aria-label="Gebuchte Auszahlung *" required value={payment} onChange={e => setPayment(e.target.value)}><option value="">Bitte wählen</option>{sources.payments.map(p => <option key={p.id} value={p.id}>{formatDate(p.value_date)} · {formatMoney(centsFromDecimal(p.amount))}{p.note ? ` · ${p.note}` : ''}</option>)}</Select></label>
+          <label>Bestätigter Kostenbeleg *<Select aria-label="Bestätigter Kostenbeleg *" required value={cost} onChange={e => setCost(e.target.value)}><option value="">Bitte wählen</option>{reserveCostOptions(sources.costs, cost).map(c => <option key={c.id} value={c.id}>{c.document_number || formatDate(c.invoice_date)} · {formatMoney(centsFromDecimal(c.gross_amount))}</option>)}</Select></label>
+          <label>Beschluss-Sammlung *<Select aria-label="Beschluss-Sammlung *" required value={register} onChange={e => setRegister(e.target.value)}><option value="">Bitte wählen</option>{reserveResolutionOptions(sources.register, register).map(r => <option key={r.id} value={r.id}>Nr. {r.sequence_number} · {r.wording.slice(0, 120)}</option>)}</Select></label>
         </> : <p>Finanzierungsbelege werden geladen…</p> : <label>{component === 'OPENING' ? 'Korrigierter Anfangsbestand (gesamt) *' : 'Betrag *'}<input required inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>}
         {(component === 'WITHDRAWAL' || component === 'ADJUSTMENT') &&
           <ReserveEvidenceFields propertyId={propertyId} cost={cost} register={register} onChange={(cost, register) => { setCost(cost); setRegister(register); }} />}

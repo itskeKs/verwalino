@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Bank accounts list page -- manage bank accounts per property.
  *
@@ -198,7 +199,7 @@ function BankAccounts() {
             <PropertySelector label="Objekt *" required value={form.property_id} emptyLabel="Objekt wählen" onChange={value => setForm({ ...form, accounting_scope_id: null, property_id: value })} />
             <label>
               Kontotyp *
-              <select
+              <Select
                 aria-label="Kontotyp *"
                 required
                 value={form.account_type}
@@ -211,7 +212,7 @@ function BankAccounts() {
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Bezeichnung *

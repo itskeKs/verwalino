@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { formatDateTime } from "../lib/format";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -124,9 +125,9 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
     {history.loading && <p role="status">Prüfstände werden geladen…</p>}
     {history.error && <p role="alert" className="error-text">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</p>}
     {history.items.length>0 && <label className="block">Gespeicherten Stand auswählen
-      <select className="block w-full rounded-md border p-2" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
+      <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
         <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}
-      </select></label>}
+      </Select></label>}
     <MoreResults available={!!history.nextCursor} loading={history.loading} onMore={()=>void history.loadMore()} />
     {active && <SnapshotDetail key={active.id} snapshot={active} onDecisionSelected={onDecisionSelected} onReviewed={history.reload} />}
   </section>;

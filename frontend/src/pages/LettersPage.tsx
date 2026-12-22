@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDate, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import { listProperties } from "../api/endpoints";
@@ -124,12 +125,12 @@ export function LettersPage() {
     {loadError && <div role="alert"><p className="error-text">{loadError}</p><button className="btn" disabled={!!busy || loading} onClick={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}>Erneut laden</button></div>}
     <section className="card" style={{ marginBottom: "1rem" }} aria-label="Briefauswahl">
       <div className="form-grid">
-        <label>Objekt *<select aria-label="Objekt *" value={propertyId} disabled={!!busy || loading || !!loadError} onChange={event => changeProperty(event.target.value)}>
+        <label>Objekt *<Select aria-label="Objekt *" value={propertyId} disabled={!!busy || loading || !!loadError} onChange={event => changeProperty(event.target.value)}>
           <option value="">-- Objekt wählen --</option>{properties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
-        <label>Vorlage *<select aria-label="Vorlage *" value={templateId} disabled={!!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
+        </Select></label>
+        <label>Vorlage *<Select aria-label="Vorlage *" value={templateId} disabled={!!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
           <option value="">-- Vorlage wählen --</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        </Select></label>
         <label>Stichtag *<input type="date" aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
       {!loading && !loadError && templates.length === 0 && <p>Noch keine Vorlagen vorhanden.</p>}

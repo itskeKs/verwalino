@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
@@ -105,7 +106,7 @@ function AccountTransactions({ id }: { id: string }) {
   const mutationLock = useRef(false);
   const importLock = useRef(false);
   const fileVersion = useRef(0);
-  const statusSelect = useRef<HTMLSelectElement>(null);
+  const statusSelect = useRef<HTMLButtonElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const showPrevious = offsets.length > 1 || (loading && pagingDirection === "previous");
   const showNext = (!listError && nextOffset !== null) || (loading && pagingDirection === "next");
@@ -427,10 +428,10 @@ function AccountTransactions({ id }: { id: string }) {
       <section className="today-queue" aria-label="Umsatzliste" hidden={showingDossier}>
       <div className="today-list-heading"><h2 ref={listHeading} tabIndex={-1}>Umsätze</h2></div>
       <label htmlFor="bank-transaction-status">Status</label>
-      <select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
+      <Select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
         <option value="">Alle</option>
         {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
+      </Select>
       {listError && <div>
         <p role="alert" className="error-text">{listError}</p>
         <button className="btn" onClick={() => { resetList(); setRevision(value => value + 1); }}>Erneut laden</button>
@@ -726,17 +727,17 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
       <DialogTitle>Umsatz aufteilen</DialogTitle>
       <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
       <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
-      {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
+      {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<Select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>
-      </select></label></div>}
+      </Select></label></div>}
       {mode === "cost" ? <form className="form-grid min-w-0" onSubmit={event => {
         event.preventDefault();
         if (!busy && selectedCost && !exceedsCost) onSubmit(selectedCost.id);
       }}>
-        <label className="form-full-width min-w-0">Kostenposition<select aria-label="Kostenposition" value={costId} disabled={busy || !costs} onChange={event => setCostId(event.target.value)}>
+        <label className="form-full-width min-w-0">Kostenposition<Select aria-label="Kostenposition" value={costId} disabled={busy || !costs} onChange={event => setCostId(event.target.value)}>
           <option value="">Kostenposition wählen</option>
           {costs?.map(cost => <option key={cost.id} value={cost.id}>{cost.document_number || `Rechnung vom ${date(cost.invoice_date)}`} · offen: {money(cost.bank_open_amount!)} · gesamt: {money(cost.gross_amount)}</option>)}
-        </select></label>
+        </Select></label>
         {!costs && !costError && <p className="form-full-width">Lade Kostenpositionen…</p>}
         {costs?.length === 0 && <p className="form-full-width">Keine offenen bestätigten Kostenpositionen für dieses Objekt verfügbar.</p>}
         {selectedCost && <p className="form-full-width">Nach Zuordnung noch offen: {money(decimal(cents(selectedCost.bank_open_amount!)! + total!))}</p>}
@@ -761,24 +762,24 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
         <fieldset className="contents min-w-0" disabled={busy || !targets}>
           {rows.map((item, index) => <fieldset key={item.key} className={`card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <legend>Splitzeile {index + 1}</legend>
-            <label className="min-w-0">Zahlungstyp<select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
+            <label className="min-w-0">Zahlungstyp<Select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];
               const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : item.targetKind;
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });
-            }}>{Object.entries(BANK_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            }}>{Object.entries(BANK_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
             <label className="min-w-0">Betrag (EUR)<input inputMode="decimal" placeholder="700,00" value={item.amount} onChange={event => update(item.key, { amount: event.target.value })} /></label>
             <label className="min-w-0">Periode Jahr<input type="number" min="1" max="9999" value={item.period_year} onChange={event => update(item.key, { period_year: event.target.value })} /></label>
             <label className="min-w-0">Periode Monat<input type="number" min="1" max="12" value={item.period_month} onChange={event => update(item.key, { period_month: event.target.value })} /></label>
-            {item.payment_type === "NACHZAHLUNG" && <label className="min-w-0">Zielart<select aria-label="Zielart" value={item.targetKind} onChange={event => update(item.key, { targetKind: event.target.value as SplitRow["targetKind"], target: "", unit: undefined })}><option value="lease">Mietvertrag</option><option value="owner">Eigentümer</option></select></label>}
+            {item.payment_type === "NACHZAHLUNG" && <label className="min-w-0">Zielart<Select aria-label="Zielart" value={item.targetKind} onChange={event => update(item.key, { targetKind: event.target.value as SplitRow["targetKind"], target: "", unit: undefined })}><option value="lease">Mietvertrag</option><option value="owner">Eigentümer</option></Select></label>}
             {item.payment_type === 'RUECKLAGENENTNAHME' ? <ReserveEvidenceFields propertyId={account?.property_id}
               cost={item.reserve_cost_entry_id || ''} register={item.reserve_register_entry_id || ''} required={false}
-              onChange={(cost, register) => update(item.key, { reserve_cost_entry_id: cost || null, reserve_register_entry_id: register || null })} /> : item.targetKind === "lease" ? <label className="form-full-width min-w-0">Mietvertrag<select aria-label="Mietvertrag" value={item.target} onChange={event => update(item.key, { target: event.target.value })}>
+              onChange={(cost, register) => update(item.key, { reserve_cost_entry_id: cost || null, reserve_register_entry_id: register || null })} /> : item.targetKind === "lease" ? <label className="form-full-width min-w-0">Mietvertrag<Select aria-label="Mietvertrag" value={item.target} onChange={event => update(item.key, { target: event.target.value })}>
               <option value="">Mietvertrag wählen</option>
               {targets?.leases.map(lease => <option key={lease.id} value={lease.id}>{leaseLabel(lease)}</option>)}
-            </select></label> : <label className="form-full-width min-w-0">Eigentümer<select aria-label="Eigentümer" value={item.target} onChange={event => update(item.key, { target: event.target.value, unit: undefined })}>
+            </Select></label> : <label className="form-full-width min-w-0">Eigentümer<Select aria-label="Eigentümer" value={item.target} onChange={event => update(item.key, { target: event.target.value, unit: undefined })}>
               <option value="">Eigentümer wählen</option>
               {targets?.owners.map(owner => <option key={owner.id} value={owner.id}>{name(owner.person_id)} · Einheit {targets.ownership.filter(record => record.owner_profile_id === owner.id).map(record => targets.units.find(unit => unit.id === record.unit_id)?.number).join(", ")}</option>)}
-            </select></label>}
+            </Select></label>}
             {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "lease" && targets?.leases.filter(lease => lease.id === item.target).map(lease => <p key={lease.id} className="form-full-width today-muted bank-selected-target">{leaseLabel(lease)}</p>)}
             {item.payment_type !== 'RUECKLAGENENTNAHME' && item.targetKind === "owner" && (() => {
               const held = unitsHeldBy(item.target, account?.property_id, targets?.units ?? [], targets?.ownership ?? []);

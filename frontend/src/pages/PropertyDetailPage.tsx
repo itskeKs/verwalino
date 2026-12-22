@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Property detail page -- shows property info and its units.
  * Units can be created/edited inline.
@@ -359,14 +360,14 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
             </label>
             <label>
               Nutzungsart *
-              <select
+              <Select
                 value={unitForm.usage_type}
                 onChange={(e) => setUnitForm({ ...unitForm, usage_type: e.target.value as UsageType })}
               >
                 {USAGE_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             {([["area", "Fläche (m²)"], ["heated_area", "Beheizte Fläche (m²)"]] as const).map(([field, label]) => {
               const message = unitAreaError?.field === field ? unitAreaError.message : null;

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Meetings list page -- Eigentümerversammlungen with property/status filter
  * and creation form.
@@ -169,11 +170,11 @@ export function MeetingsPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">Alle Objekte</option>
           {properties.map((p) => (
@@ -181,19 +182,19 @@ export function MeetingsPage() {
               {p.name}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Versammlungsstatus"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {error && <p className="error-text">{error}</p>}
@@ -204,7 +205,7 @@ export function MeetingsPage() {
           <form onSubmit={handleSubmit} className="form-grid">
             <label>
               WEG-Objekt *
-              <select
+              <Select
                 required
                 value={form.property_id}
                 onChange={(e) =>
@@ -217,7 +218,7 @@ export function MeetingsPage() {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Datum *
@@ -232,7 +233,7 @@ export function MeetingsPage() {
             </label>
             <label>
               Typ *
-              <select
+              <Select
                 required
                 value={form.meeting_type}
                 onChange={(e) =>
@@ -241,7 +242,7 @@ export function MeetingsPage() {
               >
                 <option value="ORDENTLICH">Ordentlich</option>
                 <option value="AUSSERORDENTLICH">Außerordentlich</option>
-              </select>
+              </Select>
             </label>
             <label>
               Ort

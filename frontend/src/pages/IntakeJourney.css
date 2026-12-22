@@ -22,7 +22,7 @@
   padding: 12px;
   background: var(--today-panel);
 }
-.intake-journey :is(.btn, select, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
+.intake-journey :is(.btn, .ui-select-trigger, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
   min-width: 0;
   max-width: 100%;
   min-height: 44px;
@@ -37,7 +37,7 @@
 .intake-journey summary {
   align-content: center;
 }
-.intake-journey :is(fieldset, select, textarea, input) {
+.intake-journey :is(fieldset, .ui-select-trigger, textarea, input) {
   min-width: 0;
   max-width: 100%;
 }

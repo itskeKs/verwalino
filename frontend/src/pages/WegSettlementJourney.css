@@ -44,7 +44,7 @@
 }
 .weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
 .weg-settlement-journey h1 .weg-status { font-size: .8rem; vertical-align: middle; }
-.weg-settlement-journey .weg-resolution select { margin-block: 6px; }
+.weg-settlement-journey .weg-resolution .ui-select { margin-block: 6px; }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
 .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
 .today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }

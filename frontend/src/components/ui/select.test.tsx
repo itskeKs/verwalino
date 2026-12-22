@@ -221,6 +221,7 @@ describe("shared select", () => {
   it("keeps a native sizing carrier in the same grid cell as the trigger", () => {
     render(<Select aria-label="Haus">{options}</Select>);
     expect(carrier()).not.toHaveAttribute("hidden");
+    expect(carrier()).toHaveClass("ui-select-carrier");
     expect(css).toMatch(/\.ui-select > select\s*\{[^}]*visibility:\s*hidden/);
     expect(css).toMatch(/\.ui-select > select\s*\{[^}]*pointer-events:\s*none/);
     expect(css).toMatch(/grid-area:\s*1 \/ 1/);

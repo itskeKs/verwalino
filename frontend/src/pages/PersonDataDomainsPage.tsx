@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
@@ -17,7 +18,7 @@ type ReasonCode = "INITIAL_SETUP" | "TEAM_ACCESS" | "TEMPORARY_ACCESS" | "REPLAC
 const reasons: Record<ReasonCode, string> = { INITIAL_SETUP: "Ersteinrichtung", TEAM_ACCESS: "Teamzugriff", TEMPORARY_ACCESS: "Befristeter Zugriff", REPLACEMENT: "Ersatz einer Freigabe" };
 interface Contact { id: string; first_name: string; last_name: string }
 function ReasonChoice({ value, onChange }: { value: ReasonCode; onChange: (value: ReasonCode) => void }) {
-  return <label>Begründung<select value={value} onChange={e => onChange(e.target.value as ReasonCode)}>{Object.entries(reasons).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>;
+  return <label>Begründung<Select value={value} onChange={e => onChange(e.target.value as ReasonCode)}>{Object.entries(reasons).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select></label>;
 }
 
 interface Member { id: string; display_name: string; email: string }

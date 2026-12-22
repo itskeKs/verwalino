@@ -1,3 +1,4 @@
+import { Select } from "../ui/select";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -68,10 +69,10 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
     <p>Der Auszug enthält sichtbare Seiten als Bilder. Suchtext, eingebettete Rechnungsdaten und elektronische Signaturen werden nicht übernommen. Der erzeugte Auszug bleibt zunächst privat. Eine Freigabe für einen Zielbereich erfordert eine separate Sichtprüfung.</p>
     <fieldset disabled={blocked || !!pending || !canRead || accessDenied} className="space-y-3">
       <label className="block" htmlFor={selectionId}>Beleg für den Auszug</label>
-        <select id={selectionId} className="w-full rounded-md border p-2" value={logical} onChange={event => {
+        <Select id={selectionId} className="w-full select-tight" value={logical} onChange={event => {
           setLogical(event.target.value); setReason(''); setSaved(null); setDisclosure(null); setError(null); setItems([]); setCursor(null); setNext(null);
         }}><option value="">Beleg auswählen</option>{documents.filter(row => row.page_start !== null).map(row =>
-          <option key={row.id} value={row.id}>Seiten {row.page_start}–{row.page_end}</option>)}</select>
+          <option key={row.id} value={row.id}>Seiten {row.page_start}–{row.page_end}</option>)}</Select>
       {logical && memberIds.includes(logical) && <p>Teil der aktuellen Aufteilung.</p>}
       {canGenerate && <label className="block">Grund für den Auszug
         <input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
  * download PDF (issued only). GoBD-compliant: issued notices are immutable.
@@ -628,7 +629,7 @@ export function DunningNoticeDetailPage() {
           <label htmlFor="dunning-bank-account" style={{ display: "block", marginBottom: "0.25rem" }}>
             Zielkonto für die Zahlung
           </label>
-          <select
+          <Select
             id="dunning-bank-account"
             value={selectedBankId}
             onChange={(event) => setSelectedBankId(event.target.value)}
@@ -639,7 +640,7 @@ export function DunningNoticeDetailPage() {
                 {account.label} (IBAN: {account.iban})
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       )}
 

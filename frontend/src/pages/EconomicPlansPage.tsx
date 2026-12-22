@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Wirtschaftsplan list + create (M4). WEG/Misch properties only.
  */
@@ -134,15 +135,15 @@ export function EconomicPlansPage() {
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neuen Wirtschaftsplan anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
+          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
               WEG-Objekt *
-              <select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
+              <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
                 <option value="">-- Objekt wählen --</option>
                 {wegProps.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Wirtschaftsjahr *

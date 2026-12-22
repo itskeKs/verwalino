@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate } from "../api/types";
 import { fractionValid, seventy, sliceKey, useHeatingCandidates } from "../lib/heatingInputs";
 import { formatDate } from "../lib/format";
@@ -36,10 +37,10 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
           <div className="form-grid">
             <label>Verbrauchsanteil (0,50–0,70)<input type="text" inputMode="decimal" value={config.consumption_fraction}
               onChange={event => update(config, { consumption_fraction: event.target.value })} /></label>
-            <label>Grundkostenschlüssel<select value={config.base_key} onChange={event => update(config, { base_key: event.target.value as HeatingBaseKey, slices: [] })}>
+            <label>Grundkostenschlüssel<Select value={config.base_key} onChange={event => update(config, { base_key: event.target.value as HeatingBaseKey, slices: [] })}>
               <option value="AREA">Wohnfläche (gespeicherte Einheitsbasis)</option><option value="HEATED_AREA">Beheizte Fläche (gespeicherte Einheitsbasis)</option>
               <option value="VOLUME">Volumen (manuell je Zeitraum)</option>
-            </select></label>
+            </Select></label>
             <label>Zählertyp<input type="text" list={`heating-meter-${option.id}`} value={config.meter_type}
               onChange={event => update(config, { meter_type: event.target.value, slices: [] })} /></label>
             <datalist id={`heating-meter-${option.id}`}><option value="HEIZUNG" /><option value="WARMWASSER" /></datalist>

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Meeting detail page -- Versammlungs-Detailansicht with:
  * - Overview (date, type, location, status)
@@ -1059,7 +1060,7 @@ export function MeetingDetailPage() {
             </label>
             <label>
               Ergebnis *
-              <select
+              <Select
                 required
                 value={resForm.result}
                 onChange={(e) =>
@@ -1068,7 +1069,7 @@ export function MeetingDetailPage() {
               >
                 <option value="ANGENOMMEN">Angenommen</option>
                 <option value="ABGELEHNT">Abgelehnt</option>
-              </select>
+              </Select>
             </label>
             <label>
               Mehrheitsart
@@ -1086,7 +1087,7 @@ export function MeetingDetailPage() {
             </label>
             <label>
               TOP-Zuordnung
-              <select
+              <Select
                 value={resForm.agenda_item_id ?? ""}
                 onChange={(e) =>
                   setResForm({
@@ -1101,7 +1102,7 @@ export function MeetingDetailPage() {
                     TOP {a.item_number}: {a.title}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
 
             {/* MEA toggle */}

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
@@ -199,11 +200,11 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
         {loadError && <p role="alert" className="error-text">{loadError} Bitte laden Sie die Abrechnung erneut.</p>}
         {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link" to="/versammlungen">Zu den Versammlungen</Link></p>}
         <label>Beschluss einmalig zuordnen
-          <select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
+          <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
             <option value="">-- Angenommenen Beschluss wählen --</option>
             {(choices ?? []).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-          </select>
+          </Select>
         </label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und die Prüfsumme bleiben unverändert. {run.owner_results?.some(owner => owner.units != null) && "Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am Tag des Beschlusses zugeordnet."}</p>
         <button className="btn" disabled={disabled || !selected} onClick={() => onLink(selected)}>Beschluss zuordnen</button>

@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 /**
  * "Eigentümer von Einheiten" on the person page: the units a person owns and the way to assign one more.
  * The ownership table stays the one source of truth: choosing a unit opens that unit's existing
@@ -93,7 +94,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
         <form onSubmit={assign} className="form-grid" style={{ marginTop: "1rem" }}>
           <label>
             Einheit *
-            <select aria-label="Einheit *" required value={unitId} onChange={event => setUnitId(event.target.value)}>
+            <Select aria-label="Einheit *" required value={unitId} onChange={event => setUnitId(event.target.value)}>
               <option value="">-- wählen --</option>
               {groups.map(({ property, units }) => (
                 <optgroup key={property.id} label={property.name}>
@@ -104,7 +105,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                   ))}
                 </optgroup>
               ))}
-            </select>
+            </Select>
           </label>
           <p className="muted form-full-width">
             Weiter zum Eigentum der Einheit: Dort tragen Sie ein, ab wann die Person Eigentümer ist und mit welchem MEA-Anteil.

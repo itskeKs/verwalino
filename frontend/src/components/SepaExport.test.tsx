@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
@@ -25,7 +26,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function show(role = "OWNER_ADMIN") { return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><SepaExport bankAccounts={bankAccounts} properties={properties} /></AuthCtx.Provider>); }
-function change(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
+function change(label: string, value: string) {
+  const field = screen.getByLabelText(label);
+  if (field.getAttribute("role") === "combobox") chooseOption(field, value);
+  else fireEvent.change(field, { target: { value } });
+}
 async function load() { change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" })); await screen.findByRole("region", { name: "Mandat SIGNED-1" }); }
 async function ready() {
   await load();
@@ -35,11 +40,11 @@ async function ready() {
 }
 it("loads nothing automatically and starts all new fields blank", async () => {
   vi.mocked(sepa.getSepaAccount).mockResolvedValue({ ...account, creditor: null, mandates: [] }); show();
-  expect(sepa.getSepaAccount).not.toHaveBeenCalled(); expect(screen.getByLabelText("SEPA-Bankkonto *")).toHaveValue("");
+  expect(sepa.getSepaAccount).not.toHaveBeenCalled(); expect(nativeSelect(screen.getByLabelText("SEPA-Bankkonto *"))).toHaveValue("");
   change("SEPA-Bankkonto *", "b1"); fireEvent.click(screen.getByRole("button", { name: "SEPA-Konfiguration laden" }));
   expect(await screen.findByLabelText("Gläubiger-Land (ISO) *")).toHaveValue("");
   for (const label of ["Gläubiger-ID *", "Gläubigername *", "Gläubigerort *", "Schuldner-Land (ISO) *", "Mandatsreferenz *", "Original-Aufbewahrungsreferenz *", "IBAN ausdrücklich bestätigen *"]) expect(screen.getByLabelText(label)).toHaveValue("");
-  expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(screen.getByLabelText("Monat *")).toHaveValue("");
+  expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(nativeSelect(screen.getByLabelText("Monat *"))).toHaveValue("");
   expect(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" })).toBeDisabled();
 });
 it("uses October, exact amounts and reviewed digest; download never mutates mandate history", async () => {
