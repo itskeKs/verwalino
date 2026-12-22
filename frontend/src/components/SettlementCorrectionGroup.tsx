@@ -127,7 +127,7 @@ function groupRefusalMessage(error: unknown): string {
 }
 
 export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
-  return <section className="card correction-success" role="status">
+  return <section className="card" role="status">
     <strong>{runs.length} Korrekturen finalisiert.</strong>
     {runs.map(item => <p key={item.id}>{label(item)}{" "}
       <Link className="link" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}
