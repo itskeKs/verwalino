@@ -61,6 +61,12 @@ td > .ui-select {
   border-color: hsl(var(--destructive));
 }
 
+/* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
+.ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
+  outline: 3px solid hsl(var(--ring));
+  outline-offset: 3px;
+}
+
 /* Without a top layer, a transformed dialog would establish the fixed list's
    containing block and clip it. Center the same dialog without a transform. */
 [role="dialog"]:has(.ui-select-list:not([popover])) {
@@ -140,6 +146,17 @@ td > .ui-select {
 .ui-select-option[aria-disabled="true"] {
   color: hsl(var(--muted-foreground));
   cursor: not-allowed;
+}
+
+/* A list that scrolls says so at rest: its own scrollbar is always drawn, in the field's boundary colour. */
+.ui-select-list::-webkit-scrollbar { width: 10px; }
+.ui-select-list::-webkit-scrollbar-thumb {
+  border: 3px solid hsl(var(--card));
+  border-radius: 5px;
+  background: hsl(var(--ui-input));
+}
+@supports not selector(::-webkit-scrollbar) {
+  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--card)); }
 }
 
 /* The fades remain visible with overlay scrollbars and disappear at each end. */
