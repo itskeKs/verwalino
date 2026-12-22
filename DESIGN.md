@@ -1158,6 +1158,18 @@ select reports „Bitte wählen Sie einen Eintrag aus.“ under it, linked by
 first invalid control in form order, including native fields. A caller's preventing
 `onInvalid` handler retains control of validation feedback.
 
+| State | Desktop | Phone |
+|---|---|---|
+| Work overview, closed (before) | [1280](docs/assets/design/select/kpi-closed-before-1280.png) | [360](docs/assets/design/select/kpi-closed-before-360.png) |
+| Work overview, closed | [1280](docs/assets/design/select/kpi-closed-after-1280.png) | [360](docs/assets/design/select/kpi-closed-after-360.png) |
+| Work overview, keyboard focus | [1280](docs/assets/design/select/kpi-focus-after-1280.png) | |
+| Work overview, open: chosen, active and hovered row | [1280](docs/assets/design/select/kpi-open-after-1280.png) | [360](docs/assets/design/select/kpi-open-after-360.png) |
+| Task dialog (before) | [1280](docs/assets/design/select/task-dialog-before-1280.png) | [360](docs/assets/design/select/task-dialog-before-360.png) |
+| Task dialog, closed | [1280](docs/assets/design/select/task-dialog-after-1280.png) | [360](docs/assets/design/select/task-dialog-after-360.png) |
+| Task dialog, open | [1280](docs/assets/design/select/task-dialog-open-after-1280.png) | [360](docs/assets/design/select/task-dialog-open-after-360.png) |
+| Task dialog, refused submit | [1280](docs/assets/design/select/task-dialog-required-after-1280.png) | |
+| Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | |
+
 The first migration covers „Objekt für Mietkennzahlen“ and „Mietmonat“ in the
 dashboard, „Zuständig“ in the task editor and „Kategorie“ in the economic-plan
 cost table. The other single-choice controls remain native until the second
