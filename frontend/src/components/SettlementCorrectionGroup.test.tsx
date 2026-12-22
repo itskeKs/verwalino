@@ -1,0 +1,115 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import * as api from "../api/endpoints";
+import { ApiError } from "../api/client";
+import type { SettlementRun, CostEntry } from "../api/types";
+import { CorrectionGroupSuccess, SettlementCorrectionGroup } from "./SettlementCorrectionGroup";
+
+vi.mock("../api/endpoints", () => ({
+  listSettlements: vi.fn(), previewSettlementCorrectionGroup: vi.fn(), finalizeSettlementCorrectionGroup: vi.fn(),
+}));
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
+const run = { id: "a", lease_agreement_id: "lease-a", property_id: "p", unit_id: "u", run_type: "BK_MIETER", status: "draft",
+  period_start: "2025-01-01", period_end: "2025-12-31" } as SettlementRun;
+const manual = { cost_entry_id: "c", unit_id: "u", amount: "80.00" };
+const members = ["39.67", "40.33"].map((amount, i) => ({ run_id: i ? "b" : "a", total_cost: amount, balance: amount }));
+const preview = { members, preview_digest: "a".repeat(64) };
+const check = () => fireEvent.click(screen.getByText("Gemeinsam prüfen"));
+const finish = () => screen.getByText("Gemeinsam finalisieren");
+
+async function open() {
+  const reload = vi.fn();
+  vi.mocked(api.listSettlements).mockResolvedValue([
+    { ...run, id: "b", extra_inputs: { manual_amounts: [manual], external_amounts: [], unit_metrics: [] } },
+    run, { ...run, id: "first" },
+    ...["49.59", "50.41"].map((value, i) => ({ ...run, id: "old" + i, status: "finalized" as const,
+      superseded_by_id: i ? "b" : "a", total_cost: value, balance: value })),
+  ]);
+  vi.mocked(api.previewSettlementCorrectionGroup).mockResolvedValue(preview);
+  render(<MemoryRouter><SettlementCorrectionGroup run={run} label={item => item.id} notice="GoBD"
+    costs={[{ id: "c", tenant_distribution_key: "MANUELLER_BETRAG", service_period_from: run.period_start,
+      service_period_to: run.period_end } as CostEntry]} costLabel={() => "Gartenpflege"}
+    manual={[{ ...manual, amount: "80,00" }]} external={[]} onSuccess={reload} /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Korrekturen gemeinsam finalisieren"));
+  expect(api.listSettlements).toHaveBeenCalledWith("p");
+  expect(screen.getAllByDisplayValue("80,00")).toHaveLength(2);
+  return reload;
+}
+
+it("compares the two replacements with their originals and invalidates the preview on edit", async () => {
+  await open();
+  expect(finish()).toBeDisabled();
+  check();
+  expect(await screen.findByText(/49,59 €/)).toBeVisible();
+  expect(screen.getByText(/39,67 €/)).toBeVisible();
+  expect(finish()).toBeEnabled();
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "0" } });
+  expect(finish()).toBeDisabled();
+  check();
+  expect(api.previewSettlementCorrectionGroup).toHaveBeenLastCalledWith({ members: [
+    { run_id: "a", manual_amounts: [manual], external_amounts: [] },
+    { run_id: "b", manual_amounts: [{ ...manual, amount: "0.00" }], external_amounts: [] },
+  ] });
+});
+
+it("marks the refused member and summarizes its message", async () => {
+  await open();
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "Betrag prüfen", undefined, undefined, { settlement_run_id: "b" }));
+  check();
+  expect(await screen.findAllByText("Betrag prüfen")).toHaveLength(2);
+  expect(within(screen.getByRole("group", { name: "b" })).getByText("Betrag prüfen")).toBeVisible();
+});
+
+it("keeps the typed amounts when the preview goes stale", async () => {
+  await open();
+  vi.mocked(api.finalizeSettlementCorrectionGroup).mockRejectedValue(new ApiError(409, "Vorschau veraltet", "correction_group_stale"));
+  check();
+  await screen.findByRole("table");
+  fireEvent.click(finish());
+  expect(await screen.findByText("Vorschau veraltet")).toBeVisible();
+  expect(screen.getAllByDisplayValue("80,00")).toHaveLength(2);
+  expect(finish()).toBeDisabled();
+});
+
+it("confirms the reviewed digest and reloads with links to the finalized statements", async () => {
+  const reload = await open();
+  vi.mocked(api.finalizeSettlementCorrectionGroup).mockResolvedValue({ members });
+  check();
+  await screen.findByRole("table");
+  fireEvent.click(finish());
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+  cleanup();
+  render(<MemoryRouter><CorrectionGroupSuccess runs={reload.mock.calls[0][0]} label={item => item.id} /></MemoryRouter>);
+  expect(await screen.findByText("2 Korrekturen finalisiert.")).toBeVisible();
+  expect(screen.getAllByRole("link").map(a => a.getAttribute("href"))).toEqual(["/abrechnungen/a", "/abrechnungen/b"]);
+  expect(api.finalizeSettlementCorrectionGroup).toHaveBeenCalledWith(expect.objectContaining({ preview_digest: preview.preview_digest }));
+  expect(reload).toHaveBeenCalled();
+});
+
+it("keeps dated external amounts for the counted cost even while a later version is a draft", async () => {
+  const saved = { cost_entry_id: "provider", unit_id: "u", tenant_amount: "40.33",
+    period_from: "2025-07-01", period_to: "2025-12-31" };
+  vi.mocked(api.listSettlements).mockResolvedValue([
+    run, { ...run, id: "b", extra_inputs: { manual_amounts: [], unit_metrics: [], external_amounts: [saved] } },
+    ...["a", "b"].map(id => ({ ...run, id: "old" + id, status: "finalized" as const, superseded_by_id: id })),
+  ]);
+  const cost = { id: "provider", tenant_distribution_key: "EXTERNE_ABRECHNUNG",
+    service_period_from: run.period_start, service_period_to: run.period_end,
+    superseded_by_id: "pending", counted_entry_id: "provider" } as CostEntry;
+  render(<MemoryRouter><SettlementCorrectionGroup run={run} label={item => item.id} notice="GoBD"
+    costs={[cost, { ...cost, id: "old" }, { ...cost, id: "later", counted_entry_id: "later", service_period_from: "2026-01-01" }]}
+    leases={[{ id: "lease-a", valid_from: "2020-01-01", valid_to: "2025-06-30" }]}
+    costLabel={() => "Wasser"} manual={[]} external={[]} onSuccess={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Korrekturen gemeinsam finalisieren"));
+  expect(screen.getAllByLabelText(/Externe Abrechnung/)).toHaveLength(2);
+  expect(screen.getByDisplayValue("40,33")).toBeVisible();
+  fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "39,67" } });
+  check();
+  expect(api.previewSettlementCorrectionGroup).toHaveBeenCalledWith({ members: [
+    { run_id: "a", manual_amounts: [], external_amounts: [
+      { ...saved, tenant_amount: "39.67", period_from: "2025-01-01", period_to: "2025-06-30" },
+    ] },
+    { run_id: "b", manual_amounts: [], external_amounts: [saved] },
+  ] });
+});

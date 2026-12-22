@@ -1,0 +1,189 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { ApiError } from "../api/client";
+import { finalizeSettlementCorrectionGroup, listSettlements, previewSettlementCorrectionGroup } from "../api/endpoints";
+import type { CorrectionGroupPreview, CorrectionGroupRequest, CostEntry, ExternalAmountIn, LeaseRecord, ManualAmountIn, SettlementRun } from "../api/types";
+import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { needsExternalInput, needsManualInput } from "../lib/settlementInputNeeds";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+
+type Props = {
+  run: SettlementRun;
+  label: (item: SettlementRun) => string;
+  costs: CostEntry[];
+  leases?: Pick<LeaseRecord, "id" | "valid_from" | "valid_to">[];
+  costLabel: (id: string) => string;
+  manual: ManualAmountIn[];
+  external: ExternalAmountIn[];
+  notice: string;
+  disabled?: boolean;
+  onSuccess: (runs: SettlementRun[]) => void;
+};
+
+type Row = {
+  draft: SettlementRun;
+  original: SettlementRun;
+  fields: { id: string; label: string; manual: boolean; value: string; period?: Pick<ExternalAmountIn, "period_from" | "period_to"> }[];
+};
+
+function makeRow(props: Props, draft: SettlementRun, original: SettlementRun): Row {
+  const current = draft.id === props.run.id;
+  const manual = current ? props.manual : draft.extra_inputs?.manual_amounts;
+  const external = current ? props.external : draft.extra_inputs?.external_amounts;
+  const lease = props.leases?.find(item => item.id === draft.lease_agreement_id);
+  const fields = props.costs.filter(cost =>
+    (cost.counted_entry_id === undefined ? !cost.superseded_by_id : cost.counted_entry_id === cost.id) &&
+    cost.tenant_apportionable !== "NICHT_UMLAGEFAEHIG" &&
+    cost.service_period_from <= draft.period_end && cost.service_period_to >= draft.period_start &&
+    (needsManualInput(cost) || needsExternalInput(cost)) &&
+    !draft.extra_inputs?.heating_inputs?.some(input => input.cost_entry_id === cost.id)
+  ).flatMap((cost): Row["fields"] => {
+    const matches = (item: ManualAmountIn | ExternalAmountIn) => item.cost_entry_id === cost.id && item.unit_id === draft.unit_id;
+    const name = props.costLabel(cost.id);
+    if (needsManualInput(cost)) {
+      const raw = manual?.find(matches)?.amount;
+      return [{ id: cost.id, manual: true, label: `Manueller Betrag · ${name}`,
+        value: current ? raw ?? "" : amountInputValue(raw) }];
+    }
+    // A provider charge belongs to one occupancy slice. Keep saved windows and
+    // use the lease's inclusive dates for new amounts after a tenant change.
+    const saved = draft.extra_inputs?.external_amounts?.filter(matches) ?? [];
+    const edited = external?.find(matches);
+    return (saved.length ? saved : [edited]).map((entry, index) => {
+      const from = entry?.period_from ?? (lease && [lease.valid_from, draft.period_start, cost.service_period_from].sort().at(-1));
+      const to = entry?.period_to ?? (lease && [lease.valid_to ?? draft.period_end, draft.period_end, cost.service_period_to].sort()[0]);
+      const period = from && to && from <= to ? { period_from: from, period_to: to } : undefined;
+      const window = period ? ` · ${formatDate(period.period_from)} bis ${formatDate(period.period_to)}` : "";
+      return { id: cost.id, manual: false, period, label: `Externe Abrechnung · ${name}${window}`,
+        value: current && index === 0 && edited ? edited.tenant_amount : amountInputValue(entry?.tenant_amount) };
+    });
+  });
+  return { draft, original, fields };
+}
+
+function totals(item: { total_cost: string | null; balance: string | null }) {
+  const money = (value: string | null) => value === null ? "—" : formatMoney(centsFromDecimal(value));
+  return `${money(item.total_cost)} / ${money(item.balance)}`;
+}
+
+export function CorrectionGroupSuccess({ runs, label }: Pick<Props, "label"> & { runs: SettlementRun[] }) {
+  return <section className="card correction-success" role="status">
+    <strong>{runs.length} Korrekturen finalisiert.</strong>
+    {runs.map(item => <p key={item.id}>{label(item)}{" "}
+      <Link className="link" to={`/abrechnungen/${item.id}`}>Abrechnung öffnen</Link></p>)}
+  </section>;
+}
+
+export function SettlementCorrectionGroup(props: Props) {
+  const { run, label } = props;
+  const [runs, setRuns] = useState<SettlementRun[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [preview, setPreview] = useState<CorrectionGroupPreview>();
+  const [error, setError] = useState<{ message: string; id?: string }>();
+  const [busy, setBusy] = useState<"preview" | "finalize">();
+  const summary = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    listSettlements(run.property_id).then(items => {
+      if (active) setRuns(items);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [run.property_id]);
+
+  const originals = new Map(runs.filter(item => item.status === "finalized" && item.superseded_by_id)
+    .map(item => [item.superseded_by_id, item]));
+  const candidates = runs.filter(item => item.id !== run.id && item.run_type === "BK_MIETER" &&
+    item.status === "draft" && originals.has(item.id) &&
+    item.period_start <= run.period_end && item.period_end >= run.period_start);
+  if (failed) return <p className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p>;
+  if (!originals.has(run.id) || !candidates.length) return null;
+
+  function edit(next: Row[]) {
+    setRows(next);
+    setPreview(undefined);
+    setError(undefined);
+  }
+
+  function refuse(message: string, id?: string) {
+    setPreview(undefined);
+    setError({ message, id });
+    requestAnimationFrame(() => summary.current?.focus());
+  }
+
+  async function submit(finalize: boolean) {
+    const members: CorrectionGroupRequest["members"] = [];
+    for (const { draft, fields } of rows) {
+      const reader = amountReader();
+      const manual_amounts: ManualAmountIn[] = [];
+      const external_amounts: ExternalAmountIn[] = [];
+      for (const field of fields) {
+        const amount = reader.optional(field.label, field.value, null);
+        if (amount === null) continue;
+        const key = { cost_entry_id: field.id, unit_id: draft.unit_id! };
+        if (field.manual) manual_amounts.push({ ...key, amount });
+        else external_amounts.push({ ...field.period, ...key, tenant_amount: amount });
+      }
+      if (reader.refusal) return refuse(reader.refusal.message, draft.id);
+      members.push({ run_id: draft.id, manual_amounts, external_amounts });
+    }
+    setError(undefined);
+    setBusy(finalize ? "finalize" : "preview");
+    try {
+      if (finalize && preview) {
+        const result = await finalizeSettlementCorrectionGroup({ members, preview_digest: preview.preview_digest });
+        props.onSuccess(rows.filter(row => result.members.some(item => item.run_id === row.draft.id)).map(row => row.draft));
+      } else {
+        setPreview(await previewSettlementCorrectionGroup({ members }));
+      }
+    } catch (err) {
+      const detail = err instanceof ApiError ? err.payload as { settlement_run_id?: string } : undefined;
+      refuse(err instanceof ApiError ? err.message : "Die Korrekturen konnten nicht verarbeitet werden.", detail?.settlement_run_id);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  const title = "Korrekturen gemeinsam finalisieren";
+  return <>
+    <button className="btn" disabled={props.disabled} onClick={() => edit([run, ...candidates].map(item => makeRow(props, item, originals.get(item.id)!)))}>{title}</button>
+    <Dialog open={rows.length > 0} onOpenChange={open => { if (!open && !busy) edit([]); }}>
+      <DialogContent className="today settlement-journey correction-group">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die zuletzt gespeicherte Berechnung der jeweiligen Korrektur.</DialogDescription>
+        <p>{props.notice}</p>
+        {error && <p role="alert" ref={summary} tabIndex={-1} className="error-text">{error.message}</p>}
+        {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy} aria-invalid={error?.id === row.draft.id}>
+          <legend>{label(row.draft)}</legend>
+          {row.fields.map((field, index) => <label key={field.id + index}>{field.label}
+            <input inputMode="decimal" placeholder="700,00" value={field.value} onChange={event => edit(rows.map(item =>
+              item !== row ? item : { ...row, fields: row.fields.map(f => f === field ? { ...f, value: event.target.value } : f) }
+            ))} />
+          </label>)}
+          {row.draft.id !== run.id && <button className="btn" onClick={() => edit(rows.filter(item => item !== row))}>Entfernen</button>}
+          {error?.id === row.draft.id && <p className="error-text">{error.message}</p>}
+        </fieldset>)}
+        {rows.length < 2 && <p>Bitte schließen und erneut öffnen, um weitere Korrekturen auszuwählen.</p>}
+        {rows.length > 10 && <p>Bitte wählen Sie höchstens zehn Korrekturen aus.</p>}
+        {preview && <table>
+          <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
+          <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
+            <td data-label="Abrechnung">{label(draft)}</td>
+            <td data-label="Bisher: Kosten / Saldo">{totals(original)}</td>
+            <td data-label="Neu: Kosten / Saldo">{totals(preview.members.find(item => item.run_id === draft.id)!)}</td>
+          </tr>)}</tbody>
+        </table>}
+        <div className="form-actions">
+          <button className="btn" disabled={!!busy || rows.length < 2 || rows.length > 10} onClick={() => submit(false)}>
+            {busy === "preview" ? "Prüfung läuft…" : "Gemeinsam prüfen"}
+          </button>
+          <button className="btn btn--primary" disabled={!!busy || !preview} onClick={() => submit(true)}>
+            {busy === "finalize" ? "Wird finalisiert…" : "Gemeinsam finalisieren"}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  </>;
+}

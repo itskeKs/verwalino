@@ -31,6 +31,28 @@ When the meter basis cannot be loaded (for example for the same reason), the thr
 disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
 „Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
 
+## Correcting several tenant statements together
+
+When tenants change on 1 July 2025, a manual amount of 100,00 € for the flat gives the
+first tenant 49,59 € and the second 50,41 €. If the cost falls to 80,00 €, either individual
+correction would leave more than 80,00 € charged. Use the joint action for both statements.
+
+For a property with accounting scopes, the joint action requires preparation and approval
+rights in the same scope. For an external charge, check the occupancy dates beside the amount.
+
+1. Confirm the corrected cost. Create a correction from each finalized statement. Save the
+   advances and confirm the financial inputs for each draft. Only manual amounts and external
+   charges can be changed in the joint dialog.
+2. Open one correction and choose „Korrekturen gemeinsam finalisieren“. The list includes
+   overlapping tenant corrections for the property. Use „Entfernen“ to exclude unrelated
+   corrections. Keep 2 to 10 drafts in one accounting scope connected by shared cost positions.
+3. Enter „80,00“ for „Manueller Betrag“ in both rows. A blank field leaves that amount out.
+   Choose „Gemeinsam prüfen“. Compare the previous and proposed costs and balances.
+   The new charges are 39,67 € and 40,33 €. Advances still reduce each tenant's balance.
+4. Choose „Gemeinsam finalisieren“. Open each result via „Abrechnung öffnen“. Both originals
+   remain readable. A refusal leaves all drafts unchanged. If the preview has expired or you
+   edit an amount, check the figures again before confirming.
+
 ## Deleting a tenant statement draft
 
 „Entwurf löschen“ on the detail page of a draft, beside „Finalisieren“, deletes a wrong draft for good

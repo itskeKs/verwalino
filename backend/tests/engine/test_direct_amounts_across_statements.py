@@ -551,6 +551,9 @@ def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path()
         ("engine/weg.py", "_effective_total"),
         ("engine/weg.py", "_distribute_one_position"),
         ("repositories/settlement_repo.py", "standing_direct_amounts"),
+        ("services/settlement_service.py", "_correction_group"),
+        ("services/settlement_service.py", "_group_calculation_input"),
+        ("api/settlements.py", "to_member"),
         ("services/settlement_service.py", "_load_engine_input"),
         ("services/settlement_service.py", "_require_direct_amounts_across_statements"),
         ("services/settlement_service.py", "decode_compute_extras"),
@@ -559,3 +562,63 @@ def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path()
         ("engine/settlement.py", "compute_bk_settlement"),
         ("services/settlement_service.py", "_compute_engine"),
     }
+
+
+@pytest.mark.parametrize("bad_amount", ["80.001", "NaN", "Infinity"])
+def test_group_request_rejects_non_cent_or_non_finite_manual_amounts(bad_amount):
+    from app.api.settlements import CorrectionGroupPreviewIn
+    from pydantic import ValidationError
+
+    members = [{"run_id": str(uuid.uuid4())}, {"run_id": str(uuid.uuid4()), "manual_amounts": [
+        {"cost_entry_id": str(uuid.uuid4()), "unit_id": str(uuid.uuid4()), "amount": bad_amount}]}]
+    with pytest.raises(ValidationError):
+        CorrectionGroupPreviewIn.model_validate({"members": members})
+
+
+def test_group_request_distinguishes_saved_and_cleared_amounts_and_limits_members():
+    from app.api.settlements import CorrectionGroupPreviewIn, CorrectionGroupFinalizeIn
+    from pydantic import ValidationError
+
+    first = {"run_id": str(uuid.uuid4())}
+    second = {"run_id": str(uuid.uuid4()), "manual_amounts": [], "external_amounts": []}
+    members = CorrectionGroupPreviewIn.model_validate({"members": [first, second]}).members
+    assert members[0].to_member().manual_amounts is None
+    assert members[0].to_member().external_amounts is None
+    assert members[1].to_member().manual_amounts == []
+    assert members[1].to_member().external_amounts == []
+    for invalid in ([first], [first, first], [{"run_id": str(uuid.uuid4())} for _ in range(11)]):
+        with pytest.raises(ValidationError):
+            CorrectionGroupPreviewIn.model_validate({"members": invalid})
+    with pytest.raises(ValidationError):
+        CorrectionGroupFinalizeIn.model_validate({"members": [first, second], "preview_digest": "wrong"})
+
+
+def test_group_calculation_omits_blank_direct_positions_but_keeps_explicit_zero_and_other_costs():
+    from app.engine.types import PropertyInput, SettlementInput, UnitInput, LeasePeriodInput
+    from app.engine.settlement import compute_bk_settlement
+    from app.services.settlement_service import _group_calculation_input
+
+    blank = position("MANUELLER_BETRAG")
+    blank_external = replace(position("EXTERNE_ABRECHNUNG"), cost_entry_id=uuid.uuid4())
+    explicit_zero = replace(position("MANUELLER_BETRAG", [(UNIT_1, "0.00"), (UNIT_2, "10.00")]), cost_entry_id=uuid.uuid4())
+    weighted = replace(position("WOHNFLAECHE"), cost_entry_id=uuid.uuid4())
+    nonrecoverable = replace(position("MANUELLER_BETRAG", tenant_apportionable="NICHT_UMLAGEFAEHIG"),
+                             cost_entry_id=uuid.uuid4())
+    inp = SettlementInput(
+        period_start=JAN_JUN[0], period_end=JUL_DEC[1],
+        property=PropertyInput(uuid.uuid4(), "Group fixture", "MIET"),
+        target_lease_agreement_id=THIS,
+        units=(UnitInput(UNIT_1, "01", "WOHNUNG", area=D(50)), UnitInput(UNIT_2, "02", "WOHNUNG", area=D(50))),
+        lease_periods=(LeasePeriodInput(THIS, UNIT_1, FIRST, JAN_JUN[0], JUL_DEC[1]),
+                       LeasePeriodInput(SECOND, UNIT_2, THIRD, JAN_JUN[0], JUL_DEC[1])),
+        owner_periods=(), cost_positions=(blank, blank_external, explicit_zero, weighted, nonrecoverable),
+        advance_payments_total=D(0))
+    with pytest.raises(DistributionError):
+        compute_bk_settlement(inp)
+    group = _group_calculation_input(inp)
+    assert group.cost_positions == (explicit_zero, weighted, nonrecoverable)
+    assert _group_calculation_input(replace(inp, allocation_inputs=(inp,))).allocation_inputs == (group,)
+    result = compute_bk_settlement(group)
+    assert result.total_cost == D(50)
+    assert {line.cost_entry_id: line.amount for line in result.lines if line.line_type == "COST"} == {
+        explicit_zero.cost_entry_id: D(0), weighted.cost_entry_id: D(50)}

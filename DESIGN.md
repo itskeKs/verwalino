@@ -981,6 +981,26 @@ Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
 here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
 {Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
 
+For a writable tenant correction with another overlapping correction at the property,
+„Korrekturen gemeinsam finalisieren“ opens a scrollable dialog with a 16 px minimum viewport
+inset. It says „Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die
+bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die
+zuletzt gespeicherte Berechnung der jeweiligen Korrektur.“ The GoBD notice above follows.
+The current tenant, unit and period come first. Other rows offer „Entfernen“. Direct costs
+use „Manueller Betrag“ or „Externe Abrechnung“. External charges show their saved dates
+or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
+„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
+Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
+During a request the inputs and actions are disabled. Refusals appear at the top and beside
+the affected member. Success shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
+link per member.
+
+| Joint correction | 1280 px | 360 px |
+| --- | --- | --- |
+| Before, tenant correction actions (synthetic API responses) | [1280 px](docs/assets/design/settlement-correction-group/before-1280.png) | [360 px](docs/assets/design/settlement-correction-group/before-360.png) |
+| After, joint correction entry (synthetic API responses) | [1280 px](docs/assets/design/settlement-correction-group/after-1280.png) | [360 px](docs/assets/design/settlement-correction-group/after-360.png) |
+| Joint comparison (synthetic API responses) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
+
 Readers can review saved results and evidence. Creation, editing, calculation,
 preview, finalization and correction controls are hidden for them. A missing
 prerequisite can disable an available action. For an unassigned account or

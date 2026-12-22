@@ -19,6 +19,7 @@ import { ApiError } from "../api/client";
 vi.mock("../api/endpoints", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api/endpoints")>(),
   getSettlement: vi.fn(),
+  listSettlements: vi.fn().mockResolvedValue([]),
   getConsumptionSuggestions: vi.fn().mockResolvedValue([{ unit_id: "unit-1", unit_label: "1", consumption: null, meter_id: null, start_reading: null, end_reading: null, reason: "Handeingabe erforderlich." }]),
   listProperties: vi.fn().mockResolvedValue([]),
   listLeases: vi.fn().mockResolvedValue([]),
@@ -1260,4 +1261,28 @@ it("labels the cost and summary tables, closes open evidence on recalculation an
   expect(await within(preview).findByText("Vorschau neu")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
   expect(within(preview).getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
+});
+
+it.each([
+  ["correction", "CLERK", true],
+  ["first", "CLERK", false],
+  ["finalized", "CLERK", false],
+  ["correction", "READER", false],
+  ["alone", "OWNER_ADMIN", false],
+  ["WEG", "OWNER_ADMIN", false],
+] as const)("offers joint finalization on a %s statement for %s only when eligible", async (kind, role, visible) => {
+  const run: SettlementRun = { ...finalized, status: kind === "finalized" ? "finalized" : "draft",
+    run_type: kind === "WEG" ? "WEG" : "BK_MIETER" };
+  vi.mocked(api.getSettlement).mockResolvedValue(run);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.mocked(api.listSettlements).mockResolvedValue([
+    run, { ...finalized, id: "original", superseded_by_id: kind === "first" ? null : run.id },
+    { ...run, id: "second", period_start: kind === "alone" ? "2027-01-01" : run.period_start },
+    { ...finalized, id: "previous", superseded_by_id: "second" },
+  ]);
+  showProposal(role);
+  await screen.findByLabelText("Abrechnungskontext");
+  const button = { name: "Korrekturen gemeinsam finalisieren" };
+  if (visible) expect(await screen.findByRole("button", button)).toBeVisible();
+  else expect(screen.queryByRole("button", button)).toBeNull();
 });

@@ -8,6 +8,7 @@ Every figure is written down: a cost of 100,00 EUR, two flats of 50 m², one ten
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -926,3 +927,360 @@ async def test_a_draft_that_was_only_created_states_nothing_and_a_draft_with_sav
         Decimal("80.00"), Decimal("80.00"), Decimal("160.00"))
     assert (await api.delete(f"/api/settlements/{house['rows'][0]['run']['id']}")).status_code in (200, 204)
     assert (await post(api, house, 2, "compute", [(1, "80.00")])).status_code == 200
+
+
+GROUP = "/api/settlements/correction-group"
+
+
+async def group_case(api, tenants=(2,), originals=("100.00", "100.00"), replacements=("80.00", "80.00"),
+                     reduction="80.00", nonrecoverable=False, sign=1):
+    house = await flats(api, 100, tenants=tenants)
+    if sign < 0:
+        house["cost"] = await signed_cost_correction(api, house["cost"], -100, tenant_distribution_key="WOHNFLAECHE")
+        for row in house["rows"]:
+            await attest_statement(api, row["run"])
+    for index, (row, amount) in enumerate(zip(house["rows"], originals), 1):
+        answer = await post(api, house, index, "finalize", [(row["flat"], amount)] if amount else [])
+        assert answer.status_code == 200, answer.text
+    if nonrecoverable:
+        latest = await correct_cost(api, house["cost"], tenant_apportionable="NICHT_UMLAGEFAEHIG")
+    else:
+        latest = await signed_cost_correction(api, house["cost"], int(Decimal(reduction)))
+    members = []
+    for row, amount in zip(house["rows"], replacements):
+        draft = await create(api, f"/api/settlements/{row['run']['id']}/correction", {})
+        await attest_statement(api, draft)
+        members.append({"run_id": draft["id"], **amounts_body(house, [(row["flat"], amount)] if amount else [], cost=latest)})
+    return house, members
+
+
+async def group_runs(api, members):
+    return [(await api.get(f"/api/settlements/{member['run_id']}")).json() for member in members]
+
+
+async def group_preview(api, members):
+    return await api.post(f"{GROUP}/preview", json={"members": members})
+
+
+async def group_finalize(api, members, digest):
+    return await api.post(f"{GROUP}/finalize", json={"members": members, "preview_digest": digest})
+
+
+async def assert_finalization_counts(runs):
+    from tests.test_scope_payment_reconciliation import read_value
+
+    # Read through a new connection after the request transaction has finished.
+    for run in runs:
+        params = {"id": uuid.UUID(run["id"])}
+        expected = int(run["status"] == "finalized")
+        assert await read_value(
+            "SELECT count(*) FROM audit_event WHERE entity_id=:id AND action='settlement.finalized'", params
+        ) == expected
+        assert await read_value(
+            "SELECT count(*) FROM financial_computation_receipt WHERE settlement_run_id=:id AND operation='finalize'",
+            params,
+        ) == expected
+
+
+async def test_two_tenants_of_a_flat_are_corrected_together_after_a_cost_reduction_in_one_group(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house, members = await group_case(api)
+    originals = [await run_of(api, house, i) for i in (1, 2)]
+    drafts = await group_runs(api, members)
+    assert [cost_lines(run) for run in originals] == [[Decimal("49.59")], [Decimal("50.41")]]
+    for member in members:
+        refused = await api.post(f"/api/settlements/{member['run_id']}/finalize",
+                                 json={"manual_amounts": member["manual_amounts"]})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "manual_amount_differs_across_statements"
+        assert "100,00 €" in refused.json()["detail"]["message"]
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    assert re.fullmatch(r"[a-f0-9]{64}", preview.json()["preview_digest"])
+    assert {m["run_id"]: Decimal(m["total_cost"]) for m in preview.json()["members"]} == {
+        members[0]["run_id"]: Decimal("39.67"), members[1]["run_id"]: Decimal("40.33")}
+    assert await group_runs(api, members) == drafts
+    from tests.test_scope_payment_reconciliation import read_value
+    from app.engine.canonical import canonical_json, sha256_hex
+    from app.services.render_names import DISPLAY_NAMES_KEY
+
+    for member in members:
+        params = {"id": uuid.UUID(member["run_id"])}
+        assert await read_value("SELECT snapshot_payload FROM settlement_run WHERE id=:id", params) is None
+        assert await read_value("SELECT count(*) FROM financial_computation_receipt WHERE settlement_run_id=:id", params) == 0
+        assert await read_value("SELECT count(*) FROM audit_event WHERE entity_id=:id AND action='settlement.finalized'", params) == 0
+    finalized = await group_finalize(api, members[::-1], preview.json()["preview_digest"])
+    assert finalized.status_code == 200, finalized.text
+    replacements = await group_runs(api, members)
+    assert [run["status"] for run in replacements] == ["finalized", "finalized"]
+    assert [cost_lines(run) for run in replacements] == [[Decimal("39.67")], [Decimal("40.33")]]
+    await assert_finalization_counts(replacements)
+    assert all(run["snapshot_sha256"] for run in replacements)
+    for replacement in replacements:
+        params = {"id": uuid.UUID(replacement["id"]), "org": uuid.UUID(replacement["organization_id"])}
+        snapshot = await read_value("SELECT snapshot_payload FROM settlement_run WHERE id=:id", params)
+        assert DISPLAY_NAMES_KEY in snapshot
+        assert sha256_hex(canonical_json(snapshot)) == replacement["snapshot_sha256"]
+        audit = await read_value("SELECT payload_diff FROM audit_event WHERE entity_id=:id AND action='settlement.finalized'", params)
+        assert audit["correction_group"] == sorted(member["run_id"] for member in members)
+        assert audit["preview_digest"] == preview.json()["preview_digest"]
+        assert await read_value("SELECT count(*) FROM financial_computation_receipt WHERE settlement_run_id=:id", params) == 1
+        receipt = await read_value("SELECT state FROM financial_computation_receipt WHERE settlement_run_id=:id", params)
+        assert receipt == await read_value("SELECT financial_computation_state(:org,'settlement_run',:id)", params)
+    assert [await run_of(api, house, i) for i in (1, 2)] == originals
+    assert [run["superseded_by_id"] for run in originals] == [m["run_id"] for m in members]
+
+
+async def test_group_rejects_a_stale_preview_and_keeps_both_drafts(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house, members = await group_case(api)
+    originals = [await run_of(api, house, i) for i in (1, 2)]
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    changed = await api.patch(f"/api/settlements/{members[1]['run_id']}/advance-payments",
+                              json={"advance_payments_total": "10.00"})
+    assert changed.status_code == 200, changed.text
+    await attest_fixture(api, "settlement", members[1]["run_id"], {"advance_payments_total": "10.00",
+        "advance_payments_source": "MANUAL", "heating_advance_payments_total": "0.00",
+        "heating_advance_payments_source": "MANUAL"})
+    drafts = await group_runs(api, members)
+    refused = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "correction_group_stale"
+    assert [await run_of(api, house, i) for i in (1, 2)] == originals
+    assert await group_runs(api, members) == drafts
+
+
+@pytest.mark.parametrize("case", ["excess", "different", "subcent", "missing-sibling", "zero-limit"])
+async def test_group_keeps_the_direct_amount_guards(client_a_admin, period_data_cleanup, case):
+    api = client_a_admin
+    if case == "excess":
+        _, members = await group_case(api, tenants=(1, 1), originals=("60.00", "40.00"),
+                                      replacements=("60.00", "40.00"))
+    elif case in {"missing-sibling", "zero-limit"}:
+        _, members = await group_case(api, tenants=(2, 1), originals=("80.00", "80.00", "20.00"),
+            replacements=("60.00", "60.00", "20.00") if case == "missing-sibling" else (None, None, None),
+            nonrecoverable=case == "zero-limit")
+        members.pop(1)
+    elif case == "different":
+        # Both inputs must fit the individual cap to reach the equality check.
+        _, members = await group_case(api, reduction="90.00", replacements=("80.00", "90.00"))
+    else:
+        _, members = await group_case(api, replacements=("80.00", "80.001"))
+    drafts = await group_runs(api, members)
+    refused = await group_preview(api, members)
+    assert refused.status_code == 422, refused.text
+    if case == "excess":
+        detail = refused.json()["detail"]
+        assert (detail["code"], detail["direct_total"], detail["cost_total"]) == (CODE, "100.00", "80.00")
+    if case == "different":
+        assert refused.json()["detail"]["code"] == "manual_amount_differs_across_statements"
+    if case == "zero-limit":
+        assert refused.json()["detail"]["code"] == CODE
+        assert Decimal(refused.json()["detail"]["cost_total"]) == 0
+    if case != "subcent":
+        assert refused.json()["detail"]["settlement_run_id"] in {m["run_id"] for m in members}
+    assert await group_runs(api, members) == drafts
+
+
+async def test_two_group_finalizations_cannot_both_win(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api)
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    responses = await asyncio.gather(*(group_finalize(api, members, preview.json()["preview_digest"]) for _ in range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409], [r.text for r in responses]
+    runs = await group_runs(api, members)
+    assert [run["status"] for run in runs] == ["finalized", "finalized"]
+    await assert_finalization_counts(runs)
+
+
+async def test_failed_second_finalization_rolls_back_both_members(client_a_admin, period_data_cleanup, monkeypatch):
+    from app.repositories.audit_repo import AuditRepository
+
+    api = client_a_admin
+    house, members = await group_case(api)
+    originals = [await run_of(api, house, i) for i in (1, 2)]
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    drafts = await group_runs(api, members)
+    real_create = AuditRepository.create
+    count = 0
+
+    async def fail_second(self, event):
+        from fastapi import HTTPException
+        nonlocal count
+        if event.action == "settlement.finalized":
+            count += 1
+            if count == 2:
+                raise HTTPException(422, "Test write failure")
+        return await real_create(self, event)
+
+    monkeypatch.setattr(AuditRepository, "create", fail_second)
+    response = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert response.status_code == 422, response.text
+    assert count == 2
+    assert await group_runs(api, members) == drafts
+    await assert_finalization_counts(drafts)
+    assert [await run_of(api, house, i) for i in (1, 2)] == originals
+
+
+async def test_group_requires_distinct_corrections_of_the_same_property(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house, members = await group_case(api)
+    for invalid in [members[:1], [members[0]] * 2, members * 6]:
+        assert (await group_preview(api, invalid)).status_code == 422
+    _, other = await group_case(api)
+    mixed = await group_preview(api, [members[0], other[0]])
+    assert mixed.status_code == 422, mixed.text
+    assert mixed.json()["detail"]["code"] == "correction_group_mixed"
+    original = await group_preview(api, [members[0], {"run_id": house["rows"][0]["run"]["id"]}])
+    assert original.status_code == 409, original.text
+
+
+async def test_two_flat_corrections_with_valid_total_replace_both_originals(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api, tenants=(1, 1), originals=("60.00", "40.00"), replacements=("50.00", "30.00"))
+    for member in members:
+        refused = await api.post(f"/api/settlements/{member['run_id']}/finalize",
+                                 json={"manual_amounts": member["manual_amounts"]})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == CODE
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    result = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert result.status_code == 200, result.text
+    assert [cost_lines(run) for run in await group_runs(api, members)] == [[Decimal(50)], [Decimal(30)]]
+
+
+@pytest.mark.parametrize("case", ["credit", "zero-limit"])
+async def test_linked_corrections_can_reduce_a_credit_or_remove_a_non_recoverable_charge(
+    client_a_admin, period_data_cleanup, case,
+):
+    api = client_a_admin
+    if case == "credit":
+        _, members = await group_case(api, sign=-1, originals=(None, None),
+                                      replacements=(None, None), reduction="-80.00")
+        expected = [Decimal("-39.67"), Decimal("-40.33")]
+    else:
+        _, members = await group_case(api, nonrecoverable=True, replacements=(None, None))
+        expected = [Decimal(0), Decimal(0)]
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    result = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert result.status_code == 200, result.text
+    runs = await group_runs(api, members)
+    assert [Decimal(run["total_cost"]) for run in runs] == expected
+    if case == "zero-limit":
+        assert all(not cost_lines(run) for run in runs)
+
+
+async def test_a_preview_digest_does_not_authorize_another_group(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api, tenants=(1, 1, 1), originals=("40.00", "30.00", "30.00"),
+                                  replacements=("20.00", "30.00", "30.00"))
+    preview = await group_preview(api, members[:2])
+    assert preview.status_code == 200, preview.text
+    refused = await group_finalize(api, [members[0], members[2]], preview.json()["preview_digest"])
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "correction_group_stale"
+    assert [run["status"] for run in await group_runs(api, members)] == ["draft"] * 3
+
+
+async def test_group_and_single_finalizations_cannot_both_win(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api, tenants=(1, 1), originals=("60.00", "40.00"), replacements=("60.00", "20.00"))
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    group, single = await asyncio.gather(
+        group_finalize(api, members, preview.json()["preview_digest"]),
+        api.post(f"/api/settlements/{members[1]['run_id']}/finalize",
+                 json={"manual_amounts": members[1]["manual_amounts"]}),
+    )
+    assert sorted((group.status_code, single.status_code)) == [200, 409], (group.text, single.text)
+    runs = await group_runs(api, members)
+    await assert_finalization_counts(runs)
+    states = [run["status"] for run in runs]
+    assert states == (["finalized", "finalized"] if group.status_code == 200 else ["draft", "finalized"])
+
+
+async def test_unrelated_corrections_in_the_same_property_and_first_drafts_are_refused(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house = await flats(api, 100, cost_more={"tenant_distribution_key": "WOHNFLAECHE"})
+    first = await group_preview(api, [{"run_id": row["run"]["id"]} for row in house["rows"]])
+    assert first.status_code == 422, first.text
+    assert first.json()["detail"]["code"] == "correction_group_not_correction"
+    members = []
+    for row in house["rows"]:
+        finalized = await api.post(f"/api/settlements/{row['run']['id']}/finalize")
+        assert finalized.status_code == 200, finalized.text
+        replacement = await create(api, f"/api/settlements/{row['run']['id']}/correction", {})
+        await attest_statement(api, replacement)
+        members.append({"run_id": replacement["id"]})
+    refused = await group_preview(api, members)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "correction_group_unlinked"
+    assert refused.json()["detail"]["settlement_run_id"] in {m["run_id"] for m in members}
+
+
+async def test_foreign_members_look_unknown_in_either_request_position(
+    client_a_admin, client_b_admin, period_data_cleanup,
+):
+    api = client_a_admin
+    _, own = await group_case(api)
+    _, foreign = await group_case(client_b_admin)
+    missing = [{"run_id": str(uuid.uuid4())} for _ in foreign]
+    for action, extra in (("preview", {}), ("finalize", {"preview_digest": "0" * 64})):
+        for reverse in (False, True):
+            foreign_members = [own[0], foreign[0]]
+            missing_members = [own[0], missing[0]]
+            if reverse:
+                foreign_members.reverse()
+                missing_members.reverse()
+            absent = await api.post(f"{GROUP}/{action}", json={"members": foreign_members, **extra})
+            unknown = await api.post(f"{GROUP}/{action}", json={"members": missing_members, **extra})
+            assert absent.status_code == unknown.status_code == 404
+            assert absent.json() == unknown.json()
+    assert [run["status"] for run in await group_runs(api, own)] == ["draft", "draft"]
+    assert [run["status"] for run in await group_runs(client_b_admin, foreign)] == ["draft", "draft"]
+
+
+async def test_group_rejects_different_accounting_scopes_in_one_property(migrator_session, scope_seed, worker_tenant):
+    from tests.test_scope_grants import bind
+
+    api, _ = worker_tenant
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    await bind(migrator_session, ids, scope=ids["first_scope"])
+    first = await add_run(migrator_session, ids, "2025-01-01", "2025-12-31", scope="first_scope")
+    second = await add_run(migrator_session, ids, "2025-01-01", "2025-12-31", scope="second_scope", lease="other_lease")
+    await add_run(migrator_session, ids, "2025-01-01", "2025-12-31", scope="first_scope", status="finalized", successor=first)
+    await add_run(migrator_session, ids, "2025-01-01", "2025-12-31", scope="second_scope", lease="other_lease",
+                  status="finalized", successor=second)
+    await migrator_session.commit()
+    members = [{"run_id": str(first)}, {"run_id": str(second)}]
+    refused = await group_preview(api, members)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "correction_group_mixed"
+    assert [run["status"] for run in await group_runs(api, members)] == ["draft", "draft"]
+
+
+@pytest.mark.parametrize("explicit_zero", [False, True])
+async def test_group_distinguishes_an_omitted_manual_amount_from_explicit_zero(
+    client_a_admin, period_data_cleanup, explicit_zero,
+):
+    api = client_a_admin
+    house, members = await group_case(api, tenants=(2, 0), replacements=("0.00" if explicit_zero else None, "80.00"))
+    if explicit_zero:
+        # A nonzero vacancy allocation gives the engine distributable weights.
+        # The zero on the tenants' flat must still be compared with the 80,00.
+        members[0]["manual_amounts"].append({**members[0]["manual_amounts"][0],
+                                             "unit_id": house["units"][1]["id"], "amount": "0.01"})
+    preview = await group_preview(api, members)
+    if explicit_zero:
+        assert preview.status_code == 422, preview.text
+        assert preview.json()["detail"]["code"] == "manual_amount_differs_across_statements"
+    else:
+        assert preview.status_code == 200, preview.text
+        result = await group_finalize(api, members, preview.json()["preview_digest"])
+        assert result.status_code == 200, result.text
+        assert [Decimal(run["total_cost"]) for run in await group_runs(api, members)] == [Decimal(0), Decimal("40.33")]

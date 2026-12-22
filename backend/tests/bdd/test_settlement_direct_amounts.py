@@ -301,3 +301,91 @@ def unchanged_after_reclassification_refusal(world, house):
     replacement = world.look(world.actor, f"/api/settlements/{house['replacement']}").json()
     assert (replacement["status"], replacement["total_cost"], replacement["lines"]) == ("draft", None, [])
     assert [costs_of(world, house, tenant)[0] for tenant in (1, 2)] == house["originals"]
+
+
+@given(parsers.parse("the cost is corrected to {amount:d} euros"))
+def reduce_cost(world, house, amount):
+    house["latest"] = world.run(correct_cost(world.actor, house["cost"], gross_amount=f"{amount}.00"))
+
+
+@given("corrections of both statements are created")
+def prepare_linked_corrections(world, house):
+    house["members"] = []
+    for row in house["rows"][:2]:
+        answer = world.act("POST", f"/api/settlements/{row['run']['id']}/correction")
+        assert answer.status_code == 201, world.describe_response()
+        run = answer.json()
+        world.run(attest_statement(world.actor, run))
+        house["members"].append({"run_id": run["id"], **amounts_body(house, [(0, "80.00")], cost=house["latest"])})
+    house["originals"] = [costs_of(world, house, tenant)[0] for tenant in (1, 2)]
+
+
+@when("the manager attempts to finalize each correction separately")
+def finalize_separately(world, house):
+    house["refusals"] = [world.act("POST", f"/api/settlements/{member['run_id']}/finalize",
+                                  json={"manual_amounts": member["manual_amounts"]})
+                         for member in house["members"]]
+
+
+@then("both separate finalizations are refused and show the previous amount of 100 euros for the flat")
+def both_refused(world, house):
+    for answer in house["refusals"]:
+        different_manual_amount(world, {**house, "answer": answer}, 100)
+
+
+@when("the manager reviews and finalizes both corrections together")
+def finalize_group(world, house):
+    body = {"members": house["members"]}
+    preview = world.act("POST", "/api/settlements/correction-group/preview", json=body)
+    assert preview.status_code == 200, world.describe_response()
+    house["answer"] = world.act("POST", "/api/settlements/correction-group/finalize",
+                               json={**body, "preview_digest": preview.json()["preview_digest"]})
+
+
+@then("the replacements are finalized at 39.67 euros and 40.33 euros and both originals remain frozen")
+def group_finalized(world, house):
+    assert house["answer"].status_code == 200, world.describe_response()
+    for member, amount in zip(house["members"], ("39.67", "40.33")):
+        run = world.look(world.actor, f"/api/settlements/{member['run_id']}").json()
+        assert (run["status"], Decimal(run["total_cost"])) == ("finalized", Decimal(amount))
+    assert [costs_of(world, house, tenant)[0] for tenant in (1, 2)] == house["originals"]
+
+
+@given("the manager reviews the group of corrections")
+def review_correction_group(world, house):
+    preview = world.act("POST", "/api/settlements/correction-group/preview", json={"members": house["members"]})
+    assert preview.status_code == 200, world.describe_response()
+    house["preview_digest"] = preview.json()["preview_digest"]
+
+
+@when("the second correction's advance payments change before confirmation")
+def group_advance_changes(world, house):
+    from tests.financial_coverage_helpers import attest_fixture
+
+    run_id = house["members"][1]["run_id"]
+    changed = world.act("PATCH", f"/api/settlements/{run_id}/advance-payments",
+                        json={"advance_payments_total": "10.00"})
+    assert changed.status_code == 200, world.describe_response()
+    world.run(attest_fixture(world.actor, "settlement", run_id, {"advance_payments_total": "10.00",
+        "advance_payments_source": "MANUAL", "heating_advance_payments_total": "0.00",
+        "heating_advance_payments_source": "MANUAL"}))
+
+
+@when("the manager confirms the earlier group preview")
+def confirm_stale_group(world, house):
+    house["answer"] = world.act("POST", "/api/settlements/correction-group/finalize",
+                                json={"members": house["members"], "preview_digest": house["preview_digest"]})
+
+
+@then("the confirmation is refused as stale and both corrections remain drafts")
+def stale_group_refused(world, house):
+    assert house["answer"].status_code == 409, world.describe_response()
+    assert house["answer"].json()["detail"]["code"] == "correction_group_stale"
+    for member in house["members"]:
+        run = world.look(world.actor, f"/api/settlements/{member['run_id']}").json()
+        assert (run["status"], run["total_cost"], run["lines"]) == ("draft", None, [])
+
+
+@then("both originals retain their frozen amounts")
+def group_originals_frozen(world, house):
+    assert [costs_of(world, house, tenant)[0] for tenant in (1, 2)] == house["originals"]

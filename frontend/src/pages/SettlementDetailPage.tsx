@@ -1,5 +1,6 @@
 import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
+import { SettlementCorrectionGroup, CorrectionGroupSuccess } from "../components/SettlementCorrectionGroup";
 import { SettlementContext } from "../components/SettlementContext";
 import { settlementContext, settlementUnitLabel } from "../lib/settlementContext";
 import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
@@ -231,6 +232,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
   const { session } = useAuth();
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
 
+  const [corrected, setCorrected] = useState<SettlementRun[]>([]);
   const [run, setRun] = useState<SettlementRun | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
@@ -474,6 +476,10 @@ function SettlementDetail({ runId }: { runId?: string }) {
   }, [reload]);
 
   const records = { properties, leases, units, tenantProfiles, persons };
+  function correctionLabel(item: SettlementRun) {
+    const { tenant, unit, period } = settlementContext(item, records);
+    return `${tenant}, ${unit}, ${period}`;
+  }
   const context = run ? settlementContext(run, records) : null;
 
   function getUnitLabel(id: string): string {
@@ -1045,6 +1051,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
         </h1>
       </div>
 
+      {corrected.some(item => item.id === run.id) && <CorrectionGroupSuccess runs={corrected} label={correctionLabel} />}
       <SettlementContext context={context} propertyId={run.property_id} />
       {isDraft && <p className="settlement-state" role="status">Entwurf gespeichert. {run.lines.length > 0 ? "Die gespeicherte Berechnung steht unten zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
 
@@ -1324,6 +1331,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
             >
               Finalisieren
             </button>
+            {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting}
+              label={correctionLabel} leases={leases} costs={costEntries} costLabel={getCostEntryLabel} notice={FINALIZATION_NOTICE}
+              manual={manualAmounts} external={externalAmounts} onSuccess={items => { setCorrected(items); reload(); }} />}
             {canDelete && (
               <button className="btn btn--danger" onClick={handleDelete} disabled={actionLoading || deleting}>
                 {deleting ? "Wird gelöscht…" : "Entwurf löschen"}

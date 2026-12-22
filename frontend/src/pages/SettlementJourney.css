@@ -55,3 +55,41 @@
   .settlement-journey select::picker(select) { max-width: calc(100vw - 32px); }
   .settlement-journey option { white-space: normal; overflow-wrap: anywhere; }
 }
+
+.today.correction-group {
+  width: min(48rem, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(16px, 3vw, 28px);
+  background: var(--today-base);
+}
+.correction-group h2 { padding-right: 40px; line-height: 1.25; }
+.correction-group p { margin: 0; }
+.correction-group fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  border: 1px solid var(--today-line);
+  padding: 12px;
+}
+.correction-group fieldset[aria-invalid="true"] { border-color: var(--today-red); }
+.correction-group legend { padding-inline: 4px; font-weight: 600; }
+.correction-group label { display: grid; gap: 6px; flex: 1 1 16rem; min-width: 0; }
+.correction-group input { width: 100%; }
+.correction-group .form-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 0; }
+.correction-group table { width: 100%; font-variant-numeric: tabular-nums; }
+.correction-group :is(th, td) { padding: 8px; border-bottom: 1px solid var(--today-line); text-align: left; }
+.correction-group td:not(:first-child) { white-space: nowrap; }
+.correction-group td:last-child { background: var(--today-panel); font-weight: 600; }
+.correction-group .dialog-close { min-width: 44px; top: 8px; right: 8px; }
+.correction-group .dialog-close:hover { background: var(--today-panel); }
+.correction-group button:enabled:active { filter: brightness(.9); }
+@media (max-width: 680px) {
+  .correction-group :is(table, tbody, tr, td) { display: block; }
+  .correction-group thead { position: absolute; clip-path: inset(50%); }
+  .correction-group td::before { content: attr(data-label); display: block; color: var(--today-muted-ink); font-weight: 400; }
+  .correction-group .form-actions .btn { width: 100%; }
+}
