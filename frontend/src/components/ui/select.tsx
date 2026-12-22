@@ -104,8 +104,13 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   const anchor = required > below ? labelTop(button, rect.top, listLeft, listLeft + width) : rect.top;
   const above = Math.max(0, Math.min(viewBottom, anchor) - listGap - viewTop);
   const flip = required > below && above > below;
-  if ((flip ? above : below) <= 0) return false;
-  list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
+  const available = flip ? above : below;
+  const listStyle = getComputedStyle(list);
+  const padding = (parseFloat(listStyle.paddingTop) || 0) + (parseFloat(listStyle.paddingBottom) || 0);
+  const rowSpace = available - 2 * list.clientTop - padding;
+  if (available <= 0 || !Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))
+    .some(row => row.getBoundingClientRect().height <= rowSpace)) return false;
+  list.style.maxHeight = `min(20rem, ${available}px)`;
   list.style.top = `${flip ? Math.min(viewBottom, anchor) - listGap - list.getBoundingClientRect().height : Math.max(viewTop, rect.bottom + listGap)}px`;
   list.scrollTop = scrollTop;
   return true;
@@ -135,6 +140,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const [implicitLabel, setImplicitLabel] = useState<string>();
   const search = useRef({ text: "", time: 0 });
   const pointer = useRef<"mouse" | "touch" | null>(null);
+  const listPointer = useRef<{ x: number; y: number; ownsHighlight: boolean } | null>(null);
   const labelClick = useRef(false);
   const invalidFocusTimer = useRef<number>(0);
 
@@ -180,7 +186,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         if (event.defaultPrevented) return;
         sync();
         setInvalid(false);
-        setOpen(false);
+        close();
       }, 0);
     };
     form.addEventListener("reset", reset);
@@ -224,6 +230,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
 
   function close() {
     search.current = { text: "", time: 0 };
+    listPointer.current = null;
     setOpen(false);
   }
 
@@ -258,6 +265,12 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     if (button.current?.matches(":disabled")) return;
     setActive(index);
     setOpen(true);
+  }
+
+  function activatePointerRow(target: Element | null) {
+    const row = target?.closest<HTMLElement>('[role="option"]');
+    if (!row || !list.current?.contains(row) || row.getAttribute("aria-disabled") === "true") return;
+    setActive(Number(row.dataset.index));
   }
 
   useLayoutEffect(() => {
@@ -302,6 +315,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     if (!open || !list.current || !button.current) return;
     const popup = list.current;
     if (!positionList(button.current, popup)) { close(); return; }
+    // Pointer-driven activation follows scrolling; only keyboard navigation
+    // should scroll the active row into view.
+    if (listPointer.current?.ownsHighlight) return;
     const row = document.getElementById(`${uid}-option-${active}`);
     if (row) {
       const bounds = popup.getBoundingClientRect();
@@ -368,17 +384,20 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         break;
       }
     }
+    if (listPointer.current) listPointer.current.ownsHighlight = false;
     event.preventDefault();
   }
 
   function renderOption(option: (typeof snapshot.options)[number]) {
     const selected = snapshot.selected === option.index;
     return <span key={option.index} id={`${uid}-option-${option.index}`} role="option" aria-selected={selected}
-      aria-disabled={option.disabled || undefined} data-active={active === option.index}
-      className="ui-select-option" onPointerMove={event => {
-        if (event.pointerType !== "touch" && !option.disabled && active !== option.index) setActive(option.index);
-      }} onPointerDown={event => {
-        if (event.pointerType === "mouse") event.preventDefault();
+      aria-disabled={option.disabled || undefined} data-active={active === option.index} data-index={option.index}
+      className="ui-select-option" onPointerDown={event => {
+        if (event.pointerType === "mouse") {
+          event.preventDefault();
+          listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
+          if (!option.disabled) setActive(option.index);
+        } else listPointer.current = null;
       }} onClick={event => {
         event.preventDefault();
         if (!option.disabled) {
@@ -453,7 +472,19 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         }
       }}>{children}</select>
     {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
-      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
+      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list"
+      onPointerMove={event => {
+        if (event.pointerType === "touch") { listPointer.current = null; return; }
+        const { clientX: x, clientY: y } = event;
+        const previous = listPointer.current;
+        if (previous?.x === x && previous.y === y) return;
+        listPointer.current = { x, y, ownsHighlight: true };
+        if (event.target instanceof Element) activatePointerRow(event.target);
+      }} onPointerLeave={() => { listPointer.current = null; }}
+      onScroll={() => {
+        const coordinates = listPointer.current;
+        if (coordinates?.ownsHighlight) activatePointerRow(document.elementFromPoint(coordinates.x, coordinates.y));
+      }} onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
       {snapshot.options.map((option, index) => {
         if (option.group === -1) return renderOption(option);
         if (snapshot.options[index - 1]?.group === option.group) return null;

@@ -34,6 +34,7 @@
   --ui-input: 215 20% 56%;
   --ring: 221 72% 46%;
   --radius: 0.65rem;
+  --field-caption-gap: 8px;
   --sidebar-foreground: 214 22% 88%;
   --sidebar-accent: 221 64% 54%;
 
@@ -220,7 +221,7 @@
 .theme-save-row p { font-size: .85rem; color: hsl(var(--muted-foreground)); }
 .property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: 25px; }
 .list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
-.list-search label { display: grid; gap: 7px; flex: 1; min-width: min(100%,200px); font-size: .82rem; font-weight: 500; }
+.list-search label { display: grid; flex: 1; min-width: min(100%,200px); font-size: .82rem; font-weight: 500; }
 .list-search :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .list-search .ui-select { width: 100%; }
 .property-page-header h1 { margin: 0; }
 .property-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
@@ -608,6 +609,30 @@ code {
   min-width: 0;
 }
 
+/* A field caption leaves room for the focus outline in either orientation.
+   These selectors address the visible select wrapper and native text fields. */
+label:has(> :where(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea)):not(.flex, .inline-flex, .today-property, .today-search) {
+  display: grid;
+  min-width: 0;
+}
+.form-grid label,
+label:has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea)):not(.today-search),
+.search-choice, .property-selector, .public-auth-field, .declaration-publication-field,
+.review-decision, .review-reason,
+:is(.grid, .flex, .inline-grid, .inline-flex):has(> label ~ :where(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea)) {
+  gap: var(--field-caption-gap);
+}
+/* Loose sibling captions may be inline or wrap above the next field. */
+label:has(+ :where(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea)):not(:where(:is(.search-choice, .property-selector, .public-auth-field, .declaration-publication-field, .review-decision, .review-reason, .grid, .flex, .inline-grid, .inline-flex) > label)) {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: var(--field-caption-gap);
+  margin-block-end: var(--field-caption-gap);
+}
+fieldset:has(:where(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea)) > legend {
+  margin-block-end: var(--field-caption-gap);
+}
+
 .form-grid :is(label, .search-choice, .property-selector) {
   min-width: 0;
   display: flex;
@@ -615,7 +640,6 @@ code {
   font-size: 0.82rem;
   font-weight: 500;
   color: hsl(var(--foreground));
-  gap: 0.35rem;
 }
 
 .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
@@ -638,19 +662,15 @@ code {
 
 .search-choice, .property-selector {
   display: grid;
-  gap: 0.35rem;
   border: 0;
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-.property-selector, .form-grid .property-selector { gap: 8px; }
-.property-selector > label, .form-grid .property-selector > label { display: grid; gap: 8px; }
 .search-choice :is(legend, label) {
   font-size: 0.82rem;
   font-weight: 500;
 }
-.search-choice legend { margin-bottom: 0.35rem; }
 
 .form-full-width {
   grid-column: 1 / -1;
@@ -732,7 +752,7 @@ code {
   display: block;
   font-size: 0.875rem;
   font-weight: 500;
-  margin-bottom: 0.4rem;
+  margin-bottom: var(--field-caption-gap);
 }
 
 .declaration-import-section :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {
@@ -925,7 +945,7 @@ code {
 .candidate-decision label {
   font-size: 0.875rem;
   font-weight: 500;
-  margin: 0.65rem 0 0.35rem;
+  margin-block-start: 0.65rem;
 }
 
 .candidate-decision textarea {
@@ -955,10 +975,10 @@ code {
   border: 0;
 }
 
-.declaration-publication-audience legend { font-weight: 600; margin-bottom: 0.5rem; }
+.declaration-publication-audience legend { font-weight: 600; margin-bottom: var(--field-caption-gap); }
 .declaration-publication-choice { display: flex; align-items: baseline; gap: 0.5rem; }
 .declaration-publication-choice input { flex: none; }
-.declaration-publication-field { display: grid; gap: 0.35rem; }
+.declaration-publication-field { display: grid; }
 .declaration-publication-field :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .declaration-publication-field textarea {
   width: 100%;
@@ -1100,7 +1120,7 @@ code {
 .link-button { background: none; border: 0; color: var(--color-primary); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 
 .knowledge-search-label,
-.knowledge-question-form label { display: grid; gap: 0.35rem; font-weight: 600; }
+.knowledge-question-form label { display: grid; font-weight: 600; }
 .knowledge-search-label :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .knowledge-question-form textarea { width: 100%; }
 .knowledge-question-form { display: grid; gap: 0.75rem; }
@@ -1221,7 +1241,7 @@ code {
 .scope-setup .form-grid input[type="checkbox"] { width: auto; }
 
 .source-admission-review .review-decision,
-.source-admission-review .review-reason { display: grid; gap: 0.5rem; margin-block: 1rem; }
+.source-admission-review .review-reason { display: grid; margin-block: 1rem; }
 .source-admission-review textarea,
 .source-admission-review :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) {
   min-width: 0;

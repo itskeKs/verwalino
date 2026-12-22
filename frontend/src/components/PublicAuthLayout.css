@@ -96,7 +96,6 @@
 }
 .public-auth .public-auth-field {
   display: grid;
-  gap: 8px;
   min-width: 0;
 }
 .public-auth :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {

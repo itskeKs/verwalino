@@ -8,7 +8,7 @@
 .settlement-journey .settlement-state { margin: 0.75rem 0 1rem; }
 .settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
 .settlement-context h4 { margin-top: 1rem; }
-.settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; gap: .35rem; margin-block: .75rem; }
+.settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; margin-block: .75rem; }
 .today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
 .settlement-journey :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), textarea) { min-height: 44px; }
 .settlement-journey :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), textarea) { min-width: 0; max-width: 100%; border-radius: 0; }

@@ -10,6 +10,16 @@ const styles = import.meta.glob<string>("../**/*.css", {
 const sharedField = /:is\(input(?:\[type="search"\])?,\s*:where\(\.ui-select-trigger,\s*\.ui-select-carrier\)\)/g;
 const field = /(?:^|[\s,(>+~])(?:input|\.ui-select-trigger|\.ui-select-carrier)(?=$|[\s,.:#[)>+~])/i;
 
+const textControl = 'input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), .ui-select, textarea';
+const stackedParents = '.search-choice, .property-selector, .public-auth-field, .declaration-publication-field, .review-decision, .review-reason';
+const layoutParents = '.grid, .flex, .inline-grid, .inline-flex';
+const wrappingLayout = `label:has(> :where(${textControl})):not(.flex, .inline-flex, .today-property, .today-search)`;
+const wrappingGap = `label:has(> :is(${textControl})):not(.today-search)`;
+const siblingGap = `:is(${layoutParents}):has(> label ~ :where(${textControl}))`;
+const siblingMargin = `label:has(+ :where(${textControl})):not(:where(:is(${stackedParents}, ${layoutParents}) > label))`;
+const legendMargin = `fieldset:has(:where(${textControl})) > legend`;
+const captionSelectors = new Set([wrappingLayout, wrappingGap, siblingGap, siblingMargin, legendMargin]);
+
 // Native-only control types, ancestor queries and the
 // implementation of the custom select itself are deliberate exceptions.
 const exceptions: Record<string, string> = {
@@ -37,6 +47,8 @@ const exceptions: Record<string, string> = {
 };
 
 function unsharedField(path: string, selector: string) {
+  // Caption layout styles match the wrapper, not the two elements inside it.
+  if (path === '../index.css' && captionSelectors.has(selector)) return false;
   const remaining = selector.replace(sharedField, "").replace(/:not\(:where\(\.ui-select-trigger\)\)/g, "");
   return field.test(remaining) && !exceptions[`${path} | ${selector}`];
 }
@@ -76,11 +88,48 @@ it("gives grouped property searches the same inherited typography as form labels
   expect(declarations).toMatchObject({ "font-size": "0.82rem", "font-weight": "500" });
 });
 
-it("keeps search label spacing at 8px inside forms as well as standalone", () => {
-  const declarations: Record<string, string> = {};
-  postcss.parse(styles["../index.css"]).walkRules(rule => {
-    if (!rule.selectors.includes('.form-grid .property-selector > label')) return;
-    rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
-  });
-  expect(declarations.gap).toBe("8px");
+it("keeps a shared eight-pixel caption clearance and rejects narrower local field gaps", () => {
+  const violations: string[] = [];
+  const captions = /(?:^|[\s,.>+~(])(?:label|legend|search-choice|property-selector|public-auth-field|declaration-publication-field|knowledge-search-label|today-property|review-decision|review-reason|weg-paid-owner)(?=$|[\s,.:#[)>+~])/;
+  function tooSmall(value: string) {
+    const match = /^(-?\d*\.?\d+)(px|rem)?$/.exec(value);
+    return match && Number(match[1]) * (match[2] === 'rem' ? 15 : 1) < 8;
+  }
+  for (const [path, css] of Object.entries(styles)) {
+    postcss.parse(css).walkRules(rule => {
+      if (!captions.test(rule.selector) || /checkbox|radio/.test(rule.selector) && !rule.selector.includes('.ui-select')) return;
+      rule.walkDecls(/^(?:gap|row-gap|column-gap)$/, declaration => {
+        if (declaration.value === 'var(--field-caption-gap)') return;
+        if (declaration.value.split(/\s+/).some(tooSmall)) violations.push(`${path}:${rule.source?.start?.line} | ${rule.selector} ${declaration.prop}: ${declaration.value}`);
+      });
+      // These captions either sit outside the field's layout box or precede a
+      // separate control. Reject local right/bottom resets of their clearance.
+      if (!/\b(?:label|legend)\b/.test(rule.selector)) return;
+      rule.walkDecls(/^margin(?:-(?:inline|block)(?:-end)?|-right|-bottom)?$/, declaration => {
+        const values = declaration.value.split(/\s+/);
+        const ends = declaration.prop === 'margin' ? [values[1] ?? values[0], values[2] ?? values[0]]
+          : [values.at(-1)!];
+        if (ends.some(tooSmall)) violations.push(`${path}:${rule.source?.start?.line} | ${rule.selector} ${declaration.prop}: ${declaration.value}`);
+      });
+    });
+  }
+  expect(violations).toEqual([]);
+  const index = postcss.parse(styles['../index.css']);
+  let token = '';
+  index.walkDecls('--field-caption-gap', declaration => { token = declaration.value; });
+  expect(token).toBe('8px');
+  const declarations = (selector: string) => {
+    const result: Record<string, string> = {};
+    index.walkRules(rule => {
+      if (rule.selectors.includes(selector)) rule.walkDecls(declaration => { result[declaration.prop] = declaration.value; });
+    });
+    return result;
+  };
+  const gap = 'var(--field-caption-gap)';
+  expect(declarations(wrappingLayout)).toMatchObject({ display: 'grid' });
+  for (const selector of [wrappingGap, siblingGap, '.form-grid label', ...stackedParents.split(', ')]) {
+    expect(declarations(selector), selector).toMatchObject({ gap });
+  }
+  expect(declarations(siblingMargin)).toMatchObject({ display: 'inline-block', 'margin-block-end': gap, 'margin-inline-end': gap });
+  expect(declarations(legendMargin)).toMatchObject({ 'margin-block-end': gap });
 });

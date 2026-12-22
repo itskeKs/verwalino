@@ -509,6 +509,26 @@ describe("shared select", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
+  it.each([[43, false], [44, true]])("requires room for a complete row including the list border (%i px)", (room, opens) => {
+    vi.stubGlobal("innerHeight", 800);
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { width: 360, height: 40 + 32 + room * 2, offsetLeft: 0, offsetTop: 450 }));
+    render(<Select aria-label="Haus">{options}</Select>);
+    const trigger = field();
+    vi.spyOn(HTMLElement.prototype, "clientTop", "get").mockReturnValue(1);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 466 + room, 280, 40);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(30, 0, 280, 212);
+      if (this.getAttribute("role") === "option") {
+        const index = Array.from(this.parentElement!.children).indexOf(this);
+        // The first option wraps. A shorter complete option can still fit.
+        return new DOMRect(30, index === 0 ? 1 : 61 + (index - 1) * 42, 280, index === 0 ? 60 : 42);
+      }
+      return new DOMRect();
+    });
+    key("Enter");
+    expect(trigger).toHaveAttribute("aria-expanded", String(opens));
+  });
+
   it("moves the single active state on pointer movement without changing selection", () => {
     render(<Select aria-label="Haus">{options}</Select>);
     key("Enter");
@@ -523,6 +543,53 @@ describe("shared select", () => {
     key("ArrowDown");
     expect(other).toHaveAttribute("data-active", "false");
     expect(selected).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("forgets the pointer position when a form reset closes the list", async () => {
+    render(<form><Select aria-label="Haus">{options}</Select></form>);
+    const hover = () => fireEvent.pointerMove(screen.getByRole("option", { name: "Ährenweg" }),
+      { pointerType: "mouse", clientX: 75, clientY: 100 });
+    key("Enter");
+    hover();
+    await act(async () => carrier().form!.reset());
+    await waitFor(() => expect(field()).toHaveAttribute("aria-expanded", "false"));
+    key("Enter");
+    hover();
+    expect(active()).toHaveTextContent("Ährenweg");
+  });
+
+  it("tracks the row under a stationary pointer on list scroll, keeping keyboard ownership until actual pointer movement", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    const linden = screen.getByRole("option", { name: "Lindenhof 3" });
+    const aehren = screen.getByRole("option", { name: "Ährenweg" });
+    const amsel = screen.getByRole("option", { name: "Amselweg" });
+    const hit = vi.fn((): Element => aehren.firstElementChild!);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hit });
+    try {
+      fireEvent.pointerMove(linden, { pointerType: "mouse", clientX: 75, clientY: 100 });
+      expect(active()).toBe(linden);
+      list.scrollTop = 42;
+      fireEvent.scroll(list);
+      expect(hit).toHaveBeenCalledWith(75, 100);
+      expect(active()).toBe(aehren);
+      expect(carrier()).toHaveValue("");
+      key("End");
+      fireEvent.scroll(list);
+      fireEvent.pointerMove(aehren, { pointerType: "mouse", clientX: 75, clientY: 100 });
+      expect(active()).toBe(amsel);
+      fireEvent.pointerDown(aehren, { pointerType: "mouse", clientX: 75, clientY: 100 });
+      expect(active()).toBe(aehren);
+      expect(carrier()).toHaveValue("");
+      fireEvent.pointerMove(linden, { pointerType: "mouse", clientX: 76, clientY: 100 });
+      expect(active()).toBe(linden);
+      fireEvent.pointerLeave(list, { pointerType: "mouse", clientX: 10, clientY: 100 });
+      fireEvent.scroll(list);
+      expect(active()).toBe(linden);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   it.each([
