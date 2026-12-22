@@ -6,15 +6,24 @@
   vertical-align: middle;
 }
 
+/* The table owns horizontal overflow; use the carrier's natural width there. */
+td > .ui-select {
+  min-width: max-content;
+}
+
 .ui-select > select {
-  display: none;
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .ui-select-trigger {
+  grid-area: 1 / 1;
+  contain: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .5rem;
+  gap: 0;
   width: 100%;
   min-width: 0;
   text-align: left;
@@ -65,9 +74,11 @@
   inset: auto;
   margin: 0;
   z-index: 60;
+  width: max-content;
   max-width: calc(100vw - 16px);
   max-height: 20rem;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   border: 1px solid hsl(var(--ui-input));
   border-radius: calc(var(--radius) - 4px);
@@ -91,12 +102,27 @@
   overflow-wrap: anywhere;
 }
 
+.ui-select-option > span {
+  min-width: 0;
+}
+
 .ui-select-option svg {
   flex: none;
 }
 
+.ui-select-option[aria-selected="false"] svg {
+  visibility: hidden;
+}
+
+.ui-select-option[aria-selected="true"] {
+  font-weight: 600;
+}
+
+.ui-select-option[data-active="true"] {
+  box-shadow: inset 3px 0 hsl(var(--ring));
+}
+
 .ui-select-option[data-active="true"],
-.ui-select-option[aria-selected="true"],
 .ui-select-option:not([aria-disabled="true"]):hover {
   background: hsl(var(--accent));
 }
@@ -104,14 +130,41 @@
 .today .ui-select > button.ui-select-trigger:not(:disabled):hover,
 .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
 .today .ui-select-option[data-active="true"],
-.today .ui-select-option[aria-selected="true"],
 .today .ui-select-option:not([aria-disabled="true"]):hover {
   background: var(--today-selection);
 }
 
 .ui-select-option[aria-disabled="true"] {
-  opacity: .5;
+  color: hsl(var(--muted-foreground));
   cursor: not-allowed;
+}
+
+/* The fades remain visible with overlay scrollbars and disappear at each end. */
+.ui-select-list::before, .ui-select-list::after {
+  content: "";
+  display: block;
+  position: sticky;
+  height: 12px;
+  z-index: 1;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.ui-select-list::before {
+  top: 0;
+  margin-bottom: -12px;
+  background: linear-gradient(hsl(var(--foreground) / .18), transparent);
+}
+
+.ui-select-list::after {
+  bottom: 0;
+  margin-top: -12px;
+  background: linear-gradient(transparent, hsl(var(--foreground) / .18));
+}
+
+.ui-select-list[data-more-above="true"]::before,
+.ui-select-list[data-more-below="true"]::after {
+  visibility: visible;
 }
 
 .ui-select-group {

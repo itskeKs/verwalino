@@ -1115,25 +1115,41 @@ popover and falls back to fixed positioning. Only an open field renders the list
 The carrier determines the selected text, including an empty-value option, which
 has the same ink as every other choice. The button receives the forwarded focus ref.
 
-Closed fields match adjacent inputs in both frames. The arrow has the same inset
-as the label and rotates on opening; a long value truncates with an ellipsis and
-its title contains the full label. Hover, open, focus, disabled (50% opacity) and
-invalid states use the shared tokens. The full-width rows wrap long labels, and
-the selected row has a check mark. Hover and active rows use the accent surface
-(the work overview uses its selection colour). Touch rows are at least 44 px high.
-The list scrolls above 20 rem, fits the viewport with at least 8 px at each side,
-is at least as wide as the field where space permits, flips above when needed,
-and tracks scrolling and resizing. An empty list says „Keine Einträge“.
+Closed fields match adjacent inputs in both frames. A visually hidden native
+carrier shares the trigger's grid cell, sizing inline and table fields by the
+widest option. Fields in stretched form labels fill the available width,
+including the Tasks create/edit dialog. On narrow screens the planned-cost table
+uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
+and rotates on opening; a long value truncates with an ellipsis and its title
+contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
+field states use the shared tokens.
+
+The list uses the trigger's font family and size. Its width fits the longest row,
+with the trigger width as its minimum and the viewport minus 16 px as its maximum.
+Labels wrap at word boundaries; a word longer than the available width may break.
+The selected row has a check mark and weight 600 on the list surface. Hover and
+keyboard-active rows use the accent surface (the work overview uses its selection
+colour); the active row also has a 3 px inset bar in the ring colour. The selected
+and active treatments combine. Disabled row text uses the muted foreground.
+Touch rows are at least 44 px high. The list scrolls above 20 rem and fades at
+edges where more rows are available, even with overlay scrollbars. It maintains
+an 8 px gap from the trigger in either direction, flips above when needed, follows
+scrolling and resizing, and closes without a change when its trigger scrolls out
+of view. An empty list says „Keine Einträge“.
 
 Mouse press and touch tap open the app's list; a label click focuses the field.
+Clicking a group heading or list background leaves the selection and list intact.
 Arrow, Page, Home and End keys move the active row, skipping disabled choices.
 Enter, Space, Alt+Up, Tab and an option click commit; Escape and an outside press
 dismiss without changing the selection. Escape closes the list inside a dialog
 before the dialog itself. Type-ahead folds case and umlauts, cycles on repeated
-letters and resets after 500 ms. A refused required value focuses the field and
-reports „Bitte wählen Sie einen Eintrag aus.“ under it, linked by
-`aria-describedby` and marked invalid until a valid selection. A caller's
-preventing `onInvalid` handler retains control of validation feedback.
+letters and resets after 500 ms. Changes to the available options update the open
+list and clamp its active row to an available choice. Resetting the form restores
+the carrier's selection and clears its validation feedback. Every refused required
+select reports „Bitte wählen Sie einen Eintrag aus.“ under it, linked by
+`aria-describedby` and marked invalid until a valid selection. Focus moves to the
+first invalid control in form order, including native fields. A caller's preventing
+`onInvalid` handler retains control of validation feedback.
 
 The first migration covers „Objekt für Mietkennzahlen“ and „Mietmonat“ in the
 dashboard, „Zuständig“ in the task editor and „Kategorie“ in the economic-plan

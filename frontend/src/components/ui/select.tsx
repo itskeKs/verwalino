@@ -1,11 +1,13 @@
 import {
-  forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState,
+  forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ComponentPropsWithoutRef, type KeyboardEvent,
 } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import "./select.css";
 
-type SelectProps = Omit<ComponentPropsWithoutRef<"select">, "multiple" | "size">;
+type CarrierProps = Pick<ComponentPropsWithoutRef<"select">,
+  "name" | "form" | "value" | "defaultValue" | "autoComplete" | "required" | "onChange" | "onInput" | "onInvalid">;
+type SelectProps = Omit<ComponentPropsWithoutRef<"button">, keyof CarrierProps | "type"> & CarrierProps;
 
 function fold(text: string) {
   return text.toLocaleLowerCase("de").normalize("NFD").replace(/\p{M}/gu, "");
@@ -17,6 +19,7 @@ function readOptions(select: HTMLSelectElement) {
     return {
       index: option.index,
       label: option.label,
+      value: option.value,
       disabled: option.disabled || !!group?.disabled,
       group: group ? Array.from(select.children).indexOf(group) : -1,
       groupLabel: group?.label,
@@ -24,24 +27,61 @@ function readOptions(select: HTMLSelectElement) {
   });
 }
 
+const listGap = 8;
+
+function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
+  // Intersect the trigger with its clipping ancestors and the viewport. A
+  // partially visible trigger still owns its list, a fully scrolled-away one doesn't.
+  if (!rect.width || !rect.height) return true;
+  if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight) return false;
+  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const bounds = parent.getBoundingClientRect();
+    const clips = (overflow: string) => /^(auto|scroll|hidden|clip)$/.test(overflow);
+    if (clips(style.overflowX || style.overflow) && (rect.right <= bounds.left || rect.left >= bounds.right)) return false;
+    if (clips(style.overflowY || style.overflow) && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return false;
+  }
+  return true;
+}
+
+function updateScrollCue(list: HTMLElement) {
+  list.dataset.moreAbove = String(list.scrollTop > 1);
+  list.dataset.moreBelow = String(list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+}
+
 function positionList(button: HTMLButtonElement, list: HTMLElement) {
   const rect = button.getBoundingClientRect();
-  const width = Math.min(rect.width, window.innerWidth - 16);
-  list.style.width = `${width}px`;
+  if (!triggerVisible(button, rect)) return false;
+  const font = getComputedStyle(button);
+  list.style.fontFamily = font.fontFamily;
+  list.style.fontSize = font.fontSize;
+  list.style.lineHeight = font.lineHeight;
+  list.style.minWidth = `${Math.min(rect.width, window.innerWidth - 16)}px`;
+  const scrollTop = list.scrollTop;
   list.style.maxHeight = "20rem";
-  const height = list.getBoundingClientRect().height;
-  const below = Math.max(0, window.innerHeight - rect.bottom - 12);
-  const above = Math.max(0, rect.top - 12);
+  const { width, height } = list.getBoundingClientRect();
+  const below = Math.max(0, window.innerHeight - rect.bottom - listGap - 8);
+  const above = Math.max(0, rect.top - listGap - 8);
   const flip = height > below && above > below;
   list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
   list.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-  list.style.top = `${flip ? rect.top - 4 - list.getBoundingClientRect().height : rect.bottom + 4}px`;
+  list.style.top = `${flip ? rect.top - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
+  list.scrollTop = scrollTop;
+  updateScrollCue(list);
+  return true;
+}
+
+function firstInvalid(select: HTMLSelectElement) {
+  return !select.form || Array.from(select.form.elements).find(control =>
+    "willValidate" in control && control.willValidate && "validity" in control
+    && !(control.validity as ValidityState).valid) === select;
 }
 
 export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select({
   id, className, style, children, disabled, required, tabIndex, title,
   "aria-label": ariaLabel, "aria-labelledby": labelledBy, "aria-describedby": describedBy,
-  "aria-invalid": ariaInvalid, onChange, onInvalid, ...props
+  "aria-invalid": ariaInvalid, name, form, value, defaultValue, autoComplete, onChange, onInput, onInvalid,
+  onFocus, onBlur, onKeyDown, onClick, ...props
 }, ref) {
   const uid = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -56,6 +96,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const search = useRef({ text: "", time: 0 });
   const pointer = useRef<"mouse" | "touch" | null>(null);
   const labelClick = useRef(false);
+  const invalidFocusTimer = useRef<number>(0);
 
   useImperativeHandle(ref, () => button.current!, []);
 
@@ -72,21 +113,44 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       && previous.valid === next.valid && previous.options.length === next.options.length
       && previous.options.every((option, i) => {
         const other = next.options[i];
-        return option.label === other.label && option.disabled === other.disabled
+        return option.label === other.label && option.value === other.value && option.disabled === other.disabled
           && option.group === other.group && option.groupLabel === other.groupLabel;
       }) ? previous : next);
     if (next.valid) setInvalid(false);
   }, []);
 
-  useLayoutEffect(sync, [sync, children, props.value, props.defaultValue, required, disabled, open, snapshot.selected]);
+  useLayoutEffect(sync, [sync, children, value, defaultValue, required, disabled, open, snapshot.selected]);
+
+  useLayoutEffect(() => {
+    if (!carrier.current) return;
+    const observer = new MutationObserver(sync);
+    observer.observe(carrier.current, { childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ["value", "label", "disabled", "selected"] });
+    return () => observer.disconnect();
+  }, [sync]);
 
   useLayoutEffect(() => {
     const form = carrier.current?.form;
     if (!form) return;
-    const reset = () => queueMicrotask(() => sync());
+    let timeout = 0;
+    const reset = (event: Event) => {
+      window.clearTimeout(timeout);
+      // A real reset button can drain microtasks before the reset default action.
+      timeout = window.setTimeout(() => {
+        if (event.defaultPrevented) return;
+        sync();
+        setInvalid(false);
+        setOpen(false);
+      }, 0);
+    };
     form.addEventListener("reset", reset);
-    return () => form.removeEventListener("reset", reset);
-  }, [sync, props.form]);
+    return () => {
+      form.removeEventListener("reset", reset);
+      window.clearTimeout(timeout);
+    };
+  }, [sync, form]);
+
+  useLayoutEffect(() => () => window.clearTimeout(invalidFocusTimer.current), []);
 
   useLayoutEffect(() => {
     // An implicit wrapping label also contains the open list and the validation
@@ -126,7 +190,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   function choose(index: number) {
     const select = carrier.current;
     close();
-    if (!select || index < 0 || select.matches(":disabled") || snapshot.options[index]?.disabled) return;
+    const choice = snapshot.options[index];
+    const option = select?.options[index];
+    if (!select || !choice || choice.disabled || !option || select.matches(":disabled") || option.matches(":disabled")
+        || option.value !== choice.value || option.label !== choice.label) return;
     if (select.selectedIndex !== index) {
       select.selectedIndex = index;
       select.dispatchEvent(new Event("input", { bubbles: true }));
@@ -135,10 +202,17 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     }
   }
 
-  const enabled = snapshot.options.filter(option => !option.disabled).map(option => option.index);
+  const enabled = useMemo(() => snapshot.options.filter(option => !option.disabled).map(option => option.index),
+    [snapshot.options]);
   const first = enabled[0] ?? -1;
   const last = enabled.at(-1) ?? -1;
   const current = enabled.includes(snapshot.selected) ? snapshot.selected : first;
+
+  useLayoutEffect(() => {
+    if (open && !enabled.includes(active)) {
+      setActive(enabled.find(index => index >= active) ?? last);
+    }
+  }, [open, enabled, active, last]);
 
   function show(index = current) {
     if (button.current?.matches(":disabled")) return;
@@ -151,7 +225,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     const popup = list.current;
     const trigger = button.current;
     if (typeof popup.showPopover === "function") popup.showPopover();
-    const update = () => positionList(trigger, popup);
+    const update = () => { if (!positionList(trigger, popup)) close(); };
+    const onScroll = (event: Event) => { if (event.target !== popup) update(); };
     update();
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
@@ -164,13 +239,14 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       }
     };
     document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", update);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
     observer?.observe(trigger);
+    observer?.observe(popup);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", update);
       observer?.disconnect();
       if (typeof popup.hidePopover === "function") popup.hidePopover();
@@ -178,8 +254,18 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   }, [open]);
 
   useLayoutEffect(() => {
-    if (open) document.getElementById(`${uid}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
-  }, [open, active, uid]);
+    if (!open || !list.current || !button.current) return;
+    const popup = list.current;
+    if (!positionList(button.current, popup)) { close(); return; }
+    const row = document.getElementById(`${uid}-option-${active}`);
+    if (row) {
+      const bounds = popup.getBoundingClientRect();
+      const target = row.getBoundingClientRect();
+      if (target.top < bounds.top) popup.scrollTop += target.top - bounds.top;
+      if (target.bottom > bounds.bottom) popup.scrollTop += target.bottom - bounds.bottom;
+    }
+    updateScrollCue(popup);
+  }, [open, active, uid, snapshot.options]);
 
   function handleKey(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.currentTarget.matches(":disabled")) return;
@@ -254,20 +340,30 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           choose(option.index);
         }
       }}>
-      <span>{option.label}</span>{selected && <Check size="1em" aria-hidden="true" />}
+      <span>{option.label}</span><Check size="1em" aria-hidden="true" />
     </span>;
   }
 
   const description = [describedBy, invalid && `${uid}-error`].filter(Boolean).join(" ") || undefined;
 
   return <span ref={wrapper} className={`ui-select ${className ?? ""}`} style={style}>
-    <button ref={button} id={id} type="button" className="ui-select-trigger" role="combobox"
+    <button {...props} ref={button} id={id} type="button" className="ui-select-trigger" role="combobox"
       aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${uid}-list` : undefined}
       aria-activedescendant={open && active >= 0 ? `${uid}-option-${active}` : undefined}
       aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} aria-describedby={description}
-      aria-required={required || undefined} aria-invalid={invalid || ariaInvalid} disabled={disabled} tabIndex={tabIndex} title={title}
-      onKeyDown={handleKey} onPointerDown={event => {
-        if (event.button !== 0 || event.currentTarget.matches(":disabled")) return;
+      aria-required={required || props["aria-required"]} aria-invalid={invalid || ariaInvalid} disabled={disabled} tabIndex={tabIndex} title={title}
+      onFocus={onFocus} onKeyDown={event => {
+        // Radix cancels dialog dismissal in capture. Give the caller a separate
+        // cancellation decision for the list without changing the native event.
+        const key: typeof event = open && event.key === "Escape" && event.defaultPrevented
+          && event.currentTarget.closest("[role=dialog]")
+          ? Object.assign(Object.create(event), { defaultPrevented: false, isDefaultPrevented: () => false })
+          : event;
+        onKeyDown?.(key);
+        if (!key.defaultPrevented) handleKey(event);
+      }} onPointerDown={event => {
+        props.onPointerDown?.(event);
+        if (event.defaultPrevented || event.button !== 0 || event.currentTarget.matches(":disabled")) return;
         pointer.current = event.pointerType === "touch" || event.pointerType === "pen" ? "touch" : "mouse";
         if (pointer.current === "mouse") {
           event.preventDefault();
@@ -275,33 +371,43 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           if (open) close();
           else show();
         }
-      }} onPointerCancel={() => { pointer.current = null; }} onClick={event => {
+      }} onPointerCancel={event => { pointer.current = null; props.onPointerCancel?.(event); }} onClick={event => {
+        onClick?.(event);
         // Mouse presses already toggle the list. A forwarded label activation
         // only focuses; a direct synthetic click (e.g. assistive technology)
         // and a touch tap toggle on click.
-        if (!labelClick.current && (pointer.current !== "mouse" || event.detail === 0)) {
+        if (!event.defaultPrevented && !labelClick.current && (pointer.current !== "mouse" || event.detail === 0)) {
           if (open) close();
           else show();
         }
         labelClick.current = false;
         pointer.current = null;
         event.currentTarget.focus({ preventScroll: true });
-      }} onBlur={() => { if (open) close(); }}>
+      }} onBlur={event => { onBlur?.(event); if (open) close(); }}>
       <span className="ui-select-value" title={snapshot.label}>{snapshot.label}</span>
       <ChevronDown size="1em" className="ui-select-arrow" aria-hidden="true" />
     </button>
-    <select {...props} ref={carrier} hidden aria-hidden="true" tabIndex={-1}
+    {/* The carrier owns form association, values, constraints and native input/change/invalid events. */}
+    <select ref={carrier} name={name} form={form} value={value} defaultValue={defaultValue} autoComplete={autoComplete} onInput={onInput} aria-hidden="true" tabIndex={-1}
       disabled={disabled} required={required} onChange={event => { onChange?.(event); sync(); }}
       onInvalid={event => {
         onInvalid?.(event);
         if (!event.defaultPrevented) {
           event.preventDefault();
           setInvalid(true);
-          button.current?.focus();
+          if (firstInvalid(event.currentTarget)) {
+            button.current?.focus();
+            // Native validation may focus a later uncancelled native field.
+            // Restore DOM-order focus after the validation task completes.
+            window.clearTimeout(invalidFocusTimer.current);
+            invalidFocusTimer.current = window.setTimeout(() => {
+              if (carrier.current && firstInvalid(carrier.current) && !carrier.current.validity.valid) button.current?.focus();
+            }, 0);
+          }
         }
       }}>{children}</select>
     {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
-      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()}>
+      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()} onScroll={event => updateScrollCue(event.currentTarget)}>
       {snapshot.options.map((option, index) => {
         if (option.group === -1) return renderOption(option);
         if (snapshot.options[index - 1]?.group === option.group) return null;

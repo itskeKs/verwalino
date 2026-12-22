@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { Select } from "./select";
+import css from "./select.css?raw";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./dialog";
 
 const options = <>
@@ -212,8 +213,168 @@ describe("shared select", () => {
     key("Enter"); key("ArrowDown"); key("Enter");
     expect(field()).toHaveTextContent("Lindenhof 3");
     await act(async () => carrier().form!.reset());
+    await waitFor(() => expect(field()).toHaveTextContent("Alle Objekte"));
     expect(carrier()).toHaveValue("");
     expect(field()).toHaveTextContent("Alle Objekte");
+  });
+
+  it("keeps a native sizing carrier in the same grid cell as the trigger", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    expect(carrier()).not.toHaveAttribute("hidden");
+    expect(css).toMatch(/\.ui-select > select\s*\{[^}]*visibility:\s*hidden/);
+    expect(css).toMatch(/\.ui-select > select\s*\{[^}]*pointer-events:\s*none/);
+    expect(css).toMatch(/grid-area:\s*1 \/ 1/);
+  });
+
+  it("distinguishes selected, active and hovered options in the stylesheet", () => {
+    expect(css).toMatch(/\.ui-select-option\[aria-selected="true"\]\s*\{[^}]*font-weight:\s*600/);
+    expect(css).toMatch(/\.ui-select-option\[data-active="true"\]\s*\{[^}]*box-shadow:\s*inset 3px 0/);
+    expect(css).toMatch(/width:\s*max-content/);
+  });
+
+  it("reports every invalid select and focuses the first in form order", () => {
+    render(<form><Select required aria-label="First">{options}</Select><Select required aria-label="Second">{options}</Select><button>Speichern</button></form>);
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+    expect(screen.getByRole("combobox", { name: "First" })).toHaveFocus();
+  });
+
+  it("does not steal focus from an earlier invalid native input", () => {
+    render(<form><input required aria-label="First"/><Select required aria-label="Second">{options}</Select><button>Speichern</button></form>);
+    screen.getByRole("textbox").focus();
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("updates after clicking the real reset button", async () => {
+    render(<form><Select defaultValue="" aria-label="Haus">{options}</Select><button type="reset">Reset</button></form>);
+    key("Enter"); key("ArrowDown"); key("Enter");
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(field()).toHaveTextContent("Alle Objekte"));
+    expect(carrier()).toHaveValue("");
+  });
+
+  it("reads the reset value after the reset event's default action", async () => {
+    render(<form><Select defaultValue="" aria-label="Haus">{options}</Select></form>);
+    key("Enter"); key("ArrowDown"); key("Enter");
+    await act(async () => {
+      fireEvent(carrier().form!, new Event("reset", { bubbles: true }));
+      // Browsers may drain microtasks before the reset event's default action.
+      await Promise.resolve();
+      carrier().selectedIndex = 0;
+    });
+    await waitFor(() => expect(field()).toHaveTextContent("Alle Objekte"));
+  });
+
+  it("clamps the active row when options shrink and never commits a missing index", () => {
+    const changed = vi.fn();
+    const { rerender } = render(<Select aria-label="Haus" onChange={changed}>{options}</Select>);
+    key("End");
+    rerender(<Select aria-label="Haus" onChange={changed}><option value="">Alle Objekte</option><option value="l">Lindenhof 3</option></Select>);
+    expect(active()).toHaveTextContent("Lindenhof 3");
+    key("Enter");
+    expect(carrier()).toHaveValue("l");
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it("follows live option mutations and refuses a stale commit before observation", async () => {
+    const changed = vi.fn();
+    render(<Select aria-label="Haus" onChange={changed}>{options}</Select>);
+    key("End");
+    carrier().length = 3;
+    await waitFor(() => expect(active()).toHaveTextContent("Lindenhof 3"));
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    carrier().length = 1;
+    key("Enter");
+    expect(carrier()).toHaveValue("");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("restores first invalid custom focus after a later native invalid control takes it", async () => {
+    render(<form><Select required aria-label="First">{options}</Select><input required aria-label="Second"/><button>Speichern</button></form>);
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    screen.getByRole("textbox").focus();
+    await waitFor(() => expect(field()).toHaveFocus());
+  });
+
+  it("ignores group heading and list background clicks inside a wrapping label", async () => {
+    render(<label>Haus<Select><optgroup label="Nord"><option>A</option></optgroup></Select></label>);
+    key("Enter");
+    await userEvent.click(screen.getByText("Nord"));
+    expect(screen.getByRole("listbox")).toBeVisible();
+    await userEvent.click(screen.getByRole("listbox"));
+    expect(screen.getByRole("listbox")).toBeVisible();
+  });
+
+  it("forwards button props and lets the caller cancel keyboard handling", () => {
+    const onFocus = vi.fn(); const onBlur = vi.fn(); const onClick = vi.fn();
+    const onKeyDown = vi.fn((event: React.KeyboardEvent) => event.preventDefault());
+    render(<Select aria-label="Haus" autoFocus title="Hinweis" aria-details="extra" data-testid="field" onFocus={onFocus} onBlur={onBlur} onClick={onClick} onKeyDown={onKeyDown}>{options}</Select>);
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveAttribute("title", "Hinweis");
+    expect(field()).toHaveAttribute("aria-details", "extra");
+    expect(field()).toBe(screen.getByTestId("field"));
+    expect(onFocus).toHaveBeenCalledOnce();
+    key("Enter");
+    expect(onKeyDown).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(field());
+    expect(onClick).toHaveBeenCalledOnce();
+    field().blur();
+    expect(onBlur).toHaveBeenCalledOnce();
+  });
+
+  it("lets a caller keep the list open on Escape inside a dialog", () => {
+    render(<Dialog open><DialogContent><DialogTitle>Dialog</DialogTitle><DialogDescription>Auswahl</DialogDescription>
+      <Select aria-label="Haus" onKeyDown={event => {
+        if (event.key === "Escape") event.preventDefault();
+      }}>{options}</Select>
+    </DialogContent></Dialog>);
+    key("Enter"); key("Escape");
+    expect(screen.getByRole("listbox")).toBeVisible();
+  });
+
+  it("forwards pointer handlers on the trigger", () => {
+    const down = vi.fn();
+    const cancel = vi.fn();
+    render(<Select aria-label="Haus" onPointerDown={down} onPointerCancel={cancel}>{options}</Select>);
+    fireEvent.pointerDown(field(), { pointerType: "touch", button: 0 });
+    fireEvent.pointerCancel(field());
+    expect(down).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("tracks the trigger on scroll, keeping an eight pixel gap and closing if it leaves the scrollport", () => {
+    const changed = vi.fn();
+    render(<div style={{ overflow: "auto" }} data-testid="scrollport"><Select aria-label="Haus" onChange={changed}>{options}</Select></div>);
+    const scrollport = screen.getByTestId("scrollport");
+    const rect = (x: number, y: number, width: number, height: number) => new DOMRect(x, y, width, height);
+    vi.spyOn(scrollport, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 400));
+    const position = vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(rect(20, 40, 100, 40));
+    key("Enter"); key("ArrowDown");
+    expect(screen.getByRole("listbox").style.top).toBe("88px");
+    position.mockReturnValue(rect(30, 60, 100, 40));
+    fireEvent.scroll(scrollport);
+    expect(screen.getByRole("listbox").style.top).toBe("108px");
+    position.mockReturnValue(rect(-200, 60, 100, 40));
+    fireEvent.scroll(scrollport);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("exposes overflow cues at the edges with more rows", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    Object.defineProperties(list, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
+    fireEvent.scroll(list);
+    expect(list).toHaveAttribute("data-more-below", "true");
+    expect(list).toHaveAttribute("data-more-above", "false");
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    expect(list).toHaveAttribute("data-more-above", "true");
+    expect(list).toHaveAttribute("data-more-below", "false");
   });
 
   it("forwards focus to the visible button", () => {

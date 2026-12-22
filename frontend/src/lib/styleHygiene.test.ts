@@ -261,6 +261,24 @@ describe('accessible control styling', () => {
     expect(failures).toEqual([]);
   });
 
+  it('keeps select option text and the active bar distinguishable in all designs', () => {
+    const failures: string[] = [];
+    for (const [design, tokens, active] of [
+      ['Klar', klar, klar['--accent']], ['Warm', warm, warm['--accent']],
+      ['Work overview (Klar)', { ...klar, ...today }, today['--today-selection']],
+      ['Work overview (Warm)', { ...warm, ...today }, today['--today-selection']],
+    ] as const) {
+      for (const surface of [tokens['--card'], active]) {
+        for (const ink of ['--foreground', '--muted-foreground']) {
+          const ratio = contrast(rgb(tokens[ink]), rgb(surface));
+          if (ratio < 4.5) failures.push(`${design} ${ink}: ${ratio.toFixed(2)}:1`);
+        }
+        if (contrast(rgb(tokens['--ring']), rgb(surface)) < 3) failures.push(`${design} active bar`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
   it('contrasts every inset outline with the component fill', () => {
     const failures: string[] = [];
     function check(name: string, tokens: Record<string, string>, ring: string, ...fills: string[]) {
