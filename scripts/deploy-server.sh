@@ -17,7 +17,8 @@
 # from Caddy over the internal site network. No checkout, backup, migration or config write.
 # The previous site's SHA is printed for an explicit "site <previous-sha>" rollback.
 #
-# Steps: fetch tags and check out the tag -> validate optional hosted proxy/app overlays ->
+# Steps: fetch tags and check out the tag -> set the tag's three public Caddy snippets to 0644 ->
+# validate optional hosted proxy/app overlays ->
 # pull ghcr.io/itskeks/verwalino:TAG and resolve its digest -> backup (server-backup.sh) -> pin
 # the digest in the installer config ->
 # "self-host.sh start", or managed start with base + hosted-app + optional hosted-proxy/site
@@ -149,6 +150,7 @@ main() {
         local rc=$?
         if [[ "$rc" != 0 && "$checked_out" = 1 && "$pinned" = 0 ]]; then
             git_app checkout --quiet --detach "$prev_commit" || printf 'deploy: could not restore checkout %s.\n' "$prev_commit" >&2
+            normalise_public_caddy_modes || printf 'deploy: could not set the public Caddy snippet modes in %s.\n' "$APP/infra" >&2
         fi
         if [[ "$locked" = 1 ]]; then rmdir "$LOGS/.deploy.lock"; fi
         if [[ "$rc" != 0 && "$target" = site ]]; then
@@ -371,6 +373,14 @@ main() {
         )
     }
 
+    normalise_public_caddy_modes() {
+        local name
+        # Git writes changed files as 0640 under umask 027, which the isolated Caddy validator cannot read.
+        for name in Caddyfile Caddyfile.staging Caddyfile.site; do
+            if [[ -f "$APP/infra/$name" ]]; then chmod 644 "$APP/infra/$name"; fi
+        done
+    }
+
     validate_hosted_proxy() {
         local runtime=${1:-$APP/infra}
         # The stock binary's file capability must remain in the bounding set to exec.
@@ -526,6 +536,7 @@ except Exception as error:
     git_app merge-base --is-ancestor "refs/tags/$TAG^{commit}" refs/remotes/origin/main || die "tag $TAG is not on main."
     git_app checkout --quiet --detach "refs/tags/$TAG"
     checked_out=1
+    normalise_public_caddy_modes
 
     # Fail before pulling, backup or installer reconciliation can change the running stack.
     if [[ -f "$ROOT/config/Caddyfile.hosted" ]]; then
