@@ -1,0 +1,56 @@
+/* The WEG review shares the statement controls and Heute tokens. Values that
+   contain user text may wrap, while numeric and code cells retain their words. */
+.today.weg-settlement-journey { overflow-wrap: normal; }
+.weg-settlement-journey :is(.weg-user-text, .settlement-context dd, .weg-owner-balance dt, .data-table td, .info-table td, p, li, label) { overflow-wrap: break-word; }
+.today.weg-settlement-journey :is(.weg-user-text, .data-table td, .info-table td, p, li, label) { min-width: 0; }
+.today.weg-settlement-journey :is(.data-table .whitespace-nowrap, .weg-money, .weg-owner-balance dd) { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+.weg-review { display: grid; min-width: 0; gap: 16px; }
+.weg-review, .weg-settlement-journey [aria-label="Finanzvorgang korrigieren"] { margin-bottom: 1rem; }
+.weg-settlement-journey [aria-label="Datengrundlage bestätigen"],
+.weg-settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(> input) { margin-block: 1rem; }
+.weg-review > * { min-width: 0; }
+.weg-unit-list { display: grid; align-content: start; gap: 8px; }
+.weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; width: 100%; }
+.today.weg-settlement-journey .weg-unit-list .btn { overflow-wrap: break-word; }
+.weg-unit-list .btn .weg-user-text { overflow-wrap: break-word; }
+.today.weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: var(--today-panel); border-color: hsl(var(--ring)); }
+.weg-review-heading { margin-block: 8px 12px; }
+.weg-owner-balance dl { margin: 0; }
+.weg-owner-balance dd { max-width: 100%; }
+.weg-settlement-journey .weg-cost-evidence :is(button,h4) { margin-block: 8px; }
+.today.weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
+.weg-settlement-journey .reserve-ledger-table td { min-width: 0; }
+.weg-settlement-journey .financial-source-row { flex-wrap: wrap; }
+.weg-settlement-journey .financial-source-row label { flex: 1 1 12rem; align-items: flex-start; }
+.weg-settlement-journey .weg-owner-statement { overflow-wrap: break-word; }
+.today.weg-settlement-journey .data-table th { overflow-wrap: normal; }
+@media (min-width: 1024px) {
+  .weg-review { grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr); align-items: start; }
+}
+@media (max-width: 1023px) {
+  .weg-review[data-selected="true"] .weg-unit-list { display: none; }
+}
+@media (max-width: 767px) {
+  .weg-settlement-journey .data-table td[data-label] { white-space: normal; }
+  .weg-settlement-journey .data-table .whitespace-nowrap { white-space: nowrap; }
+}
+.weg-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px 12px; align-items: start; }
+.weg-overview dd { min-width: 0; margin: 0; overflow-wrap: break-word; }
+.weg-overview dd a { display: inline-block; }
+.weg-unit-list h2 { overflow-wrap: normal; font-size: 1.05rem; }
+@media (max-width: 767px) {
+  .weg-overview { grid-template-columns: minmax(0, 1fr); }
+  .weg-overview dd + dt { margin-top: 6px; }
+}
+.weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
+.weg-settlement-journey h1 .weg-status { font-size: .8rem; vertical-align: middle; }
+.weg-settlement-journey .weg-resolution select { margin-block: 6px; }
+.weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
+.weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
+.today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin-block: .75rem; }
+  .weg-settlement-journey .weg-owner-balance dt { min-width: 0; }
+  .weg-settlement-journey .weg-paid-owner input { width: 100%; }
+  .weg-settlement-journey .weg-owner-balance dl > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+}

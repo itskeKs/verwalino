@@ -408,6 +408,30 @@ the picker and calculated draft at 1440, 1024 and 360 px, the first detail respo
 keyboard return on mobile and both reloads. The separate user check in issue #373 repeats creation ten times across
 synthetic leases and periods.
 
+## WEG annual statement acceptance check
+
+In „WEG-Abrechnungen“, open the 2026 statement of WEG Gartenstraße 5 made from the
+[Anna Berg fixture](../../features/weg_settlement.feature). Choose „Einheit 1 · Anna Berg“.
+Compare the stored plan of 7.200,00 €, costs of 6.400,00 €, paid Hausgeld of
+6.600,00 €, the provisional assessment credit of 800,00 €, arrears of 600,00 €
+and the resulting credit of 200,00 €. The association, unit, period, owner and
+status identify the selected statement at 1440, 1024 and 360 px. Use
+„Kostenaufstellung ansehen“, then „Zurück zur Einzelabrechnung“ and verify focus.
+Return to the list of units, open unit 2 and return to unit 1. Reload and verify
+that Anna's review remains selected. Verify that the annual-statement list
+shows the association total without Anna's name or unit. Reopen the statement
+and check that Anna's selection returns. A finalized but unresolved assessment remains provisional. Linking the
+accepted resolution on 20.04.2027 marks it as resolved and leaves unit amounts
+and posted payments unchanged. Cancel a draft finalization and confirm that the
+draft and the selection remain. Check the absent-plan and missing-resolution
+steps with the appropriate role. A long owner name and receipt filename remain
+readable at 360 px.
+
+**Automated:** [selected unit browser twin](../../features/journeys/weg_unit_statement.feature)
+checks the draft and final review, long values, focus, selection, amounts, reload,
+list return, responsive layout and unchanged payments. Other resolution and
+prerequisite scenarios live in [the WEG feature](../../features/weg_settlement.feature).
+
 ## Not covered
 
 - **Registration** (hosted operation): the confirmation links point to the public host. It could

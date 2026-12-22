@@ -2054,7 +2054,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
-| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
+| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
 "everything OK" when there is nothing to report. Unavailable data shows `—` or "Nicht verfügbar", not zero.
@@ -3150,11 +3150,194 @@ identifiers and keep the existing detail tables within the phone viewport.
 | Before | [view](docs/assets/design/weg-owner-balance/before-1280.png) | [view](docs/assets/design/weg-owner-balance/before-360.png) |
 | After | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-owner-balance/after-360.png) |
 
+### Reviewing a selected WEG unit (#1406)
+
+WEG-Jahresabrechnungen uses the Heute shell and Source Sans 3. The list identifies
+„Zeitraum“, „Objekt“, „Σ Abrechnungsspitze“, „Status“ and „Aktion“. The sum
+covers the entire statement. Only opening „Details“ restores the selection. The
+„Abrechnungskontext“ names „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
+„Eigentümer“ and „Status“ before the review, including the creation form. Unknown
+values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
+„Beschlossen am TT.MM.JJJJ“ when a resolution is linked. The initial loading and
+failure states read „Lade…“ and „Nicht verfügbar“. A saved selection is scoped to
+user, organization, role and run, reread only after a successful access check and
+validated against the returned units and owners. Denied access clears it.
+
+„Einzelabrechnungen“ offers „Einheit {Nummer} · {Eigentümer}“ from the returned
+ownership periods and unit results. Without a unit number the button shows the owner's
+name alone. Choosing a row focuses the corresponding heading.
+The selection and the selected statement sit in two columns from 1024 px; on a
+phone „Zurück zur Auswahl“ restores focus to the selected row. A return to the
+list and reopening the run, or reloading it, restores a saved selection.
+Without a selection the review shows owner summaries and no unit amounts.
+The selected row keeps its background and border on hover. The badge resets
+heading tracking and wraps between words. On a phone, paid Hausgeld labels and
+unit labels sit above their values. Resolution controls leave space for the
+3 px focus ring and 2 px offset.
+
+Each selected owner's balance row ends in „ · {Name} · alle Einheiten“, including
+„Abrechnungsspitze erhalten (vorläufig)“ and any Sonderumlage rows. The notice
+reads „Die erhaltene Abrechnungsspitze, die Hausgeld- und Sonderumlage-Beträge
+sowie der Zahlbetrag gelten für {Name} und alle Einheiten des Eigentümers im
+Abrechnungsobjekt.“ Older statements include „Kostenanteil (Ist) · {Name} · alle Einheiten“ and begin the notice with „Der Kostenanteil, die Abrechnungsspitze“.
+The button and heading „Rücklage des Objekts“ identify the reserve development.
+Its context shows „—“ for both „Einheit“ and „Eigentümer“ and it has no owner notice.
+
+The selected unit's „Abrechnungsspitze der Einheit (vorläufig)“ (or „beschlossen
+am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeglichen“. The
+owner rows are „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld
+des Eigentümers gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben
+…“, „Saldo …“) and „Zahlbetrag des Eigentümers (Guthaben)“ (or „Zahlung“,
+„ausgeglichen“). As the only owner of Einheit 1 (the single-unit fixture of the browser
+twin) Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 € unit costs,
+6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears and −200,00 €
+resulting credit; the pictures below show her with two units. The units' cost calculations and the owner's
+payment result are separate, with no arithmetic in the browser. The prior
+all-owner labels and historical findings remain as documented below.
+
+„Kostenaufstellung ansehen“ opens the frozen table and moves focus to
+„Kostenaufstellung · {Name} · alle Einheiten“. The introduction reads
+„Gespeicherte Kostenpositionen für {Name}, alle Einheiten.“ Under „Kostenaufstellung“ the reserve
+reads „Gespeicherte Positionen der Rücklage.“ and legacy owners without results
+see „Gespeicherte Positionen“. „Zurück zur Einzelabrechnung“ closes it and restores focus. The review
+says „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“ Every
+mobile table cell stacks with its label, including the Rücklagenbuch („Datum“,
+„Art / Beleg“, „Betrag“) and frozen cost rows („Position“, „Schlüssel“, „Gesamt“,
+„Betrag“). Missing keys and totals display „—“. The overview uses a definition list. Long user values wrap, while codes,
+dates, amounts and button words stay intact. Controls are at least 44 px tall,
+checkboxes do not shrink and focus follows the same ring and clearance as #1405.
+
+A draft reads „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung
+steht zur Prüfung bereit.“. Before the actions show „Berechnen speichert die
+Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte
+Zahlungen bleiben unverändert.“ The finalization question repeats that booked
+payments remain unchanged. Cancelling leaves the selected unit intact. A new
+calculation or status change focuses its heading. A refused action preserves
+the statement and selection, focuses the alert and scrolls it into view.
+The alert and resolution section have 8 px scroll margins for the focus ring.
+„Zum Beschluss“ and „Zu den Versammlungen“ are underlined on their own lines
+with 44 px targets. A 1 rem gap separates the review and correction cards from
+the following controls and surrounds the data confirmation card and its checkbox row.
+A 401 clears the selection and prompts the user to sign in again. A denied run load clears the selection. Transport
+failures use the German fallback. A finalized statement without a resolution
+shows „Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.“
+near the status. Writers can jump to the resolution form with „Zum Beschluss“.
+
+Missing plan: „Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen
+finalisierten Wirtschaftsplan anlegen.“ The existing list form likewise explains
+its plan prerequisite. Writers get „Zu den Wirtschaftsplänen“. A reader without
+calculation reads „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“
+Writers read „Noch nicht berechnet. Klicken Sie „Berechnen“.“ Readers can review
+results and download the PDF; creation, deletion, manual reserve and calculation
+controls, correction creation, plan substitution and resolution linking are
+reserved for writers. The structured unclassified-account and input refusals
+link administrators to „Zu den Bankkonten“ or „Bestand prüfen“. Incomplete inputs
+link to „Zur Datengrundlage“ and focus the confirmation field. If no eligible
+resolution exists, writers see „Es gibt noch keinen angenommenen Beschluss. Bitte
+erfassen Sie zuerst einen Beschluss der Eigentümerversammlung.“ and „Zu den
+Versammlungen“. The resolution hint explains that the owners on the resolution
+day receive the unchanged unit assessment.
+
+Load failures have the German fallback „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
+wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen
+werden.“ or „WEG-Abrechnung konnte nicht geladen werden.“ and „Erneut laden“.
+Creation falls back to „WEG-Abrechnung konnte nicht angelegt werden.“ Only
+HTTP 409 and 422 append „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
+Action failure reads
+„Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
+„Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
+werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut
+versuchen.“, „Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.“,
+„Aktion fehlgeschlagen. Bitte erneut versuchen.“; payment prefill failure reads
+„Zahlenstand konnte nicht geladen werden. Bitte erneut versuchen.“; a resolution
+load failure reads „Beschlüsse konnten nicht geladen werden. Bitte erneut laden.“
+and „Bitte laden Sie die Abrechnung erneut.“. Domain refusals retain their German
+server explanations. Legacy English access and missing-record details appear in
+German, including „Wirtschaftsplan nicht gefunden.“, „Entwurf nicht gefunden.“,
+„WEG-Abrechnung nicht gefunden.“, „Objekt nicht gefunden.“ and „Bankkonto nicht gefunden.“. Missing owner or property labels use „—“.
+
+Synthetic browser captures (#1406) of „WEG Gartenstraße 5“ in a throw-away organization on the test
+database: a statement of three units, Einheit 1 (MEA 500) and Einheit 3 (MEA 100) of Anna Berg and Einheit 2
+(MEA 400) of Berta Vollständig, a confirmed Gartenpflege of 10.666,67 € per year with a receipt whose file name has 80
+characters, booked Hausgeld of 6.600,00 € (Anna Berg) and 4.800,00 € (Berta Vollständig) per year, and a second
+property „WEG Hofweg 9 Sperrtest“ without a Wirtschaftsplan. The organization holds one such statement for each of
+the years 2022 to 2026.
+
+Amounts in the pictures: Anna Berg owns two units here, so every picture with her selected shows one owner split
+over two units. Einheit 1 reads 5.333,33 € costs, 6.000,00 € plan and −666,67 € assessment (`after-unit-anna-*`,
+`after-costs-*`, `after-finalize-*`, `after-refusal-finalize-*`, `after-receipt-unit-360`, `after-final-unit-*`,
+`after-linked-unit-*`); Einheit 3 reads 1.066,67 €, 1.200,00 € and −133,33 € (`after-unit-anna-3-*`); the owner rows
+under both keep the totals of the owner, 7.200,00 € plan, 6.600,00 € paid, 600,00 € arrears and −200,00 € resulting
+credit with −800,00 € assessment received, and her cost table adds up to 6.400,00 € (`after-costs-*`). Einheit 2 of
+Berta Vollständig, her only unit, reads 4.266,67 € costs, 4.800,00 € plan and −533,33 € assessment
+(`after-unit-berta-*`, `after-linked-berta-*`). Pictures without a selection show the owner summaries with the owner
+totals. The 6.400,00 € unit costs of the text above are the single-unit fixture of the browser twin, in which Anna
+Berg owns only Einheit 1 (7.200,00 € plan, −800,00 € assessment); no picture shows that fixture.
+
+„Before“ is `main` (`e175c804`) served by Vite against the same API, captured in the 2026 statement of that
+organization, so its pictures carry 2026 dates. `main` has no unit selection, so the selected-unit captures have no
+„Before“. „After“ is the page of the branch at `e3724e28`: the list without unit and owner columns, no unit card
+before a selection, owner-wide rows and the cost table marked „ · {Name} · alle Einheiten“, the choice „Rücklage des
+Objekts“ for the lines without an owner (context „—“ for „Einheit“ and „Eigentümer“, intro „Gespeicherte Positionen
+der Rücklage.“ in the opened cost table), the hint about the missing resolution with „Zum Beschluss“ and „Zu den
+Versammlungen“ underlined on their own lines, refused actions focusing their alert with room for the focus ring,
+German text for a failed load, badge spacing, stacked rows at 360 px with „—“ in empty „Schlüssel“ and „Gesamt“
+cells, and a 1 rem gap (15 px) after the review, correction and data confirmation cards.
+
+All „After“ pictures were taken in one pass on a statement of 2022 that was seeded for the purpose with the same costs,
+plan and bookings as the other years (Gartenpflege paid on 03.02.2022, Hausgeld booked on 01.12.2022, accepted
+resolution of the meeting on 20.04.2023), because the statements of 2023 to 2026 were already finalised and linked;
+their dates read 2022 and „Beschlossen am 20.04.2023“, and the list shows five rows, the draft of 2022 and four linked
+statements. Every „After“ state was captured before the next one-way step (data basis, calculation, finalisation,
+resolution), in the order of the table, in headless Chromium with the locale de-DE and reduced to 256 colours. The
+shell scrolls inside `main`, so a full-page capture grows the viewport to the content; the longest capture,
+`after-calculated-360.png`, is 16.044 px high. The list, denied and failed captures keep the viewport (1440 × 900,
+360 × 740), so the list at 360 px shows only its first rows. States that follow an action were taken right
+after it: the unit selections, the opened cost table, the return, the receipt list and the refusal of „Finalisieren“ by
+keyboard, so the focus ring shows where the page moved the focus, the form and the refusal of „Berechnen“ by mouse; the
+list, calculated, finalised and linked states were taken after a fresh load without a ring. „Berechnen“ on the
+untouched draft is refused by the page because the paid Hausgeld fields are blank (`after-refusal-*`);
+the calculation followed „Aus Zahlenstand übernehmen“ and a saved „Datengrundlage bestätigen“.
+„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ is a
+`window.confirm`, which a capture does not show: the „finalize“ captures are taken right before the click with the
+focus on „Finalisieren“. The refusal capture after the question was taken while the saved data basis held 4.799,00 € for
+Berta Vollständig and the form sent 4.800,00 €; the finalised and linked captures followed a data basis saved with the
+amounts of the form. The „no accepted resolution“ capture answers the meeting list with an empty list: the hint at the
+top stays and the resolution box says „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen
+Beschluss der Eigentümerversammlung.“ The denied and failed loads answer the request with 403 and 500. The list after a
+selection no longer differs from the list, because it shows no unit or owner; that state has no „After“ capture.
+
+| WEG unit statement review (#1406) | Before 1440 px | Before 360 px | After 1440 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| List with the uncomputed draft | [View](docs/assets/design/weg-unit-statement/before-list-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-360.png) | [View](docs/assets/design/weg-unit-statement/after-list-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-360.png) |
+| List after unit 1 of Anna Berg was selected (the sum covers the entire association) | [View](docs/assets/design/weg-unit-statement/before-list-selected-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-selected-360.png) | same as the list above | same as the list above |
+| „+ Neue WEG-Abrechnung“, „WEG Hofweg 9 Sperrtest (WEG)“ without a Wirtschaftsplan | [View](docs/assets/design/weg-unit-statement/before-form-no-plan-1440.png) | [View](docs/assets/design/weg-unit-statement/before-form-no-plan-360.png) | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-form-no-plan-1024.png) | [View](docs/assets/design/weg-unit-statement/after-form-no-plan-360.png) |
+| Draft without a saved calculation | [View](docs/assets/design/weg-unit-statement/before-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/before-draft-empty-360.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-1440.png) | [View](docs/assets/design/weg-unit-statement/after-draft-empty-360.png) |
+| „Berechnen“ without the paid Hausgeld: refusal with „Zur Datengrundlage“ | [View](docs/assets/design/weg-unit-statement/before-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/before-refusal-360.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-1440.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-360.png) |
+| Computed draft, no unit selected (owner summaries without unit cards) | [View](docs/assets/design/weg-unit-statement/before-calculated-1440.png) | [View](docs/assets/design/weg-unit-statement/before-calculated-360.png) | [View](docs/assets/design/weg-unit-statement/after-calculated-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-calculated-1024.png) | [View](docs/assets/design/weg-unit-statement/after-calculated-360.png) |
+| Selected „Einheit 1 · Anna Berg“ (two-unit Anna: Einheit 1 reads 5.333,33 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-unit-anna-1024.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-360.png) |
+| Selected „Einheit 3 · Anna Berg“, the second unit of the same owner (1.066,67 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-360.png) |
+| Selected „Einheit 2 · Berta Vollständig“ (single unit, 4.266,67 € costs) | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-berta-360.png) |
+| Selected „Rücklage des Objekts“ („Einheit“ and „Eigentümer“ read „—“, focus on its heading) | — | — | [View](docs/assets/design/weg-unit-statement/after-reserve-1440.png) | [View](docs/assets/design/weg-unit-statement/after-reserve-360.png) |
+| „Kostenaufstellung ansehen“ opened for Anna (focus on „Kostenaufstellung · Anna Berg · alle Einheiten“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-360.png) |
+| Returned with „Zurück zur Einzelabrechnung“ by keyboard (focus ring on „Kostenaufstellung ansehen“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-return-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-return-360.png) |
+| „Freigegebene Belege auswählen“ opened, receipt file name of 80 characters (1440 px: all owners; 360 px: Anna selected) | [View](docs/assets/design/weg-unit-statement/before-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/before-receipt-360.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-unit-360.png) |
+| Right before „Finalisieren“, focus on the button (Anna selected, Einheit 1) | [View](docs/assets/design/weg-unit-statement/before-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/before-finalize-360.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/after-finalize-360.png) |
+| After the question: „Datengrundlage unvollständig oder geändert.“ | [View](docs/assets/design/weg-unit-statement/before-refusal-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/before-refusal-finalize-360.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-finalize-1440.png) | [View](docs/assets/design/weg-unit-statement/after-refusal-finalize-360.png) |
+| Finalised, no resolution linked, an accepted resolution exists | [View](docs/assets/design/weg-unit-statement/before-final-1440.png) | [View](docs/assets/design/weg-unit-statement/before-final-360.png) | [View](docs/assets/design/weg-unit-statement/after-final-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-360.png) |
+| Finalised, Anna selected (Einheit 1) | — | — | [View](docs/assets/design/weg-unit-statement/after-final-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-unit-360.png) |
+| Finalised, no accepted resolution exists (meeting list answered empty) | — | — | [View](docs/assets/design/weg-unit-statement/after-final-no-resolution-1440.png) | [View](docs/assets/design/weg-unit-statement/after-final-no-resolution-360.png) |
+| Resolution linked (Before: „Beschlossen am 20.04.2027“, After: „Beschlossen am 20.04.2023“) | [View](docs/assets/design/weg-unit-statement/before-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/before-linked-360.png) | [View](docs/assets/design/weg-unit-statement/after-linked-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-360.png) |
+| Resolution linked, Anna selected (Einheit 1) | — | — | [View](docs/assets/design/weg-unit-statement/after-linked-unit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-unit-360.png) |
+| Resolution linked, Berta selected | — | — | [View](docs/assets/design/weg-unit-statement/after-linked-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-linked-berta-360.png) |
+| Statement load refused (403) | [View](docs/assets/design/weg-unit-statement/before-denied-1440.png) | [View](docs/assets/design/weg-unit-statement/before-denied-360.png) | [View](docs/assets/design/weg-unit-statement/after-denied-1440.png) | [View](docs/assets/design/weg-unit-statement/after-denied-360.png) |
+| List load failed (500) | [View](docs/assets/design/weg-unit-statement/before-list-failed-1440.png) | [View](docs/assets/design/weg-unit-statement/before-list-failed-360.png) | [View](docs/assets/design/weg-unit-statement/after-list-failed-1440.png) | [View](docs/assets/design/weg-unit-statement/after-list-failed-360.png) |
+
 ### WEG annual statement: the Spitze of a unit (#899)
 
 From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
-key date, the last day of the statement year. An owner block therefore starts, for each unit whose Spitze the
-owner receives, with a unit block above the Hausgeld block: a `weg-owner-balance` section labelled
+key date, the last day of the statement year. The page initially shows owner summaries. Only after selection
+does the matching unit block appear above the recipient's Hausgeld block. It is a `weg-owner-balance` section labelled
 “Abrechnungsspitze Einheit N” with the heading “Einheit N: Eigentümer am TT.MM.JJJJ” and the same wrapping
 definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)” and
 “abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
@@ -3168,7 +3351,7 @@ owner has no Spitze row, no unit block and no cost table, and one sentence per u
 another owner owns it and receives its Spitze.
 Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
 scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (vorläufig, § 28 Abs. 2
-WEG)”, #900); the PDF has the same blocks and rows.
+WEG)”, #900); the unchanged PDF includes every unit block for which the owner receives a share.
 
 | WEG unit Spitze (#899) | 1280 px | 360 px |
 | --- | --- | --- |
@@ -3211,8 +3394,7 @@ and offers the one-time choice of the special levy page: the full-width select �
 placeholder “-- Angenommenen Beschluss wählen --” and one option per accepted resolution of the property
 (“TT.MM.JJJJ · TOP n · Wortlaut”, “ohne TOP” without an agenda item; the date is that of the Beschluss-Sammlung entry,
 else of the meeting; only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a held meeting
-are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Beträge, Positionen und
-Prüfsumme der Abrechnung bleiben unverändert.” and the button “Beschluss zuordnen”, disabled until a resolution is
+are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und die Prüfsumme bleiben unverändert.“ Where the statement has unit results it adds „Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am Tag des Beschlusses zugeordnet.” and the button “Beschluss zuordnen”, disabled until a resolution is
 chosen. A refusal appears in the page's error card with the server's German message. With a link the card says “Die
 Abrechnungsspitze ist am TT.MM.JJJJ beschlossen.” and offers nothing, and the Spitze rows of the unit and Hausgeld
 blocks read “(beschlossen am TT.MM.JJJJ)” instead of “(vorläufig)”; the explanation reads “… und ist am TT.MM.JJJJ
@@ -3231,11 +3413,11 @@ link, whatever its engine. The PDF has the same rows.
 ### WEG annual statement: the owners on the day of the resolution (#901)
 
 Once a resolution is linked, the Spitze of each unit belongs to the owners of the unit on the day of the resolution
-instead of the owners of the key date, and the cards move with it. The unit block's heading names that day
+instead of the owners of the key date, and the cards move with it. Only the selected unit's block appears on the page. Its heading names that day
 (“Einheit N: Eigentümer am TT.MM.JJJJ”, the day of the resolution) and the Spitze rows read “(beschlossen am
 TT.MM.JJJJ)”; the explanation says the Spitze goes to the owners of the unit “am Tag des Beschlusses” (“am Stichtag
 TT.MM.JJJJ” for a statement whose link froze no recipients). An owner of the day who owned no unit in the statement
-period has no line in the statement but gets a card of their own: the unit block and a `weg-owner-balance` section
+period has no line in the statement but gets a card of their own with a `weg-owner-balance` section
 “Hausgeld-Abgleich · Name” with only the rows “Abrechnungsspitze erhalten (beschlossen am TT.MM.JJJJ)” and the bold
 “Zahlbetrag”, the direction text and the sentence “Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des
 Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is shown for them (the statement has none), no
@@ -3243,7 +3425,7 @@ Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is show
 card, Hausgeld rows and cost table, shows no unit block and no “Abrechnungsspitze erhalten” row, and one sentence per unit
 says “Einheit N: Am TT.MM.JJJJ ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.” with the day
 of the resolution; their Zahlbetrag no longer includes the Spitze. Amounts, direction text and the 360 px rules are
-those of the blocks above, and the PDF has the same blocks, rows and sentences (the recipient's name is the one frozen
+those of the blocks above. The unchanged PDF includes all applicable unit blocks (the recipient's name is the one frozen
 with the link). A statement whose link froze no recipients keeps the key date, the labels and the sentences of #899 and #900.
 
 | WEG Spitze on the day of the resolution (#901) | 1280 px | 360 px |

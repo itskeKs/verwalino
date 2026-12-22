@@ -34,13 +34,81 @@ A missing economic-plan detail shows “Wirtschaftsplan nicht gefunden.”; a mi
 WEG settlement detail shows “WEG-Abrechnung nicht gefunden.”. The settlement's
 input-owner read uses the same explanation when its run is missing. These reads
 retain HTTP 404 and the existing `detail` string, including for foreign organizations.
-The plan and WEG list/create pages and detail views display `ApiError.message`,
-so the text appears without the technical “ApiError:” prefix. Existing German
-sign-in notices and non-API error fallbacks remain unchanged.
+The pages show German domain messages without the technical “ApiError:” prefix.
+The WEG review translates legacy English access and missing-record details,
+prompts for sign-in on 401 and offers „Erneut laden“ for failed loads.
 The [missing-record journey twin](../../features/journeys/missing_weg_objects.feature)
 checks the visible detail explanations at 1280 px and 360 px; the
 [organization-isolation feature](../../features/organization_isolation.feature)
 checks that foreign financial records remain indistinguishable from missing ones.
+
+## Review a selected unit's annual statement (#1406)
+
+Open „WEG-Abrechnungen“, select the year's „Details“ and choose „Einheit 1 · Anna Berg“
+under „Einzelabrechnungen“. The „Abrechnungskontext“ identifies association, period,
+unit, owner and actual status. The selected unit's costs, plan and provisional
+Abrechnungsspitze are distinct from the owner's Hausgeld and resulting payment.
+The owner-wide amounts remain owner-wide even when the owner has several units.
+For the example in [the WEG feature](../../features/weg_settlement.feature), compare
+7.200,00 € annual plan, 6.400,00 € costs, 6.600,00 € booked payments, 800,00 €
+assessment credit, 600,00 € Hausgeld arrears and a 200,00 € resulting credit.
+Choose „Kostenaufstellung ansehen“ to inspect the saved owner costs, then „Zurück
+zur Einzelabrechnung“ to return to the opener. „Zurück zur Auswahl“ returns to the
+unit list and hides the unit amounts. The annual-statement list shows the sum
+across all units. Reopening or reloading a statement restores its selection. Selection is scoped to user, organization, role and run.
+
+The actual status is „Entwurf“, „Finalisiert“ or „Beschlossen am TT.MM.JJJJ“. A
+finalized statement is immutable; only linking the accepted resolution identifies
+its day and allocates the frozen unit assessment to the owners of that day.
+The review and finalization preserve booked Hausgeld payments. Cancelling the
+finalization confirmation leaves the draft and unit selection intact. An absent
+plan directs an authorized writer to „Zu den Wirtschaftsplänen“, an absent
+resolution to „Zum Beschluss“ and, if none is available, „Zu den Versammlungen“.
+A refusal focuses the error and keeps the selected statement open. Reader accounts see results and the PDF
+without writing controls. The mobile review stacks the table rows with labels.
+See [the UI copy and behaviour](../../DESIGN.md#reviewing-a-selected-weg-unit-1406).
+
+The selected review uses these labels and messages.
+
+- „Abrechnungskontext“ contains „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
+  „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. Without a unit number the button shows only the owner’s name. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
+- „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“
+  The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig) ·
+  Guthaben“ or names the payment direction and resolution date as applicable.
+  The received assessment, Hausgeld, special levy and payment rows each end in
+  „ · {Name} · alle Einheiten“. The same scope appears on „Kostenaufstellung ·
+  {Name} · alle Einheiten“. „Rücklage des Objekts“ shows „—“ for unit and owner and
+  „Gespeicherte Positionen der Rücklage.“ above the reserve lines. For older owner
+  lines without results the introduction reads „Gespeicherte Positionen“.
+- „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung steht zur
+  Prüfung bereit.“. „Noch nicht berechnet. Klicken Sie „Berechnen“.“ (writers),
+  „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“ (readers).
+  „Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie
+  unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ The finalization
+  dialog reads „WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).
+  Gebuchte Zahlungen bleiben unverändert.“
+- „Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten
+  Wirtschaftsplan anlegen.“ The writer gets „Zu den Wirtschaftsplänen“. A blocked
+  input directs the administrator to „Zu den Bankkonten“ or „Bestand prüfen“, and
+  the data-basis refusal directs a writer to „Zur Datengrundlage“.
+- „Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen
+  Beschluss der Eigentümerversammlung.“ The writer gets „Zu den Versammlungen“.
+  „Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und
+  die Prüfsumme bleiben unverändert.“ For a statement with unit results additionally
+  „Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am
+  Tag des Beschlusses zugeordnet.“
+- „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
+wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen werden.“ or „WEG-Abrechnung konnte nicht
+  geladen werden.“ followed by „Erneut laden“. „WEG-Abrechnung konnte nicht angelegt
+  werden.“ is the creation fallback. Only 409 and 422 responses add
+  „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
+  „Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
+„Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
+werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut
+versuchen.“, „Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.“,
+„Aktion fehlgeschlagen. Bitte erneut versuchen.“ „Zahlenstand konnte nicht geladen
+  werden. Bitte erneut versuchen.“ „Beschlüsse konnten nicht geladen werden. Bitte
+  erneut laden.“ and „Bitte laden Sie die Abrechnung erneut.“
 
 ## Taking a correction back: deleting the correction draft (#1116)
 

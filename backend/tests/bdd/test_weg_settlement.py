@@ -27,6 +27,7 @@ def test_saved_weg_drafts_are_readable_as_soon_as_their_success_response_starts(
 
 
 scenarios(FEATURE)
+scenarios(str(Path(__file__).resolve().parents[3] / "features/journeys/weg_unit_statement.feature"))
 
 
 @when('I save ten 600 euro Hausgeld drafts dated 5 January 2026 and a new plan and annual settlement')
@@ -137,9 +138,14 @@ def long_owner_balance(world, seed_data):
     return create_balance_world(world, seed_data, owner_name='Anna-Katharina Freifrau von Hohenzollern-Sigmaringen')
 
 
+@given("Anna Berg's WEG has a second owner with a long unbroken name and a long receipt filename", target_fixture='weg_balance')
+def long_review_world(world, seed_data):
+    return create_balance_world(world, seed_data, second_owner='Berta ' + 'W' * 45, receipt_name='R' * 76 + '.pdf')
+
+
 def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owner_name='Anna Berg', second_owner='Berta Vollständig',
                          scope_start='2026-01-01', monthly_due_day=1, actual_cost='10666.67',
-                         planned_cost='12000.00', planned_reserve='0.00'):
+                         planned_cost='12000.00', planned_reserve='0.00', receipt_name=None):
     world.actor = world.administrator_of('Verwaltung Alpha')
     world.actor_organization = 'Verwaltung Alpha'
     user = str(seed_data['user_a_admin_id'])
@@ -166,11 +172,16 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
     account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'GARTENPFLEGE')
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
-        'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-GARTEN',
+        'cost_category_plan_version': category['plan_version'], 'document_number': None if receipt_name else 'RE-GARTEN',
         'invoice_date': '2026-02-01', 'service_period_from': '2026-01-01',
         'service_period_to': cost_period_end, 'gross_amount': actual_cost,
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
+    if receipt_name:
+        from tests.declaration_fixtures import make_text_pdf
+        receipt = world.act('POST', '/api/invoice-documents/upload', data={'cost_entry_id': cost['id']},
+                            files={'file': (receipt_name, make_text_pdf('Gartenpflege 10666,67 EUR'), 'application/pdf')})
+        assert receipt.status_code == 201, receipt.text
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
     pay_cost(world, account['id'], cost['id'], actual_cost, '2026-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026,
@@ -184,7 +195,7 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     world.data['levy_basis'] = basis
     return {'run': run['id'], 'property': home['id'], 'bank': account['id'], 'owners': owners,
-            'units': units, 'plan': plan['id'], 'scope': scope['id']}
+            'units': units, 'plan': plan['id'], 'scope': scope['id'], 'second_owner_name': second_owner}
 
 
 def unit_ledger(world, w, unit):
@@ -482,6 +493,178 @@ def balance_browser(browser_world, weg_balance):
     b.run(check())
 
 
+async def assert_statement_badge(page):
+    assert await page.locator('h1 .badge').evaluate('''el => {
+        const style = getComputedStyle(el);
+        return (style.letterSpacing === 'normal' || parseFloat(style.letterSpacing) >= 0)
+            && style.whiteSpace === 'normal' && el.scrollWidth <= el.clientWidth + 1;
+    }'''), 'Statement badge inherits tight heading tracking or cannot wrap between words'
+
+
+async def assert_weg_review_layout(page, width):
+    await assert_statement_badge(page)
+    assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+    overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
+    assert not overflow, overflow
+    grid = page.locator('.weg-review')
+    assert await grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == (2 if width >= 1024 else 1)
+    for link in await page.locator('.settlement-state a, .weg-resolution a').all():
+        assert await link.evaluate("""el => {
+            const style = getComputedStyle(el);
+            return style.textDecorationLine.includes('underline') && style.display === 'flex';
+        }"""), 'Resolution link must be underlined on its own line'
+    coverage = '[aria-label="Datengrundlage bestätigen"]'
+    for block in await page.locator(f'.weg-review, [aria-label="Finanzvorgang korrigieren"], {coverage}, '
+                                    f'{coverage} > div, {coverage} > label:has(input), .form-grid:has(+ {coverage})').all():
+        assert await block.evaluate("""el =>
+            el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 8
+        """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
+    for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
+        assert await control.evaluate('el => el.getBoundingClientRect().height >= 43.9'), 'Control below 44 px'
+    for cell in await page.locator('main table td:visible').all():
+        assert await cell.get_attribute('data-label'), 'Missing mobile cell label'
+        if width == 360:
+            assert (await cell.text_content() or '').strip(), 'Mobile cell label without a value'
+            assert await cell.evaluate("el => getComputedStyle(el, '::before').content !== 'none'")
+            assert await cell.evaluate("el => getComputedStyle(el, '::before').fontFamily.includes('Source Sans 3')")
+    for amount in await page.locator('.weg-owner-balance dd:visible, td[data-label="Betrag"]:visible, td[data-label="Gesamt"]:visible, td[data-label="Datum"]:visible').all():
+        assert await amount.evaluate('''el => {
+            const range = document.createRange(); range.selectNodeContents(el);
+            return new Set(Array.from(range.getClientRects(), rect => rect.top)).size <= 1;
+        }'''), 'An amount or date wraps'
+
+
+async def assert_review_focus(element):
+    from playwright.async_api import expect
+    await expect(element).to_be_focused()
+    assert await element.evaluate('''el => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement('span'); probe.style.color = 'hsl(var(--ring))';
+        el.append(probe); const expected = getComputedStyle(probe).color; probe.remove();
+        const top = el.closest('main').getBoundingClientRect().top;
+        const edge = el.getBoundingClientRect().top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset);
+        return edge >= top && style.outlineStyle === 'solid' && style.outlineWidth === '3px'
+            && style.outlineOffset === '2px' && style.outlineColor === expected;
+    }'''), 'Focus outline is clipped, missing or uses another token'
+
+
+@then("I review Anna's selected unit, return from evidence, switch units and reload at desktop and phone widths")
+def selected_unit_review(browser_world, weg_balance):
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+
+    async def check():
+        page = b.page
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        anna = page.get_by_role('button', name='Einheit 1 · Anna Berg', exact=True)
+        berta = page.get_by_role('button', name=f"Einheit 2 · {w['second_owner_name']}", exact=True)
+        context = page.get_by_role('region', name='Abrechnungskontext', exact=True)
+        for width in (1440, 1024, 360):
+            await page.set_viewport_size({'width': width, 'height': 900})
+            await expect(page.locator('.weg-owner-statement [aria-label^="Abrechnungsspitze Einheit"]')).to_have_count(0)
+            await anna.focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(page.get_by_role('heading', name='Anna Berg', exact=True))
+            for value in ('WEG Gartenstraße 5', '01.01.2026 bis 31.12.2026', 'Einheit 1', 'Anna Berg', 'Finalisiert'):
+                await expect(context).to_contain_text(value)
+            unit = page.get_by_role('region', name='Abrechnungsspitze Einheit 1')
+            owner = page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg')
+            for region, label, amount in (
+                (unit, 'Kosten der Einheit (Ist)', '6.400,00 €'),
+                (unit, 'abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '7.200,00 €'),
+                (unit, 'Abrechnungsspitze der Einheit (vorläufig) · Guthaben', '-800,00 €'),
+                (owner, 'Hausgeld des Eigentümers gezahlt · Anna Berg · alle Einheiten', '6.600,00 €'),
+                (owner, 'Rückstand aus Hausgeld des Eigentümers · Anna Berg · alle Einheiten', '600,00 €'),
+                (owner, 'Zahlbetrag des Eigentümers (Guthaben) · Anna Berg · alle Einheiten', '-200,00 €'),
+            ):
+                await expect(region.locator('dl > div').filter(has=page.get_by_text(label, exact=True))).to_contain_text(amount)
+            evidence = page.get_by_role('button', name='Kostenaufstellung ansehen', exact=True)
+            await evidence.focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(page.get_by_role('heading', name='Kostenaufstellung · Anna Berg · alle Einheiten', exact=True))
+            await expect(page.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first).to_be_visible()
+            await assert_weg_review_layout(page, width)
+            await page.get_by_role('button', name='Zurück zur Einzelabrechnung', exact=True).focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(evidence)
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(anna)
+            await page.get_by_role('button', name='Rücklage des Objekts', exact=True).click()
+            await expect(context.locator('dd').filter(has_text='—')).to_have_count(2)
+            await page.get_by_role('button', name='Kostenaufstellung ansehen', exact=True).click()
+            await expect(page.get_by_text('Gespeicherte Positionen der Rücklage.', exact=True)).to_be_visible()
+            await assert_weg_review_layout(page, width)
+            await page.get_by_role('link', name='Zum Beschluss', exact=True).click()
+            await assert_review_focus(page.locator('.weg-resolution'))
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+            await berta.click()
+            await expect(context).to_contain_text('Einheit 2')
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+            await anna.click()
+            await page.reload()
+            await expect(context).to_contain_text('Anna Berg')
+            await expect(context).to_contain_text('Einheit 1')
+            await page.get_by_role('link', name='← Alle WEG-Abrechnungen').click()
+            row = page.get_by_role('row').filter(has_text='WEG Gartenstraße 5')
+            await expect(row).to_be_visible()
+            await expect(row).not_to_contain_text('Einheit 1')
+            await expect(row).not_to_contain_text('Anna Berg')
+            await expect(row.locator('td[data-label="Σ Abrechnungsspitze"]')).to_be_visible()
+            await row.get_by_role('link', name='Details').click()
+            await expect(context).to_contain_text('Anna Berg')
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+    b.run(check())
+
+
+@then("the selected draft and its released receipt fit a 360 pixel phone")
+def long_selected_review(browser_world, weg_balance):
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+
+    async def check():
+        page = b.page
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        await page.set_viewport_size({'width': 360, 'height': 900})
+        opener = page.get_by_role('button', name=f"Einheit 2 · {w['second_owner_name']}", exact=True)
+        await expect(opener).to_be_visible()
+        assert await opener.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        await opener.click()
+        await expect(page.get_by_role('region', name='Abrechnungskontext')).to_contain_text(w['second_owner_name'])
+        await page.get_by_role('button', name='Freigegebene Belege auswählen', exact=True).click()
+        filename = 'R' * 76 + '.pdf'
+        source = page.get_by_role('checkbox', name=f'{filename} · Version 1')
+        await expect(source).to_be_visible()
+        assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth')
+        assert await source.evaluate('el => Math.round(el.getBoundingClientRect().width) >= 44 && Math.round(el.getBoundingClientRect().height) >= 44')
+        for selector in ('.weg-owner-statement', '.financial-source-row', '.settlement-context'):
+            for element in await page.locator(selector).all():
+                assert await element.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), selector
+        await assert_weg_review_layout(page, 360)
+        context = page.get_by_role('region', name='Abrechnungskontext')
+        await expect(context).to_contain_text('Entwurf')
+        finalize = page.get_by_role('button', name='Finalisieren', exact=True)
+        await finalize.focus()
+        messages = []
+
+        async def dismiss(dialog):
+            messages.append(dialog.message)
+            await dialog.dismiss()
+
+        page.once('dialog', dismiss)
+        await page.keyboard.press('Enter')
+        assert messages and 'Gebuchte Zahlungen bleiben unverändert.' in messages[0]
+        await expect(context).to_contain_text(w['second_owner_name'])
+        await expect(context).to_contain_text('Entwurf')
+        await page.get_by_placeholder('700,00', exact=True).fill('abc')
+        await page.get_by_role('button', name='Berechnen', exact=True).click()
+        await assert_review_focus(page.locator('.weg-action-error'))
+        await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+    b.run(check())
+
+
 @given('Karl Weiß owns unit 2 until June and Lena Roth owns it from July', target_fixture='dated_owners')
 def dated_owners(world, seed_data):
     w = create_balance_world(world, seed_data, second_owner='Karl Weiß', scope_start='2020-01-01')
@@ -732,15 +915,17 @@ def sold_unit_browser(browser_world, dated_soll):
                 await b.page.set_viewport_size({'width': width, 'height': 1000})
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await b.page.get_by_role('button', name='Einheit 1 · Bernd Neu', exact=True).click()
             unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
             await expect(unit).to_have_count(1)
             await expect(unit).to_contain_text('Einheit 1: Eigentümer am 31.12.2026')
             for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
                                  ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
-                                 ('Abrechnungsspitze der Einheit (vorläufig)', '1.500,00')):
+                                 ('Abrechnungsspitze der Einheit (vorläufig) · Nachschuss', '1.500,00')):
                 row = unit.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+            await b.page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
             bernd = b.page.get_by_role('region', name='Hausgeld-Abgleich · Bernd Neu', exact=True)
             for label, value in (('Abrechnungsspitze erhalten (vorläufig)', '1.500,00'),
                                  ('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
@@ -925,13 +1110,15 @@ def recipients_on_the_page(browser_world, dated_soll):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             clara = b.page.get_by_role('region', name='Hausgeld-Abgleich · Clara Roth', exact=True)
             await expect(clara).to_be_visible()
+            await b.page.get_by_role('button', name='Einheit 1 · Clara Roth', exact=True).click()
             unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1')
             await expect(unit).to_have_count(1)  # only Clara receives the unit's Spitze
             await expect(unit).to_contain_text('Einheit 1: Eigentümer am 20.04.2027')
             for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
                                  ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
-                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '1.500,00')):
+                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Nachschuss', '1.500,00')):
                 await row_of(unit, label, value)
+            await b.page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
             await row_of(clara, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '1.500,00')
             await row_of(clara, 'Zahlbetrag', '1.500,00')
             await expect(clara).not_to_contain_text('Hausgeld gezahlt')
@@ -1003,7 +1190,7 @@ def long_statement_browser(browser_world, world, weg_balance):
             heading = b.page.get_by_role('heading', name=name, exact=True)
             await expect(heading).to_be_visible()
             card = heading.locator('..')
-            await expect(card.get_by_role('cell', name='6.400,00 €', exact=True).first).to_be_visible()
+            await expect(card.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first).to_be_visible()
             await expect(card.get_by_role('region', name=f'Hausgeld-Abgleich · {name}')).to_contain_text('7.200,00')
             if w['statement']['snapshot_sha256']:
                 digest = b.page.locator('code').filter(has_text=w['statement']['snapshot_sha256'])
@@ -1028,7 +1215,7 @@ def long_statement_browser(browser_world, world, weg_balance):
             for table in await card.locator('table').all():
                 if not await table.locator('..').evaluate("el => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)"):
                     failures.append(f'{width}: statement has no horizontal scroll container')
-                amount = table.get_by_role('cell', name='6.400,00 €', exact=True).first
+                amount = table.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first
                 if await amount.evaluate('''el => new Set(Array.from(el.firstChild.textContent, (_, i) => {
                     const range = document.createRange();
                     range.setStart(el.firstChild, i); range.setEnd(el.firstChild, i + 1);
@@ -2010,7 +2197,7 @@ def link_resolution_on_the_page(browser_world, weg_balance):
                 await capture('choice', width, parts=('beschluss',))
         await b.page.set_viewport_size({'width': 1280, 'height': 1000})
         section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
-        await expect(section).to_contain_text('Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.')
+        await expect(b.page.get_by_text('Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.', exact=True).first).to_be_visible()
         choice = section.get_by_label('Beschluss einmalig zuordnen')
         # Only the accepted resolution of this property is offered, with the day of the resolution.
         await expect(choice.locator('option')).to_have_count(2)
@@ -2022,9 +2209,11 @@ def link_resolution_on_the_page(browser_world, weg_balance):
         await expect(section.get_by_role('button', name='Beschluss zuordnen')).to_have_count(0)
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await assert_statement_badge(b.page)
+            await b.page.get_by_role('button', name='Einheit 1 · Anna Berg', exact=True).click()
             unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
-            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '-800,00'),
-                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '-800,00')):
+            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027) · Guthaben', '-800,00'),
+                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027) · Anna Berg · alle Einheiten', '-800,00')):
                 row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_contain_text(value)
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
@@ -2032,4 +2221,5 @@ def link_resolution_on_the_page(browser_world, weg_balance):
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
             if phase == 'after':
                 await capture('after', width)
+            await b.page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
     b.run(check())

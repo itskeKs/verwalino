@@ -89,6 +89,14 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When I finalize their WEG annual settlement
     Then the Einzelabrechnung shows all four amounts and the payment without horizontal scrolling
 
+  @browser
+  Scenario: Reviewing a selected unit preserves its context and never changes payments
+    Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
+    And Anna has booked 6600 euros of Hausgeld and the second owner has paid in full
+    When I finalize their WEG annual settlement
+    Then I review Anna's selected unit, return from evidence, switch units and reload at desktop and phone widths
+    And finalization has not changed the booked Hausgeld payments
+
   Scenario: Plan and asset report use their key date after a July owner change
     Given Karl Weiß owns unit 2 until June and Lena Roth owns it from July
     When I finalize the asset report for their whole year

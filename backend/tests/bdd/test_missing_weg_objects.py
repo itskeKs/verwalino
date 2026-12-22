@@ -25,6 +25,10 @@ def missing_views(browser_world):
                 await expect(alert).to_have_text(message)
                 assert await b.page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 views.append(await alert.inner_text())
+                if route == "weg-abrechnungen":
+                    context = b.page.get_by_role("region", name="Abrechnungskontext")
+                    await expect(context.locator("dd")).to_have_text(["—"] * 4 + ["Nicht verfügbar"])
+                    await expect(b.page.get_by_role("button", name="Erneut laden")).to_be_visible()
         return views
 
     return b.run(visit_missing())
@@ -34,3 +38,14 @@ def missing_views(browser_world):
 def german_missing_views(missing_views):
     assert missing_views == ["Zahlung nicht gefunden.", "Wirtschaftsplan nicht gefunden.",
                              "WEG-Abrechnung nicht gefunden."] * 2
+
+
+@then("the missing annual statement offers a retry without exposing a previous selection")
+def retry_missing_statement(browser_world):
+    async def retry():
+        page = browser_world.page
+        async with page.expect_response(lambda response: "/api/weg-settlements/" in response.url and response.status == 404):
+            await page.get_by_role("button", name="Erneut laden").click()
+        await expect(page.get_by_role("alert")).to_have_text("WEG-Abrechnung nicht gefunden.")
+        await expect(page.get_by_role("region", name="Abrechnungskontext").locator("dd")).to_have_text(["—"] * 4 + ["Nicht verfügbar"])
+    browser_world.run(retry())

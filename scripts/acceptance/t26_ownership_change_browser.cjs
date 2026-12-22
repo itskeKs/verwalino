@@ -487,9 +487,8 @@ function receiptPdf() {
     }
   }
   async function assertAnnualUI() {
-    const summary = page.getByRole('table').filter({ has: page.getByRole('cell', { name: 'Gesamtkosten (Ist, ohne Rücklage)', exact: true }) });
-    const total = summary.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Gesamtkosten (Ist, ohne Rücklage)', exact: true }) });
-    await eventually(async () => assert.equal(money(await total.getByRole('cell').last().innerText()), '365.00'));
+    const total = page.locator('dl.weg-overview').getByText('Gesamtkosten (Ist, ohne Rücklage)', { exact: true });
+    await eventually(async () => assert.equal(money(await total.locator('xpath=following-sibling::dd[1]').innerText()), '365.00'));
     for (const [owner, amount] of [[seller, '181.00'], [buyer, '184.00']]) {
       const card = page.locator('.card').filter({ has: page.getByRole('heading', { name: owner.name, exact: true }) });
       await card.waitFor();
@@ -525,7 +524,7 @@ function receiptPdf() {
   await field(page, 'Rücklagen-Entnahmen (Jahr)').fill('0.00');
   await coverage('settlement', run.id, 'T26 erneute vollständige Prüfung nach Reload: 365 EUR bestätigte Belegkosten, keine Zahlungen, Nullrücklage; unverändert 181/184 Tage.', released);
   const { json: finalized } = await observe('POST', `/api/weg-settlements/${run.id}/finalize`,
-    () => confirmAction('WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).', () => button(page, 'Finalisieren').click()));
+    () => confirmAction('WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.', () => button(page, 'Finalisieren').click()));
   assert.equal(finalized.status, 'finalized');
   assertAnnual(finalized);
   assert.deepEqual(lineProjection(finalized), lineProjection(computed));
