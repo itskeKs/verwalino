@@ -820,8 +820,8 @@ def _check_direct_sum(position: CostPositionInput, key: str) -> None:
     if not items:
         if key == "MANUELLER_BETRAG":
             raise DistributionError(
-                f"Für die Kostenposition „{position.label}“ fehlt der manuelle Betrag für diese Einheit. "
-                "Bitte geben Sie ihn unter „Strukturierte Eingaben“ ein."
+                f"Für die Kostenposition „{position.label}“ sind keine manuellen Beträge eingetragen. "
+                "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
             )
         raise DistributionError(
             f"Position {position.category_code} ({position.cost_entry_id}) uses key "

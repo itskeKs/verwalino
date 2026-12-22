@@ -30,6 +30,8 @@ out, and the draft stays a draft ([Bank accounts without an Abrechnungskreis](ac
 When the meter basis cannot be loaded (for example for the same reason), the three buttons are
 disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
 „Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
+When a manual cost position has no amounts entered, the alert names the position and asks for
+the amounts of the relevant units under „Strukturierte Eingaben“.
 
 ## Correcting several tenant statements together
 
@@ -39,6 +41,11 @@ correction would leave more than 80,00 € charged. Use the joint action for bot
 
 For a property with accounting scopes, the joint action requires preparation and approval
 rights in the same scope. For an external charge, check the occupancy dates beside the amount.
+In a correction draft, when the manual amount conflicts with an amount in another finalized statement
+for the same unit and service period, the alert names the previous amount. For the same cost version,
+enter that amount. If the other finalized statement still uses an earlier cost version, the alert directs you
+to correct both statements together. When a pending correction conflicts and the version in its
+finalized original cannot be identified, the alert gives both options in conditional wording.
 
 1. Confirm the corrected cost. Create a correction from each finalized statement. When the
    first draft links to the other statement for the same manual amount, follow that link to

@@ -287,6 +287,7 @@ it("links the standing statement of the same flat and manual cost before its cor
   render(<MemoryRouter><SettlementCorrectionGroup run={run} label={item => item.id} notice="GoBD"
     costs={[]} costLabel={() => "Gartenpflege"} manual={[]} external={[]} onSuccess={vi.fn()} /></MemoryRouter>);
   expect(await screen.findByRole("link")).toHaveAttribute("href", "/abrechnungen/other");
+  expect(screen.getByRole("link").closest("p")).toHaveClass("settlement-correction-hint");
 });
 
 it("identifies the member once when a supplied amount does not cover the required period", async () => {

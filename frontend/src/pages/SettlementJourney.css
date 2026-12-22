@@ -7,6 +7,8 @@
 .settlement-form-context { grid-column: 1 / -1; }
 .settlement-journey .settlement-state { margin: 0.75rem 0 1rem; }
 .settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
+.settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; margin: 0; }
+.settlement-journey .settlement-correction-hint a { display: inline; }
 .settlement-context h4 { margin-top: 1rem; }
 .settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; gap: .35rem; margin-block: .75rem; }
 .today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
@@ -81,29 +83,31 @@
   padding: 0 0 16px;
   margin: 0;
 }
+.correction-group .correction-removed { align-items: center; }
 .correction-group legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .correction-group fieldset > div { display: contents; }
 .correction-group fieldset :is(label, p) { grid-column: 1; }
 .correction-group .error-text { color: var(--today-red); }
 .correction-group fieldset .btn { grid-column: 2; grid-row: 1; }
 .correction-group label { display: grid; gap: 6px; min-width: 0; }
-.correction-group input { width: 100%; }
-.today.correction-group fieldset input[aria-invalid="true"] { border-color: var(--today-red); }
+.correction-group :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
+.today.correction-group fieldset :is(input, :where(.ui-select-trigger, .ui-select-carrier))[aria-invalid="true"] { border-color: var(--today-red); }
 .correction-group .form-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 0; }
 .correction-group table { width: 100%; font-variant-numeric: tabular-nums; }
 .correction-group :is(th, td) { padding: 8px; border-bottom: 1px solid var(--today-line); text-align: left; vertical-align: top; }
 .correction-group :is(th, td):first-child { padding-left: 0; }
 .correction-group td:not(:first-child) { white-space: nowrap; }
 .correction-group :is(th, td):last-child { background: var(--today-panel); font-weight: 600; }
-.today:is(.settlement-detail, .correction-group) .btn:disabled:not(.btn--primary, .btn--danger) { background: hsl(var(--card)); }
-.today:is(.settlement-detail, .correction-group) .btn--primary:disabled { background: var(--today-forest); }
-.today:is(.settlement-detail, .correction-group) :is(.btn:not(.btn--primary, .btn--danger), .dialog-close):enabled:hover { background: var(--today-panel); }
-.today:is(.settlement-detail, .correction-group) button:enabled:active { filter: brightness(.86); }
+.today.correction-group .btn:disabled:not(.btn--primary, .btn--danger) { background: hsl(var(--card)); }
+.today.correction-group .btn--primary:disabled { background: var(--today-forest); }
+.today.correction-group :is(.btn:not(.btn--primary, .btn--danger), .dialog-close):enabled:hover { background: var(--today-panel); }
+.today.correction-group button:enabled:active { filter: brightness(.86); }
 @media (max-width: 680px) {
   .correction-group fieldset, .correction-group .correction-removed { grid-template-columns: minmax(0, 1fr); }
   .correction-group fieldset .btn { grid-area: auto; }
   .correction-group :is(table, tbody, tr, td) { display: block; }
   .correction-group thead { position: absolute; clip-path: inset(50%); }
+  .correction-group td { padding-left: 0; }
   .correction-group td::before { content: attr(data-label); display: block; color: var(--today-muted-ink); font-weight: 400; }
   .correction-group .form-actions .btn { width: 100%; }
 }

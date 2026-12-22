@@ -1515,7 +1515,7 @@ class SettlementService:
         uncertain_costs: set[uuid.UUID] = set()
         standing = [replace(row, finalized=True) if row.statement_id in joint else row
                     for row in standing if not (row.statement_id in joint and row.finalized)]
-        finalized_chains = {row.statement_id for row in standing if row.finalized}
+        finalized_rows = {row.statement_id: row for row in standing if row.finalized}
         for row in standing:
             legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
             original_reservations = finalizing and row.finalized and row.statement_id == run.id and row.cost_positions is not None
@@ -1573,11 +1573,31 @@ class SettlementService:
                         try:
                             require_same_manual_unit_amount(position, previous, run.unit_id)
                         except ManualAmountDiffersAcrossStatementsError as exc:
-                            if not joint and row.statement_id in finalized_chains:
+                            if not joint and row.statement_id in finalized_rows:
+                                # A conflicting draft may precede its finalized original in the query.
+                                finalized = finalized_rows[row.statement_id]
+                                if row.finalized:
+                                    frozen_versions = {str(member.id)}
+                                elif finalized.cost_positions is not None:
+                                    frozen_versions = {old["cost_entry_id"] for old in finalized.cost_positions}
+                                elif finalized.result_lines is not None:
+                                    frozen_versions = {str(entry_id) for entry_id in _frozen_cost_charges(finalized.result_lines)}
+                                else:
+                                    frozen_versions = {amount["cost_entry_id"] for amount in
+                                                       (*finalized.manual_amounts, *finalized.external_amounts)}
+                                frozen_versions.intersection_update(str(version.id) for version in chain)
+                                if frozen_versions == {str(cost_id)}:
+                                    raise
                                 original = await self._runs.corrected_run(run.id)
                                 if original is not None and original.status == "finalized":
+                                    guidance = (
+                                        f"{exc.conflict_message} Die andere Abrechnung enthält noch die frühere Fassung "
+                                        "der Kostenposition. Erstellen oder öffnen Sie auch"
+                                        if frozen_versions and str(cost_id) not in frozen_versions else
+                                        f"{exc} Falls die Kostenposition korrigiert wurde, erstellen oder öffnen Sie auch"
+                                    )
                                     raise HTTPException(422, {**exc.refusal(), "message": (
-                                        f"{exc.conflict_message} Erstellen oder öffnen Sie auch die Korrekturabrechnung "
+                                        f"{guidance} die Korrekturabrechnung "
                                         f"des anderen Mietvertrags für den Zeitraum {row.period_start:%d.%m.%Y} "
                                         f"bis {row.period_end:%d.%m.%Y} und finalisieren Sie beide über "
                                         "„Korrekturen gemeinsam finalisieren“."
@@ -1603,7 +1623,7 @@ class SettlementService:
                 continue  # The original did not participate in this candidate cost.
             checked_chains.add(frozenset(member.id for member in chains[cost_id]))
             for statement_id, versions in charges.items():
-                if statement_id not in finalized_chains:
+                if statement_id not in finalized_rows:
                     # An independent draft may never be finalized. It cannot offset a committed amount.
                     versions.append(None)
                     if statement_id in reserved:

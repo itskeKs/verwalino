@@ -986,8 +986,12 @@ here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
 While a correction is in draft, the original says „Für diese Abrechnung wird eine
 Korrekturabrechnung vorbereitet.“ The first writable correction links to the other finalized
 statement when saved manual amounts identify the same flat and cost for a different lease
-in the same mandate. A single correction refused for a conflicting manual amount on another
-finalized statement points to „Korrekturen gemeinsam finalisieren“.
+in the same mandate. The muted hint takes its own full row below the actions, separated by
+the standard 0.5rem gap. Its link wraps within the sentence, keeping the final period on
+the last line. A conflicting manual amount names the amount already entered for this unit
+and service period. For the same cost version, use that amount. When the other finalized
+statement uses an earlier version, correct both via „Korrekturen gemeinsam finalisieren“.
+A missing manual allocation prompts for the amounts of the relevant units.
 
 For a writable tenant correction with another correction connected by saved direct cost
 inputs in the same property and mandate,
@@ -1002,9 +1006,11 @@ Direct costs use „Manueller Betrag“ or „Externe Abrechnung“ and the cost
 Structured inputs distinguish „(bisher)“ and „(korrigiert)“. Joint inputs use „0,00“ as the
 format hint. The title and 44 px close control share a center line. Paragraphs, tenant labels,
 equal-width fields and comparison text start at the same left edge. Separators sit below
-each tenant. At 360 px the removal action stacks below the field. The „Neu“ column including
+each tenant. A removed statement and „Rückgängig“ share a vertical center line on desktop.
+At 360 px both removal and undo stack below their content, and all three comparison cells
+share one left edge. The „Neu“ column including
 its heading and secondary button and close hovers use the green-grey panel tint. Pressed
-buttons darken and disabled buttons retain their resting colors.
+buttons darken and disabled buttons retain their resting colors inside the dialog only.
 Billable direct amounts are required, including an explicit zero. External charges show their saved dates
 or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
 „Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.

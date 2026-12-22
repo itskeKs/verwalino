@@ -166,7 +166,7 @@ export function SettlementCorrectionGroup(props: Props) {
   if (failed) return run.delete_restriction?.code === "SETTLEMENT_DELETE_CORRECTION"
     ? <p role="alert" className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p> : null;
   if (!originals.has(run.id)) return null;
-  if (!candidates.length) return <>{standing.map(item => <p key={item.id}>
+  if (!candidates.length) return <>{standing.map(item => <p key={item.id} className="settlement-correction-hint muted">
     Wenn Sie den gemeinsamen manuellen Betrag ändern, erstellen Sie auch eine Korrektur für{" "}
     <Link className="link" to={`/abrechnungen/${item.id}`}>{label(item)}</Link>.
   </p>)}</>;

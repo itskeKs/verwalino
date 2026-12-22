@@ -667,34 +667,54 @@ async def test_group_requires_external_amount_for_the_target_lease_window(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("correction", "other_finalized", "joint", "guidance"), [
-    (True, True, False, True),
-    (False, True, False, False),
-    (True, False, False, False),
-    (True, True, True, False),
+@pytest.mark.parametrize("snapshot_kind", ["recorded-version", "legacy-lines", "legacy-amounts"])
+@pytest.mark.parametrize(("correction", "other_status", "joint", "cost_corrected", "guidance"), [
+    (True, "finalized", False, False, "same"),
+    (True, "finalized", False, True, "joint"),
+    (False, "finalized", False, True, "same"),
+    (True, "draft", False, True, "same"),
+    (True, "finalized", True, True, "same"),
+    (True, "pending-first", False, True, "joint"),
+    (True, "finalized-first", False, True, "joint"),
+    (True, "pending-first", False, False, "same"),
+    (True, "finalized-first", False, False, "same"),
+    (True, "unknown-original", False, True, "conditional"),
 ])
 async def test_manual_amount_conflict_guides_linked_single_corrections(
-    monkeypatch, correction, other_finalized, joint, guidance,
+    monkeypatch, snapshot_kind, correction, other_status, joint, cost_corrected, guidance,
 ):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from fastapi import HTTPException
-    from app.repositories.cost_entry_repo import CostEntryRepository
+    from app.repositories.cost_entry_repo import CostChainMember, CostEntryRepository
     from app.repositories.settlement_repo import StandingDirectAmounts
     from app.services.settlement_service import SettlementService, _engine_refusals
 
-    cost = position("MANUELLER_BETRAG", [(UNIT_1, "80.00")], gross="80.00")
-    version = SimpleNamespace(id=cost.cost_entry_id, tenant_distribution_key=cost.tenant_distribution_key,
-        service_period_from=cost.service_period_from, service_period_to=cost.service_period_to)
-    row = StandingDirectAmounts(FIRST, UNIT_1, SECOND, other_finalized, *JUL_DEC,
-        [{"cost_entry_id": str(cost.cost_entry_id), "unit_id": str(UNIT_1), "amount": "100.00"}],
-        [], None, None, None)
+    cost = position("MANUELLER_BETRAG", [(UNIT_1, "80.00")], gross="80.00" if cost_corrected else "100.00")
+    version = CostChainMember(cost.cost_entry_id, cost.tenant_distribution_key,
+        cost.service_period_from, cost.service_period_to)
+    previous = replace(version, id=uuid.UUID(int=7001)) if cost_corrected else version
+    recorded = [{"cost_entry_id": str(previous.id), "tenant_distribution_key": previous.tenant_distribution_key,
+                 "tenant_apportionable": "UMLAGEFAEHIG"}] if snapshot_kind == "recorded-version" else None
+    lines = ([{"cost_entry_id": str(previous.id), "line_type": "COST", "amount": "50.41"}]
+             if snapshot_kind != "legacy-amounts" else None)
+    row = StandingDirectAmounts(FIRST, UNIT_1, SECOND, other_status == "finalized", *JUL_DEC,
+        [{"cost_entry_id": str(previous.id), "unit_id": str(UNIT_1), "amount": "100.00"}],
+        [], lines, recorded, None)
     run = SimpleNamespace(id=THIS, unit_id=UNIT_1, lease_agreement_id=THIRD, property_id=uuid.uuid4())
     inp = SimpleNamespace(cost_positions=(cost,), period_start=JAN_JUN[0], period_end=JAN_JUN[1])
     result = SimpleNamespace(period_inputs=(), lines=())
     service = SettlementService(None, uuid.uuid4(), uuid.uuid4())
-    monkeypatch.setattr(CostEntryRepository, "confirmed_chain_members", AsyncMock(return_value={cost.cost_entry_id: [version]}))
-    monkeypatch.setattr(service._runs, "standing_direct_amounts", AsyncMock(return_value=[row]))
+    members = [version, previous] if cost_corrected else [version]
+    monkeypatch.setattr(CostEntryRepository, "confirmed_chain_members", AsyncMock(return_value={cost.cost_entry_id: members}))
+    standing = [row]
+    if other_status == "pending-first":
+        standing.append(replace(row, finalized=True))
+    elif other_status == "finalized-first":
+        standing.insert(0, replace(row, finalized=True))
+    elif other_status == "unknown-original":
+        standing.append(replace(row, finalized=True, manual_amounts=[], result_lines=None, cost_positions=None))
+    monkeypatch.setattr(service._runs, "standing_direct_amounts", AsyncMock(return_value=standing))
     monkeypatch.setattr(service._runs, "corrected_run", AsyncMock(
         return_value=SimpleNamespace(status="finalized") if correction else None))
     with pytest.raises(HTTPException) as exc, _engine_refusals():
@@ -705,12 +725,18 @@ async def test_manual_amount_conflict_guides_linked_single_corrections(
     assert detail["code"] == "manual_amount_differs_across_statements"
     assert detail["cost_entry_id"] == str(cost.cost_entry_id)
     assert "100,00 €" in detail["message"]
-    if guidance:
+    if guidance == "joint":
+        assert "Die andere Abrechnung enthält noch die frühere Fassung der Kostenposition." in detail["message"]
         assert "Erstellen oder öffnen Sie auch die Korrekturabrechnung" in detail["message"]
         assert "Korrekturen gemeinsam finalisieren" in detail["message"]
         assert "Bitte verwenden Sie denselben Betrag." not in detail["message"]
+    elif guidance == "conditional":
+        assert "Bitte verwenden Sie denselben Betrag." in detail["message"]
+        assert "Falls die Kostenposition korrigiert wurde" in detail["message"]
+        assert "Korrekturen gemeinsam finalisieren" in detail["message"]
     else:
         assert detail["message"].endswith("Bitte verwenden Sie denselben Betrag.")
+        assert "Korrekturen gemeinsam finalisieren" not in detail["message"]
 
 
 def test_blank_manual_amount_tells_the_clerk_where_to_enter_it():
@@ -722,8 +748,8 @@ def test_blank_manual_amount_tells_the_clerk_where_to_enter_it():
         distribute_position(position("MANUELLER_BETRAG"), [], {})
     assert exc.value.status_code == 422
     assert exc.value.detail == (
-        "Berechnung nicht möglich: Für die Kostenposition „Gartenpflege“ fehlt der manuelle Betrag für diese Einheit. "
-        "Bitte geben Sie ihn unter „Strukturierte Eingaben“ ein.")
+        "Berechnung nicht möglich: Für die Kostenposition „Gartenpflege“ sind keine manuellen Beträge eingetragen. "
+        "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein.")
 
 
 @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
