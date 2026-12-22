@@ -45,7 +45,9 @@ async def matching_fields(browser_world, width):
 
     await browser_world.visit("/")
     scope = page.locator(".today-scope")
-    await expect(scope).to_be_visible()
+    # The deadline context can open the disclosure between the check and the click.
+    deadlines = page.get_by_role("link", name="Fristen überfällig").locator("strong")
+    await expect(deadlines).not_to_have_text("…")
     if not await scope.evaluate("details => details.open"):
         await scope.locator("summary").click()
     await same_field(scope.get_by_role("combobox"), scope.get_by_role("searchbox"))

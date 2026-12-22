@@ -936,7 +936,9 @@ At 360 px each table record stacks with its labels. Names and document numbers
 wrap at spaces when possible and within a long unbroken value when necessary,
 including linked property names, filenames and checkbox labels. Amounts, type
 codes and individual button words stay intact. Controls have a minimum height
-of 44 px.
+of 44 px, including the compact status and property filters at desktop widths
+([before](docs/assets/design/settlement-draft-review/before-filters-1440.png) and
+[after](docs/assets/design/settlement-draft-review/after-filters-1440.png) at 1440 px).
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
