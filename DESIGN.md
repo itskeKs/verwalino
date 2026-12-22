@@ -1131,8 +1131,13 @@ The selected row has a check mark and weight 600 on the list surface. Hover and
 keyboard-active rows use the accent surface (the work overview uses its selection
 colour); the active row also has a 3 px inset bar in the ring colour. The selected
 and active treatments combine. Disabled row text uses the muted foreground.
-Touch rows are at least 44 px high. The list scrolls above 20 rem and fades at
-edges where more rows are available, even with overlay scrollbars. It maintains
+Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that
+scrolls shows it at rest: it draws its own 10 px scrollbar, the thumb in the field
+boundary colour with a 3 px inset in the card colour (a thin bar in the same colours
+where the browser offers no styled one), and fades at the edges where more rows are
+available. The closed field keeps 8 px between its text and the arrow and is 12 px
+wider than its longest option needs, so the text never touches the arrow. A field
+refused on submit takes focus and shows the shared 3 px ring at 3 px offset. The list maintains
 an 8 px gap from the trigger in either direction, flips above when needed, follows
 scrolling and resizing, and closes without a change when its trigger scrolls out
 of view. An empty list says „Keine Einträge“.
