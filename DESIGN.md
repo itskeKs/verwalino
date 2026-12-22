@@ -644,12 +644,14 @@ button; after ([360 px](docs/assets/design/work-overview/after-empty-360.png),
 [1280 px](docs/assets/design/work-overview/after-empty-1280.png)) the message and
 the link share one row with a 12 px column gap.
 Only a failed task load offers “Aufgaben erneut laden”, inside the alert.
-Completing a task refreshes the list automatically.
+Retry moves focus to “Fällig”. Every completion attempt refreshes the list.
+If completion fails, the alert stays visible even if the task disappears.
 
 The work overview, `/aufgaben` and the bank transaction list show each paging
 button only when its destination exists. The latter two use “Zurück” and
 “Weiter”. The clicked button stays visible and disabled while its page loads.
-If a later page fails, the previous page remains reachable.
+After a failed load the next page is unknown, so the forward button disappears.
+The previous page remains reachable if a later page fails or an action empties it.
 
 On desktop the first row opens automatically, including its statement when applicable.
 The dossier and `/aufgaben` show lease dates as “Vertrag ab 01.01.2025” and name the
@@ -1455,8 +1457,9 @@ Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-tab
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
 settlement details. Property details keep the units table in an `overflow-x-auto`
 container, wrap the unit actions, and allow upload fields to shrink; the upload action
-fits the card below 480 px. Dashboard due tasks wrap long text and pagination actions
-and use the existing `.btn` style for reload, completion and pagination.
+fits the card below 480 px. On the dashboard, “Fällig” stays on one line while the
+page count wraps. Completion, pagination and the retry button in the load error
+alert use the existing `.btn` style.
 The dashboard's rent KPI form allows its labels to shrink so long property options
 stay within the card, including before a property is selected.
 

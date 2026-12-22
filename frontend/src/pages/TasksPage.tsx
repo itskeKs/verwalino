@@ -4,11 +4,11 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { createTask, deleteTask, listLeases, listProperties, listTaskAssignees, listTasks, listUnits, updateTask } from "../api/endpoints";
 import type { LeaseRecord, Property, Task, TaskInput, TaskPage, Unit, User } from "../api/types";
 import { useAuth } from "../auth/useAuth";
+import { errorMessage as message } from "../api/client";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
 
 interface Choices { properties: Property[]; units: Unit[]; leases: LeaseRecord[]; users: User[] }
 interface Form { title: string; note: string; due: string; assigned: string; property: string; unit: string; lease: string }
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function TasksPage() {
   const location = useLocation();

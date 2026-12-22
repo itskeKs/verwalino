@@ -148,6 +148,36 @@ it("shows only available task pages, preserves clicked controls while loading an
   await screen.findByText(task.title);
   expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
 });
+it("hides forward on refresh failure even when the last successful page had a next offset", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockRejectedValueOnce(new ApiError(503, "Service Unavailable"))
+    .mockResolvedValue({ items: [task], next_offset: 50 });
+  show();
+  await screen.findByRole("button", { name: "Weiter" });
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service Unavailable");
+  expect(screen.getByText(task.title)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Weiter" })).toBeEnabled();
+});
+it("offers a way back when completing the final task on a later page", async () => {
+  const last = { ...task, id: "last", title: "Letzte Aufgabe" };
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockResolvedValueOnce({ items: [last], next_offset: null })
+    .mockResolvedValueOnce({ items: [], next_offset: null })
+    .mockResolvedValue({ items: [task], next_offset: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
+  await screen.findByText(last.title);
+  fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
+  expect(await screen.findByText("Keine Aufgaben gefunden.")).toBeVisible();
+  expect(screen.queryByText(last.title)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  expect(await screen.findByText(task.title)).toBeVisible();
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+});
 it("retains rows on refresh failure, displays the actual network error and retries", async () => {
   show(); await screen.findByText(task.title);
   vi.mocked(endpoints.listTasks).mockRejectedValueOnce(new TypeError("Netzwerk offline"));

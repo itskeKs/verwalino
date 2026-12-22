@@ -1,5 +1,6 @@
 import "@fontsource-variable/source-sans-3";
 import { useEffect, useState } from "react";
+import { errorMessage } from "../api/client";
 import { formatDate } from "../lib/format";
 import { ROLE_LABELS } from "../lib/roles";
 import { Link } from "react-router-dom";
@@ -95,7 +96,7 @@ function DashboardContent() {
         setProperties(props.status === "fulfilled" ? props.value : null);
         setPersonCount(persons.status === "fulfilled" ? persons.value.length : null);
         const failures = [o, props, persons].filter(result => result.status === "rejected");
-        setMasterError(failures.length ? failures.map(result => String(result.reason)).join(" · ") : null);
+        setMasterError(failures.length ? failures.map(result => errorMessage(result.reason, "Bitte erneut versuchen.")).join(" · ") : null);
         setMasterLoading(false);
       });
     return () => { cancelled = true; };
@@ -122,7 +123,7 @@ function DashboardContent() {
         if (!cancelled) {
           if (!contextConfirmed) setScopeContextReady(false);
           setFristen(null);
-          setError(String(reason));
+          setError(errorMessage(reason, "Bitte erneut versuchen."));
           setResultScope(scopeId);
         }
       }

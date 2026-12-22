@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, uploadFormData } from "./client";
+import { ApiError, api, errorMessage, uploadFormData } from "./client";
 
 function response(body: unknown, status = 200): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -65,6 +65,16 @@ describe("api client", () => {
       status: 401,
       message: "Invalid credentials",
     } satisfies Partial<ApiError>);
+  });
+
+  it.each([
+    [undefined, "Bitte erneut versuchen."],
+    ["Dienst vorübergehend nicht verfügbar.", "Dienst vorübergehend nicht verfügbar."],
+    [{ message: "Bitte später anmelden." }, "Bitte später anmelden."],
+  ] as const)("uses the dashboard fallback only for a server failure without a message (%j)", async (detail, expected) => {
+    vi.mocked(fetch).mockResolvedValue(response({ detail }, 503));
+    const error = await api.get("/api/tasks").catch(reason => reason);
+    expect(errorMessage(error, "Bitte erneut versuchen.")).toBe(expected);
   });
 
   it("returns undefined for 204 responses", async () => {

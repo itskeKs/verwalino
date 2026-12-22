@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { DashboardPage } from "./DashboardPage";
 import type { DeadlineItem, EconomicPlan, Property, Task } from "../api/types";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
@@ -89,7 +89,9 @@ it("offers only available task pages, keeps the clicked button during loading an
   expect(queue.getByRole("button", { name: "Vorherige Aufgaben" })).toBeEnabled();
   const retry = within(error).getByRole("button", { name: "Aufgaben erneut laden" });
   expect(retry).toHaveClass("btn");
+  retry.focus();
   fireEvent.click(retry);
+  expect(queue.getByRole("heading", { name: "Fällig" })).toHaveFocus();
   await queue.findByRole("button", { name: "Akte öffnen: Letzte Aufgabe" });
   expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
   fireEvent.click(queue.getByRole("button", { name: "Vorherige Aufgaben" }));
@@ -149,12 +151,103 @@ it("does not convert context failure to false and retries it", async () => {
 it.each(["READ_ONLY", "UNKNOWN"])("does not offer task completion for %s", async role => {
   show(role); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); expect(screen.queryByRole("button", { name: /^Erledigen/ })).toBeNull();
 });
-it("keeps failed task completion visible and permits retry", async () => {
-  vi.mocked(endpoints.updateTask).mockRejectedValueOnce(new Error("offline"));
-  show(); await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }); fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("offline"); expect(screen.getByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();
+it.each([
+  [409, "Aufgabe bereits erledigt", false, "Aufgabe bereits erledigt"],
+  [500, "Internal Server Error", true, "Bitte erneut versuchen."],
+] as const)("refreshes the task list after API %s and keeps the refusal visible", async (status, detail, rowRemains, message) => {
+  vi.mocked(endpoints.updateTask).mockRejectedValueOnce(new ApiError(status, detail));
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: null })
+    .mockResolvedValueOnce({ items: rowRemains ? [task] : [], next_offset: null })
+    .mockResolvedValue({ items: [], next_offset: null });
+  show();
+  const row = { name: `Akte öffnen: ${task.title}` };
+  await screen.findByRole("button", row);
   fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull());
+  await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert")).toHaveTextContent(`Aufgabe konnte nicht erledigt werden. ${message}`);
+  expect(screen.getByRole("alert")).not.toHaveTextContent("ApiError");
+  if (rowRemains) {
+    expect(await screen.findByRole("button", row)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Erledigen/ }));
+    await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } else {
+    expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+    expect(screen.queryByRole("button", row)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+  }
+});
+it.each([false, true])("keeps the completion refusal when a fresh list selects another row (mobile=%s)", async mobile => {
+  if (mobile) phone();
+  const replacement = { ...task, id: "other", title: "Heizung ablesen" };
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task, replacement], next_offset: null })
+    .mockResolvedValueOnce({ items: [replacement], next_offset: null })
+    .mockResolvedValue({ items: [], next_offset: null });
+  vi.mocked(endpoints.updateTask).mockRejectedValueOnce(new ApiError(409, "Bereits erledigt"));
+  show();
+  if (mobile) fireEvent.click(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Erledigen: ${task.title}` }));
+  await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledTimes(2));
+  const nextRow = await screen.findByRole("button", { name: `Akte öffnen: ${replacement.title}` });
+  expect(screen.queryByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Bereits erledigt");
+  fireEvent.click(nextRow);
+  expect(screen.getByRole("alert")).toHaveTextContent("Bereits erledigt");
+  fireEvent.click(screen.getByRole("button", { name: `Erledigen: ${replacement.title}` }));
+  expect(await screen.findByText("Keine fälligen Vorgänge.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("places the compact empty message and task link in the same pagination container", async () => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
+  show();
+  const message = await screen.findByText("Keine fälligen Vorgänge.");
+  const link = screen.getByRole("link", { name: "Alle Aufgaben" });
+  expect(message).toHaveClass("today-empty-message");
+  expect(link.parentElement).toHaveClass("today-pagination");
+  expect(message.parentElement).toBe(link.parentElement);
+});
+it("keeps the due heading and long page count in the heading group", async () => {
+  const items = Array.from({ length: 50 }, (_, i) => ({ ...task, id: `row-${i}`, title: `Aufgabe ${i}` }));
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items, next_offset: 50 });
+  show();
+  const count = await screen.findByText("50 Vorgänge auf dieser Seite · weitere vorhanden");
+  const heading = screen.getByRole("heading", { name: "Fällig", level: 2 });
+  expect(count.parentElement).toHaveClass("today-list-heading");
+  expect(heading.parentElement).toBe(count.parentElement);
+  expect(heading).toHaveClass("shrink-0", "whitespace-nowrap");
+});
+it("offers a way back when completing the final row on a later page", async () => {
+  const last = { ...task, id: "last", title: "Letzte Aufgabe" };
+  vi.mocked(endpoints.listTasks).mockResolvedValueOnce({ items: [task], next_offset: 50 })
+    .mockResolvedValueOnce({ items: [last], next_offset: null })
+    .mockResolvedValueOnce({ items: [], next_offset: null })
+    .mockResolvedValue({ items: [task], next_offset: null });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Weitere Aufgaben" }));
+  fireEvent.click(await screen.findByRole("button", { name: `Erledigen: ${last.title}` }));
+  expect(await screen.findByText("Auf dieser Seite gibt es keine Treffer.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: `Akte öffnen: ${last.title}` })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Vorherige Aufgaben" }));
+  expect(await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` })).toBeVisible();
+  expect(endpoints.listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+});
+it.each([
+  [409, "Fristenkontext geändert", "Fristenkontext geändert"],
+  [503, "Service Unavailable", "Bitte erneut versuchen."],
+] as const)("shows a plain German dashboard deadline error on API %s", async (status, detail, message) => {
+  vi.mocked(endpoints.getFristenContext).mockRejectedValue(new ApiError(status, detail));
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Fristen konnten nicht geladen werden. ${message}`);
+  expect(screen.getByRole("alert")).not.toHaveTextContent("ApiError");
+});
+it("shows master data and task read errors without the error class prefix", async () => {
+  vi.mocked(endpoints.listProperties).mockRejectedValue(new ApiError(403, "Objekte nicht verfügbar"));
+  vi.mocked(endpoints.listTasks).mockRejectedValue(new ApiError(409, "Aufgaben nicht verfügbar"));
+  show();
+  expect(await screen.findByText("Stammdaten konnten nicht vollständig geladen werden. Objekte nicht verfügbar")).toBeVisible();
+  expect(await screen.findByText("Aufgaben konnten nicht geladen werden. Aufgaben nicht verfügbar")).toBeVisible();
 });
 it("ignores an old unscoped legacy response after scope selection", async () => {
   let resolve!: (rows: Awaited<ReturnType<typeof endpoints.listFristen>>) => void;

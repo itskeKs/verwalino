@@ -64,7 +64,9 @@ Select a record to open its dossier. On a phone, use the browser’s Back button
 **Zurück zur Arbeitsübersicht** to return to the same search, filters and record.
 An owner/admin or clerk can use
 **Erledigen**; the sentence beside the button and its accessible name give the task’s
-title. The task leaves the list after the server saves the change. A reader
+title. The list refreshes after each attempt. If completion fails, the message
+stays visible even when someone else has already completed the task and it
+disappears from the list. A reader
 can open the authorized task list. For deadline entries, follow **Fristenmonitor
 öffnen**. Choose the accounting scope again there when required.
 

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, errorMessage } from "../../api/client";
 import { listTasks, updateTask } from "../../api/endpoints";
 import type { DeadlineItem, Property, Task } from "../../api/types";
 import { formatDate, formatTaskLeaseLabel } from "../../lib/format";
@@ -176,7 +176,7 @@ export function WorkOverview({
       } catch (reason) {
         if (!current) return;
         setPage({ key: pageKey, tasks, next: null });
-        setListError({ key: pageKey, message: String(reason) });
+        setListError({ key: pageKey, message: errorMessage(reason, "Bitte erneut versuchen.") });
       } finally {
         if (current) setPagingDirection(null);
       }
@@ -258,7 +258,6 @@ export function WorkOverview({
 
   function openItem(id: string) {
     setSelectedId(id);
-    setActionError(null);
     if (mobile) navigate(location, { state: { ...location.state, todayDossier: id } });
   }
 
@@ -271,7 +270,6 @@ export function WorkOverview({
     if (direction) queueHeading.current?.focus();
     setOffset(next);
     setSelectedId(null);
-    setActionError(null);
   }
 
   async function complete(task: Task) {
@@ -284,11 +282,11 @@ export function WorkOverview({
       setPage(current => current && ({ ...current, tasks: current.tasks.filter(row => row.id !== task.id) }));
       setSelectedId(null);
       if (showingDossier && openDossier.current === `task:${task.id}`) closeDossier();
-      // Removing an item shifts the next offset. Refresh before allowing pagination.
-      setRevision(n => n + 1);
     } catch (reason) {
-      setActionError(String(reason));
+      setActionError(errorMessage(reason, "Bitte erneut versuchen."));
     } finally {
+      // Even a refused or failed mutation may leave the current list out of date.
+      setRevision(n => n + 1);
       actionLocked.current = false;
       setPending(false);
     }
@@ -325,11 +323,12 @@ export function WorkOverview({
         {notices}
         <div className="today-financial">{financialContext}</div>
       </>}
+      {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
       <div className="today-workspace">
         {!showingDossier && (
           <section className="today-queue" aria-label="Fällige Aufgaben und Fristen">
             <header className="today-list-heading">
-              <h2 tabIndex={-1} ref={queueHeading}>Fällig</h2>
+              <h2 className="shrink-0 whitespace-nowrap" tabIndex={-1} ref={queueHeading}>Fällig</h2>
               {!waiting && (filtered.length > 0 || noRows) && (
                 <span className="today-muted">{`${filtered.length} ${filtered.length === 1 ? "Vorgang" : "Vorgänge"}${countNote}${partial ? " · weitere vorhanden" : ""}${deadlineNote}`}</span>
               )}
@@ -464,7 +463,6 @@ export function WorkOverview({
                     )}
                   </HausgeldScopeGate>
                 )}
-                {actionError && <p className="today-error" role="alert">Aufgabe konnte nicht erledigt werden. {actionError}</p>}
               </>
             ) : <p className="today-muted">{waiting ? "Vorgänge werden geladen…" : visibleTaskError ? "Kein Vorgang zum Anzeigen: Die Aufgaben konnten nicht geladen werden." : "Kein Vorgang zum Anzeigen."}</p>}
           </section>

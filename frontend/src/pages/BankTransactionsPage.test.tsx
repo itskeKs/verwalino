@@ -88,6 +88,43 @@ it("shows only available bank pages, preserves clicked controls while loading an
   expect(screen.queryByRole("button", { name: "Zurück" })).toBeNull();
 });
 
+it("hides forward when refreshing after a mutation fails on a page with a known next offset", async () => {
+  let ignored = false;
+  let fail = true;
+  setup(async url => {
+    if (url.endsWith("/ignore")) { ignored = true; return json({ status: "IGNORIERT" }); }
+    if (!isTransactionList(url)) return fallback(url);
+    if (ignored && fail) return json({ detail: "Liste nicht verfügbar" }, 503);
+    return json({ items: [ignored ? { ...transaction, id: "replacement", purpose: "Ersatz" } : transaction], next_offset: 50 });
+  });
+  await screen.findByRole("button", { name: "Weiter" });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Liste nicht verfügbar");
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Weiter" })).toBeEnabled();
+});
+it("offers a way back when ignoring the final transaction on a later page", async () => {
+  let ignored = false;
+  const fetchMock = setup(async url => {
+    if (url.endsWith("/ignore")) { ignored = true; return json({ status: "IGNORIERT" }); }
+    if (!isTransactionList(url)) return fallback(url);
+    const offset = new URL(url, "http://test").searchParams.get("offset");
+    return offset === "0" ? json({ items: [transaction], next_offset: ignored ? null : 50 })
+      : json({ items: ignored ? [] : [{ ...transaction, id: "last", purpose: "Letzter Umsatz" }], next_offset: null });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Weiter" }));
+  await screen.findByText("Letzter Umsatz");
+  fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
+  expect(await screen.findByText("Keine Umsätze mit Status Neu.")).toBeVisible();
+  expect(screen.queryByText("Letzter Umsatz")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+  expect(await screen.findByText("Heizung")).toBeVisible();
+  expect(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).at(-1)?.[0]).toContain("offset=0");
+});
+
 it("sendet nur Vorschau bis zur expliziten Übernahme und meldet wiederholte Importe mit 0 neuen Umsätzen", async () => {
   let writes = 0;
   const fetchMock = setup(async (url) => {
