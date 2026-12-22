@@ -1757,14 +1757,7 @@ cgroup enabled; that was not tried on the accepted host.
    changes after `make test` and `make lint` pass.
 2. Before `deploy-server.sh vX.Y.Z` runs (the hosted deploy workflow starts it after the
    tag's `Release image` run succeeds): the [Deploy hosted server](.github/workflows/deploy.yaml)
-   workflow is enabled; the three public Caddy snippets `infra/Caddyfile`, `infra/Caddyfile.staging`
-   and `infra/Caddyfile.site` in the server checkout `/srv/verwalino/app` are `0644`, because the
-   isolated validator must be able to read them (since #396 the script normalises only its staging
-   export under `/srv/verwalino/staging`, not this checkout); the forced-command deploy key points
-   at the committed `scripts/deploy-server.sh`. The mode check covers only snippets the new tag
-   does not change: the script checks the tag out under its own `umask 027`, so a changed snippet
-   is written `0640` again before validation; such a release fails the proxy validation until
-   #429 lands.
+   workflow is enabled and the forced-command deploy key points at the committed `scripts/deploy-server.sh`.
 3. Create and push the reviewed `vX.Y.Z` tag. The `Release image` workflow builds,
    publishes and signs both platforms. Only stable `vX.Y.Z` tags are accepted.
    The workflow refuses any tag whose commit is not on `main`.
@@ -2016,9 +2009,22 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
    `verwalino-staging_proxy` exists if the operator's `config/Caddyfile.hosted` exists; a missing network
    exits 2 with its creation command before checkout, backup, pinning or service operations. It then
    recovers the existing site image reference, refusing before checkout if it cannot. It fetches tags
-   and checks the tag out (it must exist and be on `main`). It validates that wrapper immediately
-   after checkout, before pulling the image, backup, image pinning or the installer. Validation uses
-   read-only mounts/root, no network, `--cap-drop ALL --cap-add NET_BIND_SERVICE` (required by the stock
+   and checks the tag out (it must exist and be on `main`). It sets the three public snippets
+   `infra/Caddyfile`, `infra/Caddyfile.staging` and `infra/Caddyfile.site` to `0644` after the tag
+   checkout and again if a failed release restores the previous checkout. Under the script's
+   `umask 027`, Git would leave changed snippets at `0640`, which the isolated validator cannot read.
+   A snippet the checkout lacks is skipped. On the tag checkout, a symlink in place of a snippet or of
+   `infra` itself fails the release, because `chmod` would follow it out of the checkout and the proxy
+   would mount it; a failed `chmod` on a regular file fails it too. After a failed release restores the
+   previous checkout, the same condition is reported and the file left unchanged, and the exit code
+   stays that of the failed step. The staging export refuses a symlink the same way for the three
+   snippets and for `infra/db/prod-init.sh`: a symlink in the exported revision fails the staging deploy
+   before any image pull. It skips nothing: a revision that lacks one of these files fails at the export.
+   The forced command runs the script from the checkout in place before the run, so a script
+   change first applies to the release after the one that ships it.
+   The script validates the wrapper after setting the modes, before pulling the image, backup,
+   image pinning or the installer. Validation uses read-only mounts/root, no network,
+   `--cap-drop ALL --cap-add NET_BIND_SERVICE` (required by the stock
    binary's file capability) and `no-new-privileges`. Failure preserves the running Caddy configuration.
    With the app opt-in, the checked-out tag must contain `infra/docker-compose.hosted-app.yml`,
    and its Compose chain must pass `config -q` here. Either failure exits 2 and restores the previous
