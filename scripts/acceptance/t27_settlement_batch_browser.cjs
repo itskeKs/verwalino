@@ -10,6 +10,7 @@
  * than falling back to CSS/index controls or UUIDs as human option labels.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -69,8 +70,7 @@ async function eventually(check) {
 }
 async function selectLabel(scope, label, optionLabel) {
   const select = field(scope, label);
-  await select.getByRole('option', { name: optionLabel, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: optionLabel });
+  await choose(select, { label: optionLabel });
 }
 
 (async () => {
@@ -134,7 +134,7 @@ async function selectLabel(scope, label, optionLabel) {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   const management = field(page, 'Verwaltungsart *');
-  const managementOptions = await management.getByRole('option').evaluateAll(options =>
+  const managementOptions = await carrier(management).locator('option').evaluateAll(options =>
     options.map(option => ({ value: option.value, label: option.label })));
   const mietOptions = managementOptions.filter(option => option.value === 'MIET');
   assert.equal(mietOptions.length, 1, 'Known MIET option must have one live human label');
@@ -199,7 +199,7 @@ async function selectLabel(scope, label, optionLabel) {
   await page.goto(base + '/berechtigungen/teamrechte');
   await propertySelector('Objekt');
   await field(page, 'Bezeichnung').fill(scopeName);
-  const scopeTypes = await field(page, 'Verwaltungsart').getByRole('option').evaluateAll(options =>
+  const scopeTypes = await carrier(field(page, 'Verwaltungsart')).locator('option').evaluateAll(options =>
     options.map(option => ({ value: option.value, label: option.label })));
   const mietScopeTypes = scopeTypes.filter(option => option.value === 'MIET');
   assert.equal(mietScopeTypes.length, 1);
@@ -221,7 +221,7 @@ async function selectLabel(scope, label, optionLabel) {
   await field(form, 'Teammitglied suchen').fill('test@example.de');
   const memberSelect = field(form, 'Teammitglied');
   await eventually(async () => {
-    const options = await memberSelect.getByRole('option').evaluateAll(options =>
+    const options = await carrier(memberSelect).locator('option').evaluateAll(options =>
       options.map(option => ({ value: option.value, label: option.label })));
     const matches = options.filter(option => option.value === principal.user_id);
     assert.equal(matches.length, 1);
@@ -248,8 +248,8 @@ async function selectLabel(scope, label, optionLabel) {
     await field(region, 'Zeitraum von *').fill('2026-01-01');
     await field(region, 'Zeitraum bis *').fill('2026-12-31');
     await field(region, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(region, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(region, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(region, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(region, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   // A fully filled but cancelled form is not consent to create drafts.
   await openBatch();

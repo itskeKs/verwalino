@@ -2,6 +2,7 @@
  * Requires existing Playwright + Chrome; no seed API, SQL, or report files.
  * HV_PLAYWRIGHT_PACKAGE=/path/to/playwright node scripts/acceptance/t13_weg_year_browser.cjs
  */
+const { choose } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -21,7 +22,7 @@ let browser, page;
 async function go(path) { await page.goto(base + path); }
 async function click(name) { await page.getByRole('button', { name, exact: true }).click(); }
 async function fill(label, value) { await page.getByLabel(label, { exact: true }).fill(value); }
-async function select(label, value) { await page.getByLabel(label).selectOption(value); }
+async function select(label, value) { await choose(page.getByLabel(label), value); }
 function cents(value) {
   assert.match(value, /^-?\d+\.\d{2}$/);
   return Number(value.replace('.', ''));
@@ -102,7 +103,7 @@ let context;
 
   await go('/wirtschaftsplaene'); await click('+ Neuer Wirtschaftsplan'); await select('WEG-Objekt *', propertyId);
   await fill('Wirtschaftsjahr *', '2025'); await fill('Zeitraum von *', '2025-01-01'); await fill('Zeitraum bis *', '2025-12-31'); await fill('Rücklagenzuführung (Jahr)', '1000.00'); await click('Anlegen');
-  await click('+ Position'); await page.locator('tbody select').selectOption('WEG_VERWALTERKOSTEN'); await page.locator('tbody input').fill('5000.00');
+  await click('+ Position'); await choose(page.getByRole('combobox', { name: 'Kategorie 1', exact: true }), 'WEG_VERWALTERKOSTEN'); await page.locator('tbody input').fill('5000.00');
   await fill('Rücklagenzuführung (Jahr)', '1000.00');
   await coverage('T13 vollständig: 5000 EUR Plan-Kosten und 1000 EUR Rücklage, MEA 600/400, volles Jahr 2025.'); await click('Berechnen');
   const advances = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Hausgeld-Vorschüsse je Eigentümer', exact: true }) });
@@ -189,7 +190,7 @@ let context;
   await protocol.getByText('Beide Eigentümer anwesend.', { exact: false }).waitFor();
   await click('Als durchgefuehrt markieren'); await page.getByRole('button', { name: 'In Beschluss-Sammlung', exact: true }).waitFor(); await click('In Beschluss-Sammlung'); await page.getByRole('button', { name: 'Uebernommen', exact: true }).waitFor();
   await pdf('Niederschrift-PDF', [prefix, 'T13 Jahresabrechnung 2025', 'Angenommen', '1000/1000 MEA']);
-  await go('/beschluss-sammlung'); await page.locator('main select').selectOption(propertyId); await page.getByRole('cell', { name: wording, exact: true }).waitFor();
+  await go('/beschluss-sammlung'); await choose(page.getByRole('combobox', { name: 'Objektfilter', exact: true }), propertyId); await page.getByRole('cell', { name: wording, exact: true }).waitFor();
   const entry = page.getByRole('row').filter({ hasText: wording }); assert.equal(await entry.getByRole('cell').first().innerText(), '1');
   await pdf('Beschluss-Sammlung PDF', [prefix, '2025', 'T13 synthetischer Versammlungsraum']);
   assert.deepEqual(browserErrors, []); assert.deepEqual(failedResponses, []);

@@ -10,7 +10,8 @@
 .settlement-context h4 { margin-top: 1rem; }
 .settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { display: grid; gap: .35rem; margin-block: .75rem; }
 .today.settlement-journey :is(.btn, a, input, textarea, .ui-select-trigger):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; box-shadow: none; }
-.settlement-journey :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger, textarea) { min-width: 0; max-width: 100%; min-height: 44px; border-radius: 0; }
+.settlement-journey :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger, textarea) { min-height: 44px; }
+.settlement-journey :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger, .ui-select-carrier, textarea) { min-width: 0; max-width: 100%; border-radius: 0; }
 .settlement-journey input:is([type="checkbox"], [type="radio"]) { flex-shrink: 0; width: 44px; height: 44px; vertical-align: middle; }
 .settlement-journey fieldset { min-width: 0; }
 .settlement-journey legend { max-width: 100%; }

@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
-from tests.bdd.steps.browser_common import native
+from tests.bdd.steps.browser_common import choose, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_bank_account, create_person, create_property
 
@@ -111,7 +111,7 @@ def open_selector_page(browser_world, property_selector_records, screen, width):
     browser_world.run(open_page())
 
 
-@then('the property selector and surrounding controls fit before and after keyboard selection')
+@then('the property selector and surrounding controls fit before and after exact selection')
 def selectors_fit(browser_world):
     browser_world.run(check_selector(browser_world))
 
@@ -134,13 +134,8 @@ async def check_selector(browser):
         if record:
             option = (await native(selector)).locator(f'option[value="{record.id}"]')
             await expect(option).to_have_text(label)
-            # Leaving and returning clears the previous selection's typeahead buffer.
-            await page.keyboard.press('Shift+Tab')
-            await page.keyboard.press('Tab')
-            await expect(selector).to_be_focused()
-            # Space commits the active row. The first word uniquely identifies each fixture.
-            await page.keyboard.type(label.split()[0])
-            await page.keyboard.press('Enter')
+            # Tab checks focus. Match the exact ID even when several labels start with WEG.
+            await choose(selector, record.id)
             await expect(await native(selector)).to_have_value(record.id)
         else:
             await expect(await native(selector)).to_have_value('')
@@ -245,10 +240,7 @@ async def check_task_dialog(browser):
         await tab_to_task_control(page, selector)
         if home:
             await expect((await native(selector)).locator(f'option[value="{home.id}"]')).to_have_text(home.name)
-            await page.keyboard.press('Shift+Tab')
-            await page.keyboard.press('Tab')
-            await page.keyboard.type(home.name.split()[0])
-            await page.keyboard.press('Enter')
+            await choose(selector, home.id)
         await expect(await native(selector)).to_have_value(home.id if home else '')
         await expect(selector).to_be_focused()
         for control, value in ((title, values['title']), (note, values['note']),
@@ -300,8 +292,7 @@ async def check_task_dialog(browser):
     await note.fill(values['note'])
     await due.fill(values['due_date'])
     await tab_to_task_control(page, selector)
-    await page.keyboard.type(properties[0].name.split()[0])
-    await page.keyboard.press('Enter')
+    await choose(selector, properties[0].id)
     await expect(await native(selector)).to_have_value(properties[0].id)
     await tab_to_task_control(page, dialog.get_by_role('button', name='Speichern', exact=True))
     await page.keyboard.press('Enter')

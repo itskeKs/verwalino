@@ -26,6 +26,8 @@
   min-width: 0;
   max-width: 100%;
   min-height: 44px;
+}
+.intake-journey :is(.btn, .ui-select-trigger, .ui-select-carrier, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
   border-radius: 0;
 }
 .intake-journey .btn {

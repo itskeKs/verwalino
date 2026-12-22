@@ -28,7 +28,6 @@ function readOptions(select: HTMLSelectElement) {
 }
 
 const listGap = 8;
-const narrowViewport = 640;
 const narrowListMin = 200;
 
 function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
@@ -52,22 +51,26 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
 function positionList(button: HTMLButtonElement, list: HTMLElement) {
   const rect = button.getBoundingClientRect();
   if (!triggerVisible(button, rect)) return false;
-  const font = getComputedStyle(button);
-  list.style.fontFamily = font.fontFamily;
-  list.style.fontSize = font.fontSize;
-  list.style.lineHeight = font.lineHeight;
-  const room = window.innerWidth - 16;
-  list.style.minWidth = `${Math.min(rect.width, room)}px`;
-  // On a phone the list keeps the field's edges and wraps its rows instead of spilling past the card.
-  list.style.maxWidth = window.innerWidth <= narrowViewport ? `${Math.min(Math.max(rect.width, narrowListMin), room)}px` : "";
+  const fieldStyle = getComputedStyle(button);
+  list.style.fontFamily = fieldStyle.fontFamily;
+  list.style.fontSize = fieldStyle.fontSize;
+  list.style.lineHeight = fieldStyle.lineHeight;
+  list.style.borderRadius = fieldStyle.borderRadius;
+  list.style.borderColor = fieldStyle.borderColor;
+  list.style.setProperty("--select-padding-start", fieldStyle.paddingInlineStart);
+  list.style.setProperty("--select-padding-end", fieldStyle.paddingInlineEnd);
+  const room = Math.max(0, window.innerWidth - 16);
+  const width = Math.min(Math.max(rect.width, narrowListMin), room);
+  list.style.width = `${width}px`;
   const scrollTop = list.scrollTop;
   list.style.maxHeight = "20rem";
-  const { width, height } = list.getBoundingClientRect();
+  const { height } = list.getBoundingClientRect();
   const below = Math.max(0, window.innerHeight - rect.bottom - listGap - 8);
   const above = Math.max(0, rect.top - listGap - 8);
   const flip = height > below && above > below;
   list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
-  list.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+  const left = rect.left + width > window.innerWidth - 8 ? rect.right - width : rect.left;
+  list.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
   list.style.top = `${flip ? rect.top - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
   list.scrollTop = scrollTop;
   return true;

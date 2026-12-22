@@ -1126,11 +1126,27 @@ and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
 field states use the shared tokens.
 
-The list uses the trigger's font family and size. Its width fits the longest row,
-with the trigger width as its minimum and the viewport minus 16 px as its maximum.
-Up to 640 px viewport width the list is as wide as its field (at least 200 px) and
-keeps the field's edges; longer rows wrap.
-Labels wrap at word boundaries; a word longer than the available width may break.
+The shared size classes apply to both the trigger and its carrier:
+
+- `compact-filter` for list filters (Payments, Costs, Dunning, Meetings,
+  Resolution Register and Settlements) uses 0.4 rem vertical and 0.5 rem
+  horizontal padding, with 0.85 rem text on desktop.
+- `select-tight` for dense forms (quarantine decisions, access panels, lease
+  documents and intake extraction) uses 0.5 rem padding and the form radius.
+- `select-small` for AI settings adds 0.875 rem text and a 1.25 rem line height
+  on desktop to the tight styling.
+- `select-padded` for exception and intake decision forms uses the tight styling
+  with 0.75 rem horizontal padding.
+
+All four use the shared 16 px mobile font and 44 px minimum height.
+
+The list uses the trigger's font family, size, line height, corner radius and
+border colour. It has the same width and edges as the field at every viewport
+width. Fields narrower than 200 px open a list up to 200 px wide, left-aligned
+unless right-alignment is needed to stay on screen. The list always stays within
+the viewport with an 8 px margin, including its scrollbar. Labels wrap at word
+boundaries; a word longer than the available width may break.
+
 The selected row has a check mark and weight 600 on the list surface. Hover and
 keyboard-active rows use the accent surface (the work overview uses its selection
 colour); the active row also has a 3 px inset bar in the ring colour. The selected
@@ -1139,8 +1155,12 @@ Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that
 scrolls shows it at rest: it draws its own 10 px scrollbar, the thumb in the field
 boundary colour with a 3 px inset in the card colour (a thin bar in the same colours
 where the browser offers no styled one); there is no fade over the rows. The
-closed field keeps 8 px between its text and the arrow and is 16 px
-wider than its longest option needs, so the text never touches the arrow. A field
+closed field keeps 8 px between its text and the arrow. The carrier measures the
+widest option at the selected row's weight and reserves space for the 1 em arrow
+or check mark, the gap, the list border and its scrollbar. Rows use the field's
+horizontal padding. The carrier contributes width only; the visible trigger
+determines height like a neighbouring text input (42 px at desktop, 44 px on
+phones and in journeys that require larger fields). A field
 refused on submit takes focus and shows the shared 3 px ring at 3 px offset. The list maintains
 an 8 px gap from the trigger in either direction, flips above when needed, follows
 scrolling and resizing, and closes without a change when its trigger scrolls out

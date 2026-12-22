@@ -1,15 +1,15 @@
 @browser
 Feature: Property selectors
-  Long property names remain available in native selectors without widening forms.
+  Long property names remain available in shared selectors without widening forms.
   Cost filters and the expanded cost form retain saved costs for both properties.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
     And properties with a long and a short name are available
 
-  Scenario Outline: Property selectors fit before and after keyboard selection
+  Scenario Outline: Property selectors fit before and after exact selection
     When the manager opens <screen> at <width> pixels wide
-    Then the property selector and surrounding controls fit before and after keyboard selection
+    Then the property selector and surrounding controls fit before and after exact selection
 
     Examples:
       | screen      | width |

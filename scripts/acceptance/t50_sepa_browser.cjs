@@ -10,6 +10,7 @@
  * Author verification is node --check ONLY; parent must execute browser acceptance.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -57,14 +58,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -341,8 +341,8 @@ let browser;
 
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function readDetail(pathname, uiPath) {
     await page.goto(base + uiPath);
@@ -379,11 +379,11 @@ let browser;
   async function openSepa() {
     await page.goto(`${base}/zahlungen`);
     await button(page, 'SEPA-Lastschrift öffnen').click();
-    assert.equal(await field(ui(), 'SEPA-Bankkonto *').inputValue(), '', 'No implicit bank');
+    assert.equal(await carrier(field(ui(), 'SEPA-Bankkonto *')).inputValue(), '', 'No implicit bank');
     await selectId(ui(), 'SEPA-Bankkonto *', bank.id);
     await field(ui(), 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(ui(), 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(ui(), 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(ui(), 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(ui(), 'Abrechnungskreis')).inputValue(), scope.id);
     const [response] = await Promise.all([page.waitForResponse(isApi('GET', accountPath)),
       button(ui(), 'SEPA-Konfiguration laden').click()]);
     const account = await successfulJson(response);
@@ -429,7 +429,7 @@ let browser;
       'Vorabankündigung erfolgt am *', 'Ankündigungsfrist in Tagen *']) {
       assert.equal(await field(exportForm(), label).inputValue(), '', `${label}: no default`);
     }
-    assert.equal(await field(exportForm(), 'Monat *').inputValue(), '');
+    assert.equal(await carrier(field(exportForm(), 'Monat *')).inputValue(), '');
     for (const checkbox of [noticeConfirmation(), profileConfirmation(), shorterConfirmation()]) {
       assert.equal(await checkbox.isChecked(), false, 'Confirmation must never default to checked');
     }
@@ -459,7 +459,7 @@ let browser;
     'IBAN ausdrücklich bestätigen *', 'Original-Aufbewahrungsreferenz *']) {
     assert.equal(await field(mandateForm(), label).inputValue(), '', `${label}: explicit input required`);
   }
-  assert.equal(await field(mandateForm(), 'Sequenz neues Mandat *').inputValue(), '');
+  assert.equal(await carrier(field(mandateForm(), 'Sequenz neues Mandat *')).inputValue(), '');
   assert.equal(await originalConfirmation().isChecked(), false);
   for (const [label, value] of [['Mandatsreferenz *', REFERENCE], ['Unterschrieben am *', '2026-01-01'],
     ['Schuldner-Land (ISO) *', 'DE'], ['IBAN ausdrücklich bestätigen *', TEST_IBAN],

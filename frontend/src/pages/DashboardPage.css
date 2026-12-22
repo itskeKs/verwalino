@@ -107,7 +107,7 @@
 .today .today-muted { color: var(--today-muted-ink); }
 .today .today-overdue { color: var(--today-red); }
 .today :is(h1, h2, h3, p, a, dt, dd, li, small, strong, label, button, span) { overflow-wrap: anywhere; }
-.today :is(.btn, .ui-select-trigger, input[type="search"]) { border-radius: 0; }
+.today :is(.btn, .ui-select-trigger, .ui-select-carrier, input[type="search"]) { border-radius: 0; }
 .today :is(.btn, .today-back) { min-height: 44px; }
 .today .btn--primary { background: var(--today-forest); color: white; }
 .today .btn--primary:hover { background: #19382a; }
@@ -131,7 +131,6 @@
 .today-property { display: flex; gap: 3px; align-items: center; color: var(--today-ink); }
 .today-property .ui-select { max-width: min(240px, 52vw); }
 .today-property :is(.ui-select-trigger, .ui-select-carrier) {
-  min-height: 36px;
   padding: 3px 4px;
   border: 0;
   background: transparent;
@@ -178,7 +177,6 @@
 .today-scope > div { padding-block-start: 4px; max-width: min(100%, 560px); }
 .today-scope fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .today-scope :is(legend, p, button) { grid-column: 1 / -1; }
-.today-scope fieldset input[type="search"], .today-scope fieldset :is(.ui-select-trigger, .ui-select-carrier) { min-height: 40px; }
 .today-scope fieldset input[type="search"], .today-scope fieldset .ui-select-trigger { margin: 0; }
 
 .today-workspace {

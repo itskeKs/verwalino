@@ -16,10 +16,18 @@ td > .ui-select {
   visibility: hidden;
   justify-self: stretch;
   pointer-events: none;
-  /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
-     field gets a fixed cushion: the widest option never touches the app's arrow. */
-  margin-inline-end: 16px;
+  appearance: none;
+  align-self: start;
+  height: 0;
+  min-height: 0;
+  /* Measure the widest option at the selected row's weight. The app's 1em arrow/check,
+     8px gap and up to 12px for the list's scrollbar and border fit outside that width. */
+  margin-inline-end: calc(1em + 8px + 12px);
 }
+
+.ui-select > .ui-select-carrier { font-weight: 600; }
+
+.ui-select > :is(.ui-select-trigger, .ui-select-carrier) { line-height: normal; }
 
 .ui-select-trigger {
   grid-area: 1 / 1;
@@ -54,6 +62,8 @@ td > .ui-select {
 }
 
 .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled) {
+  /* The list reads the opened field's border immediately. */
+  transition-property: box-shadow;
   border-color: hsl(var(--ring));
   background: hsl(var(--accent));
 }
@@ -84,7 +94,7 @@ td > .ui-select {
   inset: auto;
   margin: 0;
   z-index: 60;
-  width: max-content;
+  box-sizing: border-box;
   max-width: calc(100vw - 16px);
   max-height: 20rem;
   overflow-y: auto;
@@ -105,9 +115,10 @@ td > .ui-select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .5rem;
+  gap: 8px;
   min-height: 42px;
-  padding: .6rem .75rem;
+  padding-block: .6rem;
+  padding-inline: var(--select-padding-start) var(--select-padding-end);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -175,21 +186,23 @@ td > .ui-select {
 }
 
 @media (pointer: coarse) {
-  .ui-select-trigger, .ui-select-option {
+  .ui-select-option {
     min-height: 44px;
   }
 }
 
-/* Size the hidden option text with the same metrics as the visible field. */
-.compact-filter > :is(.ui-select-trigger, select) {
+/* Both parts receive identical size modifiers. Mobile fields keep the shared 16px font. */
+.compact-filter > :is(.ui-select-trigger, .ui-select-carrier) {
   padding: .4rem .5rem;
-  font-size: .85rem;
 }
 
-:is(.select-tight, .select-small, .select-padded) > :is(.ui-select-trigger, select) {
+:is(.select-tight, .select-small, .select-padded) > :is(.ui-select-trigger, .ui-select-carrier) {
   padding: .5rem;
   border-radius: calc(var(--radius) - 2px);
 }
 
-.select-padded > :is(.ui-select-trigger, select) { padding-inline: .75rem; }
-.select-small > :is(.ui-select-trigger, select) { font-size: .875rem; line-height: 1.25rem; }
+.select-padded > :is(.ui-select-trigger, .ui-select-carrier) { padding-inline: .75rem; }
+@media (min-width: 768px) {
+  .compact-filter > :is(.ui-select-trigger, .ui-select-carrier) { font-size: .85rem; }
+  .select-small > :is(.ui-select-trigger, .ui-select-carrier) { font-size: .875rem; line-height: 1.25rem; }
+}

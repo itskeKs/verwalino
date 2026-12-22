@@ -4,6 +4,7 @@
  * Requires local Playwright and Chrome. Synthetic records intentionally remain.
  */
 'use strict';
+const { choose } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
 const base = 'http://127.0.0.1:13000';
@@ -23,7 +24,7 @@ let browser;
   await field(page, 'Passwort').fill(process.env.HV_TEST_PASSWORD || 'testpassword'); await button(page, 'Anmelden').click();
   await page.getByRole('link', { name: 'Bestand', exact: true }).waitFor();
   await page.goto(base + '/objekte'); await button(page, '+ Neues Objekt').click();
-  await field(page, 'Name *').fill(property); await page.getByLabel('Verwaltungsart').selectOption('MIET');
+  await field(page, 'Name *').fill(property); await choose(page.getByLabel('Verwaltungsart'), 'MIET');
   await field(page, 'Straße').fill('Synthetischer Staffelweg 43'); await field(page, 'PLZ').fill('12345'); await field(page, 'Stadt').fill('Teststadt');
   await page.getByLabel('Datenbereich anlegen').check(); await field(page, 'Begründung der Freigabe').fill('T44 synthetische lokale UI-Abnahme');
   await button(page, 'Speichern').click();
@@ -36,7 +37,7 @@ let browser;
   await field(page, 'Personen suchen').fill(prefix); await button(page.getByRole('search'), 'Suchen').click();
   await page.getByRole('link', { name: person, exact: true }).click(); await button(page, 'Als Mieter kennzeichnen').click();
   await page.getByText('Mieter', { exact: true }).waitFor(); await page.goto(unitUrl); await button(page, '+ Mietvertrag').click();
-  const tenant = field(page, 'Mieter *'); await tenant.getByRole('option', { name: person, exact: true }).waitFor({ state: 'attached' }); await tenant.selectOption({ label: person });
+  const tenant = field(page, 'Mieter *'); await choose(tenant, { label: person });
   await field(page, 'Vertragsbeginn *').fill('2026-01-01'); await field(page, 'Kaltmiete (EUR) *').fill('600.00'); await field(page, 'NK-Vorauszahlung (EUR) *').fill('150.00');
   const created = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/leases');
   await button(page, 'Speichern').click(); const leaseResponse = await created; assert.equal(leaseResponse.status(), 201, await leaseResponse.text());

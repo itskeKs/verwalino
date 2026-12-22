@@ -92,7 +92,7 @@
 }
 
 @layer base {
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), .ui-select-carrier, textarea {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :is(.ui-select-trigger, .ui-select-carrier), textarea {
     min-width: 0;
     max-width: 100%;
     border: 1px solid hsl(var(--ui-input));
@@ -102,7 +102,7 @@
     padding: .6rem .75rem;
     font: inherit;
   }
-  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), .ui-select-carrier { min-height: 42px; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger { min-height: 42px; }
   input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
@@ -266,11 +266,13 @@
   .mobile-shortcuts a.active { color: hsl(var(--primary)); background: hsl(var(--accent)); font-weight: 600; }
   .mobile-shortcuts svg { width: 19px; height: 19px; }
   .app-page h1, .app-layout--warm .app-page h1 { font-size: 1.8rem; }
-  .app-layout button, .btn, .btn--small, .btn--wrap { min-height: 44px; height: auto; padding-block: 10px; }
+  .app-layout button:not(:where(.ui-select-trigger)), .btn, .btn--small, .btn--wrap { min-height: 44px; height: auto; padding-block: 10px; }
   .app-layout button { min-width: 44px; }
   .btn { white-space: normal; }
-  :root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), :root .ui-select-carrier, :root textarea,
-  :root .form-grid :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger), :root .form-grid .ui-select-carrier, :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
+  :root input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root textarea,
+  :root .form-grid input:not([type="checkbox"]):not([type="radio"]), :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
+  :root :is(.ui-select-trigger, .ui-select-carrier), :root .form-grid :is(.ui-select-trigger, .ui-select-carrier) { font-size: 16px; min-width: 0; }
+  .ui-select-trigger { min-height: 44px; }
   .form-grid > *, .form-grid label { min-width: 0; }
   .theme-options { grid-template-columns: 1fr; gap: 17px; }
   .theme-mini { height: 148px; }
@@ -615,8 +617,7 @@ code {
 }
 
 .form-grid input,
-.form-grid .ui-select-carrier,
-.form-grid .ui-select-trigger,
+.form-grid :is(.ui-select-trigger, .ui-select-carrier),
 .form-grid textarea {
   min-width: 0;
   max-width: 100%;
@@ -718,8 +719,7 @@ code {
 }
 
 .declaration-import-section input,
-.declaration-import-section .ui-select-trigger,
-.declaration-import-section .ui-select-carrier {
+.declaration-import-section :is(.ui-select-trigger, .ui-select-carrier) {
   border: 1px solid hsl(var(--ui-input));
   border-radius: calc(var(--radius) - 2px);
   color: hsl(var(--foreground));
@@ -1208,8 +1208,7 @@ code {
 .source-admission-review .review-decision,
 .source-admission-review .review-reason { display: grid; gap: 0.5rem; margin-block: 1rem; }
 .source-admission-review textarea,
-.source-admission-review .ui-select-trigger,
-.source-admission-review .ui-select-carrier,
+.source-admission-review :is(.ui-select-trigger, .ui-select-carrier),
 .source-admission-review input[type="search"] {
   min-width: 0;
   padding: 0.6rem 0.75rem;

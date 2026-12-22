@@ -212,7 +212,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
 };
 
-const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
+const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.ui-select-carrier|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
 const dividerToken = /var\(\s*--(?:ui-border|today-line)\b/;
 const fieldTags = new Set(['input', 'Input', 'Select', 'select', 'textarea']);
 const focusUtility = /(?:^|:)focus(?:-visible|-within)?:!?(?:ring|outline|border)(?:-|$)/;

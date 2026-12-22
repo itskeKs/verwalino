@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { Select } from "./select";
 import css from "./select.css?raw";
+import indexCss from "../../index.css?raw";
+import postcss from "postcss";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./dialog";
 
 const options = <>
@@ -230,7 +232,7 @@ describe("shared select", () => {
   it("distinguishes selected, active and hovered options in the stylesheet", () => {
     expect(css).toMatch(/\.ui-select-option\[aria-selected="true"\]\s*\{[^}]*font-weight:\s*600/);
     expect(css).toMatch(/\.ui-select-option\[data-active="true"\]\s*\{[^}]*box-shadow:\s*inset 3px 0/);
-    expect(css).toMatch(/width:\s*max-content/);
+    expect(css).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
   it("reports every invalid select and focuses the first in form order", () => {
@@ -380,20 +382,77 @@ describe("shared select", () => {
     expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 
-  it("keeps the field's edges on a phone and the widest row on a desktop", () => {
+  it.each([
+    [360, 36, 288, 36, 288],
+    [1280, 100, 433, 100, 433],
+    [1280, 100, 150, 100, 200],
+    [360, 210, 130, 140, 200],
+    [360, 4, 350, 8, 344],
+  ])("fits the list to its field in a %i px viewport at x=%i, width=%i", (viewport, left, fieldWidth, listLeft, listWidth) => {
     render(<Select aria-label="Haus">{options}</Select>);
-    vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(36, 40, 288, 44));
+    vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(left, 40, fieldWidth, 44));
     const width = window.innerWidth;
     try {
-      window.innerWidth = 360;
+      window.innerWidth = viewport;
       key("Enter");
-      expect(screen.getByRole("listbox").style.maxWidth).toBe("288px");
-      window.innerWidth = 1280;
-      fireEvent(window, new Event("resize"));
-      expect(screen.getByRole("listbox").style.maxWidth).toBe("");
+      const list = screen.getByRole("listbox");
+      expect(list.style.width).toBe(`${listWidth}px`);
+      expect(list.style.left).toBe(`${listLeft}px`);
     } finally {
       window.innerWidth = width;
     }
+  });
+
+  it("copies the open field's border, shape and inline padding to the list", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    field().style.border = "1px solid rgb(30, 70, 90)";
+    field().style.borderRadius = "0px";
+    field().style.paddingInlineStart = "8px";
+    field().style.paddingInlineEnd = "8px";
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    expect(list.style.borderColor).toBe("rgb(30, 70, 90)");
+    expect(list.style.borderRadius).toBe("0px");
+    expect(list.style.getPropertyValue("--select-padding-start")).toBe("8px");
+    expect(list.style.getPropertyValue("--select-padding-end")).toBe("8px");
+  });
+
+  it.each(["compact-filter", "select-tight", "select-small", "select-padded"])("uses shared font, padding and border declarations for %s", className => {
+    render(<div className="form-grid"><Select className={className} aria-label="Haus">{options}</Select></div>);
+    const trigger = field();
+    const sizing = /^(font(?:-size|-family)?|line-height|padding(?:-inline|-block)?|border(?:-radius)?)$/;
+    let sizeRules = 0;
+    for (const root of [postcss.parse(indexCss), postcss.parse(css)]) {
+      root.walkRules(rule => {
+        if (!rule.selector.includes("ui-select-trigger") && !rule.selector.includes("ui-select-carrier")) return;
+        const declarations = rule.nodes.filter(node => node.type === "decl" && sizing.test(node.prop));
+        // Base, phone and size modifiers must have equal specificity for both parts.
+        if (!declarations.length || !rule.selectors.some(selector => trigger.matches(selector) || carrier().matches(selector))) return;
+        if (rule.selector.includes(className)) sizeRules++;
+        expect(rule.selectors.some(selector => trigger.matches(selector) && carrier().matches(selector)), rule.selector).toBe(true);
+        expect(rule.selector).not.toMatch(/:is\(input[^,]*,\s*\.ui-select-trigger/);
+      });
+    }
+    expect(sizeRules).toBeGreaterThan(0);
+  });
+
+  it("uses the carrier's width only and budgets the option's check mark, gap, border and scrollbar", () => {
+    const rules = postcss.parse(css);
+    const declarations = (selector: string) => {
+      const result: Record<string, string> = {};
+      rules.walkRules(selector, rule => { rule.walkDecls(declaration => { result[declaration.prop] = declaration.value; }); });
+      return result;
+    };
+    expect(declarations(".ui-select > select")).toMatchObject({
+      "appearance": "none", "height": "0", "min-height": "0",
+      "margin-inline-end": "calc(1em + 8px + 12px)",
+    });
+    expect(declarations(".ui-select-trigger").gap).toBe("8px");
+    expect(declarations(".ui-select-option")).toMatchObject({
+      gap: "8px", "padding-inline": "var(--select-padding-start) var(--select-padding-end)",
+    });
+    expect(declarations(".ui-select-list::-webkit-scrollbar").width).toBe("10px");
+    expect(declarations(".ui-select-list")["box-sizing"]).toBe("border-box");
   });
 
   it("forwards focus to the visible button", () => {

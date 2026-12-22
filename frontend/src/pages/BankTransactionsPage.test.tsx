@@ -328,6 +328,7 @@ it("keeps outgoing refund and reserve assignment available when choosing payment
   const mode = await screen.findByLabelText("Zuordnen als");
   chooseOption(mode, "payment");
   expect(await screen.findByLabelText("Zahlungstyp")).toBeInTheDocument();
+  expect(screen.getByLabelText("Zahlungstyp").closest("label")).toHaveClass("form-full-width");
   expect(screen.getByRole("option", { hidden: true, name: "Rücklagenentnahme" })).toBeInTheDocument();
 });
 
