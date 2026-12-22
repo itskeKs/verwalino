@@ -330,7 +330,13 @@ def finalize_separately(world, house):
 @then("both separate finalizations are refused and show the previous amount of 100 euros for the flat")
 def both_refused(world, house):
     for answer in house["refusals"]:
-        different_manual_amount(world, {**house, "answer": answer}, 100)
+        assert answer.status_code == 422, world.describe_response()
+        detail = answer.json()["detail"]
+        assert detail["code"] == "manual_amount_differs_across_statements"
+        assert "100,00 €" in detail["message"]
+        assert "Erstellen oder öffnen Sie auch die Korrekturabrechnung" in detail["message"]
+        assert "„Korrekturen gemeinsam finalisieren“" in detail["message"]
+        assert "Bitte verwenden Sie denselben Betrag." not in detail["message"]
 
 
 @when("the manager reviews and finalizes both corrections together")

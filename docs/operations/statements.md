@@ -40,13 +40,16 @@ correction would leave more than 80,00 € charged. Use the joint action for bot
 For a property with accounting scopes, the joint action requires preparation and approval
 rights in the same scope. For an external charge, check the occupancy dates beside the amount.
 
-1. Confirm the corrected cost. Create a correction from each finalized statement. Save the
-   advances and confirm the financial inputs for each draft. Only manual amounts and external
-   charges can be changed in the joint dialog.
+1. Confirm the corrected cost. Create a correction from each finalized statement. When the
+   first draft links to the other statement for the same manual amount, follow that link to
+   prepare its correction. The original remains effective until its replacement is finalized.
+   Save the advances and confirm the financial inputs for each draft. Only manual amounts
+   and external charges can be changed in the joint dialog.
 2. Open one correction and choose „Korrekturen gemeinsam finalisieren“. The list includes
    up to ten corrections in the same property and mandate connected through saved manual or
    external cost inputs. The dialog reports when there are more. Use „Entfernen“ to exclude
-   drafts. The server verifies that the final selection of 2 to 10 drafts belongs to one
+   drafts and „Rückgängig“ to restore them with their edits. Check the selection again after a change.
+   The server verifies that the final selection of 2 to 10 drafts belongs to one
    accounting scope and is connected by shared confirmed cost chains.
 3. Enter „80,00“ for „Manueller Betrag“ in both rows. Every billable manual or external position
    needs a member amount. For „Externe Abrechnung“, an amount assigned to a previous tenant

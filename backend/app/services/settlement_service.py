@@ -1515,6 +1515,7 @@ class SettlementService:
         uncertain_costs: set[uuid.UUID] = set()
         standing = [replace(row, finalized=True) if row.statement_id in joint else row
                     for row in standing if not (row.statement_id in joint and row.finalized)]
+        finalized_chains = {row.statement_id for row in standing if row.finalized}
         for row in standing:
             legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
             original_reservations = finalizing and row.finalized and row.statement_id == run.id and row.cost_positions is not None
@@ -1569,7 +1570,19 @@ class SettlementService:
                         continue
                     if (run.unit_id is not None and run.unit_id == row.unit_id
                             and run.lease_agreement_id != row.lease_agreement_id):
-                        require_same_manual_unit_amount(position, previous, run.unit_id)
+                        try:
+                            require_same_manual_unit_amount(position, previous, run.unit_id)
+                        except ManualAmountDiffersAcrossStatementsError as exc:
+                            if not joint and row.statement_id in finalized_chains:
+                                original = await self._runs.corrected_run(run.id)
+                                if original is not None and original.status == "finalized":
+                                    raise HTTPException(422, {**exc.refusal(), "message": (
+                                        f"{exc.conflict_message} Erstellen oder öffnen Sie auch die Korrekturabrechnung "
+                                        f"des anderen Mietvertrags für den Zeitraum {row.period_start:%d.%m.%Y} "
+                                        f"bis {row.period_end:%d.%m.%Y} und finalisieren Sie beide über "
+                                        "„Korrekturen gemeinsam finalisieren“."
+                                    )}) from exc
+                            raise
                     if legacy_reset and not manual:
                         charge = sum((entry.tenant_amount for entry in previous.external_amounts
                                       if entry.tenant_amount * direction > 0), Decimal(0))
@@ -1582,7 +1595,6 @@ class SettlementService:
                     uncertain_costs.add(cost_id)
                 other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
-        finalized_chains = {row.statement_id for row in standing if row.finalized}
         checked_chains: set[frozenset[uuid.UUID]] = set()
         for cost_id in chains:
             position = positions[cost_id]

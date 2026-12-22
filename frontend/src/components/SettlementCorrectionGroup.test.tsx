@@ -60,8 +60,7 @@ it("marks the refused member and summarizes a refusal without displaying its raw
   await open();
   vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "Betrag prüfen", undefined, undefined, { settlement_run_id: "b", cost_entry_id: "c" }));
   check();
-  expect(await screen.findAllByText(fallback)).toHaveLength(2);
-  expect(within(screen.getByRole("group", { name: "b" })).getByText(fallback)).toBeVisible();
+  expect(await screen.findAllByText(fallback)).toHaveLength(1);
   expect(screen.queryByText("Betrag prüfen")).not.toBeInTheDocument();
   expect(within(screen.getByRole("group", { name: "b" })).getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
 });
@@ -128,7 +127,7 @@ it("marks the blank field when the server refuses a missing billable amount", as
   const field = screen.getAllByRole("textbox")[0];
   fireEvent.change(field, { target: { value: "" } });
   check();
-  expect(await screen.findByRole("alert")).toHaveTextContent(`a · Manueller Betrag · Gartenpflege: ${missingAmount}`);
+  expect(await screen.findByRole("alert")).toHaveTextContent(missingAmount);
   expect(field).toHaveAttribute("aria-invalid", "true");
   expect(field.closest("fieldset")).not.toHaveAttribute("aria-invalid");
   expect(finish()).toBeDisabled();
@@ -239,4 +238,75 @@ it.each([true, false])("only shows a listing failure on a correction (%s)", asyn
     await vi.waitFor(() => expect(api.listSettlements).toHaveBeenCalled());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   }
+});
+
+it("restores a removed draft with its edits and requires another preview", async () => {
+  await open();
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "75,00" } });
+  check();
+  await screen.findByRole("table");
+  fireEvent.click(screen.getByText("Entfernen"));
+  expect(screen.getByText("Gemeinsam prüfen")).toBeDisabled();
+  fireEvent.click(screen.getByText("Rückgängig"));
+  expect(screen.getByDisplayValue("75,00")).toBeVisible();
+  expect(screen.getByText("Gemeinsam prüfen")).toBeEnabled();
+  expect(finish()).toBeDisabled();
+});
+
+it("associates a missing amount message with each blank input", async () => {
+  await open();
+  const inputs = screen.getAllByRole("textbox");
+  for (const input of inputs) fireEvent.change(input, { target: { value: "" } });
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "raw",
+    "correction_group_direct_amount_required", undefined, { settlement_run_id: "a", cost_entry_id: "c" }));
+  check();
+  await screen.findAllByRole("alert");
+  for (const input of inputs) {
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(missingAmount);
+  }
+  expect(screen.getAllByText(missingAmount)).toHaveLength(2);
+  fireEvent.change(inputs[0], { target: { value: "80,00" } });
+  expect(inputs[1]).toHaveAccessibleDescription(missingAmount);
+});
+
+it("states a data basis refusal only once without marking an amount", async () => {
+  await open();
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "raw",
+    "financial_inputs_incomplete", undefined, { settlement_run_id: "a" }));
+  check();
+  expect(await screen.findAllByText(/Datengrundlage ist unvollständig/)).toHaveLength(1);
+  expect(screen.getAllByRole("textbox")[0]).not.toHaveAttribute("aria-invalid", "true");
+});
+
+it("links the standing statement of the same flat and manual cost before its correction exists", async () => {
+  const extra_inputs = { manual_amounts: [manual], external_amounts: [], unit_metrics: [] };
+  const old = { ...run, status: "finalized" as const, extra_inputs };
+  vi.mocked(api.listSettlements).mockResolvedValue([run, { ...old, id: "original", superseded_by_id: run.id },
+    { ...old, id: "other", lease_agreement_id: "lease-b" }, { ...old, id: "same-lease" }, { ...old, id: "elsewhere", unit_id: "v" }, { ...old, id: "foreign", management_mandate_id: "x" }]);
+  render(<MemoryRouter><SettlementCorrectionGroup run={run} label={item => item.id} notice="GoBD"
+    costs={[]} costLabel={() => "Gartenpflege"} manual={[]} external={[]} onSuccess={vi.fn()} /></MemoryRouter>);
+  expect(await screen.findByRole("link")).toHaveAttribute("href", "/abrechnungen/other");
+});
+
+it("identifies the member once when a supplied amount does not cover the required period", async () => {
+  await open();
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "raw",
+    "correction_group_direct_amount_required", undefined, { settlement_run_id: "b", cost_entry_id: "c" }));
+  check();
+  expect(await screen.findByRole("alert")).toHaveTextContent(`b · Manueller Betrag · Gartenpflege: ${missingAmount}`);
+  expect(screen.getAllByRole("textbox")[1]).toHaveAttribute("aria-invalid", "true");
+});
+
+it("keeps a nonblank rejected amount visible alongside another blank field", async () => {
+  await open();
+  const inputs = screen.getAllByRole("textbox");
+  fireEvent.change(inputs[0], { target: { value: "" } });
+  vi.mocked(api.previewSettlementCorrectionGroup).mockRejectedValue(new ApiError(422, "raw",
+    "correction_group_direct_amount_required", undefined, { settlement_run_id: "b", cost_entry_id: "c" }));
+  check();
+  await screen.findAllByRole("alert");
+  expect(inputs[0]).toHaveAccessibleDescription(missingAmount);
+  expect(inputs[1]).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByText(`b · Manueller Betrag · Gartenpflege: ${missingAmount}`)).toBeVisible();
 });

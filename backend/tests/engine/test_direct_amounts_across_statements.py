@@ -666,6 +666,66 @@ async def test_group_requires_external_amount_for_the_target_lease_window(monkey
     assert [line.amount for line in result.lines if line.line_type == "COST"] == [D("0.00")]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("correction", "other_finalized", "joint", "guidance"), [
+    (True, True, False, True),
+    (False, True, False, False),
+    (True, False, False, False),
+    (True, True, True, False),
+])
+async def test_manual_amount_conflict_guides_linked_single_corrections(
+    monkeypatch, correction, other_finalized, joint, guidance,
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.repositories.cost_entry_repo import CostEntryRepository
+    from app.repositories.settlement_repo import StandingDirectAmounts
+    from app.services.settlement_service import SettlementService, _engine_refusals
+
+    cost = position("MANUELLER_BETRAG", [(UNIT_1, "80.00")], gross="80.00")
+    version = SimpleNamespace(id=cost.cost_entry_id, tenant_distribution_key=cost.tenant_distribution_key,
+        service_period_from=cost.service_period_from, service_period_to=cost.service_period_to)
+    row = StandingDirectAmounts(FIRST, UNIT_1, SECOND, other_finalized, *JUL_DEC,
+        [{"cost_entry_id": str(cost.cost_entry_id), "unit_id": str(UNIT_1), "amount": "100.00"}],
+        [], None, None, None)
+    run = SimpleNamespace(id=THIS, unit_id=UNIT_1, lease_agreement_id=THIRD, property_id=uuid.uuid4())
+    inp = SimpleNamespace(cost_positions=(cost,), period_start=JAN_JUN[0], period_end=JAN_JUN[1])
+    result = SimpleNamespace(period_inputs=(), lines=())
+    service = SettlementService(None, uuid.uuid4(), uuid.uuid4())
+    monkeypatch.setattr(CostEntryRepository, "confirmed_chain_members", AsyncMock(return_value={cost.cost_entry_id: [version]}))
+    monkeypatch.setattr(service._runs, "standing_direct_amounts", AsyncMock(return_value=[row]))
+    monkeypatch.setattr(service._runs, "corrected_run", AsyncMock(
+        return_value=SimpleNamespace(status="finalized") if correction else None))
+    with pytest.raises(HTTPException) as exc, _engine_refusals():
+        await service._require_direct_amounts_across_statements(
+            run, inp, result, finalizing=False, joint=frozenset({SECOND}) if joint else frozenset())
+    assert exc.value.status_code == 422
+    detail = exc.value.detail
+    assert detail["code"] == "manual_amount_differs_across_statements"
+    assert detail["cost_entry_id"] == str(cost.cost_entry_id)
+    assert "100,00 €" in detail["message"]
+    if guidance:
+        assert "Erstellen oder öffnen Sie auch die Korrekturabrechnung" in detail["message"]
+        assert "Korrekturen gemeinsam finalisieren" in detail["message"]
+        assert "Bitte verwenden Sie denselben Betrag." not in detail["message"]
+    else:
+        assert detail["message"].endswith("Bitte verwenden Sie denselben Betrag.")
+
+
+def test_blank_manual_amount_tells_the_clerk_where_to_enter_it():
+    from fastapi import HTTPException
+    from app.engine.distribution import distribute_position
+    from app.services.settlement_service import _engine_refusals
+
+    with pytest.raises(HTTPException) as exc, _engine_refusals():
+        distribute_position(position("MANUELLER_BETRAG"), [], {})
+    assert exc.value.status_code == 422
+    assert exc.value.detail == (
+        "Berechnung nicht möglich: Für die Kostenposition „Gartenpflege“ fehlt der manuelle Betrag für diese Einheit. "
+        "Bitte geben Sie ihn unter „Strukturierte Eingaben“ ein.")
+
+
 @pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
 def test_group_edits_preserve_saved_amounts_for_other_units(key):
     from app.services.settlement_service import _merge_group_amounts, ExternalAmountEntry, ManualAmountEntry

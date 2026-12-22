@@ -981,6 +981,12 @@ Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
 here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
 {Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
 
+While a correction is in draft, the original says „Für diese Abrechnung wird eine
+Korrekturabrechnung vorbereitet.“ The first writable correction links to the other finalized
+statement when saved manual amounts identify the same flat and cost for a different lease
+in the same mandate. A single correction refused for a conflicting manual amount on another
+finalized statement points to „Korrekturen gemeinsam finalisieren“.
+
 For a writable tenant correction with another correction connected by saved direct cost
 inputs in the same property and mandate,
 „Korrekturen gemeinsam finalisieren“ opens a scrollable dialog with a 16 px minimum viewport
@@ -989,16 +995,23 @@ bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Anga
 zuletzt gespeicherte Berechnung der jeweiligen Korrektur.“ The GoBD notice above follows.
 The current tenant, unit and period come first, with up to nine other connected drafts.
 A notice reports a larger connected set. The server checks actual accounting-scope membership.
-Other rows offer „Entfernen“. Direct costs use „Manueller Betrag“ or „Externe Abrechnung“.
+Other rows offer „Entfernen“ and then „Rückgängig“, preserving edits and requiring a new preview.
+Direct costs use „Manueller Betrag“ or „Externe Abrechnung“ and the cost name once.
+Structured inputs distinguish „(bisher)“ and „(korrigiert)“. Joint inputs use „0,00“ as the
+format hint. The title and 44 px close control share a center line. Paragraphs, tenant labels,
+equal-width fields and comparison text start at the same left edge. Separators sit below
+each tenant. At 360 px the removal action stacks below the field. The „Neu“ column including
+its heading and secondary button and close hovers use the green-grey panel tint. Pressed
+buttons darken and disabled buttons retain their resting colors.
 Billable direct amounts are required, including an explicit zero. External charges show their saved dates
 or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
 „Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
 Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
 The group action follows the same consumption and heating readiness as „Finalisieren“.
-During a request the inputs and actions are disabled. Refusals appear at the top and beside
-the affected member. The dialog uses German text selected by HTTP status and refusal code.
+During a request the inputs and actions are disabled. A missing-amount refusal marks each
+blank field with its own message. Other refusals appear once above the members. The dialog uses German text selected by HTTP status and refusal code.
 For an unknown or missing code it shows „Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.“
-The dialog marks the rejected amount input when the response identifies it. Success shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
+The dialog marks the rejected amount input when the response identifies it. Success clears earlier single-run errors and shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
 link per member.
 
 | Joint correction | 1280 px | 360 px |

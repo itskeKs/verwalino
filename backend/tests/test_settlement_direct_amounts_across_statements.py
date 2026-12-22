@@ -989,11 +989,16 @@ async def test_two_tenants_of_a_flat_are_corrected_together_after_a_cost_reducti
     drafts = await group_runs(api, members)
     assert [cost_lines(run) for run in originals] == [[Decimal("49.59")], [Decimal("50.41")]]
     for member in members:
-        refused = await api.post(f"/api/settlements/{member['run_id']}/finalize",
-                                 json={"manual_amounts": member["manual_amounts"]})
-        assert refused.status_code == 422, refused.text
-        assert refused.json()["detail"]["code"] == "manual_amount_differs_across_statements"
-        assert "100,00 €" in refused.json()["detail"]["message"]
+        for action in ("compute", "preview", "finalize"):
+            refused = await api.post(f"/api/settlements/{member['run_id']}/{action}",
+                                     json={"manual_amounts": member["manual_amounts"]})
+            assert refused.status_code == 422, refused.text
+            detail = refused.json()["detail"]
+            assert detail["code"] == "manual_amount_differs_across_statements"
+            assert "100,00 €" in detail["message"]
+            assert "Erstellen oder öffnen Sie auch die Korrekturabrechnung" in detail["message"]
+            assert "„Korrekturen gemeinsam finalisieren“" in detail["message"]
+            assert "Bitte verwenden Sie denselben Betrag." not in detail["message"]
     preview = await group_preview(api, members)
     assert preview.status_code == 200, preview.text
     assert re.fullmatch(r"[a-f0-9]{64}", preview.json()["preview_digest"])

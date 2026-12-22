@@ -84,7 +84,14 @@ function connectedCorrections(run: SettlementRun, runs: SettlementRun[], origina
     connected.push(candidate.item);
     candidate.chains.forEach(chain => links.add(chain));
   }
-  return connected;
+  const sameFlatAmounts = (item?: SettlementRun) => (item?.extra_inputs?.manual_amounts ?? [])
+    .filter(amount => amount.unit_id === run.unit_id)
+    .map(amount => counted.get(amount.cost_entry_id) ?? amount.cost_entry_id);
+  const shared = new Set([...sameFlatAmounts(run), ...sameFlatAmounts(originals.get(run.id))]);
+  const standing = runs.filter(item => item.status === "finalized" && !item.superseded_by_id &&
+    item.run_type === "BK_MIETER" && item.unit_id === run.unit_id &&
+    item.lease_agreement_id !== run.lease_agreement_id && item.management_mandate_id === run.management_mandate_id && sameFlatAmounts(item).some(id => shared.has(id)));
+  return { candidates: connected, standing };
 }
 
 function totals(item: { total_cost: string | null; balance: string | null }) {
@@ -140,9 +147,10 @@ export function SettlementCorrectionGroup(props: Props) {
   const [failed, setFailed] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [preview, setPreview] = useState<CorrectionGroupPreview>();
-  const [error, setError] = useState<{ message: string; id?: string; costId?: string }>();
+  const [error, setError] = useState<{ message: string; id?: string; costId?: string; missing?: string }>();
   const [busy, setBusy] = useState<"preview" | "finalize">();
-  const summary = useRef<HTMLParagraphElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const [removed, setRemoved] = useState<Row[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -154,21 +162,26 @@ export function SettlementCorrectionGroup(props: Props) {
 
   const originals = new Map(runs.filter(item => item.status === "finalized" && item.superseded_by_id)
     .map(item => [item.superseded_by_id, item]));
-  const candidates = connectedCorrections(run, runs, originals, props.costs);
+  const { candidates, standing } = connectedCorrections(run, runs, originals, props.costs);
   if (failed) return run.delete_restriction?.code === "SETTLEMENT_DELETE_CORRECTION"
     ? <p role="alert" className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p> : null;
-  if (!originals.has(run.id) || !candidates.length) return null;
+  if (!originals.has(run.id)) return null;
+  if (!candidates.length) return <>{standing.map(item => <p key={item.id}>
+    Wenn Sie den gemeinsamen manuellen Betrag ändern, erstellen Sie auch eine Korrektur für{" "}
+    <Link className="link" to={`/abrechnungen/${item.id}`}>{label(item)}</Link>.
+  </p>)}</>;
 
   function edit(next: Row[]) {
     setRows(next);
     setPreview(undefined);
-    setError(undefined);
+    setError(error?.missing && next.some(row => row.fields.some(field => !field.value.trim()))
+      ? { message: "", missing: error.missing } : undefined);
   }
 
-  function refuse(message: string, id?: string, costId?: string) {
+  function refuse(message: string, id?: string, costId?: string, missing?: string) {
     setPreview(undefined);
-    setError({ message, id, costId });
-    requestAnimationFrame(() => summary.current?.focus());
+    setError({ message, id, costId, missing });
+    requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>("[role=alert]")?.focus());
   }
 
   async function submit(finalize: boolean) {
@@ -198,13 +211,15 @@ export function SettlementCorrectionGroup(props: Props) {
       }
     } catch (err) {
       const detail = err instanceof ApiError ? err.payload as { settlement_run_id?: string; cost_entry_id?: string } : undefined;
-      let message = groupRefusalMessage(err);
+      const message = groupRefusalMessage(err);
       if (err instanceof ApiError && err.status === 422 && err.code === "correction_group_direct_amount_required") {
         const member = rows.find(row => row.draft.id === detail?.settlement_run_id);
-        if (member) {
-          const field = member.fields.find(item => item.id === detail?.cost_entry_id);
-          message = `${label(member.draft)}${field ? ` · ${field.label}` : ""}: ${message}`;
-        }
+        const field = member?.fields.find(item => item.id === detail?.cost_entry_id);
+        const blank = member?.fields.some(item => item.id === detail?.cost_entry_id && !item.value.trim());
+        if (blank) return refuse("", undefined, undefined, message);
+        if (member) return refuse(`${label(member.draft)}${field ? ` · ${field.label}` : ""}: ${message}`,
+          member.draft.id, field?.id, message);
+        if (rows.some(row => row.fields.some(item => !item.value.trim()))) return refuse("", undefined, undefined, message);
       }
       refuse(message, detail?.settlement_run_id, detail?.cost_entry_id);
     } finally {
@@ -215,25 +230,42 @@ export function SettlementCorrectionGroup(props: Props) {
   const title = "Korrekturen gemeinsam finalisieren";
   return <>
     <button className="btn" disabled={props.disabled} onClick={() => edit([run, ...candidates.slice(0, 9)].map(item => makeRow(props, item, originals.get(item.id)!)))}>{title}</button>
-    <Dialog open={rows.length > 0} onOpenChange={open => { if (!open && !busy) edit([]); }}>
-      <DialogContent className="today settlement-journey correction-group">
+    <Dialog open={rows.length > 0} onOpenChange={open => { if (!open && !busy) { edit([]); setRemoved([]); } }}>
+      <DialogContent ref={dialog} className="today settlement-journey correction-group">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die zuletzt gespeicherte Berechnung der jeweiligen Korrektur.</DialogDescription>
         <p>{props.notice}</p>
         {candidates.length > 9 && <p>Es können höchstens zehn Korrekturen gemeinsam geprüft werden. Weitere verbundene Entwürfe wurden nicht ausgewählt.</p>}
-        {error && <p role="alert" ref={summary} tabIndex={-1} className="error-text">{error.message}</p>}
-        {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy} data-invalid={error?.id === row.draft.id}>
+        {error?.message && <p role="alert" tabIndex={-1} className="error-text">{error.message}</p>}
+        {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy}>
           <legend>{label(row.draft)}</legend>
-          {row.fields.map((field, index) => <label key={field.id + index}>{field.label}
-            <input inputMode="decimal" placeholder="700,00" value={field.value}
-              aria-invalid={error?.id === row.draft.id && error.costId === field.id} onChange={event => edit(rows.map(item =>
-              item !== row ? item : { ...row, fields: row.fields.map(f => f === field ? { ...f, value: event.target.value } : f) }
-            ))} />
-          </label>)}
-          {row.draft.id !== run.id && <button className="btn" onClick={() => edit(rows.filter(item => item !== row))}>Entfernen</button>}
-          {error?.id === row.draft.id && <p className="error-text">{error.message}</p>}
+          {row.fields.map((field, index) => {
+            const blank = error?.missing && !field.value.trim();
+            const errorId = `amount-error-${row.draft.id}-${index}`;
+            return <div key={field.id + index}>
+              <label>{field.label}
+                <input inputMode="decimal" placeholder="0,00" value={field.value}
+                  aria-describedby={blank ? errorId : undefined}
+                  aria-invalid={blank || (error?.id === row.draft.id && error.costId === field.id)}
+                  onChange={event => edit(rows.map(item => item !== row ? item : {
+                    ...row, fields: row.fields.map(f => f === field ? { ...f, value: event.target.value } : f),
+                  }))} />
+              </label>
+              {blank && <p className="error-text" id={errorId} role="alert" tabIndex={-1}>{error.missing}</p>}
+            </div>;
+          })}
+          {row.draft.id !== run.id && <button className="btn" onClick={() => {
+            setRemoved([...removed, row]);
+            edit(rows.filter(item => item !== row));
+          }}>Entfernen</button>}
         </fieldset>)}
-        {rows.length < 2 && <p>Bitte schließen und erneut öffnen, um weitere Korrekturen auszuwählen.</p>}
+        {removed.map(row => <div key={row.draft.id} className="correction-removed">
+          <span>{label(row.draft)} entfernt.</span>
+          <button className="btn" disabled={!!busy} onClick={() => {
+            setRemoved(removed.filter(item => item !== row));
+            edit([...rows, row]);
+          }}>Rückgängig</button>
+        </div>)}
         {preview && <table>
           <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
           <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
