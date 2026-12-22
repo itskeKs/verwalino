@@ -6,6 +6,9 @@ import * as endpoints from "../api/endpoints";
 import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerRefundTakeBack, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
+const auth = vi.hoisted(() => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }));
+vi.mock("../auth/useAuth", () => ({ useAuth: () => auth }));
+
 const seller = "00000000-0000-0000-0000-000000000001";
 const buyer = "00000000-0000-0000-0000-000000000002";
 const outsider = "00000000-0000-0000-0000-000000000003";
@@ -408,7 +411,7 @@ it('shows the current opening beside the corrected balance input and reason', as
   expect(screen.getByLabelText('Begründung der Rücklagenwerte')).toBeInTheDocument();
 });
 const paymentLabel = (name: string) => `Tatsächlich gezahltes Hausgeld · ${name}`;
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); meetingRecords = noMeetings(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); meetingRecords = noMeetings(); sessionStorage.clear(); auth.session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }; });
 
 it('keeps delete and ledger identities distinct without React console errors', async () => {
   const errors = vi.spyOn(console, 'error');
@@ -548,7 +551,7 @@ it.each([403, 404, "network"] as const)("fails closed with a visible input-owner
     if (failure === "network") throw new TypeError("Owner-Liste nicht erreichbar");
     return json({ detail: "Owner-Liste nicht zugänglich" }, failure);
   }); show();
-  expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Owner-Liste nicht erreichbar" : "Owner-Liste nicht zugänglich");
+  expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "WEG-Abrechnung konnte nicht geladen werden." : failure === 403 ? "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung." : "WEG-Abrechnung nicht gefunden.");
   expect(screen.queryByRole("textbox", { name: paymentLabel("Anna Alt") })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Berechnen" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Datengrundlage speichern" })).not.toBeInTheDocument();
@@ -632,8 +635,8 @@ it('refetches the computation table after a reserve correction', async () => {
 
 it.each([
   [new ApiError(404, "WEG-Abrechnung nicht gefunden."), "WEG-Abrechnung nicht gefunden."],
-  [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
+  [new Error("Synthetic network failure"), "WEG-Abrechnung konnte nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -1024,4 +1027,140 @@ it('drops the link of a refusal when another message replaces it (#1117)', async
   await screen.findByText('Berechnung abgelehnt.');
   expect(screen.queryByText(REFUSAL_TEXT)).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
+});
+
+
+function reviewRun(id = runId): WegRun {
+  return { ...draft(id), status: "finalized", engine_version: "m4.14.0", lines: [frozenLine("anna", seller, "6400.00"), frozenLine("berta", buyer, "4266.67")],
+    owner_results: [
+      { owner_profile_id: seller, owner_cost_total: "6400.00", plan_soll: "7200.00", paid: "6600.00", abrechnungsspitze: "-800.00", account_balance: "600.00", payment_amount: "-200.00",
+        units: [unitSpitze({ cost_total: "6400.00", plan_advance: "7200.00", abrechnungsspitze: "-800.00", amount: "-800.00" })],
+        ownership_periods: [{ unit_number: "1", valid_from: "2026-01-01", valid_to: "2026-12-31" }] },
+      { owner_profile_id: buyer, owner_cost_total: "4266.67", plan_soll: "4800.00", paid: "4800.00", abrechnungsspitze: "-533.33", account_balance: "0.00", payment_amount: "-533.33",
+        units: [unitSpitze({ unit_number: "2", cost_total: "4266.67", plan_advance: "4800.00", abrechnungsspitze: "-533.33", amount: "-533.33" })],
+        ownership_periods: [{ unit_number: "2", valid_from: "2026-01-01", valid_to: "2026-12-31" }] },
+    ] };
+}
+
+it("selects Anna's unit, shows the six saved amounts and returns focus from evidence and the unit", async () => {
+  const fetchMock = install([reviewRun()]);
+  show();
+  const opener = await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" });
+  fireEvent.click(opener);
+  expect(screen.getByRole("heading", { name: "Anna Alt" })).toHaveFocus();
+  const context = screen.getByRole("region", { name: "Abrechnungskontext" });
+  for (const label of ["WEG Haus", "01.01.2026 bis 31.12.2026", "Einheit 1", "Anna Alt", "Finalisiert"]) expect(context).toHaveTextContent(label);
+  const unit = screen.getByLabelText("Abrechnungsspitze Einheit 1");
+  const balance = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
+  for (const [region, label, amount] of [
+    [unit, "Kosten der Einheit (Ist)", "6.400,00 €"], [unit, "abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "7.200,00 €"],
+    [unit, "Abrechnungsspitze der Einheit (vorläufig) · Guthaben", "-800,00 €"], [balance, "Hausgeld des Eigentümers gezahlt", "6.600,00 €"],
+    [balance, "Rückstand aus Hausgeld des Eigentümers", "600,00 €"], [balance, "Zahlbetrag des Eigentümers (Guthaben)", "-200,00 €"],
+  ] as const) expect(within(region).getByText(label).parentElement).toHaveTextContent(amount);
+  const evidence = screen.getByRole("button", { name: "Kostenaufstellung ansehen" });
+  fireEvent.click(evidence);
+  expect(screen.getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zur Einzelabrechnung" }));
+  expect(evidence).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zur Auswahl" }));
+  expect(opener).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Einheit 2 · Berta Neu" }));
+  expect(screen.getByRole("heading", { name: "Berta Neu" })).toHaveFocus();
+  expect(screen.queryByLabelText("Hausgeld-Abgleich · Anna Alt")).toBeNull();
+  expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+});
+
+it.each(["user_id", "organization_id", "role", "run"] as const)("keeps a selection bound to its %s", async field => {
+  install([reviewRun(), reviewRun(nextRunId)]);
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 2 · Berta Neu" }));
+  view.unmount();
+  const reopened = show();
+  expect(await screen.findByRole("button", { name: "Einheit 2 · Berta Neu" })).toHaveAttribute("aria-pressed", "true");
+  if (field === "run") fireEvent.click(screen.getByRole("link", { name: "Nächster Vorgang" }));
+  else {
+    reopened.unmount();
+    auth.session = { ...auth.session, [field]: field === "role" ? "CLERK" : "other" };
+    show();
+  }
+  await waitFor(() => expect(screen.getByRole("button", { name: "Einheit 2 · Berta Neu" })).toHaveAttribute("aria-pressed", "false"));
+});
+
+it("discards a saved selection when access is refused", async () => {
+  const fetchMock = install([reviewRun()]);
+  const view = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 2 · Berta Neu" }));
+  view.unmount();
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url === `/api/weg-settlements/${runId}` ? Promise.resolve(json({ detail: "WEG-Abrechnung nicht gefunden." }, 404)) : original(url, init));
+  show();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Berta Neu")).toBeNull();
+  fetchMock.mockImplementation(original);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Einheit 2 · Berta Neu" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it.each(["OWNER_ADMIN", "READ_ONLY"])("explains a missing prerequisite and offers the plan step only to the writer %s", async role => {
+  auth.session.role = role;
+  install([{ ...draft(), economic_plan_id: null }]); show();
+  await screen.findByText(/Für diese Abrechnung fehlt der Wirtschaftsplan/);
+  expect(!!screen.queryByRole("link", { name: "Zu den Wirtschaftsplänen" })).toBe(role === "OWNER_ADMIN");
+  expect(!!screen.queryByRole("button", { name: "Finalisieren" })).toBe(role === "OWNER_ADMIN");
+});
+
+it("cancelling finalization keeps the selected draft intact and sends nothing", async () => {
+  const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Gebuchte Zahlungen bleiben unverändert."));
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Anna Alt");
+  expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+});
+
+it("shows the actual resolution state in the context and labels each table cell", async () => {
+  const fetchMock = install([{ ...reviewRun(), resolution_date: "2027-04-20", resolution_id: "resolution" }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url.endsWith('/reserve-ledger') ? Promise.resolve(json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [{ kind: 'CONTRIBUTION', date: '2026-03-01', amount: '10.00' }], frozen: true, overdrawn: false, booking_basis: 'CASH' })) : original(url, init));
+  show();
+  expect(await screen.findByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027");
+  await screen.findByRole("cell", { name: "10,00 €" });
+  for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+});
+
+
+it.each(["OWNER_ADMIN", "CLERK"])("offers the actual unclassified-account next step only to the administrator %s", async role => {
+  auth.session.role = role;
+  const fetchMock = install([draft()]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url.endsWith("/compute") ? Promise.resolve(json({ detail: { code: "SCOPE_ACCOUNT_UNCLASSIFIED", message: "Das Bankkonto hat keinen Abrechnungskreis. Bitte ordnen Sie es zu." } }, 409)) : original(url, init));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  await screen.findByText(/Das Bankkonto hat keinen Abrechnungskreis/);
+  expect(!!screen.queryByRole("link", { name: "Zu den Bankkonten" })).toBe(role === "OWNER_ADMIN");
+});
+
+it("switches between two units of the same owner without relabelling their owner-wide payment", async () => {
+  const run = reviewRun();
+  run.owner_results![0].units!.push(unitSpitze({ unit_number: "3" }));
+  install([run]); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 3 · Anna Alt" }));
+  expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Einheit 3");
+  expect(screen.getByLabelText("Abrechnungsspitze Einheit 3")).toBeVisible();
+  expect(screen.queryByLabelText("Abrechnungsspitze Einheit 1")).toBeNull();
+  expect(screen.getByText("Zahlbetrag des Eigentümers (Guthaben)").parentElement).toHaveTextContent("-200,00 €");
+});
+
+
+it("clears the selected unit on a denied prefill and gives a German next step", async () => {
+  const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation((url, init) => url.endsWith("/paid-advances-derived") ? Promise.resolve(json({ detail: "Forbidden" }, 403)) : original(url, init));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aus Zahlenstand übernehmen" }));
+  await screen.findByText("Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.");
+  expect(screen.queryByRole("heading", { name: "Anna Alt" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
 });

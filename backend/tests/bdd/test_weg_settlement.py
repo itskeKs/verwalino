@@ -27,6 +27,7 @@ def test_saved_weg_drafts_are_readable_as_soon_as_their_success_response_starts(
 
 
 scenarios(FEATURE)
+scenarios(str(Path(__file__).resolve().parents[3] / "features/journeys/weg_unit_statement.feature"))
 
 
 @when('I save ten 600 euro Hausgeld drafts dated 5 January 2026 and a new plan and annual settlement')
@@ -137,9 +138,14 @@ def long_owner_balance(world, seed_data):
     return create_balance_world(world, seed_data, owner_name='Anna-Katharina Freifrau von Hohenzollern-Sigmaringen')
 
 
+@given("Anna Berg's WEG has a second owner with a long unbroken name and a long receipt filename", target_fixture='weg_balance')
+def long_review_world(world, seed_data):
+    return create_balance_world(world, seed_data, second_owner='Berta ' + 'W' * 45, receipt_name='R' * 76 + '.pdf')
+
+
 def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owner_name='Anna Berg', second_owner='Berta Vollständig',
                          scope_start='2026-01-01', monthly_due_day=1, actual_cost='10666.67',
-                         planned_cost='12000.00', planned_reserve='0.00'):
+                         planned_cost='12000.00', planned_reserve='0.00', receipt_name=None):
     world.actor = world.administrator_of('Verwaltung Alpha')
     world.actor_organization = 'Verwaltung Alpha'
     user = str(seed_data['user_a_admin_id'])
@@ -166,11 +172,16 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
     account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'GARTENPFLEGE')
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
-        'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-GARTEN',
+        'cost_category_plan_version': category['plan_version'], 'document_number': None if receipt_name else 'RE-GARTEN',
         'invoice_date': '2026-02-01', 'service_period_from': '2026-01-01',
         'service_period_to': cost_period_end, 'gross_amount': actual_cost,
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
+    if receipt_name:
+        from tests.declaration_fixtures import make_text_pdf
+        receipt = world.act('POST', '/api/invoice-documents/upload', data={'cost_entry_id': cost['id']},
+                            files={'file': (receipt_name, make_text_pdf('Gartenpflege 10666,67 EUR'), 'application/pdf')})
+        assert receipt.status_code == 201, receipt.text
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
     pay_cost(world, account['id'], cost['id'], actual_cost, '2026-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026,
@@ -184,7 +195,7 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     world.data['levy_basis'] = basis
     return {'run': run['id'], 'property': home['id'], 'bank': account['id'], 'owners': owners,
-            'units': units, 'plan': plan['id'], 'scope': scope['id']}
+            'units': units, 'plan': plan['id'], 'scope': scope['id'], 'second_owner_name': second_owner}
 
 
 def unit_ledger(world, w, unit):
@@ -479,6 +490,140 @@ def balance_browser(browser_world, weg_balance):
         assert f"/{weg_balance['run']}/pdf" in popup.url
         await popup.close()
         assert not console_errors, console_errors
+    b.run(check())
+
+
+async def assert_weg_review_layout(page, width):
+    assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+    overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
+    assert not overflow, overflow
+    grid = page.locator('.weg-review')
+    assert await grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == (2 if width >= 1024 else 1)
+    for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
+        assert await control.evaluate('el => el.getBoundingClientRect().height >= 43.9'), 'Control below 44 px'
+    for cell in await page.locator('main table td:visible').all():
+        assert await cell.get_attribute('data-label'), 'Missing mobile cell label'
+        if width == 360:
+            assert await cell.evaluate("el => getComputedStyle(el, '::before').content !== 'none'")
+            assert await cell.evaluate("el => getComputedStyle(el, '::before').fontFamily.includes('Source Sans 3')")
+    for amount in await page.locator('.weg-owner-balance dd:visible, td[data-label="Betrag"]:visible, td[data-label="Gesamt"]:visible, td[data-label="Datum"]:visible').all():
+        assert await amount.evaluate('''el => {
+            const range = document.createRange(); range.selectNodeContents(el);
+            return new Set(Array.from(range.getClientRects(), rect => rect.top)).size <= 1;
+        }'''), 'An amount or date wraps'
+
+
+async def assert_review_focus(element):
+    from playwright.async_api import expect
+    await expect(element).to_be_focused()
+    assert await element.evaluate('''el => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement('span'); probe.style.color = 'hsl(var(--ring))';
+        el.append(probe); const expected = getComputedStyle(probe).color; probe.remove();
+        return style.outlineStyle === 'solid' && style.outlineWidth === '3px'
+            && style.outlineOffset === '2px' && style.outlineColor === expected;
+    }'''), 'Focus outline is missing or uses another token'
+
+
+@then("I review Anna's selected unit, return from evidence, switch units and reload at desktop and phone widths")
+def selected_unit_review(browser_world, weg_balance):
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+
+    async def check():
+        page = b.page
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        anna = page.get_by_role('button', name='Einheit 1 · Anna Berg', exact=True)
+        berta = page.get_by_role('button', name=f"Einheit 2 · {w['second_owner_name']}", exact=True)
+        context = page.get_by_role('region', name='Abrechnungskontext', exact=True)
+        for width in (1440, 1024, 360):
+            await page.set_viewport_size({'width': width, 'height': 900})
+            await anna.focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(page.get_by_role('heading', name='Anna Berg', exact=True))
+            for value in ('WEG Gartenstraße 5', '01.01.2026 bis 31.12.2026', 'Einheit 1', 'Anna Berg', 'Finalisiert'):
+                await expect(context).to_contain_text(value)
+            unit = page.get_by_role('region', name='Abrechnungsspitze Einheit 1')
+            owner = page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg')
+            for region, label, amount in (
+                (unit, 'Kosten der Einheit (Ist)', '6.400,00 €'),
+                (unit, 'abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '7.200,00 €'),
+                (unit, 'Abrechnungsspitze der Einheit (vorläufig) · Guthaben', '-800,00 €'),
+                (owner, 'Hausgeld des Eigentümers gezahlt', '6.600,00 €'),
+                (owner, 'Rückstand aus Hausgeld des Eigentümers', '600,00 €'),
+                (owner, 'Zahlbetrag des Eigentümers (Guthaben)', '-200,00 €'),
+            ):
+                await expect(region.locator('dl > div').filter(has=page.get_by_text(label, exact=True))).to_contain_text(amount)
+            evidence = page.get_by_role('button', name='Kostenaufstellung ansehen', exact=True)
+            await evidence.focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(page.get_by_role('heading', name='Kostenaufstellung', exact=True))
+            await expect(page.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first).to_be_visible()
+            await assert_weg_review_layout(page, width)
+            await page.get_by_role('button', name='Zurück zur Einzelabrechnung', exact=True).focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(evidence)
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).focus()
+            await page.keyboard.press('Enter')
+            await assert_review_focus(anna)
+            await berta.click()
+            await expect(context).to_contain_text('Einheit 2')
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+            await anna.click()
+            await page.reload()
+            await expect(context).to_contain_text('Anna Berg')
+            await expect(context).to_contain_text('Einheit 1')
+            await page.get_by_role('link', name='← Alle WEG-Abrechnungen').click()
+            row = page.get_by_role('row').filter(has_text='WEG Gartenstraße 5').filter(has_text='Anna Berg')
+            await expect(row).to_contain_text('Einheit 1')
+            await row.get_by_role('link', name='Details').click()
+            await expect(context).to_contain_text('Anna Berg')
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
+    b.run(check())
+
+
+@then("the selected draft and its released receipt fit a 360 pixel phone")
+def long_selected_review(browser_world, weg_balance):
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+
+    async def check():
+        page = b.page
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        await page.set_viewport_size({'width': 360, 'height': 900})
+        opener = page.get_by_role('button', name=f"Einheit 2 · {w['second_owner_name']}", exact=True)
+        await expect(opener).to_be_visible()
+        assert await opener.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        await opener.click()
+        await expect(page.get_by_role('region', name='Abrechnungskontext')).to_contain_text(w['second_owner_name'])
+        await page.get_by_role('button', name='Freigegebene Belege auswählen', exact=True).click()
+        filename = 'R' * 76 + '.pdf'
+        source = page.get_by_role('checkbox', name=f'{filename} · Version 1')
+        await expect(source).to_be_visible()
+        assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth')
+        assert await source.evaluate('el => Math.round(el.getBoundingClientRect().width) >= 44 && Math.round(el.getBoundingClientRect().height) >= 44')
+        for selector in ('.weg-owner-statement', '.financial-source-row', '.settlement-context'):
+            for element in await page.locator(selector).all():
+                assert await element.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), selector
+        await assert_weg_review_layout(page, 360)
+        context = page.get_by_role('region', name='Abrechnungskontext')
+        await expect(context).to_contain_text('Entwurf')
+        finalize = page.get_by_role('button', name='Finalisieren', exact=True)
+        await finalize.focus()
+        messages = []
+
+        async def dismiss(dialog):
+            messages.append(dialog.message)
+            await dialog.dismiss()
+
+        page.once('dialog', dismiss)
+        await page.keyboard.press('Enter')
+        assert messages and 'Gebuchte Zahlungen bleiben unverändert.' in messages[0]
+        await expect(context).to_contain_text(w['second_owner_name'])
+        await expect(context).to_contain_text('Entwurf')
+        await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
     b.run(check())
 
 
@@ -1003,7 +1148,7 @@ def long_statement_browser(browser_world, world, weg_balance):
             heading = b.page.get_by_role('heading', name=name, exact=True)
             await expect(heading).to_be_visible()
             card = heading.locator('..')
-            await expect(card.get_by_role('cell', name='6.400,00 €', exact=True).first).to_be_visible()
+            await expect(card.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first).to_be_visible()
             await expect(card.get_by_role('region', name=f'Hausgeld-Abgleich · {name}')).to_contain_text('7.200,00')
             if w['statement']['snapshot_sha256']:
                 digest = b.page.locator('code').filter(has_text=w['statement']['snapshot_sha256'])
@@ -1028,7 +1173,7 @@ def long_statement_browser(browser_world, world, weg_balance):
             for table in await card.locator('table').all():
                 if not await table.locator('..').evaluate("el => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)"):
                     failures.append(f'{width}: statement has no horizontal scroll container')
-                amount = table.get_by_role('cell', name='6.400,00 €', exact=True).first
+                amount = table.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first
                 if await amount.evaluate('''el => new Set(Array.from(el.firstChild.textContent, (_, i) => {
                     const range = document.createRange();
                     range.setStart(el.firstChild, i); range.setEnd(el.firstChild, i + 1);

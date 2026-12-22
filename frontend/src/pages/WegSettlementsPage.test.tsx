@@ -2,10 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import type { EconomicPlan, Property } from "../api/types";
+import type { EconomicPlan, Property, WegRun } from "../api/types";
+import { wegReviewStorageKey, wegSelectionKey } from "../lib/wegSettlementContext";
 import { WegSettlementsPage } from "./WegSettlementsPage";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" } }) }));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
 it.each(["WEG-Objekt *", "Wirtschaftsplan (Soll) *"])("explicitly labels %s without including its options", async name => {
   const property: Property = { id: "property-weg", name: "WEG Haus", street: "Weg 1", zip_code: "10115", city: "Berlin", management_type: "WEG", fiscal_year_start_month: 1, mea_denominator: 1000, mea_scale_status: "CONFIRMED" };
@@ -50,8 +53,8 @@ it("adopts the selected plan's April period", async () => {
 
 it.each([
   [new ApiError(404, "WEG-Abrechnungen konnten nicht geladen werden."), "WEG-Abrechnungen konnten nicht geladen werden."],
-  [new ApiError(401, "Unauthorized"), "Nicht authentifiziert."],
-  [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
+  [new ApiError(401, "Unauthorized"), "Nicht authentifiziert. Bitte melden Sie sich erneut an."],
+  [new Error("Synthetic network failure"), "WEG-Abrechnungen konnten nicht geladen werden."],
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
@@ -60,4 +63,36 @@ it.each([
     expect(rendered.firstChild?.textContent?.trim()).toBe(expected);
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
   } finally { get.mockRestore(); }
+});
+
+
+it("displays the restored unit and current owner name on its run's work-list row", async () => {
+  const run = { id: "run", organization_id: "org", property_id: "property", period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized", resolution_date: "2027-04-20", lines: [], owner_results: [{ owner_profile_id: "owner", ownership_periods: [{ unit_number: "1" }] }] } as unknown as WegRun;
+  const session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" };
+  sessionStorage.setItem(wegReviewStorageKey(run.id, session), wegSelectionKey({ ownerId: "owner", unit: "1" }));
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/properties") return [{ id: "property", name: "WEG Gartenstraße" }] as never;
+    if (path === "/api/owner-profiles") return [{ id: "owner", person_id: "person" }] as never;
+    if (path === "/api/persons") return [{ id: "person", first_name: "Anna", last_name: "Berg" }] as never;
+    if (path.startsWith("/api/weg-settlements")) return [run] as never;
+    return [] as never;
+  });
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  expect(await screen.findByRole("row", { name: /WEG Gartenstraße Einheit 1 Anna Berg.*Beschlossen am 20.04.2027/ })).toBeVisible();
+  for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+});
+
+
+it("forgets a denied list selection and gives a German next step", async () => {
+  const session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" };
+  const deniedKey = wegReviewStorageKey("run", session);
+  const otherKey = wegReviewStorageKey("run", { ...session, user_id: "other" });
+  sessionStorage.setItem(deniedKey, "selection"); sessionStorage.setItem(otherKey, "other selection");
+  vi.spyOn(api, "get").mockRejectedValue(new ApiError(403, "Forbidden"));
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  expect(await screen.findByText("Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.")).toBeVisible();
+  expect(sessionStorage.getItem(deniedKey)).toBeNull();
+  expect(sessionStorage.getItem(otherKey)).toBe("other selection");
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
+  expect(screen.queryByText("Keine WEG-Abrechnungen vorhanden.")).toBeNull();
 });

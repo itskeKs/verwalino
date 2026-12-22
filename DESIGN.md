@@ -2054,7 +2054,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
-| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
+| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
 "everything OK" when there is nothing to report. Unavailable data shows `—` or "Nicht verfügbar", not zero.
@@ -3150,6 +3150,88 @@ identifiers and keep the existing detail tables within the phone viewport.
 | Before | [view](docs/assets/design/weg-owner-balance/before-1280.png) | [view](docs/assets/design/weg-owner-balance/before-360.png) |
 | After | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-owner-balance/after-360.png) |
 
+### Reviewing a selected WEG unit (#1406)
+
+WEG-Jahresabrechnungen uses the Heute shell and Source Sans 3. The list identifies
+„Zeitraum“, „Objekt“, „Einheit“, „Eigentümer“, „Σ Abrechnungsspitze“, „Status“ and
+„Aktion“. The unit and owner show the last selected unit of that run, or „—“. The
+„Abrechnungskontext“ names „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
+„Eigentümer“ and „Status“ before the review, including the creation form. Unknown
+values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
+„Beschlossen am TT.MM.JJJJ“ when a resolution is linked. The initial loading and
+failure states read „Lade…“ and „Nicht verfügbar“. A saved selection is scoped to
+user, organization, role and run, reread only after a successful access check and
+validated against the returned units and owners. Denied access clears it.
+
+„Einzelabrechnungen“ offers „Einheit {Nummer} · {Eigentümer}“ from the returned
+ownership periods and unit results. An older statement without a unit label uses
+„Einheit nicht verfügbar“. Choosing a row focuses the selected owner's heading.
+The selection and the selected statement sit in two columns from 1024 px; on a
+phone „Zurück zur Auswahl“ restores focus to the selected row. A return to the
+list and reload restores a saved selection. The review displays each owner's
+unmodified server results, including the original all-owner presentation when no
+unit is selected. With multiple units the selected unit's assessment block is
+shown and the owner's actual total remains labelled as owner-wide: „Die Hausgeld-Beträge
+und der Zahlbetrag gelten für den Eigentümer im gesamten Abrechnungsobjekt.“
+
+The selected unit's „Abrechnungsspitze der Einheit (vorläufig)“ (or „beschlossen
+am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeglichen“. The
+owner rows are „Hausgeld-Soll des Eigentümers laut Wirtschaftsplan“, „Hausgeld
+des Eigentümers gezahlt“, „Rückstand aus Hausgeld des Eigentümers“ (or „Guthaben
+…“, „Saldo …“) and „Zahlbetrag des Eigentümers (Guthaben)“ (or „Zahlung“,
+„ausgeglichen“). Anna Berg's saved 2026 amounts are 7.200,00 € plan, 6.400,00 €
+unit costs, 6.600,00 € paid, −800,00 € provisional assessment, 600,00 € arrears
+and −200,00 € resulting credit. The units' cost calculations and the owner's
+payment result are separate, with no arithmetic in the browser. The prior
+all-owner labels and historical findings remain as documented below.
+
+„Kostenaufstellung ansehen“ opens the frozen table and moves focus to
+„Kostenaufstellung“. „Gespeicherte Kostenpositionen des Eigentümers.“ describes
+the scope. „Zurück zur Einzelabrechnung“ closes it and restores focus. The review
+says „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“ Every
+mobile table cell stacks with its label, including the Rücklagenbuch („Datum“,
+„Art / Beleg“, „Betrag“) and frozen cost rows („Position“, „Schlüssel“, „Gesamt“,
+„Betrag“). The overview uses a definition list. Long user values wrap, while codes,
+dates, amounts and button words stay intact. Controls are at least 44 px tall,
+checkboxes do not shrink and focus follows the same ring and clearance as #1405.
+
+A draft reads „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung
+steht zur Prüfung bereit.“. Before the actions show „Berechnen speichert die
+Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte
+Zahlungen bleiben unverändert.“ The finalization question repeats that booked
+payments remain unchanged. Cancelling leaves the selected unit intact. A new
+calculation or status change focuses its heading.
+
+Missing plan: „Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen
+finalisierten Wirtschaftsplan anlegen.“ The existing list form likewise explains
+its plan prerequisite. Writers get „Zu den Wirtschaftsplänen“. A reader without
+calculation reads „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“
+Writers read „Noch nicht berechnet. Klicken Sie „Berechnen“.“ Readers can review
+results and download the PDF; creation, deletion, manual reserve and calculation
+controls, correction creation, plan substitution and resolution linking are
+reserved for writers. The structured unclassified-account and input refusals
+link administrators to „Zu den Bankkonten“ or „Bestand prüfen“. Incomplete inputs
+link to „Zur Datengrundlage“ and focus the confirmation field. If no eligible
+resolution exists, writers see „Es gibt noch keinen angenommenen Beschluss. Bitte
+erfassen Sie zuerst einen Beschluss der Eigentümerversammlung.“ and „Zu den
+Versammlungen“. The resolution hint explains that the owners on the resolution
+day receive the unchanged unit assessment.
+
+Load failures have the German fallback „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
+wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen
+werden.“ or „WEG-Abrechnung konnte nicht geladen werden.“ and „Erneut laden“.
+Creation failure reads „WEG-Abrechnung konnte nicht angelegt werden.“ and „Bitte
+prüfen Sie die Eingaben und versuchen Sie es erneut.“; action failure reads
+„Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
+„Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
+werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut
+versuchen.“, „Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.“,
+„Aktion fehlgeschlagen. Bitte erneut versuchen.“; payment prefill failure reads
+„Zahlenstand konnte nicht geladen werden. Bitte erneut versuchen.“; a resolution
+load failure reads „Beschlüsse konnten nicht geladen werden. Bitte erneut laden.“
+and „Bitte laden Sie die Abrechnung erneut.“. Domain refusals retain their German
+server explanations. Missing owner or property labels use „—“.
+
 ### WEG annual statement: the Spitze of a unit (#899)
 
 From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
@@ -3211,8 +3293,7 @@ and offers the one-time choice of the special levy page: the full-width select �
 placeholder “-- Angenommenen Beschluss wählen --” and one option per accepted resolution of the property
 (“TT.MM.JJJJ · TOP n · Wortlaut”, “ohne TOP” without an agenda item; the date is that of the Beschluss-Sammlung entry,
 else of the meeting; only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a held meeting
-are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Beträge, Positionen und
-Prüfsumme der Abrechnung bleiben unverändert.” and the button “Beschluss zuordnen”, disabled until a resolution is
+are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Die Kosten der Abrechnung und die Prüfsumme bleiben unverändert.“ Where the statement has unit results it adds „Die Abrechnungsspitze der Einheit bleibt unverändert und wird den Eigentümern am Tag des Beschlusses zugeordnet.” and the button “Beschluss zuordnen”, disabled until a resolution is
 chosen. A refusal appears in the page's error card with the server's German message. With a link the card says “Die
 Abrechnungsspitze ist am TT.MM.JJJJ beschlossen.” and offers nothing, and the Spitze rows of the unit and Hausgeld
 blocks read “(beschlossen am TT.MM.JJJJ)” instead of “(vorläufig)”; the explanation reads “… und ist am TT.MM.JJJJ

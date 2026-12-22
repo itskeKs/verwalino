@@ -525,7 +525,7 @@ function receiptPdf() {
   await field(page, 'Rücklagen-Entnahmen (Jahr)').fill('0.00');
   await coverage('settlement', run.id, 'T26 erneute vollständige Prüfung nach Reload: 365 EUR bestätigte Belegkosten, keine Zahlungen, Nullrücklage; unverändert 181/184 Tage.', released);
   const { json: finalized } = await observe('POST', `/api/weg-settlements/${run.id}/finalize`,
-    () => confirmAction('WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).', () => button(page, 'Finalisieren').click()));
+    () => confirmAction('WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.', () => button(page, 'Finalisieren').click()));
   assert.equal(finalized.status, 'finalized');
   assertAnnual(finalized);
   assert.deepEqual(lineProjection(finalized), lineProjection(computed));

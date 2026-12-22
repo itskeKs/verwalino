@@ -24,9 +24,10 @@ const decimalAmount = (value: bigint) => {
   return `${value < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
 };
 
-export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpeningLoaded, disabled = false, refreshKey = 0 }: {
-  runId: string; propertyId: string; status: string; onChanged: () => void; disabled?: boolean; refreshKey?: number;
+export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpeningLoaded, disabled = false, refreshKey = 0, readOnly = false, formatError }: {
+  runId: string; propertyId: string; status: string; onChanged: () => void; disabled?: boolean; refreshKey?: number; readOnly?: boolean;
   onOpeningLoaded?: (opening: string | null) => void;
+  formatError?: (error: unknown, fallback: string) => string;
 }) {
   const [ledger, setLedger] = useState<ReserveLedger | null>(null);
   const [error, setError] = useState('');
@@ -61,9 +62,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     let active = true;
     setLedger(null); setError(''); onOpeningLoaded?.(null);
     getReserveLedger(runId).then(value => { if (active) { setLedger(value); onOpeningLoaded?.(value.opening_balance); } })
-      .catch(err => { if (active) setError(err instanceof Error ? err.message : 'Rücklagenbuch konnte nicht geladen werden.'); });
+      .catch(err => { if (active) setError(formatError ? formatError(err, 'Rücklagenbuch konnte nicht geladen werden.') : err instanceof Error ? err.message : 'Rücklagenbuch konnte nicht geladen werden.'); });
     return () => { active = false; };
-  }, [runId, status, version, refreshKey, onOpeningLoaded]);
+  }, [runId, status, version, refreshKey, onOpeningLoaded, formatError]);
 
   useEffect(() => {
     if (!open || component !== 'FUNDING') return;
@@ -102,7 +103,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       await addReserveOverride(runId, body);
       if (component === 'PAYMENT_ASSIGNMENT') setComponent('CONTRIBUTION');
       setOpen(false); setAmount(''); setReason(''); setPayment(''); setUnit(''); setVersion(v => v + 1); onChanged();
-    } catch (err) { setFormError(err instanceof Error ? err.message : 'Korrektur konnte nicht gespeichert werden.'); }
+    } catch (err) { setFormError(formatError ? formatError(err, 'Korrektur konnte nicht gespeichert werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht gespeichert werden.'); }
     finally { setSaving(false); }
   }
 
@@ -120,7 +121,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       if (remove) await deleteReserveContribution(runId, reduction.id, reductionReason.trim());
       else await reduceReserveContribution(runId, reduction.id, target, reductionReason.trim());
       setReduction(null); setVersion(v => v + 1); onChanged();
-    } catch (err) { setReductionError(err instanceof Error ? err.message : 'Korrektur konnte nicht geändert werden.'); }
+    } catch (err) { setReductionError(formatError ? formatError(err, 'Korrektur konnte nicht geändert werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht geändert werden.'); }
     finally { setSaving(false); }
   }
 
@@ -134,7 +135,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     try {
       await deleteReserveContribution(runId, takeBack.id, takeBackReason.trim());
       setTakeBack(null); setVersion(v => v + 1); onChanged();
-    } catch (err) { setTakeBackError(err instanceof Error ? err.message : 'Korrektur konnte nicht zurückgenommen werden.'); }
+    } catch (err) { setTakeBackError(formatError ? formatError(err, 'Korrektur konnte nicht zurückgenommen werden. Bitte erneut versuchen.') : err instanceof Error ? err.message : 'Korrektur konnte nicht zurückgenommen werden.'); }
     finally { setSaving(false); }
   }
 
@@ -165,17 +166,17 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <tbody>{ledger.entries.map((entry, index) => {
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
-            <td style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
-            <td style={{ overflowWrap: 'anywhere' }}>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
+            <td data-label="Datum" style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
+            <td data-label="Art / Beleg" style={{ overflowWrap: 'break-word' }}>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
-              {entry.reason && !recordRow && <div style={{ overflowWrap: 'anywhere' }}>{entry.reason}</div>}
+              {entry.reason && !recordRow && <div style={{ overflowWrap: 'break-word' }}>{entry.reason}</div>}
               {entry.owner_name && <div>Eigentümer: {entry.owner_name}</div>}
               {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
               {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
               {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
-              {!locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
+              {!readOnly && !locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
                 }}>Korrektur ändern / löschen</button>
@@ -183,14 +184,14 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
                 }}>Korrektur zurücknehmen</button>)}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
-            </td><td style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
+            </td><td data-label="Betrag" style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></table>
       </div>
       {ledger.entries.length === 0 && <p>Keine Einzelbewegungen in diesem Rücklagenstand.</p>}
-      <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
+      {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
-      }}>Korrektur erfassen</button>
+      }}>Korrektur erfassen</button>}
       {locked && <p id={lockReasonId}>Die Rücklage dieses Zeitraums ist finalisiert.</p>}
     </>}
     <Dialog open={reduction !== null} onOpenChange={value => { if (!saving && !value) setReduction(null); }}>
