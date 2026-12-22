@@ -15,7 +15,7 @@ function verdictLabel(comparison: DuplicateComparison, referenceLogical: string)
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 const denied = (failure: unknown) => failure instanceof ApiError && [401, 403, 404].includes(failure.status);
 function Review({ review, title }: { review: InvoiceReview; title: string }) {
-  return <article className="min-w-0 space-y-2 rounded-md border border-input p-3"><h3>{title} · Prüfstand {review.revision_number}</h3>
+  return <article className="min-w-0 space-y-2 rounded-md border border-border p-3"><h3>{title} · Prüfstand {review.revision_number}</h3>
     <p className="break-words">{review.seller_name} · {review.document_number}</p><p>{review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'} · {formatMoney(centsFromDecimal(review.gross_amount))}</p>
     <p>Rechnungsdatum: {formatDate(review.invoice_date)}<br />Leistung: {formatDate(review.service_period_from)} bis {formatDate(review.service_period_to)}</p>
     <p>Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate ?? 'unbekannt'}</p>
@@ -89,7 +89,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
     {!reviewId && <p>Für die Suche wird ein menschlicher Feldprüfstand benötigt.</p>}
     {page && <>
       {!page.items.length && <p>Keine lesbaren Kandidaten in dieser Suche.</p>}
-      <ul className="space-y-3">{page.items.map(item => <li key={item.review_id} className="min-w-0 space-y-2 rounded-md border border-input p-3">
+      <ul className="space-y-3">{page.items.map(item => <li key={item.review_id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
         <p className="break-words">{item.seller_name} · {item.document_number} · {formatMoney(centsFromDecimal(item.gross_amount))}</p>
         <p>{item.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale; möglicher Treffer.'}</p>
         {item.evidence.kind_conflict && <p>Rechnung und Gutschrift widersprechen sich bei identischem Original. Zuerst die Feldprüfung korrigieren.</p>}

@@ -50,7 +50,7 @@ function Location({ field, byModel }: { field: FieldEvidence; byModel: boolean }
   if (field.locator_status === 'unlocated') return <p>{byModel ? 'Keine Fundstelle bestätigt: Das Modell hat keine Seite und Textstelle genannt, die sich in diesem Beleg nachweisen lässt.' : 'Keine eindeutige Fundstelle ermittelt.'}</p>;
   return <>
     <p>{field.page_number !== null ? `Fundstelle auf Seite ${field.page_number}` : 'Fundstelle im XML'} · {readAs[field.method] ?? 'PDF-Text'}</p>
-    <blockquote className="border-l-2 border-input pl-3 whitespace-pre-wrap break-words">{field.quotation}</blockquote>
+    <blockquote className="border-l-2 border-border pl-3 whitespace-pre-wrap break-words">{field.quotation}</blockquote>
     {field.xml_path && <details><summary className="cursor-pointer">XML-Fundstelle anzeigen</summary><code className="block break-all text-sm">{field.xml_path}</code></details>}
   </>;
 }
@@ -140,7 +140,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => {
           const value = displayed(field);
           const money = valueFormats[field.field_name] === formatDecimalMoney && value !== field.value;
-          return <article key={field.field_name} className="min-w-0 rounded-md border border-input p-3 space-y-2">
+          return <article key={field.field_name} className="min-w-0 rounded-md border border-border p-3 space-y-2">
             <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3>
             <p className={money ? 'font-semibold whitespace-nowrap' : 'break-words font-semibold'}>{value}</p>
             {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}

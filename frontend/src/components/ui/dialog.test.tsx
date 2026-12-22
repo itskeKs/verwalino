@@ -162,3 +162,10 @@ it("restores focus when the entire dialog root is conditionally unmounted", asyn
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(second).toHaveFocus());
 });
+
+it("marks the close icon so that designs with inset rings keep its outer focus ring", async () => {
+  const user = userEvent.setup();
+  render(<Rows />);
+  await openSecondRow(user);
+  expect(screen.getByRole("button", { name: "Schließen" })).toHaveClass("dialog-close");
+});

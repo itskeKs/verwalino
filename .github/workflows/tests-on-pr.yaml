@@ -296,7 +296,7 @@ jobs:
   browser:
     name: Browser (Chromium features)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       UV_LOCKED: "1"
     steps:

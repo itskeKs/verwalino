@@ -77,6 +77,22 @@ it.each(['Korrektur erfassen', 'Korrektur ändern / löschen'])('warns against p
   expect(reason).toHaveAttribute('maxlength', '2000');
 });
 
+it.each(['Korrektur erfassen', 'Korrektur ändern / löschen', 'Korrektur zurücknehmen'])('scrolls the focused field into view in %s', async action => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { id: 'reduction', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
+      amount: '300.00', can_take_back: true, current_amount: '300.00', unit_id: 'unit-3', unit_number: 'Einheit 3' },
+    { id: 'withdrawal', kind: 'OVERRIDE', component: 'WITHDRAWAL', date: '2025-12-31',
+      amount: '100.00', can_take_back: true },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const reason = within(screen.getByRole('dialog')).getByLabelText('Begründung *', { exact: true });
+  const scrollIntoView = vi.fn();
+  reason.scrollIntoView = scrollIntoView;
+  fireEvent.focus(reason);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+});
+
 it('shows unassigned Hausgeld at its full amount and saves an audited payment assignment', async () => {
   let assigned = false;
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {

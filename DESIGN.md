@@ -119,7 +119,8 @@ Tokens are HSL channels on `:root` in `index.css`, exposed to Tailwind in `tailw
 | `muted` / `muted-foreground` | 214 24% 95% / 216 15% 42% | `#5b687b` text | secondary text, hints, descriptions, table headers |
 | `accent` | 221 83% 95% | `#eaf0fd` | hover on outline and ghost buttons, table row hover (50%) |
 | `destructive` | 0 72% 50% | `#db2424` | error text, destructive button |
-| `border` (`--ui-border`), `input` | 215 30% 89% / 215 30% 84% | `#dce3ec` / `#cbd5e3` | borders and input outlines |
+| `border` (`--ui-border`) | 215 30% 89% | `#dce3ec` | dividers, panels and labelled outline buttons |
+| `input` (`--ui-input`) | 215 20% 56% | `#788ba5` | field boundaries |
 | `ring` | 221 72% 46% | `#2156ca` | keyboard focus ring |
 
 Semantic colours that are **not** tokens: `ui/badge.tsx` uses the Tailwind palette
@@ -169,9 +170,72 @@ tile; 1.05 rem in the nav. Colour follows the text colour.
 Every control has a label, and dialogs are keyboard-operable. Mark errors with `role="alert"` and
 outcomes with `role="status"`.
 
-Focus: kit controls show `ring-2 ring-ring ring-offset-2`; `.btn` shows a 3 px `ring/30` shadow; form-grid
-fields a 3 px `ring/18` shadow with a primary border. Disabled controls use `opacity-50` and
-`not-allowed`/`pointer-events-none`. Transitions are colour/shadow only and short (about 0.15 s). Dialogs do not
+The shared `:focus-visible` rule draws a solid 3 px outline in `hsl(var(--ring))` with
+a 3 px offset. It also covers dialog content and headings with `tabindex="-1"`.
+The dialog close icon becomes fully opaque on focus. Scrollable reserve dialog
+fieldsets leave room for the entire outline and scroll the focused field into view
+when it reaches an edge. The main area (`.app-main`) keeps 8 px clear at its top and bottom
+when focus scrolls a control into view, so the ring is not cut at the edge. Each figure
+tile of the work overview („Kennzahlen“) is one link that fills its whole cell: hover and
+focus mark the full tile, also when a neighbour is taller.
+
+- Navigation links, summaries and Heute buttons draw the ring inside their edges
+  to avoid clipping. Inset button outlines use the button’s text colour. Filled
+  primary buttons and buttons without a box of their own there (`.link-button`, `.today-back`, the dialog
+  close icon) keep the outer ring: inside a filled button a ring reads as a smaller button,
+  and without a box it would cross the text or icon. White
+  against the forest fill (#234535) gives 10.64:1, rising to 12.80:1 on primary
+  hover (#19382a). This includes sticky actions and split-dialog buttons.
+  Warm uses light navigation ink on the dark bar. The drawer
+  container suppresses its own outline as focus moves to a link.
+- The Heute search wrapper draws a 2 px inset forest outline on `:focus-within`.
+  It replaces the input outline. The wrapper, filter buttons and mobile menu button
+  use the field boundary colour.
+- At 400 px and below the top bar hides the house icon and uses a 1 rem wordmark.
+  Heute caps its mobile wordmark at 5vw. At 360 px the full outer ring fits around
+  „Abmelden“ in both designs.
+- Settlement journey `.btn` actions keep their outer outline with a 2 px offset.
+  Expanded actions, headings, resolutions, errors and public sign-in feedback can
+  also show focus after a pointer action. Public feedback uses a 2 px outline.
+
+Contrast ratios below use rendered sRGB colours. Klar and Warm list the white
+card or dialog, page and `bg-secondary/40` over the page, in that order. Heute
+lists its base (`#f9fbf8`), panel (`#eff2ed`) and hovered or pressed filter
+(`#e5ece5`). Each ratio must reach 3:1.
+
+| Design | `--ui-input` | Boundary contrast | `--ring` | Focus contrast |
+|---|---|---|---|---|
+| Klar | `215 20% 56%` (#788ba5) | 3.48 / 3.22 / 3.14 | `221 72% 46%` (#2156ca) | 6.46 / 5.98 / 5.83 |
+| Warm | `66 10% 49%` (#878970) | 3.59 / 3.27 / 3.16 | `178 60% 23%` (#175e5b) | 7.53 / 6.85 / 6.61 |
+| Heute | `114 9% 50.5%` (#788c75) | 3.48 / 3.20 / 3.01 | `152 33% 20%` (#224434) | 10.38 / 9.56 / 8.98 |
+
+Field boundaries and the keyboard focus ring before and after, at 1280 px and 360 px, on the test
+database with synthetic data (property form at „Objekte“ → „+ Neues Objekt“, sign-in signed out).
+The empty form is refused by the browser's own required-field check, which moves focus to „Name *“;
+the app shows no message of its own. The disabled picture holds the save request so that the form
+stays in its saving state.
+
+| State | Before, 1280 px | After, 1280 px | Before, 360 px | After, 360 px |
+|---|---|---|---|---|
+| Klar: Property form, empty | [View](docs/assets/design/field-focus/before-property-form-normal-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-normal-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-normal-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-normal-klar-360.png) |
+| Klar: Keyboard focus in „Name *“ | [View](docs/assets/design/field-focus/before-property-form-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-focus-klar-360.png) |
+| Klar: Keyboard focus on „Speichern“ | [View](docs/assets/design/field-focus/before-property-form-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-button-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-klar-360.png) |
+| Klar: Empty „Speichern“ refused | [View](docs/assets/design/field-focus/before-property-form-error-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-error-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-error-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-error-klar-360.png) |
+| Klar: Save pending, fields disabled | [View](docs/assets/design/field-focus/before-property-form-disabled-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-disabled-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-klar-360.png) |
+| Warm: Property form, empty | [View](docs/assets/design/field-focus/before-property-form-normal-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-normal-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-normal-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-normal-warm-360.png) |
+| Warm: Keyboard focus in „Name *“ | [View](docs/assets/design/field-focus/before-property-form-focus-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-focus-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-focus-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-focus-warm-360.png) |
+| Warm: Keyboard focus on „Speichern“ | [View](docs/assets/design/field-focus/before-property-form-button-focus-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-button-focus-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-warm-360.png) |
+| Warm: Empty „Speichern“ refused | [View](docs/assets/design/field-focus/before-property-form-error-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-error-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-error-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-error-warm-360.png) |
+| Warm: Save pending, fields disabled | [View](docs/assets/design/field-focus/before-property-form-disabled-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-disabled-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-warm-360.png) |
+| Sign-in: Empty form | [View](docs/assets/design/field-focus/before-sign-in-normal-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-normal-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-normal-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-normal-klar-360.png) |
+| Sign-in: Keyboard focus in „E-Mail“ | [View](docs/assets/design/field-focus/before-sign-in-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-focus-klar-360.png) |
+| Sign-in: Keyboard focus on „Anmelden“ | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-360.png) |
+| Sign-in: Wrong password refused | [View](docs/assets/design/field-focus/before-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-error-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-360.png) |
+
+Disabled text-like inputs (including file inputs), selects and textareas use 50%
+opacity and a `not-allowed` cursor, including inside a disabled fieldset. Checkboxes,
+radios and hidden inputs are excluded so native controls receive no extra dimming. Read-only fields retain their usual appearance.
+Errors use the existing red message. Transitions are colour/shadow only and short (about 0.15 s). Dialogs do not
 animate: the `tailwindcss-animate` plugin is not installed (`plugins: []`), so `animate-in` and `fade-in` classes would do nothing.
 
 The shared dialog remembers the focused control outside the dialog when it opens. If focus

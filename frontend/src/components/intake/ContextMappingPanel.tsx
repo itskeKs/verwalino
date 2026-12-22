@@ -47,7 +47,7 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
     } finally { if (alive.current) setSending(false); }
   }
   if (!target && !receipt) return null;
-  return <section className="min-w-0 space-y-3 border-t border-input pt-4" aria-label="Zuordnung für weitere Belege speichern">
+  return <section className="min-w-0 space-y-3 border-t border-border pt-4" aria-label="Zuordnung für weitere Belege speichern">
     <div className="flex flex-wrap justify-between gap-3"><h3>Zuordnung für weitere Belege speichern</h3><button className="btn" disabled={blocked} onClick={() => setGeneration(n => n + 1)}>Gespeicherte Zuordnung aktualisieren</button></div>
     <p>Speichern Sie eine geprüfte Kennung ausdrücklich als Hinweis für weitere Belege. Jeder spätere Beleg und sein Abrechnungskreis müssen erneut geprüft werden.</p>
     {busy && <p role="status">Prüfe wiederverwendbare Kennungen…</p>}{error && <p role="alert">{error}</p>}

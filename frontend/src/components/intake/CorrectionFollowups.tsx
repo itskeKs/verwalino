@@ -64,7 +64,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
     } finally { if (alive.current) setSending(false); }
   }
   const disabled = parentBusy || loading || sending || !!pending;
-  return <li className="min-w-0 space-y-3 rounded-md border border-input p-3">
+  return <li className="min-w-0 space-y-3 rounded-md border border-border p-3">
     <CorrectionImpactList items={[item.snapshot]} />
     <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void load()}>Bearbeitungsstand prüfen</button>
     {loading && <p role="status">Prüfe aktuelle Berechnung und Nachweise…</p>}

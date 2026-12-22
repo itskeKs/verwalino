@@ -63,7 +63,7 @@ export function AllocationReplacementPanel({ reviewId, enabled, parentBusy, gene
     } finally { if (alive.current) setSending(false); }
   }
   if (!enabled && !unknown && !sending) return null;
-  return <section className="min-w-0 space-y-3 border-t border-input pt-4" aria-label="Geänderten Beleg ersetzen">
+  return <section className="min-w-0 space-y-3 border-t border-border pt-4" aria-label="Geänderten Beleg ersetzen">
     <h3>Geänderten Beleg als Ersatz übernehmen</h3>
     <p>Für bereits bestätigte Kosten: Wählen Sie den bisherigen Beleg desselben Abrechnungskreises. Beide Originale und alle früheren Kosten bleiben erhalten.</p>
     <button className="btn" disabled={!enabled || !reviewId || busy || sending || unknown || parentBusy} onClick={() => void load()}>Bisherigen Beleg suchen</button>

@@ -168,11 +168,10 @@ async def check_selector(browser):
             const rect = element.getBoundingClientRect();
             const panel = element.closest('.card, main').getBoundingClientRect();
             const style = getComputedStyle(element);
-            // The form-grid shadow extends 3 px; native outlines need 2 px.
-            const halo = style.boxShadow !== 'none' ? 3 : 2;
+            const halo = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
             return {left: rect.left - halo, right: rect.right + halo,
                 panelLeft: panel.left, panelRight: panel.right,
-                visible: style.boxShadow !== 'none' || style.outlineStyle !== 'none'};
+                visible: style.outlineStyle !== 'none' && halo > 0};
         }''')
         measurements.append(f'{screen} {page.viewport_size["width"]} {state}: {geometry}; focus={focus}')
         if geometry['scroll'] > geometry['client'] or geometry['outside']:

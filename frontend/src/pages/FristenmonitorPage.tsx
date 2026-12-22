@@ -87,7 +87,7 @@ export function FristenmonitorPage() {
             type="date"
             value={referenceDate}
             onChange={(e) => { const date = e.target.value || todayIso(); if (date !== referenceDate) { setResult(null); setReferenceDate(date); } }}
-            className="h-9 rounded-md border border-border bg-card px-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30"
+            className="h-9 rounded-md border border-input bg-card px-2.5 text-sm text-foreground"
           />
         </label>
       </div>

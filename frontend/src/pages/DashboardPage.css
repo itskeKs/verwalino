@@ -13,7 +13,7 @@
   --ring: 152 33% 20%;
   --muted-foreground: 134 8% 32%;
   --ui-border: 114 9% 79%;
-  --ui-input: 114 9% 79%;
+  --ui-input: 114 9% 50.5%;
   --radius: .28rem;
   font-family: var(--sans);
   color: var(--today-ink);
@@ -113,7 +113,10 @@
 .today .btn--primary:hover { background: #19382a; }
 .today .btn:disabled { opacity: .6; }
 .today .link { color: var(--today-forest); }
-.today button:focus-visible { outline-offset: -3px; }
+.today button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
+/* Filled buttons and buttons without a box keep the outer ring: inside a filled button it reads as a
+   smaller button, and without a box it would cross the text or icon. */
+.today :is(.btn--primary, .link-button, .today-back, .dialog-close):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
 
 .today-context {
   display: flex;
@@ -155,6 +158,8 @@
   border-block: 1px solid var(--today-line);
 }
 .today-totals > div + div { border-inline-start: 1px solid var(--today-line); }
+/* The link fills its tile, so hover and focus mark the whole cell whatever its neighbours hold. */
+.today-totals > div, .today-totals dd { display: grid; }
 .today-totals a { display: grid; align-content: start; padding: 6px 12px; color: var(--today-muted-ink); }
 .today-totals a:hover { background: var(--today-selection); }
 .today-totals strong { font-size: 1.65rem; line-height: 1.1; color: var(--today-forest); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -190,7 +195,7 @@
 .today-filter {
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--today-line);
+  border: 1px solid hsl(var(--ui-input));
 }
 .today-filter + .today-filter { margin-inline-start: -1px; }
 .today-filter[aria-pressed="true"], .today-filter:hover { background: var(--today-selection); color: var(--today-forest); }
@@ -200,7 +205,7 @@
   flex: 1;
   align-items: center;
   min-width: min(100%, 200px);
-  border: 1px solid var(--today-line);
+  border: 1px solid hsl(var(--ui-input));
   color: var(--today-muted-ink);
   padding-inline: 12px 0;
 }
@@ -318,8 +323,8 @@
 
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
 .app-layout[data-page="today"][data-navigation="mobile"] .app-topbar { gap: 3px; padding-inline: 10px; }
-.app-layout[data-page="today"][data-navigation="mobile"] .topbar-brand { font-size: 1.5rem; }
-.app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid var(--today-line); border-radius: 0; }
+.app-layout[data-page="today"][data-navigation="mobile"] .topbar-brand { font-size: min(1.5rem, 5vw); }
+.app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid hsl(var(--ui-input)); border-radius: 0; }
 .today[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
 .today[data-layout="mobile"] .today-org { flex-basis: 100%; }
 .today[data-layout="mobile"] .today-property select { min-height: 44px; max-width: 34vw; }
