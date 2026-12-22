@@ -7,7 +7,7 @@ from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bdd.steps.browser_bank import anna_april_receipt, open_transactions, return_to_transactions, review_transaction
-from tests.bdd.steps.browser_common import button, field
+from tests.bdd.steps.browser_common import button, choose, field, native
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features" / "journeys" / "sparkasse_statement.feature"))
 
@@ -46,7 +46,7 @@ def open_split(browser_world, width):
             await expect(row).to_be_visible()
         await button(dossier, "Aufteilen").click()
         dialog = page.get_by_role("dialog", name="Umsatz aufteilen")
-        await expect(field(dialog, "Mietvertrag").first.locator("option:checked")).to_contain_text("Wintergarten")
+        await expect((await native(field(dialog, "Mietvertrag").first)).locator("option:checked")).to_contain_text("Wintergarten")
         await field(dialog, "Notiz").first.fill("Nur zur Prüfung")
         await button(dialog, "Abbrechen").click()
         await expect(dossier).to_contain_text("Neu")
@@ -77,7 +77,7 @@ def split_layout(browser_world, tmp_path):
         )
         assert await description.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
         for row in await dialog.get_by_role("group", name="Splitzeile").all():
-            for control in await row.locator("input, select").all():
+            for control in await row.locator("input, [role=combobox]").all():
                 assert await control.evaluate("e => getComputedStyle(e.closest('label')).flexDirection === 'column'"), "label does not sit above its field"
                 assert await control.evaluate("e => { const r = e.getBoundingClientRect(), d = e.closest('[role=dialog]').getBoundingClientRect(); return r.left >= d.left && r.right <= d.right; }")
             for label in ("Mietvertrag", "Notiz"):
@@ -112,7 +112,7 @@ def correct_split(browser_world, tmp_path):
         await page.screenshot(path=str(directory / f"after-actions-{page.viewport_size['width']}.png"), animations="disabled")
         await submit.click()
         await expect(dialog).not_to_be_visible()
-        await expect(field(page, "Status")).to_have_value("NEU")
+        await expect(await native(field(page, "Status"))).to_have_value("NEU")
         await expect(page.get_by_role("status")).to_contain_text("Umsatz zugeordnet.")
         await expect(page.get_by_role("status")).to_contain_text("Anna Beispiel")
         await expect(page.get_by_role("status").get_by_role("link", name="Kaltmiete · 650,00 €")).to_be_visible()
@@ -125,7 +125,7 @@ def correct_split(browser_world, tmp_path):
 def split_persisted(browser_world):
     async def run():
         await browser_world.page.reload()
-        await field(browser_world.page, "Status").select_option("ZUGEORDNET")
+        await choose(field(browser_world.page, "Status"), "ZUGEORDNET")
         row = anna_april_receipt(browser_world)
         await expect(row).to_contain_text("Zugeordnet")
         dossier = await review_transaction(browser_world.page, row)

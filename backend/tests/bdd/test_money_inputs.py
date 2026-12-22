@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, field
+from tests.bdd.steps.browser_common import button, choose, field
 from tests.bdd.steps.browser_setup import rental
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -64,7 +64,7 @@ def save_tenancy(browser_world, width, *, commercial=False):
         await b.page.set_viewport_size({"width": width, "height": 1000})
         await b.visit(f"/objekte/{data['property']['id']}/einheiten/{data['units'][0]['id']}")
         await button(b.page, "+ Mietvertrag").click()
-        await b.page.get_by_role("combobox", name="Mieter *", exact=True).select_option(data["tenants"][0]["id"])
+        await choose(b.page.get_by_role("combobox", name="Mieter *", exact=True), data["tenants"][0]["id"])
         for label, value in (("Vertragsbeginn *", "2026-01-01"), ("Kaltmiete (EUR) *", "750,00"),
                              ("Betriebskosten-Vorauszahlung (EUR) *", "150,00"),
                              ("Heizkosten-Vorauszahlung (EUR) *", "90,00"), ("Kaution (EUR)", "2.400,00")):
@@ -124,8 +124,8 @@ def save_cost(browser_world, width):
         await b.page.set_viewport_size({"width": width, "height": 1000})
         await b.visit("/kosten")
         await button(b.page, "+ Neue Kostenposition").click()
-        await b.page.get_by_role("combobox", name="Objekt *", exact=True).select_option(b.world.data["property"]["id"])
-        await b.page.get_by_role("combobox", name="Kategorie *", exact=True).select_option(index=1)
+        await choose(b.page.get_by_role("combobox", name="Objekt *", exact=True), b.world.data["property"]["id"])
+        await choose(b.page.get_by_role("combobox", name="Kategorie *", exact=True), index=1)
         for label, value in (("Rechnungsdatum *", "2026-01-01"), ("Leistungszeitraum von *", "2026-01-01"),
                              ("Leistungszeitraum bis *", "2026-01-31"), ("Bruttobetrag *", "60,00"),
                              ("Belegnummer", "STROM-60")):
@@ -162,8 +162,8 @@ def cost_invalid(browser_world):
     async def check():
         await button(b.page, "+ Neue Kostenposition").click()
         # Browser-native required fields must be valid before custom validation runs.
-        await b.page.get_by_role("combobox", name="Objekt *", exact=True).select_option(b.world.data["property"]["id"])
-        await b.page.get_by_role("combobox", name="Kategorie *", exact=True).select_option(index=1)
+        await choose(b.page.get_by_role("combobox", name="Objekt *", exact=True), b.world.data["property"]["id"])
+        await choose(b.page.get_by_role("combobox", name="Kategorie *", exact=True), index=1)
         for label in ("Rechnungsdatum *", "Leistungszeitraum von *", "Leistungszeitraum bis *"):
             await field(b.page, label).fill("2026-01-01")
         await field(b.page, "Bruttobetrag *").fill("abc")

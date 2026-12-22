@@ -10,7 +10,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, field, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, native, submit
 from tests.bdd.world import target_url
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
@@ -217,7 +217,7 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
     await page.set_viewport_size({"width": width, "height": 900})
     await browser_world.visit("/mahnungen")
     await button(page, "+ Neue Mahnung").click()
-    await field(page, "Empfängertyp *").select_option("owner")
+    await choose(field(page, "Empfängertyp *"), "owner")
     # The units are those of the chosen WEG-Objekt: none to choose before it.
     await expect(page.get_by_role("combobox", name="Einheit *", exact=True)).to_be_disabled()
     await browser_world.select("WEG-Objekt *", data["property"])
@@ -233,8 +233,8 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
 async def form_offers_units(browser_world):
     page, world = browser_world.page, browser_world.world
     unit = page.get_by_role("combobox", name="Einheit *", exact=True)
-    assert await unit.locator("option").all_text_contents() == ["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 3"]
-    await expect(unit).to_have_value(world.data["unit_form"]["unit"])
+    assert await (await native(unit)).locator("option").all_text_contents() == ["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 3"]
+    await expect(await native(unit)).to_have_value(world.data["unit_form"]["unit"])
     await expect(page.get_by_role("combobox", name="Eigentümer *", exact=True)).to_have_count(0)
     await capture(page, "after-form")
 
