@@ -1,4 +1,6 @@
 .ui-select {
+  /* Keep the absolutely positioned live region in the field's scrollport. */
+  position: relative;
   display: inline-grid;
   min-width: 0;
   max-width: 100%;

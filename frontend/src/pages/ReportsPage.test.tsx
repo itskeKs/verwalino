@@ -51,6 +51,14 @@ async function choose() {
 async function load() { const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByRole("table", { name: "Einnahmen" }); return user; }
 
 describe("Objekt-Jahresübersicht", () => {
+  it("keeps the property label and field in a wrapping baseline row", async () => {
+    render(<ReportsPage />);
+    await screen.findByRole("option", { hidden: true, name: "Sonnenhof" });
+    const field = screen.getByRole("combobox", { name: "Objekt *" }) as HTMLButtonElement;
+    const row = field.closest(".ui-select")?.parentElement;
+    expect(row).toHaveClass("flex", "flex-wrap", "items-baseline", "gap-[8px]");
+    expect(field.labels?.[0].parentElement).toBe(row);
+  });
   it("names reserve payouts as pass-through and retains the server totals", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
       income: [{ payment_type: "HAUSGELD_VORSCHUSS", amount: "24000.00" }, { payment_type: "RUECKLAGENENTNAHME", amount: "-8000.00" }],

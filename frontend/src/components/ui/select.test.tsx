@@ -555,7 +555,7 @@ describe("shared select", () => {
     expect(active()).toHaveTextContent("Amselweg");
   });
 
-  it.each([["ArrowDown", "l", "Lindenhof 3"], ["ArrowUp", "", "Alle Objekte"], ["Home", "", "Alle Objekte"], ["End", "b", "Amselweg"]])("commits and announces %s when there is no space to open", (name, value, label) => {
+  it.each([["ArrowDown", "l", "Lindenhof 3"], ["ArrowUp", "", "Alle Objekte"], ["Home", "", "Alle Objekte"], ["End", "b", "Amselweg"], ["PageUp", "", "Alle Objekte"], ["PageDown", "b", "Amselweg"]])("commits and announces %s when there is no space to open", (name, value, label) => {
     const changed = vi.fn();
     render(<Select aria-label="Haus" defaultValue={name === "ArrowDown" ? "" : "l"} onChange={changed}>{options}</Select>);
     limitedSpace(30, [42, 42, 42, 42, 42]);
@@ -569,38 +569,84 @@ describe("shared select", () => {
     expect(field()).toHaveFocus();
   });
 
-  it("scrolls the pressed trigger into view before retrying an opening that does not fit", () => {
-    render(<Select aria-label="Haus">{options}</Select>);
-    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
+  it("commits the matching typeahead choice when the list cannot open", () => {
+    const changed = vi.fn();
+    render(<Select aria-label="Haus" onChange={changed}>{options}</Select>);
+    limitedSpace(30, [42, 42, 42, 42, 42]);
+    key("a");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(carrier()).toHaveValue("a");
+    expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent("Ährenweg");
+    key("m");
+    expect(carrier()).toHaveValue("b");
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["mouse", "Enter", " "])("retries %j within the nearest scrollable ancestor only", method => {
+    render(<div data-testid="outer" style={{ overflowY: "auto" }}>
+      <div data-testid="inner" style={{ overflowY: "auto" }}><Select aria-label="Haus">{options}</Select></div>
+    </div>);
     const trigger = field();
+    const outer = screen.getByTestId("outer");
+    const inner = screen.getByTestId("inner");
+    for (const element of [outer, inner]) {
+      Object.defineProperties(element, { clientTop: { value: 0 }, clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+      element.scrollTop = 100;
+    }
+    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
     const original = rects.getMockImplementation()!;
-    const scroll = vi.fn(() => rects.mockImplementation(function (this: HTMLElement) {
-      if (this === trigger) return new DOMRect(30, 466, 280, 40);
+    rects.mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 596 - inner.scrollTop, 280, 40);
+      if (this === inner || this === outer) return new DOMRect(20, 466, 300, 100);
       return original.call(this);
-    }));
-    Object.defineProperty(trigger, "scrollIntoView", { value: scroll });
-    fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
-    expect(scroll).toHaveBeenCalledOnce();
+    });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(trigger, "scrollIntoView", { value: scrollIntoView });
+    if (method === "mouse") fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+    else { trigger.focus(); key(method); }
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(inner.scrollTop).toBe(130);
+    expect(outer.scrollTop).toBe(100);
     expect(screen.getByRole("listbox")).toBeVisible();
     expect(trigger).toHaveFocus();
     expect(carrier()).toHaveValue("");
   });
 
-  it.each(["start", "end"] as const)("retries %s alignment if centering the pressed trigger leaves too little list space", alignment => {
-    render(<Select aria-label="Haus">{options}</Select>);
-    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
+  it("tries the end of the nearest scrollport when its start cannot be reached", () => {
+    render(<div data-testid="scroller" style={{ overflowY: "auto" }}><Select aria-label="Haus">{options}</Select></div>);
     const trigger = field();
-    const original = rects.getMockImplementation()!;
-    const scroll = vi.fn(({ block }: ScrollIntoViewOptions) => {
-      if (block === alignment) rects.mockImplementation(function (this: HTMLElement) {
-        if (this === trigger) return new DOMRect(30, alignment === "start" ? 466 : 526, 280, 40);
-        return original.call(this);
-      });
+    const scroller = screen.getByTestId("scroller");
+    let scrollTop = 100;
+    Object.defineProperties(scroller, {
+      clientTop: { value: 0 }, clientHeight: { value: 100 }, scrollHeight: { value: 200 },
+      scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = Math.max(0, Math.min(value, 100)); } },
     });
-    Object.defineProperty(trigger, "scrollIntoView", { value: scroll });
+    const rects = limitedSpace(30, [42, 42, 42, 42, 42]);
+    const original = rects.getMockImplementation()!;
+    rects.mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(30, 596 - scrollTop, 280, 40);
+      if (this === scroller) return new DOMRect(20, 466, 300, 100);
+      return original.call(this);
+    });
     fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
-    expect(scroll.mock.calls.map(([request]) => request.block)).toEqual(alignment === "start" ? ["center", "start"] : ["center", "start", "end"]);
+    expect(scrollTop).toBe(70);
     expect(screen.getByRole("listbox")).toBeVisible();
+    expect(carrier()).toHaveValue("");
+  });
+
+  it.each(["mouse", "Enter", " "])("keeps the document and app shell still when %j cannot open the list", method => {
+    render(<div className="app-layout" data-testid="shell" style={{ overflowY: "auto" }}><Select aria-label="Haus">{options}</Select></div>);
+    const shell = screen.getByTestId("shell");
+    Object.defineProperties(shell, { clientTop: { value: 0 }, clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    const trigger = field();
+    limitedSpace(30, [42, 42, 42, 42, 42]);
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(trigger, "scrollIntoView", { value: scrollIntoView });
+    if (method === "mouse") fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+    else key(method);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(shell.scrollTop).toBe(0);
+    expect(screen.queryByRole("listbox")).toBeNull();
     expect(carrier()).toHaveValue("");
   });
 
@@ -694,6 +740,7 @@ describe("shared select", () => {
   });
 
   it.each([
+    [".ui-select", { position: "relative" }],
     [".ui-select > select", { appearance: "none", height: "0", "min-height": "0", "margin-inline-end": "calc(1em + 8px + 12px)" }],
     [".ui-select-trigger", { gap: "8px" }],
     [".ui-select-option", { gap: "8px", "padding-inline": "var(--select-padding-start) var(--select-padding-end)" }],

@@ -427,11 +427,13 @@ function AccountTransactions({ id }: { id: string }) {
       <div className="today-workspace">
       <section className="today-queue" aria-label="Umsatzliste" hidden={showingDossier}>
       <div className="today-list-heading"><h2 ref={listHeading} tabIndex={-1}>Umsätze</h2></div>
-      <label htmlFor="bank-transaction-status" className="inline-block align-middle mr-[8px] mb-[8px]">Status</label>
-      <Select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
-        <option value="">Alle</option>
-        {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </Select>
+      <div className="flex flex-wrap items-baseline gap-[8px]">
+        <label htmlFor="bank-transaction-status">Status</label>
+        <Select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
+          <option value="">Alle</option>
+          {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </Select>
+      </div>
       {listError && <div>
         <p role="alert" className="error-text">{listError}</p>
         <button className="btn" onClick={() => { resetList(); setRevision(value => value + 1); }}>Erneut laden</button>

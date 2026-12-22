@@ -256,6 +256,9 @@ it("beschriftet den Statusfilter eindeutig ohne Optionstexte im Label", async ()
   await screen.findByText("Heizung");
   const select = screen.getByRole("combobox") as HTMLButtonElement;
   expect(select.labels?.[0].textContent).toBe("Status");
+  const row = select.closest(".ui-select")?.parentElement;
+  expect(row).toHaveClass("flex", "flex-wrap", "items-baseline", "gap-[8px]");
+  expect(select.labels?.[0].parentElement).toBe(row);
 });
 
 it("bietet alle vom Import unterstützten Dateiformate an", async () => {

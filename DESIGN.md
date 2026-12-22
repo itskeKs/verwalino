@@ -1125,7 +1125,8 @@ has the same ink as every other choice. The button receives the forwarded focus 
 Closed fields match adjacent inputs in both frames. A visually hidden native
 carrier shares the trigger's grid cell, sizing inline and table fields by the
 widest option. Fields in stretched form labels fill the available width,
-including the Tasks create/edit dialog. On narrow screens the planned-cost table
+including the Tasks create/edit dialog. Inline captions and fields share a
+wrapping baseline row with an 8 px gap. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
 and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
@@ -1162,8 +1163,9 @@ boundaries; a word longer than the available width may break.
 
 The selected row has a check mark and weight 600. Pointer movement and
 keyboard navigation move a single active row. Scrolling the list updates the active row under
-a stationary pointer after pointer-driven scrolling, including wheel and scrollbar use
-when the list was opened with the keyboard. Keyboard navigation keeps its active row until
+a stationary pointer after wheel scrolling, including when the list was opened with
+the keyboard. A pointer on the scrollbar has no row underneath it, so using the
+scrollbar preserves the keyboard's active row. Keyboard navigation keeps its active row until
 the pointer moves, presses or scrolls over another enabled choice. It has a full-width accent fill
 (the work overview uses its selection colour) and a 3 px inset bar in the ring
 colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
@@ -1183,8 +1185,10 @@ an 8 px gap below the trigger and shrinks to the available space when five rows
 more room there, leaving 8 px above the caption or the unlabelled field.
 The list stays closed when neither side has room for the tallest initially visible choice,
 including the selected choice scrolled into view, and the list border and padding. In this case,
-Arrow Up and Down, Home and End select directly and announce the selected value. A mouse press
-or touch tap scrolls the field into view and retries opening.
+Arrow Up and Down, Page Up and Down, Home and End, and type-ahead select directly
+and announce the selected value. A mouse press, touch tap, Enter or Space retries
+opening by scrolling the nearest scrollable ancestor only. The document and app
+frame stay still.
 Placement accounts for explicit, wrapping and ARIA labels that intersect the
 list horizontally. A grouped search keeps its legend and search control clear.
 In dialogs the top-layer list can extend past the dialog edge. It stays within

@@ -51,3 +51,44 @@ async def matching_fields(browser_world, width):
     if not await scope.evaluate("details => details.open"):
         await scope.locator("summary").click()
     await same_field(scope.get_by_role("combobox"), scope.get_by_role("searchbox"))
+
+
+async def document_fits_viewport(page):
+    height, viewport = await page.evaluate("[document.scrollingElement.scrollHeight, window.innerHeight]")
+    assert height <= viewport, (height, viewport)
+
+
+@then(parsers.parse("opening a select below the fold keeps document height at {width:d} pixels"))
+@browser_step
+async def document_height_stable(browser_world, width):
+    page = browser_world.page
+    await resize_window(page, width, 800)
+    await browser_world.visit("/einstellungen")
+    trigger = page.get_by_role("combobox", name="Anbieter", exact=True)
+    await expect(trigger).to_be_visible()
+    box = await trigger.bounding_box()
+    assert box["y"] >= page.viewport_size["height"], box
+    await document_fits_viewport(page)
+    await trigger.click()
+    await expect(page.get_by_role("listbox")).to_be_visible()
+    await document_fits_viewport(page)
+    await trigger.press("Escape")
+    await expect(page.get_by_role("listbox")).to_have_count(0)
+    await document_fits_viewport(page)
+
+
+@then("clicking the Status select in a shallow viewport does not scroll the document")
+@browser_step
+async def cramped_select(browser_world):
+    page = browser_world.page
+    await resize_window(page, 1280, 140)
+    await browser_world.visit("/aufgaben")
+    trigger = page.get_by_role("combobox", name="Status", exact=True)
+    await expect(trigger).to_be_visible()
+    await trigger.evaluate(
+        "element => { element.closest('.app-main').scrollTop += element.getBoundingClientRect().top - 73; }"
+    )
+    box = await trigger.bounding_box()
+    await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    await expect(trigger).to_be_focused()
+    assert await page.evaluate("window.scrollY") == 0

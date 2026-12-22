@@ -48,6 +48,15 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   return true;
 }
 
+function nearestScrollport(button: HTMLButtonElement) {
+  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+    // The content pane may scroll, but its frame and the document must stay put.
+    if (parent.matches("html, body, .app-layout, .app-workspace") || parent === document.scrollingElement) break;
+    if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return null;
+}
+
 function labelTop(button: HTMLButtonElement, top: number, left: number, right: number) {
   const labels: HTMLElement[] = Array.from(button.labels ?? []);
   for (const id of button.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
@@ -154,6 +163,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const carrier = useRef<HTMLSelectElement>(null);
   const wrapper = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLSpanElement>(null);
+  const listPlaced = useRef(false);
   const [snapshot, setSnapshot] = useState({ options: [] as ReturnType<typeof readOptions>, selected: -1, label: "", valid: true });
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -308,11 +318,22 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     const request = opening.current;
     opening.current = {};
     let fits = positionList(trigger, popup, true);
-    if (!fits && request.scrollTrigger && typeof trigger.scrollIntoView === "function") {
-      // Centering may still leave both sides too short in a shallow viewport.
-      // Try the edges of the scrollport, which may have its own scroll padding.
-      for (const block of ["center", "start", "end"] as const) {
-        trigger.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
+    const scrollport = !fits && request.scrollTrigger ? nearestScrollport(trigger) : null;
+    if (scrollport) {
+      const bounds = scrollport.getBoundingClientRect();
+      const style = getComputedStyle(scrollport);
+      const viewport = window.visualViewport;
+      const viewTop = viewport?.offsetTop ?? 0;
+      const scrollportTop = bounds.top + scrollport.clientTop;
+      const top = Math.max(viewTop, scrollportTop + (parseFloat(style.scrollPaddingTop) || 0));
+      const bottom = Math.min(viewTop + (viewport?.height ?? window.innerHeight),
+        scrollportTop + scrollport.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0));
+      // Try the center, then each edge of this scrollport only. A shallow
+      // viewport may leave too little room for a list even after centering.
+      if (bottom > top) for (const alignment of [0.5, 0, 1]) {
+        const rect = trigger.getBoundingClientRect();
+        const target = top + (bottom - top - rect.height) * alignment;
+        scrollport.scrollTop += rect.top - target;
         popup.scrollTop = 0;
         fits = positionList(trigger, popup, true);
         if (fits) break;
@@ -325,6 +346,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       } else close();
       return () => { if (typeof popup.hidePopover === "function") popup.hidePopover(); };
     }
+    listPlaced.current = true;
     const update = () => { if (!positionList(trigger, popup)) close(); };
     const onScroll = (event: Event) => { if (event.target !== popup) update(); };
     const outside = (event: PointerEvent) => {
@@ -347,6 +369,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     observer?.observe(trigger);
     observer?.observe(popup);
     return () => {
+      listPlaced.current = false;
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", update);
@@ -358,7 +381,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open || !list.current || !button.current) return;
+    if (!open || !list.current || !button.current || !listPlaced.current) return;
     const popup = list.current;
     if (!positionList(button.current, popup)) { close(); return; }
     // Pointer-driven activation follows scrolling; only keyboard navigation
@@ -384,7 +407,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       case "Enter":
       case " ":
         if (open) choose(active);
-        else show();
+        else show(current, { scrollTrigger: true });
         break;
       case "ArrowDown":
         if (open && !event.altKey) setActive(move(1));
@@ -403,11 +426,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         break;
       case "PageUp":
         if (open) setActive(move(-10));
-        else show(first);
+        else show(first, { fallback: () => choose(first) });
         break;
       case "PageDown":
         if (open) setActive(move(10));
-        else show(last);
+        else show(last, { fallback: () => choose(last) });
         break;
       default: {
         if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -421,7 +444,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         const offset = repeated || !previous ? 1 : 0;
         const order = enabled.slice(Math.max(0, start + offset)).concat(enabled.slice(0, Math.max(0, start + offset)));
         const match = order.find(i => fold(snapshot.options[i].label).startsWith(text));
-        show(match ?? (open ? active : current));
+        show(match ?? (open ? active : current), match === undefined ? {} : { fallback: () => {
+          choose(match);
+          search.current = { text, time: now };
+        } });
         break;
       }
     }

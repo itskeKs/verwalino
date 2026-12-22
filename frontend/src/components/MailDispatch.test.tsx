@@ -16,6 +16,15 @@ function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Em
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("keeps the recipient label and field in a wrapping baseline row", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
+  render(view());
+  const field = await screen.findByRole("combobox", { name: "E-Mail-Empfänger" }) as HTMLButtonElement;
+  const row = field.closest(".ui-select")?.parentElement;
+  expect(row).toHaveClass("inline-flex", "flex-wrap", "items-baseline", "gap-[8px]");
+  expect(field.labels?.[0].parentElement).toBe(row);
+});
+
 it.each(["OWNER_ADMIN", "CLERK"])("requires explicit selection and email, confirms local dispatch for %s", async role => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const fetch = vi.fn(async (_url: string, options?: RequestInit) => options?.method === "POST" ? json(attempt) : json({ recipients, attempts: [] }));

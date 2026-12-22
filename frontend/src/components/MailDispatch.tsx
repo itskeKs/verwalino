@@ -124,11 +124,13 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {sendError && <p role="alert" className="error-text">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</p>}
     <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
     {data && canSend && !data.blocker && <div style={{ marginTop: "1rem" }}>
-      <label htmlFor={selectId} className="inline-block align-middle mr-[8px] mb-[8px]">E-Mail-Empfänger</label>
-      <Select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
-        <option value="">Bitte Person auswählen</option>
-        {data.recipients.map(item => <option key={item.person_id} value={item.person_id}>{item.name}</option>)}
-      </Select>
+      <div className="inline-flex max-w-full flex-wrap items-baseline gap-[8px]">
+        <label htmlFor={selectId}>E-Mail-Empfänger</label>
+        <Select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
+          <option value="">Bitte Person auswählen</option>
+          {data.recipients.map(item => <option key={item.person_id} value={item.person_id}>{item.name}</option>)}
+        </Select>
+      </div>
       {recipient && <p>E-Mail: {recipient.email || "Keine E-Mail-Adresse hinterlegt – Versand nicht möglich."}</p>}
       {!data.recipients.length && <p>Keine Empfänger für dieses Dokument vorhanden.</p>}
       {blocked && <p>Ausgang unklar – vor erneutem Versand prüfen</p>}
