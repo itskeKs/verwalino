@@ -174,7 +174,10 @@ The shared `:focus-visible` rule draws a solid 3 px outline in `hsl(var(--ring))
 a 3 px offset. It also covers dialog content and headings with `tabindex="-1"`.
 The dialog close icon becomes fully opaque on focus. Scrollable reserve dialog
 fieldsets leave room for the entire outline and scroll the focused field into view
-when it reaches an edge.
+when it reaches an edge. The main area (`.app-main`) keeps 8 px clear at its top and bottom
+when focus scrolls a control into view, so the ring is not cut at the edge. Each figure
+tile of the work overview („Kennzahlen“) is one link that fills its whole cell: hover and
+focus mark the full tile, also when a neighbour is taller.
 
 - Navigation links, summaries and Heute buttons draw the ring inside their edges
   to avoid clipping. Inset button outlines use the button’s text colour. White

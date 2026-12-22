@@ -349,6 +349,22 @@ describe('accessible control styling', () => {
     expect([...seen].sort()).toEqual(Object.keys(focusExceptions).sort());
   });
 
+  it('lets a figure tile link fill its cell and keeps a scrolled-to focus ring inside the main area', () => {
+    const declarations = (path: string, selector: string) => {
+      const found: Record<string, string> = {};
+      for (const style of authoredStyles) {
+        if (style.path !== path) continue;
+        style.root.walkRules(rule => {
+          if (rule.selector === selector) rule.walkDecls(decl => { found[decl.prop] = decl.value; });
+        });
+      }
+      return found;
+    };
+    expect(declarations('../pages/DashboardPage.css', '.today-totals > div, .today-totals dd').display).toBe('grid');
+    // The ring is 3 px wide at 3 px offset; the scroll container keeps more than that clear.
+    expect(parseFloat(declarations('../index.css', '.app-main')['scroll-padding-block'])).toBeGreaterThanOrEqual(6);
+  });
+
   it('uses field boundaries instead of divider tokens and distinguishes disabled fields', () => {
     const failures: string[] = [];
     const disabled: Record<string, string> = {};

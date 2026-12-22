@@ -114,7 +114,7 @@
 
 .app-layout { display: flex; height: 100dvh; overflow: hidden; background: hsl(var(--background)); color: hsl(var(--foreground)); }
 .app-workspace { display: flex; flex: 1; flex-direction: column; overflow: hidden; min-width: 0; }
-.app-main { flex: 1; overflow-y: auto; padding: 32px; min-width: 0; }
+.app-main { flex: 1; overflow-y: auto; padding: 32px; min-width: 0; scroll-padding-block: 8px; }
 .app-page { width: 100%; max-width: 1280px; margin-inline: auto; min-width: 0; }
 .app-page > * { min-width: 0; }
 .app-page h1 { font-size: 1.9rem; line-height: 1.25; letter-spacing: -.04em; overflow-wrap: anywhere; }

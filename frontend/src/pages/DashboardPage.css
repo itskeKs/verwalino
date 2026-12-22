@@ -155,6 +155,8 @@
   border-block: 1px solid var(--today-line);
 }
 .today-totals > div + div { border-inline-start: 1px solid var(--today-line); }
+/* The link fills its tile, so hover and focus mark the whole cell whatever its neighbours hold. */
+.today-totals > div, .today-totals dd { display: grid; }
 .today-totals a { display: grid; align-content: start; padding: 6px 12px; color: var(--today-muted-ink); }
 .today-totals a:hover { background: var(--today-selection); }
 .today-totals strong { font-size: 1.65rem; line-height: 1.1; color: var(--today-forest); font-weight: 600; font-variant-numeric: tabular-nums; }
