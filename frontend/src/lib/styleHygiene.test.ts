@@ -178,6 +178,10 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
+  '../pages/DashboardPage.css | .today :is(.link-button, .dialog-close):focus-visible': {
+    reason: 'Buttons without a box of their own keep the outer ring: an inset one would cross their text or icon.',
+    declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
+  },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
     declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
