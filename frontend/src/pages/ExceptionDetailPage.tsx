@@ -125,7 +125,7 @@ function ExceptionDetail({ id }: { id: string }) {
       </section>
       <section className="card min-w-0 space-y-3" aria-label="Bearbeitungshistorie"><h2>Bearbeitungshistorie</h2>
         <p>Die Einträge zeigen den Stand zum jeweiligen Zeitpunkt.</p>
-        <ol className="space-y-3">{view.events.items.map(event => <li key={event.id} className="min-w-0 border-b border-input pb-3 space-y-1">
+        <ol className="space-y-3">{view.events.items.map(event => <li key={event.id} className="min-w-0 border-b border-border pb-3 space-y-1">
           <h3>{exceptionActions[event.action]} · Version {event.revision_number}</h3>
           <p>{formatDateTime(event.created_at)} · {event.actor_id === null ? event.action.startsWith('duplicate_') ? 'Automatisch verknüpft; Zeitpunkt der Erfassung' : 'Automatisch aus Vorschlag' : event.actor_id === session?.user_id ? 'Von Ihnen' : 'Manuelle Bearbeitung'}</p>
           {event.actor_id !== null && <p className="break-words">{event.reason}</p>}
@@ -136,7 +136,7 @@ function ExceptionDetail({ id }: { id: string }) {
       </section>
       {!!view.item.duplicate_dependency_count && <section className="card min-w-0 space-y-3" aria-label="Verknüpfte Dublettenhinweise"><h2>Verknüpfte Dublettenhinweise</h2>
         <p>Hinweise und Vergleiche beziehen sich auf die damals erfassten Prüfstände. Neue oder nicht mehr übereinstimmende Feldwerte lösen den Fall nicht automatisch.</p>
-        <ul className="space-y-4">{view.duplicates.items.map(dependency => <li key={dependency.id} className="space-y-2 border-b border-input pb-3 min-w-0">
+        <ul className="space-y-4">{view.duplicates.items.map(dependency => <li key={dependency.id} className="space-y-2 border-b border-border pb-3 min-w-0">
           <h3>Dublettenhinweis · Fallversion {dependency.revision_number}</h3>
           <div className="grid gap-3 md:grid-cols-2"><div className="min-w-0"><p className="break-words">Beleg A: {dependency.anchor_seller_name} · {dependency.anchor_document_number}</p>
             <Link className="link" to={`/posteingang/belege/${dependency.anchor_document_ref_id}?logical_document_id=${encodeURIComponent(dependency.anchor_logical_id)}&extraction_revision_id=${encodeURIComponent(dependency.anchor_extraction_id)}`}>Beleg A am Original prüfen</Link></div>

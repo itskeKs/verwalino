@@ -22,7 +22,7 @@ export function PermissionsLayout() {
         <p>Verwalten Sie, wer Objektdaten, Quellen und Finanzbereiche sehen und bearbeiten darf.</p>
         <nav aria-label="Berechtigungsbereiche" className="flex flex-wrap gap-2">
           {[["/berechtigungen", "Übersicht"], ["/berechtigungen/teamrechte", "Teamrechte"], ["/berechtigungen/bestand", "Bestand prüfen"], ["/berechtigungen/pruefungen", "Offene Prüfungen"]].map(([to, label]) =>
-            <NavLink key={to} to={to} end={to === "/berechtigungen"} className={({ isActive }) => cn("rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring", isActive ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-accent")}>{label}</NavLink>)}
+            <NavLink key={to} to={to} end={to === "/berechtigungen"} className={({ isActive }) => cn("rounded-md border px-3 py-2 text-sm font-medium", isActive ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-accent")}>{label}</NavLink>)}
         </nav>
         <p className="flex flex-wrap gap-x-4 gap-y-2 text-sm"><Link className="link" to="/kontaktdaten-rechte">Kontaktdaten-Rechte</Link><Link className="link" to="/gebaeudedaten-rechte">Gebäudedaten-Rechte</Link></p>
       </>}

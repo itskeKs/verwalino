@@ -13,7 +13,7 @@
   --ring: 152 33% 20%;
   --muted-foreground: 134 8% 32%;
   --ui-border: 114 9% 79%;
-  --ui-input: 114 9% 79%;
+  --ui-input: 114 9% 51%;
   --radius: .28rem;
   font-family: var(--sans);
   color: var(--today-ink);
@@ -190,7 +190,7 @@
 .today-filter {
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--today-line);
+  border: 1px solid hsl(var(--ui-input));
 }
 .today-filter + .today-filter { margin-inline-start: -1px; }
 .today-filter[aria-pressed="true"], .today-filter:hover { background: var(--today-selection); color: var(--today-forest); }
@@ -200,7 +200,7 @@
   flex: 1;
   align-items: center;
   min-width: min(100%, 200px);
-  border: 1px solid var(--today-line);
+  border: 1px solid hsl(var(--ui-input));
   color: var(--today-muted-ink);
   padding-inline: 12px 0;
 }
@@ -319,7 +319,7 @@
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
 .app-layout[data-page="today"][data-navigation="mobile"] .app-topbar { gap: 3px; padding-inline: 10px; }
 .app-layout[data-page="today"][data-navigation="mobile"] .topbar-brand { font-size: 1.5rem; }
-.app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid var(--today-line); border-radius: 0; }
+.app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid hsl(var(--ui-input)); border-radius: 0; }
 .today[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
 .today[data-layout="mobile"] .today-org { flex-basis: 100%; }
 .today[data-layout="mobile"] .today-property select { min-height: 44px; max-width: 34vw; }

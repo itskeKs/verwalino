@@ -71,7 +71,7 @@ export function AllocationAdoptionPanel({ logicalId, reviewId, ready, parentBusy
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Kostenübernahme erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="min-w-0 space-y-4 border-t border-input pt-4" aria-label="Kosten übernehmen">
+  return <section className="min-w-0 space-y-4 border-t border-border pt-4" aria-label="Kosten übernehmen">
     <div className="flex flex-wrap justify-between gap-3"><h2>Kosten übernehmen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Übernahme aktualisieren</button></div>
     <p>Mit der Übernahme werden alle geprüften Teilkosten verbindlich bestätigt. Wählen Sie den Beleg, der im Abrechnungskreis aufbewahrt werden soll.</p>
     {!view?.result && <fieldset className="flex flex-wrap gap-4" disabled={blocked || submitted}><legend>Beleg für die Kostenübernahme</legend>

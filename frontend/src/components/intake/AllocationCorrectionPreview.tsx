@@ -28,7 +28,7 @@ export function AllocationCorrectionPreview({ allocationId, reviewId, parentBusy
       if (!controller.signal.aborted) setError('Korrekturfolgen nicht vollständig verfügbar. Bitte Berechtigungen und Prüfgrundlage prüfen und erneut laden.');
     } finally { if (!controller.signal.aborted) setBusy(false); }
   }
-  return <section className="min-w-0 space-y-3 border-t border-input pt-4" aria-label="Korrekturfolgen">
+  return <section className="min-w-0 space-y-3 border-t border-border pt-4" aria-label="Korrekturfolgen">
     <h3>Korrekturfolgen prüfen</h3>
     <p>{replacement ? 'Dieser neu geprüfte Beleg soll den ausgewählten bisherigen Beleg und alle zugehörigen Teilkosten ersetzen. Vergleichen Sie beide Originale und die Folgen.' : 'Prüfen Sie eine neue vollständige Aufteilung und Behandlung dieses Belegs. Anschließend können Sie die möglichen Folgen mit den bisher bestätigten Teilkosten vergleichen.'}</p>
     <button className="btn" disabled={parentBusy || busy || !reviewId} onClick={() => void load()}>{replacement ? 'Ersetzungsvorschau laden' : 'Korrekturvorschau laden'}</button>

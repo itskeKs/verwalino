@@ -114,7 +114,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
     const id = `treatment-${field}-${draft!.lines[index].allocation_line_id}`;
     return <div><label htmlFor={id}>{label} · Zeile {index + 1}</label><select id={id} className={inputClass} value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></div>;
   }
-  return <section className="min-w-0 space-y-4 border-t border-input pt-4" aria-label="Behandlung der Kosten prüfen">
+  return <section className="min-w-0 space-y-4 border-t border-border pt-4" aria-label="Behandlung der Kosten prüfen">
     <div className="flex flex-wrap justify-between gap-3"><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>
     <p>Erfassen Sie Ihre Prüfung für jede Zeile der Kostenaufteilung. Ungeklärte Fragen dürfen ausdrücklich offen bleiben. Diese Angaben erzeugen keine Kostenübernahme oder Freigabe.</p>
     {busy && <p role="status">Lade Behandlungsprüfungen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
@@ -132,7 +132,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
         {stale && !submitted && <div><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div>}
         <p>Eigentümer- und Mieterverteilung sind getrennte Sichtweisen. Der Eigentümerbetrag bleibt der volle Zeilenbetrag; er wird nicht um den Mieteranteil vermindert.</p>
         <fieldset disabled={blocked || submitted || !canReview} className="space-y-4 min-w-0">
-          {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 space-y-3 rounded-md border border-input p-3"><h3>Behandlung · Zeile {index + 1}</h3>
+          {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 space-y-3 rounded-md border border-border p-3"><h3>Behandlung · Zeile {index + 1}</h3>
             <p className="break-words">{basis.category.code} · {basis.category.label} · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
             <details className="break-words"><summary>Kostenart zur Prüfung</summary><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {basis.category.cost_group} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>
               <p>Hinterlegte Vorgaben, nicht vorausgewählt: Mieter {basis.category.tenant_apportionability_default}; Eigentümerabrechnung {basis.category.owner_billing_relevant_default ? 'relevant' : 'nicht relevant'}; Schlüssel Eigentümer {basis.category.owner_distribution_key_default ?? 'keiner'}, Mieter {basis.category.tenant_distribution_key_default ?? 'keiner'}.</p></details>
