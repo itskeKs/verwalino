@@ -81,7 +81,7 @@ td > .ui-select {
 
 /* Without a top layer, a transformed dialog would establish the fixed list's
    containing block and clip it. Center the same dialog without a transform. */
-[role="dialog"]:has(.ui-select-list:not([popover])) {
+[role="dialog"]:not(.ui-date-calendar):has(:is(.ui-select-list, .ui-date-calendar):not([popover])) {
   inset: 0;
   margin: auto;
   height: fit-content;
