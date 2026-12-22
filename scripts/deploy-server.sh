@@ -374,11 +374,18 @@ main() {
     }
 
     normalise_public_caddy_modes() {
-        local name
+        local name status=0
         # Git writes changed files as 0640 under umask 027, which the isolated Caddy validator cannot read.
+        # chmod follows a symlink out of the checkout and the proxy would mount it, so a symlink fails the release.
         for name in Caddyfile Caddyfile.staging Caddyfile.site; do
-            if [[ -f "$APP/infra/$name" ]]; then chmod 644 "$APP/infra/$name"; fi
+            if [[ -L "$APP/infra/$name" ]]; then
+                printf 'deploy: %s is a symlink; a public Caddy snippet must be a regular file.\n' "$APP/infra/$name" >&2
+                status=1
+            elif [[ -f "$APP/infra/$name" ]]; then
+                chmod 644 "$APP/infra/$name" || status=1
+            fi
         done
+        return "$status"
     }
 
     validate_hosted_proxy() {
@@ -536,7 +543,7 @@ except Exception as error:
     git_app merge-base --is-ancestor "refs/tags/$TAG^{commit}" refs/remotes/origin/main || die "tag $TAG is not on main."
     git_app checkout --quiet --detach "refs/tags/$TAG"
     checked_out=1
-    normalise_public_caddy_modes
+    normalise_public_caddy_modes || exit 1
 
     # Fail before pulling, backup or installer reconciliation can change the running stack.
     if [[ -f "$ROOT/config/Caddyfile.hosted" ]]; then

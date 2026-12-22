@@ -61,6 +61,10 @@ args = sys.argv[1:]
 env = os.environ
 public_caddy_snippets = env["FAKE_PUBLIC_CADDY_SNIPPETS"].split(",")
 if tool == "chmod":
+    # A restored checkout is where the mode of one public snippet can fail to be set.
+    if env.get("FAKE_CHMOD_FAILS_AFTER_RESTORE") and open(env["FAKE_STATE"] + "/HEAD").read() == "abc1234":
+        if any(path.endswith("/infra/" + env["FAKE_CHMOD_FAILS_AFTER_RESTORE"]) for path in args[1:]):
+            sys.exit(1)
     # Most tests still run the script from the real worktree. Only the isolated
     # checkout tests exercise actual mode changes to the public snippets.
     worktree_snippets = {os.path.join(env["FAKE_ROOT"], "infra", name) for name in public_caddy_snippets}
@@ -125,10 +129,14 @@ if tool == "git":
     elif sub == "checkout":
         open(head, "w").write("0123456789abcdef" if rest[-1].startswith("refs/tags/") else rest[-1])
         if env.get("FAKE_CHECKOUT_REWRITES"):
+            link_name, _, link_target = env.get("FAKE_TAG_SYMLINK", "").partition("=")
             for name in public_caddy_snippets:
                 path = os.path.join(env["FAKE_CHECKOUT_REWRITES"], name)
-                if os.path.exists(path):
+                if os.path.lexists(path):
                     os.unlink(path)
+                if rest[-1].startswith("refs/tags/") and name == link_name:
+                    os.symlink(link_target, path)
+                    continue
                 if not rest[-1].startswith("refs/tags/") and name == env.get("FAKE_RESTORE_LACKS"):
                     continue
                 # Git creates the rewritten checkout file under the caller's umask.
@@ -1223,6 +1231,34 @@ class DeployTests(ServerCase):
         for name in ("Caddyfile", "Caddyfile.staging"):
             self.assertEqual(stat.S_IMODE((self.base / "release/infra" / name).stat().st_mode), 0o644)
         self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_symlink_in_place_of_a_public_caddy_snippet_fails_the_release_without_touching_its_target(self):
+        secret = self.base / "private.env"
+        secret.write_text("SECRET=1\n")
+        secret.chmod(0o600)
+        result = self.public_caddy_release(FAKE_TAG_SYMLINK=f"Caddyfile.site={secret}")
+        self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o600)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Caddyfile.site is a symlink", result.stdout + result.stderr)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
+        self.assertFalse(any("validate" in call["args"] for call in self.calls("docker")))
+        for name in PUBLIC_CADDY_SNIPPETS:
+            with self.subTest(name=name):
+                snippet = self.base / "release/infra" / name
+                self.assertFalse(snippet.is_symlink())
+                self.assertEqual(stat.S_IMODE(snippet.stat().st_mode), 0o644)
+        self.assert_untouched()
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_restore_reports_a_public_caddy_snippet_whose_mode_cannot_be_set_and_keeps_the_exit_code(self):
+        result = self.public_caddy_release(FAKE_CHMOD_FAILS_AFTER_RESTORE="Caddyfile")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertIn("could not set the public Caddy snippet modes", result.stdout + result.stderr)
+        self.assertIn('FAILED at step "pull the image"', result.stdout)
+        checkouts = [c["args"][-1] for c in self.calls("git") if "checkout" in c["args"]]
+        self.assertEqual(checkouts, [f"refs/tags/{self.TAG}", OLD_COMMIT])
         self.assertFalse((self.srv / "logs/.deploy.lock").exists())
 
     def test_missing_staging_proxy_network_refuses_hosted_release_before_side_effects(self):

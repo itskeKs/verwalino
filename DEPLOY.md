@@ -2009,6 +2009,8 @@ an IP-only entry does not match a host name in `DEPLOY_HOST`.
    `infra/Caddyfile`, `infra/Caddyfile.staging` and `infra/Caddyfile.site` to `0644` after the tag
    checkout and again if a failed release restores the previous checkout. Under the script's
    `umask 027`, Git would leave changed snippets at `0640`, which the isolated validator cannot read.
+   A snippet the checkout lacks is skipped; a symlink in its place fails the release, because `chmod`
+   would follow it out of the checkout and the proxy would mount it.
    The forced command runs the script from the checkout in place before the run, so a script
    change first applies to the release after the one that ships it.
    The script validates the wrapper after setting the modes, before pulling the image, backup,
