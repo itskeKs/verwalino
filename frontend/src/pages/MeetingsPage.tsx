@@ -170,6 +170,7 @@ export function MeetingsPage() {
         }}
       >
         <select
+          aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
           style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
@@ -182,6 +183,7 @@ export function MeetingsPage() {
           ))}
         </select>
         <select
+          aria-label="Versammlungsstatus"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
           style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}

@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
@@ -78,14 +79,14 @@ function KpiSelection({ properties, requiresScope }: Props) {
     <CardContent className="space-y-4">
       <div className="form-grid [&>label]:min-w-0">
         <label>Objekt für Mietkennzahlen
-          <select value={propertyId} disabled={!properties} onChange={event => {
+          <Select value={propertyId} disabled={!properties} onChange={event => {
             invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
-          }}><option value="">Objekt auswählen</option>{properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</select>
+          }}><option value="">Objekt auswählen</option>{properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select>
         </label>
         <label>Mietmonat
-          <select value={month} onChange={event => { invalidate(); setMonth(event.target.value); }}>
+          <Select value={month} onChange={event => { invalidate(); setMonth(event.target.value); }}>
             {Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-          </select>
+          </Select>
         </label>
         <label>Mietjahr
           <input type="number" min="1" max="9998" step="1" value={year} aria-invalid={!validYear} onChange={event => { invalidate(); setYear(event.target.value); }} />

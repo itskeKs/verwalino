@@ -78,7 +78,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+>(({ className, children, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
   const opener = React.useRef<HTMLElement | null>(null);
 
   return <DialogPortal>
@@ -87,6 +87,10 @@ const DialogContent = React.forwardRef<
       ref={ref}
       className={`fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 sm:rounded-lg ${className || ""}`}
       {...props}
+      onEscapeKeyDown={event => {
+        onEscapeKeyDown?.(event);
+        if (document.activeElement?.matches(".ui-select-trigger[aria-expanded=true]")) event.preventDefault();
+      }}
       onOpenAutoFocus={event => {
         const active = document.activeElement;
         opener.current = active === document.body ? recentOpener()

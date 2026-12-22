@@ -7,6 +7,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
+from tests.bdd.steps.browser_common import native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_bank_account, create_person, create_property
 
@@ -231,7 +232,8 @@ async def check_task_dialog(browser):
     note = dialog.get_by_role('textbox', name='Notiz', exact=True)
     due = dialog.get_by_label('Fällig am', exact=True)
     assigned = dialog.get_by_role('combobox', name='Zuständig', exact=True)
-    initial_assignee = await assigned.input_value()
+    assigned_carrier = await native(assigned)
+    initial_assignee = await assigned_carrier.input_value()
     assert initial_assignee
     for control, value in ((title, values['title']), (note, values['note']), (due, values['due_date'])):
         await expect(control).to_have_value(value if mode == 'Edit' else '')
@@ -248,7 +250,7 @@ async def check_task_dialog(browser):
         await expect(selector).to_have_value(home.id if home else '')
         await expect(selector).to_be_focused()
         for control, value in ((title, values['title']), (note, values['note']),
-                               (due, values['due_date']), (assigned, initial_assignee)):
+                               (due, values['due_date']), (assigned_carrier, initial_assignee)):
             await expect(control).to_have_value(value)
         bounds = await dialog.evaluate('''dialog => {
             const panel = dialog.getBoundingClientRect();
@@ -306,7 +308,7 @@ async def check_task_dialog(browser):
     await page.reload()
     await saved.get_by_role('button', name='Bearbeiten', exact=True).click()
     for control, value in ((title, saved_title), (note, values['note']), (due, values['due_date']),
-                           (assigned, initial_assignee), (selector, properties[0].id)):
+                           (assigned_carrier, initial_assignee), (selector, properties[0].id)):
         await expect(control).to_have_value(value)
     await dialog.get_by_role('button', name='Abbrechen', exact=True).click()
     await expect(dialog).to_have_count(0)

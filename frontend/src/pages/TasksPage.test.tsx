@@ -195,7 +195,7 @@ it("keeps an old inactive assignee while clearing the due date and all parents",
   vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "l", unit_id: "u", valid_from: "2025-01-01", valid_to: null }] as never);
   show(); await screen.findByText(task.title); await waitFor(() => expect(screen.getByRole("button", { name: "Bearbeiten" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByRole("option", { name: "Eva (bisherige Zuordnung)" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Zuständig" })).toHaveTextContent("Eva (bisherige Zuordnung)");
   expect(screen.getByRole("option", { name: "Mietvertrag ab 01.01.2025 (offen)" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Fällig am"), { target: { value: "" } });
   fireEvent.change(screen.getByLabelText("Objekt"), { target: { value: "" } });
@@ -233,7 +233,7 @@ it("keeps exact native select names independent of their option text", async () 
   fireEvent.click(screen.getByRole("button", { name: "Aufgabe anlegen" }));
   const dialog = screen.getByRole("dialog", { name: "Aufgabe anlegen" });
   for (const label of ["Zuständig", "Objekt", "Einheit", "Mietvertrag"])
-    expect(within(dialog).getByLabelText(label, { selector: "select" })).toHaveAttribute("aria-label", label);
+    expect(within(dialog).getByRole("combobox", { name: label })).toHaveAttribute("aria-label", label);
 });
 
 

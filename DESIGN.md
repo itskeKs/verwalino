@@ -1094,7 +1094,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
-  Selects, checkboxes and file inputs are the native elements.
+  Single-choice fields use the shared Select as they migrate; checkboxes and file inputs use native elements.
 
 Form-grid tracks, direct children and fieldsets may shrink below their content's
 intrinsic width. Native controls stay within their grid cell at 360 px even when
@@ -1104,8 +1104,45 @@ Levies, Meetings, Resolution Register and Payments are capped at their available
 width while retaining their natural desktop width when it fits. Option text remains complete in the native list, and focus
 indicators remain visible without horizontal page scrolling.
 
+### Shared select (#1475)
+
+`components/ui/select.tsx` accepts the single-choice select props and ordinary
+`option` and `optgroup` children. A labelled button with the combobox role holds the
+selected label and `ChevronDown`; an inaccessible native select carries the value,
+name, disabled and required constraints and emits real input and change events.
+The listbox stays beside the field in the DOM, uses the top layer through a manual
+popover and falls back to fixed positioning. Only an open field renders the list.
+The carrier determines the selected text, including an empty-value option, which
+has the same ink as every other choice. The button receives the forwarded focus ref.
+
+Closed fields match adjacent inputs in both frames. The arrow has the same inset
+as the label and rotates on opening; a long value truncates with an ellipsis and
+its title contains the full label. Hover, open, focus, disabled (50% opacity) and
+invalid states use the shared tokens. The full-width rows wrap long labels, and
+the selected row has a check mark. Hover and active rows use the accent surface
+(the work overview uses its selection colour). Touch rows are at least 44 px high.
+The list scrolls above 20 rem, fits the viewport with at least 8 px at each side,
+is at least as wide as the field where space permits, flips above when needed,
+and tracks scrolling and resizing. An empty list says „Keine Einträge“.
+
+Mouse press and touch tap open the app's list; a label click focuses the field.
+Arrow, Page, Home and End keys move the active row, skipping disabled choices.
+Enter, Space, Alt+Up, Tab and an option click commit; Escape and an outside press
+dismiss without changing the selection. Escape closes the list inside a dialog
+before the dialog itself. Type-ahead folds case and umlauts, cycles on repeated
+letters and resets after 500 ms. A refused required value focuses the field and
+reports „Bitte wählen Sie einen Eintrag aus.“ under it, linked by
+`aria-describedby` and marked invalid until a valid selection. A caller's
+preventing `onInvalid` handler retains control of validation feedback.
+
+The first migration covers „Objekt für Mietkennzahlen“ and „Mietmonat“ in the
+dashboard, „Zuständig“ in the task editor and „Kategorie“ in the economic-plan
+cost table. The other single-choice controls remain native until the second
+migration. The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
+„Versammlungsstatus“ are exposed to assistive technology.
+
 The Tasks create/edit dialog allows both its form grid item and its fieldset to
-shrink with `min-w-0`. This bounds the native property selector and surrounding
+shrink with `min-w-0`. This bounds the property selector and surrounding
 labels to the dialog, including before selection; page width alone does not detect
 clipping inside a modal. The existing single-column form, values and Save/Cancel
 behavior remain unchanged. These synthetic long-selection captures use 360 × 800

@@ -174,7 +174,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Use the light navigation ink on the dark Warm navigation surface.',
     declarations: { 'outline-color': 'var(--nav-ink)' },
   },
-  '../pages/DashboardPage.css | .today button:focus-visible': {
+  '../pages/DashboardPage.css | .today button:not(:where(.ui-select-trigger)):focus-visible': {
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
@@ -208,9 +208,9 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
 };
 
-const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
+const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
 const dividerToken = /var\(\s*--(?:ui-border|today-line)\b/;
-const fieldTags = new Set(['input', 'Input', 'select', 'textarea']);
+const fieldTags = new Set(['input', 'Input', 'Select', 'select', 'textarea']);
 const focusUtility = /(?:^|:)focus(?:-visible|-within)?:!?(?:ring|outline|border)(?:-|$)/;
 
 function visit(node: ts.Node, callback: (node: ts.Node) => void) {
@@ -301,7 +301,7 @@ describe('accessible control styling', () => {
           case '.today-search:focus-within':
             check(selector, today, property(selector, 'outline'), today['--today-base'], today['--today-panel']);
             break;
-          case '.today button:focus-visible': {
+          case '.today button:not(:where(.ui-select-trigger)):focus-visible': {
             let ring = global;
             offset.parent.walkDecls('outline-color', declaration => { ring = declaration.value; });
             for (const component of ['.today .btn--primary', '.bank-review .bank-review-table button[aria-current="true"]',
@@ -375,7 +375,7 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, textarea:disabled') {
+        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, .ui-select-trigger:disabled, textarea:disabled') {
           rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {

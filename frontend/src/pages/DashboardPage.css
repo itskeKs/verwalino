@@ -113,7 +113,7 @@
 .today .btn--primary:hover { background: #19382a; }
 .today .btn:disabled { opacity: .6; }
 .today .link { color: var(--today-forest); }
-.today button:focus-visible { outline-color: currentColor; outline-offset: -3px; }
+.today button:not(:where(.ui-select-trigger)):focus-visible { outline-color: currentColor; outline-offset: -3px; }
 /* Filled buttons and buttons without a box keep the outer ring: inside a filled button it reads as a
    smaller button, and without a box it would cross the text or icon. */
 .today :is(.btn--primary, .link-button, .today-back, .dialog-close):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
