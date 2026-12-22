@@ -27,7 +27,8 @@ Under **Aufgaben** (tasks) (`/aufgaben`), tasks can be filtered, edited,
 completed, reopened, and deleted. **Aufgabe anlegen** (create task) in property and unit
 takes over the loaded context but saves only after deliberate confirmation.
 The assignee is selected from actual organization members;
-Readonly members see no write actions.
+Readonly members see no write actions. **Zurück** and **Weiter** appear only when
+there is a page in that direction.
 
 Tasks filters (`/aufgaben`), the Letters form (`/briefe`) and the Reports property
 selector (`/berichte`) fit a 360 px screen before and after choosing long property
@@ -55,7 +56,9 @@ as there is more than one page, and “weitere vorhanden” while another page f
 Deadline entries appear once, with the first page. Overdue tasks on a later page appear
 when you open that page with **Weitere Aufgaben** (**Weitere Aufgaben durchsuchen** while
 searching); **Vorherige Aufgaben** returns. Undated and later tasks are available under
-**Aufgaben**.
+**Alle Aufgaben**, even when no tasks are due. If a task page fails to load,
+use **Aufgaben erneut laden** in the error message or return to the previous
+page with **Vorherige Aufgaben** when available.
 
 Select a record to open its dossier. On a phone, use the browser’s Back button or
 **Zurück zur Arbeitsübersicht** to return to the same search, filters and record.

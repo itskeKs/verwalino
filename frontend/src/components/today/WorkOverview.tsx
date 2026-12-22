@@ -131,6 +131,7 @@ export function WorkOverview({
   const dossierId = typeof location.state?.todayDossier === "string" ? location.state.todayDossier : null;
   const openDossier = useRef<string | null>(null);
   const [offset, setOffset] = useState(0);
+  const [pagingDirection, setPagingDirection] = useState<"previous" | "next" | null>(null);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<{ key: string; tasks: Task[]; next: number | null } | null>(null);
   const [listError, setListError] = useState<{ key: string; message: string } | null>(null);
@@ -176,6 +177,8 @@ export function WorkOverview({
         if (!current) return;
         setPage({ key: pageKey, tasks, next: null });
         setListError({ key: pageKey, message: String(reason) });
+      } finally {
+        if (current) setPagingDirection(null);
       }
     }
     const timer = window.setTimeout(() => { void readTasks(); }, query ? SEARCH_DELAY_MS : 0);
@@ -231,6 +234,12 @@ export function WorkOverview({
   // While the task page loads the rows are the deadlines alone: no count then, it would read as the total.
   const noRows = !waiting && !visibleTaskError && (!deadlinesListed || deadlinesReady);
   const next = taskPage?.next;
+  const showPrevious = offset > 0 || (waiting && pagingDirection === "previous");
+  const showNext = next != null || (waiting && pagingDirection === "next");
+  const emptyMessage = filtered.length === 0 && noRows
+    ? (paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge.")
+    : null;
+  const compactEmpty = emptyMessage !== null && taskFilter && !paged;
   const dateLabel = new Intl.DateTimeFormat("de-DE", {
     weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Berlin",
   }).format(new Date(`${today}T12:00:00Z`));
@@ -257,7 +266,9 @@ export function WorkOverview({
     if (openDossier.current !== null) navigate(-1);
   }
 
-  function changePage(next: number) {
+  function changePage(next: number, direction: "previous" | "next" | null = null) {
+    setPagingDirection(direction);
+    if (direction) queueHeading.current?.focus();
     setOffset(next);
     setSelectedId(null);
     setActionError(null);
@@ -342,7 +353,15 @@ export function WorkOverview({
               </label>
             </div>
             {waiting && <p className="today-list-message" role="status">Aufgaben werden geladen…</p>}
-            {visibleTaskError && <p className="today-error" role="alert">Aufgaben konnten nicht geladen werden. {visibleTaskError}</p>}
+            {visibleTaskError && (
+              <div className="today-error" role="alert">
+                <p>Aufgaben konnten nicht geladen werden. {visibleTaskError}</p>
+                <button className="btn" type="button" disabled={pending} onClick={() => {
+                  queueHeading.current?.focus();
+                  setRevision(n => n + 1);
+                }}>Aufgaben erneut laden</button>
+              </div>
+            )}
             {filtered.length > 0 && <>
               <div className="today-columns" aria-hidden="true">
                 <span>Frist</span><span>Objekt</span><span>Vorgang</span><span>Zuständig</span><span>Akte</span>
@@ -383,19 +402,17 @@ export function WorkOverview({
                 );
               })}
             </>}
-            {filtered.length === 0 && noRows && (
-              <p className="today-list-message" role="status">{paged ? "Auf dieser Seite gibt es keine Treffer." : query || propertyId || filter !== "all" ? "Keine passenden Vorgänge." : "Keine fälligen Vorgänge."}</p>
-            )}
+            {emptyMessage !== null && !compactEmpty && <p className="today-list-message" role="status">{emptyMessage}</p>}
             {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
               ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
               : <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>)}
             {filter !== "deadline" && (
               <div className="today-pagination">
                 {query && partial && <p>Weitere Aufgaben können durchsucht werden.</p>}
-                <button className="btn" type="button" onClick={() => setRevision(n => n + 1)} disabled={pending || waiting}>Aufgaben erneut laden</button>
-                {offset > 0 && <button className="btn" type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE * batchSize))} disabled={pending || waiting}>Vorherige Aufgaben</button>}
-                {next != null && (
-                  <button className="btn" type="button" onClick={() => changePage(next)} disabled={pending}>{query ? "Weitere Aufgaben durchsuchen" : "Weitere Aufgaben"}</button>
+                {compactEmpty && <p className="today-empty-message" role="status">{emptyMessage}</p>}
+                {showPrevious && <button className="btn" type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE * batchSize), "previous")} disabled={pending || waiting}>Vorherige Aufgaben</button>}
+                {showNext && (
+                  <button className="btn" type="button" onClick={() => { if (next != null) changePage(next, "next"); }} disabled={pending || waiting}>{query ? "Weitere Aufgaben durchsuchen" : "Weitere Aufgaben"}</button>
                 )}
                 <Link to="/aufgaben" className="link">Alle Aufgaben</Link>
               </div>

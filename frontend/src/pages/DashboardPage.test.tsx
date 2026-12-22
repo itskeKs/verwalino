@@ -40,16 +40,61 @@ beforeEach(() => {
   vi.spyOn(endpoints, "updateTask").mockResolvedValue({ ...task, completed: true });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-it("uses shared button styling for due-task actions including pagination", async () => {
-  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [task], next_offset: 50 });
+it.each([{ tasks: [] }, { tasks: [task] }])("hides pagination and retry on an unpaged due-task result ($tasks.length rows)", async ({ tasks }) => {
+  vi.mocked(endpoints.listTasks).mockResolvedValue({ items: tasks, next_offset: null });
   show();
-  const region = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
-  const next = await region.findByRole("button", { name: "Weitere Aufgaben" });
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  await queue.findByText(`${tasks.length} ${tasks.length === 1 ? "Vorgang" : "Vorgänge"}`);
+  expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
+  expect(queue.getByRole("link", { name: "Alle Aufgaben" })).toHaveAttribute("href", "/aufgaben");
+});
+it("offers only available task pages, keeps the clicked button during loading and permits retry or going back after failure", async () => {
+  const firstPage = { items: [task], next_offset: 50 };
+  const lastPage = { items: [{ ...task, id: "last", title: "Letzte Aufgabe" }], next_offset: null };
+  let finish!: (page: typeof lastPage) => void;
+  let fail!: (error: Error) => void;
+  vi.mocked(endpoints.listTasks)
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(firstPage)
+    .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValueOnce(lastPage)
+    .mockResolvedValue(firstPage);
+  show();
+  const queue = within(screen.getByRole("region", { name: "Fällige Aufgaben und Fristen" }));
+  const next = await queue.findByRole("button", { name: "Weitere Aufgaben" });
   expect(next).toHaveClass("btn");
-  expect(region.getByRole("button", { name: "Aufgaben erneut laden" })).toHaveClass("btn");
+  expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
+  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
   expect(screen.getByRole("button", { name: /^Erledigen/ })).toHaveClass("btn");
   fireEvent.click(next);
-  expect(region.getByRole("button", { name: "Vorherige Aufgaben" })).toHaveClass("btn");
+  expect(queue.getByRole("button", { name: "Weitere Aufgaben" })).toBe(next);
+  expect(next).toBeDisabled();
+  expect(queue.getByRole("heading", { name: "Fällig" })).toHaveFocus();
+  await act(async () => finish(lastPage));
+  const previous = await queue.findByRole("button", { name: "Vorherige Aufgaben" });
+  expect(previous).toHaveClass("btn");
+  expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
+  fireEvent.click(previous);
+  expect(queue.getByRole("button", { name: "Vorherige Aufgaben" })).toBe(previous);
+  expect(previous).toBeDisabled();
+  fireEvent.click(await queue.findByRole("button", { name: "Weitere Aufgaben" }));
+  await waitFor(() => expect(endpoints.listTasks).toHaveBeenCalledTimes(4));
+  await act(async () => fail(new Error("Offline")));
+  const error = await queue.findByRole("alert");
+  expect(error).toHaveTextContent("Aufgaben konnten nicht geladen werden.");
+  expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
+  expect(queue.getByRole("button", { name: "Vorherige Aufgaben" })).toBeEnabled();
+  const retry = within(error).getByRole("button", { name: "Aufgaben erneut laden" });
+  expect(retry).toHaveClass("btn");
+  fireEvent.click(retry);
+  await queue.findByRole("button", { name: "Akte öffnen: Letzte Aufgabe" });
+  expect(queue.queryByRole("button", { name: "Aufgaben erneut laden" })).toBeNull();
+  fireEvent.click(queue.getByRole("button", { name: "Vorherige Aufgaben" }));
+  await queue.findByRole("button", { name: "Akte öffnen: Morgen erledigen" });
+  expect(queue.queryByRole("button", { name: "Vorherige Aufgaben" })).toBeNull();
 });
 it("shows the organization separately above the work overview heading", async () => {
   vi.mocked(endpoints.getMyOrganization).mockResolvedValue({ id: "org", name: "Sabine Muster Hausverwaltung" });

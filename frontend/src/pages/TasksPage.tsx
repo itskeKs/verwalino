@@ -27,6 +27,7 @@ function TasksContent() {
   const [propertyFilter, setPropertyFilter] = useState(fixedProperty);
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [offset, setOffset] = useState(0);
+  const [pagingDirection, setPagingDirection] = useState<"previous" | "next" | null>(null);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ key: string; page: TaskPage } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,12 +40,15 @@ function TasksContent() {
   const [form, setForm] = useState<Form>({ title: "", note: "", due: "", assigned: "", property: "", unit: "", lease: "" });
   const [pending, setPending] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const lock = useRef(false);
   const alive = useRef(false);
   const generation = useRef(0);
   const autoOpened = useRef(false);
   const key = JSON.stringify([status, propertyFilter, fixedUnit, fixedLease, assigneeFilter, offset]);
   const page = result?.key === key ? result.page : null;
+  const showPrevious = offset > 0 || (loading && pagingDirection === "previous");
+  const showNext = (!listError && page?.next_offset != null) || (loading && pagingDirection === "next");
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   useEffect(() => {
@@ -71,7 +75,12 @@ function TasksContent() {
         });
         if (current && request === generation.current) setResult({ key, page: data });
       } catch (error) { if (current && request === generation.current) setListError(message(error)); }
-      finally { if (current && request === generation.current) setLoading(false); }
+      finally {
+        if (current && request === generation.current) {
+          setLoading(false);
+          setPagingDirection(null);
+        }
+      }
     });
     return () => { current = false; };
   }, [key, status, propertyFilter, fixedUnit, fixedLease, assigneeFilter, offset, revision]);
@@ -93,6 +102,16 @@ function TasksContent() {
     setForm({ title: "", note: "", due: "", assigned: session?.user_id || "", property: initialProperty, unit: initialUnit, lease: fixedLease });
     setEditing("new");
   }, [choices, contextValid, canWrite, params, session?.user_id, initialProperty, initialUnit, fixedLease]);
+
+  function changePage(next: number, direction: "previous" | "next" | null = null) {
+    setPagingDirection(direction);
+    if (direction) {
+      heading.current?.focus();
+      setLoading(true);
+      setListError(null);
+    }
+    setOffset(next);
+  }
 
   function openEditor(task?: Task) {
     if (lock.current || !choices || !contextValid || !canWrite) return;
@@ -130,14 +149,14 @@ function TasksContent() {
   const contextText = [contextProperty?.name || choices?.properties.find(p => p.id === initialProperty)?.name, contextUnit ? `Einheit ${contextUnit.number}` : null, contextLease ? `Mietvertrag ab ${formatDate(contextLease.valid_from)}` : null].filter(Boolean).join(" · ");
 
   return <div className="space-y-4">
-    <div className="flex items-center justify-between"><h1>Aufgaben</h1>{canWrite && <button className="btn btn--primary" disabled={pending || !contextValid} onClick={() => openEditor()}>Aufgabe anlegen</button>}</div>
+    <div className="flex items-center justify-between"><h1 ref={heading} tabIndex={-1}>Aufgaben</h1>{canWrite && <button className="btn btn--primary" disabled={pending || !contextValid} onClick={() => openEditor()}>Aufgabe anlegen</button>}</div>
     {hasContext && contextValid && <p>Fester Kontext: {contextText}. Bitte vor dem Speichern prüfen.</p>}
     {choices && !contextValid && <p role="alert" className="error-text">Kontext nicht verfügbar oder nicht zusammengehörig. Bitte den Aufgabenlink erneut aus Objekt oder Einheit öffnen.</p>}
     {choiceError && <div role="alert">Auswahl konnte nicht geladen werden: {choiceError} <button disabled={pending} onClick={() => setChoiceRevision(n => n + 1)}>Auswahl erneut laden</button></div>}
     <fieldset disabled={pending} className="form-grid">
-      <label>Status<select aria-label="Status" value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }}><option value="open">Offen</option><option value="completed">Erledigt</option><option value="all">Alle</option></select></label>
-      <label>Objektfilter<select aria-label="Objektfilter" value={propertyFilter} disabled={hasContext} onChange={e => { setPropertyFilter(e.target.value); setOffset(0); }}><option value="">Alle Objekte</option>{choices?.properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-      <label>Zuständigkeitsfilter<select aria-label="Zuständigkeitsfilter" value={assigneeFilter} onChange={e => { setAssigneeFilter(e.target.value); setOffset(0); }}><option value="">Alle Zuständigen</option>{choices?.users.map(u => <option key={u.id} value={u.id}>{u.display_name || u.email}</option>)}</select></label>
+      <label>Status<select aria-label="Status" value={status} onChange={e => { setStatus(e.target.value); changePage(0); }}><option value="open">Offen</option><option value="completed">Erledigt</option><option value="all">Alle</option></select></label>
+      <label>Objektfilter<select aria-label="Objektfilter" value={propertyFilter} disabled={hasContext} onChange={e => { setPropertyFilter(e.target.value); changePage(0); }}><option value="">Alle Objekte</option>{choices?.properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <label>Zuständigkeitsfilter<select aria-label="Zuständigkeitsfilter" value={assigneeFilter} onChange={e => { setAssigneeFilter(e.target.value); changePage(0); }}><option value="">Alle Zuständigen</option>{choices?.users.map(u => <option key={u.id} value={u.id}>{u.display_name || u.email}</option>)}</select></label>
     </fieldset>
     <button disabled={pending || loading} onClick={() => setRevision(n => n + 1)}>Erneut laden</button>
     {loading && <p role="status">Aufgaben werden geladen…</p>}
@@ -149,7 +168,11 @@ function TasksContent() {
       <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
       {canWrite && <div className="flex gap-2"><button disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
     </li>)}</ul>{!page.items.length && !loading && <p>Keine Aufgaben gefunden.</p>}</>}
-    <div className="flex gap-3"><button disabled={pending || loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Zurück</button><span>Seite {Math.floor(offset / 50) + 1}</span><button disabled={pending || loading || page?.next_offset == null} onClick={() => { if (page?.next_offset != null) setOffset(page.next_offset); }}>Weiter</button></div>
+    {(showPrevious || showNext) && <div className="flex flex-wrap items-center gap-3">
+      {showPrevious && <button className="btn" disabled={pending || loading} onClick={() => changePage(Math.max(0, offset - 50), "previous")}>Zurück</button>}
+      <span>Seite {Math.floor(offset / 50) + 1}</span>
+      {showNext && <button className="btn" disabled={pending || loading} onClick={() => { if (page?.next_offset != null) changePage(page.next_offset, "next"); }}>Weiter</button>}
+    </div>}
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !lock.current) setEditing(null); }}>
       <DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }} className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>{editing === "new" ? "Aufgabe anlegen" : "Aufgabe bearbeiten"}</DialogTitle>

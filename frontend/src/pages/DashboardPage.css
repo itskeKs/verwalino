@@ -205,7 +205,7 @@
   padding-inline: 12px 0;
 }
 .today-search:focus-within { outline: 2px solid var(--today-forest); outline-offset: -2px; }
-.today .today-controls .today-search input[type="search"] { width: 100%; min-height: 42px; border: 0; background: transparent; padding-inline: 10px; outline: 0; }
+.today .today-controls .today-search input[type="search"] { width: 100%; min-height: 44px; border: 0; background: transparent; padding-inline: 10px; outline: 0; }
 .today-columns, .today-row {
   display: grid;
   grid-template-columns: var(--today-row-grid);
@@ -244,8 +244,10 @@
 .today-row[aria-current="true"] .today-row-arrow { color: white; background: var(--today-forest); }
 .today-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; padding-block: 9px; }
 .today-pagination p { flex-basis: 100%; color: var(--today-muted-ink); }
+.today-pagination p.today-empty-message { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.today-pagination > .link { display: inline-flex; align-items: center; min-height: 44px; }
 .today-list-message { padding: 12px; color: var(--today-muted-ink); }
-.today-error { padding: 8px 12px; margin-block: 5px; border: 1px solid var(--today-line); color: var(--today-red); }
+.today-error { overflow-wrap: anywhere; padding: 8px 12px; margin-block: 5px; border: 1px solid var(--today-line); color: var(--today-red); }
 .today-error .btn { margin-block-start: 4px; }
 
 .today-dossier {
