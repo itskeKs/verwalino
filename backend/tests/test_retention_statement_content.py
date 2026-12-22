@@ -139,7 +139,7 @@ def test_content_and_evidence_follow_the_raised_root(fixture, root_table, child,
 # is invisible to it (#1451). Reviewed from the live branches of retention_source_until. The excluded cost edge concerns
 # two independent roots through invoice/allocation evidence; upward maxima already have FK closure.
 REVIEWED_SOURCES = {
-    "entity_type='cost_entry'": ({"invoice_document", "document_cost_link"}, {}, "Independent cost/invoice roots, out of scope"),
+    "entity_type='cost_entry'": ({"invoice_document", "document_cost_link"}, {}, "Own invoice dates seed costs; allocation costs follow final invoice ends in 0250"),
     "entity_type='settlement_run' AND item->>'run_type' IN ('BK_MIETER','VERMOEGENSBERICHT')":
         ({"settlement_line"}, {}, "Upward maximum through settlement_line's foreign key"),
     "entity_type='settlement_line'": ({"settlement_run"}, {"settlement_line": {"settlement_run"}}, "Content"),
@@ -166,6 +166,7 @@ def test_every_cross_table_date_seed_is_reviewed_and_each_content_or_evidence_pa
     assert live == {condition: tables for condition, (tables, _, _) in REVIEWED_SOURCES.items()}
     reviewed_pairs = {(child, root) for _, pairs, _ in REVIEWED_SOURCES.values() for child, roots in pairs.items() for root in roots}
     assert reviewed_pairs == {(child, root) for _, root, child, _ in CASES}
+    live_plan = import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").patched(live_plan, reverse=True)
     live_plan = import_module("migrations.versions.0248_retention_snapshot_rows").patched(live_plan, reverse=True)
     inside = live_plan.split("      LOOP\n        changes:=0;", 1)[1].split("EXIT WHEN changes=0;", 1)[0]
     statements = re.findall(r"UPDATE pg_temp\.organization_retention_work AS existing\n(.*?changes:=changes\+altered;)",
@@ -213,7 +214,9 @@ def test_record_ends_rise_without_spreading_person_deadlines_or_changing_planned
         org, _, _, raise_root = weg(connection)
         raise_root()
         parent = "pg_temp.organization_retention_plan_0246"
-        previous = import_module("migrations.versions.0248_retention_snapshot_rows").patched(definition(connection), reverse=True)
+        previous = import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").patched(
+            definition(connection), reverse=True)
+        previous = import_module("migrations.versions.0248_retention_snapshot_rows").patched(previous, reverse=True)
         connection.execute(text(renamed(migration.patched(previous, reverse=True), parent)))
 
         def work(function):
