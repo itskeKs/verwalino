@@ -84,7 +84,7 @@ function AdvanceModePicker({ mode, allowLegacy, disabled, onChange }: {
   disabled?: boolean;
   onChange: (mode: AdvanceMode | null) => void;
 }) {
-  return <label className="select-caption-row">Vorauszahlungsart
+  return <label className="select-caption-stack">Vorauszahlungsart
     <Select aria-label="Vorauszahlungsart" value={mode ?? ""} disabled={disabled}
       onChange={event => onChange((event.target.value || null) as AdvanceMode | null)}>
       {allowLegacy && <option value="">Bisherige Vorauszahlungsart</option>}
@@ -1139,7 +1139,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         <DialogDescription>
           {contractLabel}. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
-        <form onSubmit={submit} noValidate>
+        <form onSubmit={submit} noValidate className="select-caption-column select-caption-grid">
           <label>Gültig ab<Input type="date" value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
           <p>Vorbelegung: {source === lease ? "Originalvertrag" : `Mietänderung ab ${formatDate(source.valid_from)}`} · KALT {formatMoney(centsFromDecimal(source.base_rent))} / Betriebskosten {formatMoney(centsFromDecimal(source.advance_payment))}{source.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(source.heating_advance_payment))}`}. Bei Datumswechsel werden die gültigen Beträge neu vorbelegt.</p>
           <label>Kaltmiete (EUR)<Input inputMode="decimal" value={baseRent} disabled={saving} onChange={event => setBaseRent(event.target.value)} /></label>
@@ -1164,9 +1164,9 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
           Prozent ist nur eine Rechenhilfe: Die schriftliche Vereinbarung muss Mieten oder Erhöhungen in Geldbeträgen ausweisen; eine rechtliche Prüfung der Miethöhe erfolgt hier nicht.
           Jede Stufe wird als unveränderliche historische Monatsrate gespeichert. Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
-        <form onSubmit={submitStaffel} noValidate>
+        <form onSubmit={submitStaffel} noValidate className="select-caption-column select-caption-grid">
           <label>Erste Erhöhung ab<Input type="date" value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
-          <label className="select-caption-row">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
+          <label className="select-caption-stack">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>
           </Select></label>
           {staffelMode === "amount"

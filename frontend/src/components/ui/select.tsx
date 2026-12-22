@@ -1,6 +1,6 @@
 import {
   forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
-  type ComponentPropsWithoutRef, type KeyboardEvent,
+  type ComponentPropsWithoutRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import "./select.css";
@@ -173,6 +173,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const [implicitLabel, setImplicitLabel] = useState<string>();
   const search = useRef({ text: "", time: 0 });
   const pointer = useRef<"mouse" | "touch" | null>(null);
+  const pressedOption = useRef<{ index: number; pointerId: number } | null>(null);
   const listPointer = useRef<{ x: number; y: number; ownsHighlight: boolean } | null>(null);
   const labelClick = useRef(false);
   const invalidFocusTimer = useRef<number>(0);
@@ -264,6 +265,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   function close() {
     search.current = { text: "", time: 0 };
     listPointer.current = null;
+    pressedOption.current = null;
     setOpen(false);
   }
 
@@ -347,7 +349,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       return () => { if (typeof popup.hidePopover === "function") popup.hidePopover(); };
     }
     listPlaced.current = true;
-    const update = () => { if (!positionList(trigger, popup)) close(); };
+    const update = () => { if (pressedOption.current === null && !positionList(trigger, popup)) close(); };
     const onScroll = (event: Event) => { if (event.target !== popup) update(); };
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
@@ -383,6 +385,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   useLayoutEffect(() => {
     if (!open || !list.current || !button.current || !listPlaced.current) return;
     const popup = list.current;
+    if (pressedOption.current !== null) return;
     if (!positionList(button.current, popup)) { close(); return; }
     // Pointer-driven activation follows scrolling; only keyboard navigation
     // should scroll the active row into view.
@@ -455,11 +458,22 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     event.preventDefault();
   }
 
+  function pressInside(event: ReactPointerEvent<HTMLElement>) {
+    // Touch and pen implicitly capture the pointer; leaving the box may not
+    // dispatch pointerleave until after release.
+    if (event.pointerType === "mouse") return true;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return event.clientX >= bounds.left && event.clientX <= bounds.right
+      && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+  }
+
   function renderOption(option: (typeof snapshot.options)[number]) {
     const selected = snapshot.selected === option.index;
     return <span key={option.index} id={`${uid}-option-${option.index}`} role="option" aria-selected={selected}
       aria-disabled={option.disabled || undefined} data-active={active === option.index} data-index={option.index}
       className="ui-select-option" onPointerDown={event => {
+        if (event.button !== 0 || option.disabled || pressedOption.current !== null) return;
+        pressedOption.current = { index: option.index, pointerId: event.pointerId };
         if (event.pointerType === "mouse") {
           event.preventDefault();
           listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
@@ -467,7 +481,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         } else listPointer.current = null;
       }} onClick={event => {
         event.preventDefault();
-        if (!option.disabled) {
+        // Scripted and assistive-technology clicks have no pointer press.
+        if (event.detail === 0 && !option.disabled) {
           button.current?.focus({ preventScroll: true });
           choose(option.index);
         }
@@ -541,14 +556,30 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
       aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list"
       onPointerMove={event => {
+        if (pressedOption.current) {
+          if (pressedOption.current.pointerId !== event.pointerId) return;
+          if (!pressInside(event)) pressedOption.current = null;
+        }
         if (event.pointerType === "touch") { listPointer.current = null; return; }
         const { clientX: x, clientY: y } = event;
         const previous = listPointer.current;
         if (previous?.x === x && previous.y === y) return;
         listPointer.current = { x, y, ownsHighlight: true };
         if (event.target instanceof Element) activatePointerRow(event.target);
-      }} onPointerLeave={() => { listPointer.current = null; }}
-      onWheel={event => {
+      }} onPointerLeave={event => {
+        listPointer.current = null;
+        if (pressedOption.current?.pointerId === event.pointerId) pressedOption.current = null;
+      }} onPointerCancel={event => {
+        if (pressedOption.current?.pointerId === event.pointerId) pressedOption.current = null;
+      }} onPointerUp={event => {
+        const press = pressedOption.current;
+        if (!press || press.pointerId !== event.pointerId) return;
+        pressedOption.current = null;
+        if (event.button === 0 && pressInside(event)) {
+          button.current?.focus({ preventScroll: true });
+          choose(press.index);
+        }
+      }} onWheel={event => {
         listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
       }} onPointerDown={event => {
         if (event.pointerType === "mouse") {

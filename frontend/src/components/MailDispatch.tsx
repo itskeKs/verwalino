@@ -123,7 +123,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {data?.blocker && <BlockerNote blocker={data.blocker} />}
     {sendError && <p role="alert" className="error-text">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</p>}
     <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
-    {data && canSend && !data.blocker && <div className="mt-4 flex flex-wrap items-baseline gap-[8px]">
+    {data && canSend && !data.blocker && <div className="mt-4 select-caption-row">
       <div className="select-caption-row">
         <label htmlFor={selectId}>E-Mail-Empfänger</label>
         <Select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>

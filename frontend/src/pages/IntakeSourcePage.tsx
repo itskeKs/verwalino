@@ -216,7 +216,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
     {busy && <p role="status">Lade Belege…</p>}
     {documents?.length === 0 && <p>Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden.</p>}
     <div hidden={busy || !!error} className="space-y-5">
-    {!!documents?.length && <div className="max-w-xl space-y-2"><label htmlFor="logical-source">Beleg auswählen</label>
+    {!!documents?.length && <div className="max-w-xl select-caption-stack"><label htmlFor="logical-source">Beleg auswählen</label>
       <Select id="logical-source" className="w-full select-padded" value={selected} disabled={busy} onChange={event => {
         const value = event.target.value;
         if (initialLogical || focusExtraction) {

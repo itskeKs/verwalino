@@ -1093,11 +1093,12 @@ New screens follow these page structures and use a German noun as their `h1`.
   text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
-  Visible select captions have at least 8 px of clear vertical space above the control, or a
-  12 px horizontal layout gap with text baselines aligned within 1 px beside it. The 6 px
+  A stacked caption leaves 8 px of clear space above its control. Beside a control,
+  the horizontal gap is 12 px. Fields and buttons in a row share a vertical centre
+  within 0.5 px. The 6 px
   focus ring remains clear of captions and neighbouring controls. Opt in with
   `.select-caption-stack`, `.select-caption-row` or `.select-caption-grid` for a shared grid
-  including its sibling fields. Existing adequate layouts keep their spacing. Standalone
+  including its sibling fields. Use `.select-caption-column` for 8 px between rows. Standalone
   text-input caption spacing follows #1401.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
@@ -1129,9 +1130,12 @@ Closed fields match adjacent inputs in both frames. A visually hidden native
 carrier shares the trigger's grid cell, sizing inline and table fields by the
 widest option. Fields in stretched form labels fill the available width,
 including the Tasks create/edit dialog. Inline captions and fields share a
-wrapping baseline row with 12 px between columns and 8 px between lines.
-Mail dispatch leaves 8 px between the recipient field and the send button or
-the selected address below it. On narrow screens the planned-cost table
+wrapping center-aligned flex row with 12 px between columns and 8 px between lines.
+Use one caption arrangement throughout each form, including text, date, and number
+fields. Stacked captions use an 8 px gap and the full field width. Checkbox and
+radio captions keep their own inline choice layout. Group neighbouring inline
+fields and actions in a shared row with gaps instead of individual margins.
+On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
 and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
@@ -1171,7 +1175,9 @@ keyboard navigation move a single active row. Scrolling the list updates the act
 a stationary pointer after wheel scrolling, including when the list was opened with
 the keyboard. A pointer on the scrollbar has no row underneath it, so using the
 scrollbar preserves the keyboard's active row. Keyboard navigation keeps its active row until
-the pointer moves, presses or scrolls over another enabled choice. It has a full-width accent fill
+the pointer moves, presses or scrolls over another enabled choice. During a press the
+list keeps its position and release inside the list commits the pressed choice.
+Leaving the list or cancelling the pointer gesture cancels the press. The active row has a full-width accent fill
 (the work overview uses its selection colour) and a 3 px inset bar in the ring
 colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
 Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that

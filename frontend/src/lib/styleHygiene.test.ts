@@ -243,13 +243,6 @@ function classTokens(node: ts.Node, variables: Map<string, ts.Expression> = new 
 // Each remaining site has established spacing or no separate visible caption.
 const selectCaptionExceptions: Record<string, string> = {
   'components/PropertySelector.tsx | label': 'The select follows an entire search field with 8px spacing; its legend names the group.',
-  'components/intake/AllocationProposalPanel.tsx | `allocation-category-${line.key}`': 'The block label and field have space-y-2 spacing.',
-  'components/intake/DuplicateComparisonPanel.tsx | duplicate-verdict': 'The block label and field have space-y-3 spacing.',
-  'components/intake/VisualExtractPanel.tsx | selectionId': 'The block label and field have space-y-3 spacing.',
-  'pages/ExceptionDetailPage.tsx | exception-action': 'The block label and field have space-y-3 spacing.',
-  'pages/ExceptionsPage.tsx | exception-filter': 'The separate label and field have space-y-2 spacing.',
-  'pages/IntakeSourcePage.tsx | logical-source': 'The separate label and field have space-y-2 spacing.',
-  'pages/SourceClassificationsPage.tsx | `decision-${source.id}`': 'The review-decision grid has an 8px gap.',
   'pages/CostEntriesPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
   'pages/CostEntriesPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
   'pages/DunningNoticesPage.tsx | Mahnstatus': 'The filter displays its own selected option and has an accessible name.',
@@ -304,6 +297,135 @@ it('classifies every shared select caption and uses the opted-in caption layouts
   }
   expect(failures).toEqual([]);
   expect([...exempted].sort()).toEqual(Object.keys(selectCaptionExceptions).sort());
+});
+
+const captionLayouts = new Set(['select-caption-row', 'select-caption-stack', 'select-caption-grid', 'select-caption-column', 'form-grid']);
+const wrapperLayoutUtility = /(?:^|:)!?(?:(?:block|hidden|contents|inline(?:-block|-flex|-grid)?|flex(?:-(?:row|col)(?:-reverse)?)?|grid)$|(?:w-(?!full$)|items-|self-|align-|gap-|space-[xy]-))/;
+const wrapperLayoutProperty = /^(?:display|flex-direction|align-items|width|gap|row-gap|column-gap)$/;
+
+function jsxTag(node: ts.JsxElement, source: ts.SourceFile) {
+  return node.openingElement.tagName.getText(source);
+}
+
+function jsxClasses(node: ts.JsxElement, source: ts.SourceFile) {
+  const attribute = node.openingElement.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'className');
+  return attribute && ts.isJsxAttribute(attribute) && attribute.initializer ? classTokens(attribute.initializer) : [];
+}
+
+// Model the real wrapper and its ancestors so selectors such as `.form-grid label`
+// and `.dialog-body > div` are checked even if they do not mention a caption class.
+function wrapperElement(node: ts.JsxElement, source: ts.SourceFile) {
+  const chain: ts.JsxElement[] = [];
+  for (let ancestor: ts.Node | undefined = node; ancestor; ancestor = ancestor.parent) {
+    if (ts.isJsxElement(ancestor)) chain.unshift(ancestor);
+  }
+  let element: HTMLElement | undefined;
+  for (const ancestor of chain) {
+    const tag = jsxTag(ancestor, source);
+    const child = document.createElement(tag === 'DialogContent' ? 'div' : /^[a-z]+$/.test(tag) ? tag : 'div');
+    if (tag === 'DialogContent') child.setAttribute('role', 'dialog');
+    child.className = jsxClasses(ancestor, source).join(' ');
+    if (element) element.append(child);
+    element = child;
+  }
+  return element!;
+}
+
+it('checks layout rules against the actual form and dialog ancestry', () => {
+  const source = ts.createSourceFile('example.tsx', '<DialogContent className="dialog-body"><form className="form-grid"><fieldset><div><label className="select-caption-row">A<Select /></label></div></fieldset></form></DialogContent>', ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  visit(source, node => {
+    if (!ts.isJsxElement(node) || jsxTag(node, source) !== 'label') return;
+    const wrapper = wrapperElement(node, source);
+    expect(wrapper.matches('.form-grid label')).toBe(true);
+    expect(wrapper.matches('.dialog-body fieldset > div > label')).toBe(true);
+    expect(wrapper.matches('[role="dialog"] label')).toBe(true);
+    expect(wrapper.matches('.other-form label')).toBe(false);
+    expect(wrapper.matches('.form-grid :where(label):where(:not(.select-caption-row, .select-caption-stack))')).toBe(false);
+  });
+});
+
+it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'])('rejects local caption wrapper utility %s', utility => {
+  expect(wrapperLayoutUtility.test(utility)).toBe(true);
+});
+
+// Exact rules of the shared layouts. Keeping this list selector-specific also
+// catches new local rules added under an otherwise familiar form container.
+const sharedWrapperRules = new Set([
+  // This grid spaces the two fields. Each child label owns its caption spacing.
+  '.declaration-document-main',
+  '.form-grid', '.form-grid.select-caption-grid :is(label, .search-choice)',
+  '.form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))',
+  '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
+  '.form-grid .select-caption-stack', '.search-choice.select-caption-stack',
+  '.select-caption-row', '.select-caption-column', '.search-choice', '.property-selector',
+  '.form-grid .property-selector', '.property-selector > label', '.form-grid .property-selector > label',
+]);
+
+it('prevents form-container wrapper rules and utilities from overriding the shared caption layouts', () => {
+  const failures = new Set<string>();
+  const rules = authoredStyles.flatMap(({ path, root }) => {
+    const found: { path: string; selector: string; declarations: string[] }[] = [];
+    root.walkRules(rule => {
+      const declarations: string[] = [];
+      rule.walkDecls(wrapperLayoutProperty, declaration => { declarations.push(`${declaration.prop}: ${declaration.value}`); });
+      if (!declarations.length) return;
+      for (const selector of rule.selectors) {
+        if (!sharedWrapperRules.has(selector)) found.push({ path, selector, declarations });
+      }
+    });
+    return found;
+  });
+  for (const [path, text] of Object.entries(sources)) {
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    visit(source, node => {
+      if (!ts.isJsxElement(node)) return;
+      const tag = jsxTag(node, source);
+      if (!['label', 'div', 'fieldset', 'form'].includes(tag)) return;
+      const tokens = jsxClasses(node, source);
+      const hasLayout = tokens.some(token => captionLayouts.has(token));
+      const directField = node.children.some(child => {
+        if (ts.isJsxElement(child)) return fieldTags.has(jsxTag(child, source));
+        return ts.isJsxSelfClosingElement(child) && fieldTags.has(child.tagName.getText(source));
+      });
+      let parent: ts.Node | undefined = node.parent;
+      while (parent && !ts.isJsxElement(parent)) parent = parent.parent;
+      const inGrid = !!parent && ts.isJsxElement(parent) && jsxClasses(parent, source).includes('select-caption-grid');
+      if (!hasLayout && !(inGrid && directField)) return;
+      const isChoice = tag === 'label' && /<input\s+type=["'](?:checkbox|radio)["']/.test(node.getText(source));
+      if (isChoice) return;
+      for (const token of tokens) {
+        if (!directField && tokens.includes('select-caption-grid') && (token === 'grid' || /^gap-/.test(token))) continue;
+        if (wrapperLayoutUtility.test(token) || directField && /(?:^|:)!?m[trblxy]?-/.test(token)) failures.add(`${path}: ${token}`);
+      }
+      if (!directField && !tokens.some(token => token.startsWith('select-caption-'))) return;
+      const element = wrapperElement(node, source);
+      for (const child of node.children) {
+        const childTag = ts.isJsxElement(child) ? jsxTag(child, source) : ts.isJsxSelfClosingElement(child) ? child.tagName.getText(source) : '';
+        if (childTag === 'Label' || childTag === 'label') element.append(document.createElement('label'));
+        if (childTag === 'Input' || childTag === 'input') element.append(document.createElement('input'));
+      }
+      for (const rule of rules) {
+        if (element.matches(rule.selector)) failures.add(`${path}: ${rule.path} ${rule.selector} ${rule.declarations.join(', ')}`);
+      }
+    });
+  }
+  expect([...failures]).toEqual([]);
+});
+
+it('centers caption rows and keeps their spacing in the shared layout', () => {
+  const index = authoredStyles.find(style => style.path === '../index.css')!;
+  const row: Record<string, string> = {};
+  index.root.walkRules('.select-caption-row', rule => { if (rule.parent?.type !== 'root') return; rule.walkDecls(declaration => {
+    row[declaration.prop] = declaration.value;
+  }); });
+  expect(row).toMatchObject({ 'align-items': 'center', gap: '8px 12px' });
+  const failures: string[] = [];
+  for (const [path, text] of Object.entries(sources)) {
+    for (const match of text.matchAll(/<label\b[^>]*className="([^"\n]*select-caption-(?:row|stack)[^"\n]*)"/g)) {
+      if (/(?:^|\s)(?:m[trblxy]?-[^\s]+|align-[^\s]+|flex-row|!block)(?:\s|$)/.test(match[1])) failures.push(`${path}: ${match[1]}`);
+    }
+  }
+  expect(failures).toEqual([]);
 });
 
 describe('accessible control styling', () => {

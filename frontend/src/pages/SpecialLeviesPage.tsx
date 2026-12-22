@@ -215,8 +215,8 @@ export default function SpecialLeviesPage() {
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
     {contextError && <div role="alert">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></div>}
     {!context && !contextError && <p role="status">Lade Stammdaten…</p>}
-    <div className="card mb-4">
-      <label className="select-caption-row mr-[8px] mb-[8px]">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
+    <div className="card mb-4 select-caption-row">
+      <label className="select-caption-row">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
         <option value="">-- WEG-Objekt wählen --</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
@@ -224,15 +224,15 @@ export default function SpecialLeviesPage() {
       <button className="btn" disabled={!propertyId || !readScope || !readValid || loading || pending} onClick={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}>Aktualisieren</button>
     </div>
     {resolutionError && <p role="alert" className="error-text">{resolutionError} <button className="btn" onClick={() => setResolutionRevision(value => value + 1)}>Beschlüsse erneut laden</button></p>}
-    {canWrite && propertyId && <form className="card mb-4" onSubmit={create} onChange={() => setSaved(false)}>
+    {canWrite && propertyId && <form className="card mb-4 select-caption-column select-caption-grid" onSubmit={create} onChange={() => setSaved(false)}>
       <h2>Sonderumlage anlegen</h2>
       <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} label={prepareScopeLabel} onChange={id => { generation.current++; setPrepareScope(id); setScopeMissing(false); }} onValidityChange={setPrepareValid} />
       {scopeMissing && <p role="alert" className="error-text">Bitte den {prepareScopeLabel} wählen.</p>}
-      <label className="select-caption-stack my-[8px]">Beschluss *<Select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
+      <label className="select-caption-stack">Beschluss *<Select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
         onInvalid={event => { event.preventDefault(); setError({ message: missingResolutionMessage }); }}
         onChange={event => setResolutionId(event.target.value)}>{resolutionOptions()}</Select></label>
-      <label className="select-caption-row">Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
-      <label className="select-caption-row">Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
+      <label className="select-caption-stack">Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
+      <label className="select-caption-stack">Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
       <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       {pending && <p role="status">Sonderumlage wird angelegt…</p>}
       {saved && <p role="status">Sonderumlage gespeichert.</p>}

@@ -365,6 +365,62 @@ describe("shared select", () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it("keeps list placement still during an option press and commits the pressed option", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    const position = vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 200, 40));
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    const first = screen.getByRole("option", { name: "Lindenhof 3" });
+    const next = screen.getByRole("option", { name: "Ährenweg" });
+    expect(popup.style.top).toBe("88px");
+    position.mockReturnValue(new DOMRect(20, 74, 200, 40));
+    fireEvent.pointerDown(first, { pointerType: "mouse", button: 0 });
+    fireEvent.scroll(window);
+    expect(popup.style.top).toBe("88px");
+    fireEvent.pointerUp(next, { pointerType: "mouse", button: 0 });
+    expect(carrier()).toHaveValue("l");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("cancels a press that leaves the list before release", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    const option = screen.getByRole("option", { name: "Lindenhof 3" });
+    fireEvent.pointerDown(option, { pointerType: "mouse", button: 0 });
+    fireEvent.pointerLeave(popup, { pointerType: "mouse" });
+    fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 });
+    fireEvent.click(option, { detail: 1 });
+    expect(carrier()).toHaveValue("");
+    expect(popup).toBeVisible();
+  });
+
+  it.each(["touch", "pen"])("cancels a captured %s pointer released outside the popup", pointerType => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 88, 200, 200));
+    const option = screen.getByRole("option", { name: "Lindenhof 3" });
+    fireEvent.pointerDown(option, { pointerType, pointerId: 7, button: 0, clientX: 40, clientY: 100 });
+    // Implicit capture delivers the release to the row despite the outside coordinates.
+    fireEvent.pointerUp(option, { pointerType, pointerId: 7, button: 0, clientX: 250, clientY: 100 });
+    expect(carrier()).toHaveValue("");
+    expect(popup).toBeVisible();
+  });
+
+  it("commits only the pointer that began the press", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    const option = screen.getByRole("option", { name: "Lindenhof 3" });
+    fireEvent.pointerDown(option, { pointerType: "mouse", pointerId: 7, button: 0 });
+    fireEvent.pointerUp(option, { pointerType: "mouse", pointerId: 8, button: 0 });
+    expect(carrier()).toHaveValue("");
+    expect(popup).toBeVisible();
+    fireEvent.pointerUp(option, { pointerType: "mouse", pointerId: 7, button: 0 });
+    expect(carrier()).toHaveValue("l");
+  });
+
   it("opens under an ancestor that clips but has no box of its own", () => {
     // The work overview's workspace is `display: contents` with `overflow: hidden`: its rect is empty.
     render(<div data-testid="boxless"><Select aria-label="Haus">{options}</Select></div>);

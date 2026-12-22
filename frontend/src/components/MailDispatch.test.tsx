@@ -16,14 +16,14 @@ function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Em
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("keeps the recipient label and field in a wrapping baseline row", async () => {
+it("keeps the recipient label and field in a wrapping centered row", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
   render(view());
   const field = await screen.findByRole("combobox", { name: "E-Mail-Empfänger" }) as HTMLButtonElement;
   const row = field.closest(".ui-select")?.parentElement;
   expect(row).toHaveClass("select-caption-row");
   expect(field.labels?.[0].parentElement).toBe(row);
-  expect(row?.parentElement).toHaveClass("flex", "flex-wrap", "gap-[8px]");
+  expect(row?.parentElement).toHaveClass("select-caption-row");
   expect(send().parentElement).toBe(row?.parentElement);
 });
 

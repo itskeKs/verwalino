@@ -2,9 +2,12 @@
 from pathlib import Path
 
 from playwright.async_api import expect
-from pytest_bdd import parsers, scenarios, then
+from pytest_bdd import given, parsers, scenarios, then
 
 from tests.bdd.steps.browser_common import browser_step, button, resize_window
+from tests.bdd.steps.browser_setup import rental
+from tests.bdd.steps.special_levy import prepare_levy_form, roof_repair
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/select_browser.feature"))
 
@@ -61,38 +64,42 @@ async def clear_caption(trigger):
         const label = element.labels[0];
         const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
         const rects = [];
-        let first = null;
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             if (field.contains(node) || !node.textContent.trim()) continue;
             const range = document.createRange();
             range.setStart(node, node.textContent.search(/\\S/));
             range.setEnd(node, node.textContent.trimEnd().length);
             rects.push(...range.getClientRects());
-            first ??= node;
         }
         const control = element.getBoundingClientRect();
         const captionRight = Math.max(...rects.map(rect => rect.right));
         const captionBottom = Math.max(...rects.map(rect => rect.bottom));
         const beside = captionRight <= control.left && captionBottom > control.top;
+        const captionTop = Math.min(...rects.map(rect => rect.top));
+        // Separately associated captions and value text share a baseline when
+        // their typography matches. A wrapping label uses an anonymous flex item.
         const value = element.querySelector('.ui-select-value');
-        function baseline(parent, before) {
+        function baseline(parent) {
             const marker = document.createElement('span');
             marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
-            parent.insertBefore(marker, before);
+            parent.prepend(marker);
             const y = marker.getBoundingClientRect().top;
             marker.remove();
             return y;
         }
+        const sameFont = getComputedStyle(label).fontSize === getComputedStyle(value).fontSize;
         return {
             gap: beside ? control.left - captionRight : control.top - captionBottom,
-            baseline: beside ? Math.abs(baseline(first.parentNode, first) - baseline(value, value.firstChild)) : null,
+            center: beside ? Math.abs((captionTop + captionBottom - control.top - control.bottom) / 2) : null,
+            baseline: beside && !label.contains(field) && sameFont ? Math.abs(baseline(label) - baseline(value)) : null,
             beside,
         };
     }""")
-    assert metrics['gap'] >= 8, (trigger, metrics)
+    assert abs(metrics['gap'] - (12 if metrics['beside'] else 8)) <= 0.5, (trigger, metrics)
     if metrics['beside']:
-        assert metrics['gap'] >= 12, (trigger, metrics)
-        assert metrics['baseline'] <= 1, (trigger, metrics)
+        assert metrics['center'] <= 0.5, (trigger, metrics)
+        if metrics['baseline'] is not None:
+            assert metrics['baseline'] <= 1, (trigger, metrics)
 
 
 @then(parsers.parse("visible select captions keep clear of the focus ring at {width:d} pixels"))
@@ -110,6 +117,93 @@ async def caption_spacing(browser_world, width):
 
     await browser_world.visit("/einstellungen")
     await clear_caption(page.get_by_role("combobox", name="Anbieter", exact=True))
+
+
+@given("a rental unit and a WEG property are ready for caption checks")
+def caption_properties(world, seed_data, period_data_cleanup):
+    rental(world, seed_data)
+    world.data['caption_rental'] = (world.data['property']['id'], world.data['units'][0]['id'])
+    roof_repair(world, seed_data)
+
+
+async def stacked_captions(container):
+    """All visible ordinary fields have the same measured label gap and wrapper width."""
+    await expect(container).to_be_visible()
+    metrics = await container.evaluate("""root => {
+        return Array.from(root.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, .ui-select-trigger'))
+            .filter(field => field.getClientRects().length && field.labels?.length)
+            .map(field => {
+                const label = field.labels[0];
+                const wrapper = field.closest('.ui-select') || field;
+                const range = document.createRange();
+                const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+                const rects = [];
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    if (wrapper.contains(node) || !node.textContent.trim()) continue;
+                    range.setStart(node, node.textContent.search(/\\S/));
+                    range.setEnd(node, node.textContent.trimEnd().length);
+                    rects.push(...range.getClientRects());
+                }
+                const box = field.getBoundingClientRect();
+                const parent = wrapper.parentElement.getBoundingClientRect();
+                return {
+                    name: label.textContent.trim().slice(0, 100),
+                    gap: box.top - Math.max(...rects.map(rect => rect.bottom)),
+                    width: box.width, available: parent.width,
+                };
+            });
+    }""")
+    assert metrics, 'Expected visible labelled fields'
+    for field in metrics:
+        assert abs(field['gap'] - 8) <= 0.5, field
+        assert abs(field['width'] - field['available']) <= 0.5, field
+
+
+@then(parsers.parse("all captions in mixed-field forms use one layout at {width:d} pixels"))
+@browser_step
+async def mixed_field_captions(browser_world, width):
+    b, page = browser_world, browser_world.page
+    await resize_window(page, width, 900)
+    await b.visit('/einstellungen')
+    await expect(page.locator('#ai-provider')).to_be_visible()
+    await stacked_captions(page.locator('#ai-provider').locator('xpath=ancestor::fieldset'))
+
+    property_id, unit_id = b.world.data['caption_rental']
+    await b.visit(f'/objekte/{property_id}/einheiten/{unit_id}')
+    await button(page, '+ Mietvertrag').click()
+    lease_form = page.locator('form').filter(has=page.get_by_role('combobox', name='Vorauszahlungsart'))
+    await stacked_captions(lease_form)
+    picker = await lease_form.get_by_role('combobox', name='Vorauszahlungsart').bounding_box()
+    sibling = await lease_form.get_by_label('Kaltmiete (EUR) *', exact=True).bounding_box()
+    assert abs(picker['width'] - sibling['width']) <= 0.5, (picker, sibling)
+    await button(page, 'Abbrechen').click()
+    for action, title in [('Miete ändern ab …', 'Miete ändern'), ('Staffelmiete anlegen', 'Staffelmiete anlegen')]:
+        await button(page, action).click()
+        dialog = page.get_by_role('dialog', name=title, exact=True)
+        await stacked_captions(dialog.locator('form'))
+        await button(dialog, 'Abbrechen').click()
+
+    await b.visit('/wirtschaftsplaene')
+    await button(page, 'Plan aus Vorjahres-Ist').click()
+    previous_plan = page.get_by_role('region', name='Plan aus Vorjahres-Ist')
+    plan_property = previous_plan.get_by_role('combobox', name='Objekt für Vorjahresplan')
+    plan_year = previous_plan.get_by_label('Zieljahr', exact=True)
+    await b.select('Objekt für Vorjahresplan', b.world.data['property']['id'], previous_plan)
+    await clear_caption(plan_property)
+    property_box, year_box = await plan_property.bounding_box(), await plan_year.bounding_box()
+    if width == 1280:
+        assert abs(property_box['y'] + property_box['height'] / 2 - year_box['y'] - year_box['height'] / 2) <= 0.5
+    else:
+        assert abs(property_box['width'] - year_box['width']) <= 0.5
+    form = await prepare_levy_form(b, width)
+    await stacked_captions(form)
+    if width == 1280:
+        filter_row = page.get_by_role('combobox', name='WEG-Objekt *', exact=True).locator('xpath=ancestor::div[contains(@class, "select-caption-row")][1]')
+        await clear_caption(filter_row.get_by_role('combobox', name='WEG-Objekt *', exact=True))
+        # The refresh action shares the center of the property field's row.
+        first = await filter_row.get_by_role('combobox', name='WEG-Objekt *', exact=True).bounding_box()
+        refresh = await button(filter_row, 'Aktualisieren').bounding_box()
+        assert abs(first['y'] + first['height'] / 2 - refresh['y'] - refresh['height'] / 2) <= 0.5
 
 
 async def document_fits_viewport(page):

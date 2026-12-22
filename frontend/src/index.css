@@ -610,33 +610,64 @@ code {
 
 .form-grid :is(label, .search-choice, .property-selector) {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
   font-size: 0.82rem;
   font-weight: 500;
   color: hsl(var(--foreground));
+}
+.form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack)) {
+  display: flex;
+  flex-direction: column;
   gap: 0.35rem;
 }
 
 /* Select captions opt in at a field, row, or shared grid. Keep the 6px focus ring clear. */
-.select-caption-stack {
+.select-caption-stack,
+.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label)) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   min-width: 0;
   row-gap: 8px;
 }
-.select-caption-stack > label { line-height: 1.5; }
+.select-caption-stack > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), textarea),
+.select-caption-grid > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label)) > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), textarea) {
+  width: 100%;
+}
+label.select-caption-stack, label.select-caption-row,
+.select-caption-stack > label, .select-caption-row > label,
+.select-caption-grid label:not(:has(> :is([type="checkbox"], [type="radio"]))), .search-choice.select-caption-stack label, .search-choice.select-caption-stack legend,
+.property-selector > :is(label, legend) { line-height: normal; }
+/* Caption line boxes are natural; controls retain the application's 1.5 line height. */
+:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) textarea { line-height: 1.5; }
 .form-grid .select-caption-stack, .search-choice.select-caption-stack { row-gap: 8px; }
 .search-choice.select-caption-stack legend { margin-bottom: 8px; }
 .form-grid.select-caption-grid :is(label, .search-choice) { row-gap: 8px; }
-.select-caption-grid:not(.form-grid) > :is(label, div) { display: grid; row-gap: 8px; min-width: 0; }
-label.select-caption-row { display: inline-flex; vertical-align: middle; }
 .select-caption-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  flex-direction: row;
+  align-items: center;
   gap: 8px 12px;
   min-width: 0;
   max-width: 100%;
+}
+
+.select-caption-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.select-caption-column > button { justify-self: start; }
+@media (max-width: 767px) {
+  .select-caption-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    width: 100%;
+  }
+  .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), button),
+  .select-caption-column > button { width: 100%; }
 }
 
 .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
@@ -748,11 +779,12 @@ label.select-caption-row { display: inline-flex; vertical-align: middle; }
   padding: 0;
 }
 
-.declaration-import-section legend,
-.declaration-import-section label {
-  display: block;
+.declaration-import-section :is(legend, label) {
   font-size: 0.875rem;
   font-weight: 500;
+}
+.declaration-import-section :is(legend, label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row) {
+  display: block;
   margin-bottom: 0.4rem;
 }
 
@@ -1242,7 +1274,7 @@ label.select-caption-row { display: inline-flex; vertical-align: middle; }
 .scope-setup .form-grid input[type="checkbox"] { width: auto; }
 
 .source-admission-review .review-decision,
-.source-admission-review .review-reason { display: grid; gap: 0.5rem; margin-block: 1rem; }
+.source-admission-review .review-reason { margin-block: 1rem; }
 .source-admission-review textarea,
 .source-admission-review :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) {
   min-width: 0;

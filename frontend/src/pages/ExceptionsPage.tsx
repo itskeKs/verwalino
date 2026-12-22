@@ -20,7 +20,7 @@ export function ExceptionsPage() {
     <header className="flex flex-wrap justify-between gap-3"><div><h1>Klärungsfälle</h1><p>Zugängliche Konflikte aus Zuordnungsvorschlägen.</p></div>
       <button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Fälle aktualisieren</button></header>
     <p>Beanspruchen und Zurückstellen dokumentieren die Bearbeitung. Die fachliche Sperre bleibt bestehen.</p>
-    <div className="max-w-sm space-y-2"><label htmlFor="exception-filter">Bearbeitungsstand</label>
+    <div className="max-w-sm select-caption-stack"><label htmlFor="exception-filter">Bearbeitungsstand</label>
       <Select id="exception-filter" className="w-full select-padded" value={workflow}
         onChange={event => { setWorkflow(event.target.value as ExceptionWorkflow | ''); setCursor(undefined); }}>
         <option value="open">Offen</option><option value="snoozed">Zurückgestellt</option><option value="completed">Abgeschlossen</option><option value="">Alle</option>

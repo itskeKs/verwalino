@@ -281,9 +281,9 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
       <DialogDescription>{user.display_name || "Ohne Namen"} · {user.email}</DialogDescription>
       <form onSubmit={submit}>
         {error && <p role="alert" className="error-text">{error}</p>}
-        <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
+        <fieldset disabled={saving} className={mode === "edit" ? "select-caption-column" : undefined} style={{ border: 0, padding: 0 }}>
           {mode === "edit" ? <>
-            <label className="select-caption-row mr-[8px]">Rolle<Select value={role} disabled={self} onChange={event => {
+            <label className="select-caption-row">Rolle<Select value={role} disabled={self} onChange={event => {
               const value = event.target.value;
               if (isUserRole(value)) setRole(value);
             }}>
