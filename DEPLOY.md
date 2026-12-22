@@ -422,12 +422,16 @@ This optional key is read from the API process environment:
 It is not a `.env.selfhost` key, and neither `docker-compose.prod.yml` nor `infra/docker-compose.yml`
 forwards it: a custom deployment passes it to the API container itself, like `HV_DIAGNOSTICS_DIR`.
 
-Signing out ends only the presented session. The database remembers a sign-out for the
-ceiling after the cookie's issue, 30 days, not for the maximum age in force at that moment,
-so raising `HV_SESSION_MAX_AGE_SECONDS` later revives no cookie that was signed out on this
-build or a later one, and the retention does not change with the value (one row of about
-100 bytes per sign-out). A sign-out made on an earlier build (v0.5.1 and before) was
-remembered only for the maximum age of that time plus five minutes, and its row may already be
+Signing out ends only the presented session. A validly signed session cookie up to 30 days
+old is accepted by the sign-out regardless of `HV_SESSION_MAX_AGE_SECONDS` at that moment,
+and the sign-out is recorded unless the user no longer exists or the organization is being
+erased (such sessions cannot authenticate anyway). Authentication continues to follow the
+value in force. A recorded sign-out is kept for at least 30 days plus five minutes after the
+cookie's issue, so raising the value (including restoring it after a temporary reduction)
+revives no cookie that was signed out on this build or a later one.
+The retention does not change with the value (one row of about 100 bytes per sign-out).
+A sign-out made on an earlier build (v0.5.1 and before) was remembered only for the maximum
+age of that time plus five minutes, and its row may already be
 gone: do not raise the value within 30 days of the upgrade. Rotating `SESSION_SECRET` instead is
 not a remedy, see [Rotating the session secret](#rotating-the-session-secret). See
 [architecture 4.3](docs/architecture.md#43-loginsession-approach-recommendation-decision) and
