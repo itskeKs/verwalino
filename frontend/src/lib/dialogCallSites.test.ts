@@ -20,15 +20,26 @@ const inlineDialogs = {
   "../components/PreviousPlan.tsx": "The inline confirmation needs a page-specific target (#1472).",
   "../components/DunningBatch.tsx": "The inline confirmation needs a page-specific target (#1472).",
 };
+const dialogRolePattern = /\brole\s*[:=]\s*(?:\{\s*)?["'`](?:alert)?dialog["'`]/g;
 
 it.each([
   { name: "direct dialog library imports", pattern: /["'`]@radix-ui\/react-dialog["'`]/g, allowed: libraryImports },
   { name: "native dialog elements", pattern: /<dialog\b/g, allowed: nativeDialogs },
-  { name: "hand-made dialog roles", pattern: /\brole\s*=\s*(?:\{\s*)?["'`]dialog["'`]/g, allowed: inlineDialogs },
+  { name: "hand-made dialog roles", pattern: dialogRolePattern, allowed: inlineDialogs },
 ])("permits only the documented $name", ({ pattern, allowed }) => {
   const occurrences = Object.entries(sources).flatMap(([path, source]) =>
     Array.from(source.matchAll(pattern), () => path));
   expect(occurrences.sort()).toEqual(Object.keys(allowed).sort());
+});
+
+it.each([
+  '<div role="dialog" />',
+  '<div role="alertdialog" />',
+  "<div role={'alertdialog'} />",
+  "{ role: 'dialog' }",
+  '{ role: "alertdialog" }',
+])("detects a hand-made dialog in %s", source => {
+  expect([...source.matchAll(dialogRolePattern)]).toHaveLength(1);
 });
 
 it("scans the application sources", () => {

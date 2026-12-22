@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
@@ -10,7 +10,7 @@ function Rows({ onCloseAutoFocus, conditional = false }: { onCloseAutoFocus?: (e
   return <main>
     <h1>Konten</h1>
     <div><button onClick={() => setOpen(true)}>Bearbeiten</button></div>
-    {secondRow !== "removed" && <div><button disabled={secondRow === "disabled"} onClick={() => setOpen(true)}>Bearbeiten</button></div>}
+    {secondRow !== "removed" && <div><button disabled={secondRow === "disabled"} onClick={() => setOpen(true)}><span>Bearbeiten</span></button></div>}
     <button>Weiter</button>
     {(!conditional || open) && <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
@@ -52,15 +52,86 @@ it.each(["Escape", "Abbrechen", "Schließen", "overlay", "Speichern"])("returns 
   expect(screen.getByRole("button", { name: "Weiter" })).toHaveFocus();
 });
 
+function DeferredDialog({ open, disabled = false, onCloseAutoFocus }: { open: boolean; disabled?: boolean; onCloseAutoFocus?: (event: Event) => void }) {
+  return <main>
+    <h1>Konten</h1>
+    <button disabled={disabled}>Bearbeiten</button>
+    <Dialog open={open}>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogTitle>Bearbeiten</DialogTitle>
+        <DialogDescription>Kontodaten ändern</DialogDescription>
+      </DialogContent>
+    </Dialog>
+  </main>;
+}
+
+it("remembers a keyboard opener disabled and blurred before the dialog mounts", async () => {
+  const { rerender } = render(<DeferredDialog open={false} />, { reactStrictMode: true });
+  const opener = screen.getByRole("button", { name: "Bearbeiten" });
+  opener.focus();
+  rerender(<DeferredDialog open={false} disabled />);
+  // jsdom keeps focus on a newly disabled button and ignores its blur().
+  document.body.tabIndex = -1;
+  document.body.focus();
+  document.body.removeAttribute("tabindex");
+  expect(document.body).toHaveFocus();
+  rerender(<DeferredDialog open disabled />);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  rerender(<DeferredDialog open={false} />);
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
+it("returns focus to the clicked control even when clicking did not focus it", async () => {
+  const user = userEvent.setup();
+  render(<Rows />, { reactStrictMode: true });
+  const [first, second] = screen.getAllByRole("button", { name: "Bearbeiten" });
+  const headingFocus = vi.spyOn(screen.getByRole("heading", { name: "Konten" }), "focus");
+  first.focus();
+  first.blur();
+  const label = within(second).getByText("Bearbeiten");
+  fireEvent.pointerDown(label);
+  fireEvent.click(label);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(second).toHaveFocus());
+  expect(headingFocus).not.toHaveBeenCalled();
+});
+
+it("returns focus to the opener after clicking inside the dialog", async () => {
+  const user = userEvent.setup();
+  render(<Rows />, { reactStrictMode: true });
+  const { second, dialog } = await openSecondRow(user);
+  await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(second).toHaveFocus());
+});
+
+it.each([false, true])("forgets the opener after closing (caller cancels autofocus: %s)", async cancelClose => {
+  const onClose = vi.fn((event: Event) => { if (cancelClose) event.preventDefault(); });
+  const { rerender } = render(<DeferredDialog open={false} onCloseAutoFocus={onClose} />, { reactStrictMode: true });
+  const opener = screen.getByRole("button", { name: "Bearbeiten" });
+  opener.focus();
+  rerender(<DeferredDialog open onCloseAutoFocus={onClose} />);
+  rerender(<DeferredDialog open={false} onCloseAutoFocus={onClose} />);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  if (!cancelClose) expect(opener).toHaveFocus();
+  opener.blur();
+  expect(document.body).toHaveFocus();
+  rerender(<DeferredDialog open />);
+  rerender(<DeferredDialog open={false} />);
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Konten" })).toHaveFocus());
+});
+
 it.each(["Entfernen", "Deaktivieren"])("focuses the main heading when the opener is unavailable after %s", async action => {
   const user = userEvent.setup();
   render(<Rows />, { reactStrictMode: true });
+  const heading = screen.getByRole("heading", { name: "Konten" });
+  const headingFocus = vi.spyOn(heading, "focus");
   const { dialog } = await openSecondRow(user);
   await user.click(within(dialog).getByRole("button", { name: action }));
   expect(dialog).not.toBeInTheDocument();
-  const heading = screen.getByRole("heading", { name: "Konten" });
   await waitFor(() => expect(heading).toHaveFocus());
   expect(heading).toHaveAttribute("tabindex", "-1");
+  expect(headingFocus).toHaveBeenCalledWith({ preventScroll: true });
 });
 
 it("honors a caller that cancels close autofocus", async () => {

@@ -174,11 +174,14 @@ fields a 3 px `ring/18` shadow with a primary border. Disabled controls use `opa
 `not-allowed`/`pointer-events-none`. Transitions are colour/shadow only and short (about 0.15 s). Dialogs do not
 animate: the `tailwindcss-animate` plugin is not installed (`plugins: []`), so `animate-in` and `fade-in` classes would do nothing.
 
-The shared dialog remembers the focused control when it opens. On dismissal or submission,
-focus returns to that same control if focus is still inside the closing dialog or has fallen
-back to the document body. If the control is gone, disabled or cannot take focus, the first
-`h1` in `main` receives focus with `tabindex="-1"`, outside the normal Tab order. The dialog
-respects a caller that cancels close autofocus or moves focus elsewhere.
+The shared dialog remembers the focused control outside the dialog when it opens. If focus
+has already fallen back to the document body, it remembers the most recent connected
+control focused or pressed with a pointer outside any dialog. On dismissal or submission,
+it returns focus to the remembered control when focus has fallen back to the document body.
+If the control is gone, disabled or cannot take focus, the first `h1` in `main` receives
+focus with `tabindex="-1"`, outside the normal Tab order and without scrolling the page.
+The dialog respects a caller that cancels close autofocus or moves focus elsewhere and
+forgets the remembered controls after closing.
 
 The task list right after „Bearbeiten“ of the second task was opened with Enter and closed with Escape,
 with synthetic data on the test database:
