@@ -28,6 +28,8 @@ function readOptions(select: HTMLSelectElement) {
 }
 
 const listGap = 8;
+const narrowViewport = 640;
+const narrowListMin = 200;
 
 function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   // Intersect the trigger with its clipping ancestors and the viewport. A
@@ -47,11 +49,6 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   return true;
 }
 
-function updateScrollCue(list: HTMLElement) {
-  list.dataset.moreAbove = String(list.scrollTop > 1);
-  list.dataset.moreBelow = String(list.scrollTop + list.clientHeight < list.scrollHeight - 1);
-}
-
 function positionList(button: HTMLButtonElement, list: HTMLElement) {
   const rect = button.getBoundingClientRect();
   if (!triggerVisible(button, rect)) return false;
@@ -59,7 +56,10 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   list.style.fontFamily = font.fontFamily;
   list.style.fontSize = font.fontSize;
   list.style.lineHeight = font.lineHeight;
-  list.style.minWidth = `${Math.min(rect.width, window.innerWidth - 16)}px`;
+  const room = window.innerWidth - 16;
+  list.style.minWidth = `${Math.min(rect.width, room)}px`;
+  // On a phone the list keeps the field's edges and wraps its rows instead of spilling past the card.
+  list.style.maxWidth = window.innerWidth <= narrowViewport ? `${Math.min(Math.max(rect.width, narrowListMin), room)}px` : "";
   const scrollTop = list.scrollTop;
   list.style.maxHeight = "20rem";
   const { width, height } = list.getBoundingClientRect();
@@ -70,7 +70,6 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   list.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
   list.style.top = `${flip ? rect.top - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
   list.scrollTop = scrollTop;
-  updateScrollCue(list);
   return true;
 }
 
@@ -267,7 +266,6 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       if (target.top < bounds.top) popup.scrollTop += target.top - bounds.top;
       if (target.bottom > bounds.bottom) popup.scrollTop += target.bottom - bounds.bottom;
     }
-    updateScrollCue(popup);
   }, [open, active, uid, snapshot.options]);
 
   function handleKey(event: KeyboardEvent<HTMLButtonElement>) {
@@ -410,7 +408,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         }
       }}>{children}</select>
     {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
-      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()} onScroll={event => updateScrollCue(event.currentTarget)}>
+      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
       {snapshot.options.map((option, index) => {
         if (option.group === -1) return renderOption(option);
         if (snapshot.options[index - 1]?.group === option.group) return null;

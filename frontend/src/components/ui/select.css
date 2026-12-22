@@ -17,7 +17,7 @@ td > .ui-select {
   pointer-events: none;
   /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
      field gets a fixed cushion: the widest option never touches the app's arrow. */
-  margin-inline-end: 12px;
+  margin-inline-end: 16px;
 }
 
 .ui-select-trigger {
@@ -157,34 +157,6 @@ td > .ui-select {
 }
 @supports not selector(::-webkit-scrollbar) {
   .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--card)); }
-}
-
-/* The fades remain visible with overlay scrollbars and disappear at each end. */
-.ui-select-list::before, .ui-select-list::after {
-  content: "";
-  display: block;
-  position: sticky;
-  height: 12px;
-  z-index: 1;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-.ui-select-list::before {
-  top: 0;
-  margin-bottom: -12px;
-  background: linear-gradient(hsl(var(--foreground) / .18), transparent);
-}
-
-.ui-select-list::after {
-  bottom: 0;
-  margin-top: -12px;
-  background: linear-gradient(transparent, hsl(var(--foreground) / .18));
-}
-
-.ui-select-list[data-more-above="true"]::before,
-.ui-select-list[data-more-below="true"]::after {
-  visibility: visible;
 }
 
 .ui-select-group {

@@ -379,18 +379,20 @@ describe("shared select", () => {
     expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 
-  it("exposes overflow cues at the edges with more rows", () => {
+  it("keeps the field's edges on a phone and the widest row on a desktop", () => {
     render(<Select aria-label="Haus">{options}</Select>);
-    key("Enter");
-    const list = screen.getByRole("listbox");
-    Object.defineProperties(list, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
-    fireEvent.scroll(list);
-    expect(list).toHaveAttribute("data-more-below", "true");
-    expect(list).toHaveAttribute("data-more-above", "false");
-    list.scrollTop = 200;
-    fireEvent.scroll(list);
-    expect(list).toHaveAttribute("data-more-above", "true");
-    expect(list).toHaveAttribute("data-more-below", "false");
+    vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(36, 40, 288, 44));
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 360;
+      key("Enter");
+      expect(screen.getByRole("listbox").style.maxWidth).toBe("288px");
+      window.innerWidth = 1280;
+      fireEvent(window, new Event("resize"));
+      expect(screen.getByRole("listbox").style.maxWidth).toBe("");
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   it("forwards focus to the visible button", () => {
