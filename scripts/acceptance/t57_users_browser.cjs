@@ -8,6 +8,7 @@
  * Author verification: node --check ONLY. Parent owns browser run and evidence.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -46,9 +47,9 @@ async function checkedJSON(response, expected = 200) {
 }
 async function selectId(scope, name, id) {
   const select = scope.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `Observed ${name} option ${id} required`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 let browser;
 const contexts = [], errors = [], consoles = [], observed401 = [], writes = [], permittedWrites = [];
@@ -262,7 +263,7 @@ async function login(state, who, secret, status = 200) {
     await create.getByPlaceholder('E-Mail *', { exact: true }).fill(email);
     await create.getByPlaceholder('Name', { exact: true }).fill(displayName);
     await create.getByPlaceholder('Startpasswort *', { exact: true }).fill(password);
-    await create.getByRole('combobox').selectOption('CLERK');
+    await choose(create.getByRole('combobox'), 'CLERK');
     const user = await uiWrite(admin, 'POST', '/api/users', { email, password, display_name: displayName, role: 'CLERK' },
       () => button(create, 'Benutzer anlegen').click(), 201);
     assert.ok(user.id); assert.equal(user.role, 'CLERK'); assert.equal(user.is_active, true);
@@ -347,14 +348,14 @@ async function login(state, who, secret, status = 200) {
     let row = await rowAfterReload(admin, true);
     const beforeCancel = writes.length;
     let dialog = await openDialog(row, 'Benutzer bearbeiten');
-    await dialog.getByRole('combobox', { name: 'Rolle', exact: true }).selectOption('READ_ONLY'); await field(dialog, 'Aktiv').uncheck();
+    await choose(dialog.getByRole('combobox', { name: 'Rolle', exact: true }), 'READ_ONLY'); await field(dialog, 'Aktiv').uncheck();
     await field(dialog, `Deaktivierung bestätigen: ${email} verliert den Zugang.`).check();
     await button(dialog, 'Abbrechen').click(); await dialog.waitFor({ state: 'hidden' });
     dialog = await openDialog(row, 'Passwort zurücksetzen'); await field(dialog, 'Neues Passwort').fill(newPassword);
     await button(dialog, 'Abbrechen').click(); await dialog.waitFor({ state: 'hidden' });
     row = await rowAfterReload(admin, true); assert.equal(writes.length, beforeCancel, 'Cancel/confirmation are write-free');
     await unchanged('CLERK', true);
-    dialog = await openDialog(row, 'Benutzer bearbeiten'); await dialog.getByRole('combobox', { name: 'Rolle', exact: true }).selectOption('READ_ONLY');
+    dialog = await openDialog(row, 'Benutzer bearbeiten'); await choose(dialog.getByRole('combobox', { name: 'Rolle', exact: true }), 'READ_ONLY');
     const changed = await uiWrite(admin, 'PATCH', userPath, { role: 'READ_ONLY' }, () => button(dialog, 'Änderungen speichern').click(), 200);
     assert.deepEqual(changed, { ...user, role: 'READ_ONLY' }); await dialog.waitFor({ state: 'hidden' });
     row = await rowAfterReload(admin, true, 'READ_ONLY'); await unchanged('READ_ONLY', true);

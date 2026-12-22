@@ -208,7 +208,7 @@ export function OpenItemsPage() {
       {/* Period selection */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Zeitraum wählen</h2>
-        <fieldset disabled={querying} className="form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
+        <fieldset disabled={querying} className="form-grid select-caption-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
           <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
           <label>
             Zeitraum von *

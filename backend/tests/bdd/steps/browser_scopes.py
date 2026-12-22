@@ -7,6 +7,7 @@ from pytest_bdd import given, then, when
 
 from tests.bdd.steps.browser_common import (
     button,
+    choose,
     expect_reply_replay,
     field,
     lose_first_committed_reply,
@@ -46,7 +47,7 @@ def create_scope(browser_world):
         await field(page, "Objekte durchsuchen").fill(home["name"])
         await browser_world.select("Objekt", home["id"])
         await field(page, "Bezeichnung").fill(browser_world.world.data["scope_label"])
-        await page.get_by_role("combobox", name="Verwaltungsart", exact=True).select_option("MIET")
+        await choose(page.get_by_role("combobox", name="Verwaltungsart", exact=True), "MIET")
         await field(page, "Gültig ab").fill("2025-01-01")
         state = {"count": 0}
         handler = lose_first_committed_reply(page, state, "/api/accounting-scopes", "Gespeichert, Antwort unterbrochen")

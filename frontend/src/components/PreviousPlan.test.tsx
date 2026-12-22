@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -24,7 +25,7 @@ function app(props = properties) { return <AuthCtx.Provider value={auth}><Memory
 async function open() { fireEvent.click(screen.getByRole("button", { name: "Plan aus Vorjahres-Ist" })); await screen.findByText(/Nur ein Vorschlag/); }
 async function select() {
   await open();
-  fireEvent.change(screen.getByLabelText("Objekt für Vorjahresplan"), { target: { value: "p" } });
+  chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "p");
   fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2027" } });
 }
 async function preview() { await select(); fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })); await screen.findByDisplayValue("7.000,00"); }
@@ -37,11 +38,11 @@ it("starts closed without requests and hides the flow for readers", () => {
 });
 it("uses separate read/prepare WEG scope groups and explicit preview", async () => {
   render(app()); await select(); expect(post).not.toHaveBeenCalled();
-  expect(screen.queryByRole("option", { name: "Miet Haus" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { hidden: true, name: "Miet Haus" })).not.toBeInTheDocument();
   const read = within(screen.getByRole("group", { name: "Vorjahres-Ist (Lesekreis)" })).getByLabelText("scope-read");
   const prepare = within(screen.getByRole("group", { name: "Neuer Plan (Vorbereitungskreis)" })).getByLabelText("scope-prepare");
   expect(read).toHaveAttribute("data-property", "p"); expect(prepare).toHaveAttribute("data-kind", "WEG");
-  fireEvent.change(read, { target: { value: "prior" } }); fireEvent.change(prepare, { target: { value: "future" } });
+  chooseOption(read, "prior"); chooseOption(prepare, "future");
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
   await screen.findByDisplayValue("7.000,00");
   expect(post.mock.calls[0][1]).toEqual({ property_id: "p", plan_year: 2027, source_accounting_scope_id: "prior", accounting_scope_id: "future" });
@@ -82,8 +83,8 @@ it.each(["2027.5", "1", "9999", ""])("blocks noninteger/out of range year %s", a
 it.each(["year", "property", "read", "prepare", "validity", "props"])("invalidates proposal on %s changes", async change => {
   const view = render(app()); await preview();
   if (change === "year") fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2028" } });
-  if (change === "property") fireEvent.change(screen.getByLabelText("Objekt für Vorjahresplan"), { target: { value: "m" } });
-  if (change === "read" || change === "prepare") fireEvent.change(screen.getByLabelText(`scope-${change}`), { target: { value: "future" } });
+  if (change === "property") chooseOption(screen.getByLabelText("Objekt für Vorjahresplan"), "m");
+  if (change === "read" || change === "prepare") chooseOption(screen.getByLabelText(`scope-${change}`), "future");
   if (change === "validity") fireEvent.click(screen.getByText("invalidate-read"));
   if (change === "props") view.rerender(app(properties.filter(p => p.id !== "p")));
   expect(screen.queryByDisplayValue("7.000,00")).not.toBeInTheDocument(); expect(post).toHaveBeenCalledTimes(1);
@@ -104,9 +105,9 @@ it("blocks unknown policy and requires both scopes under scoped policy", async (
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
   get.mockResolvedValueOnce({ requires_accounting_scope: true }); fireEvent.click(screen.getByText("Berechtigung erneut prüfen"));
   await act(async () => {}); expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("scope-read"), { target: { value: "prior" } });
+  chooseOption(screen.getByLabelText("scope-read"), "prior");
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("scope-prepare"), { target: { value: "future" } });
+  chooseOption(screen.getByLabelText("scope-prepare"), "future");
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeEnabled();
 });
 it.each(["year", "unmount", "session"])("ignores late preview after %s", async change => {

@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -34,14 +35,14 @@ describe('UsersPage error boundaries', () => {
     await user.type(screen.getByLabelText('E-Mail *'), 'team-audit@example.invalid');
     await user.type(screen.getByLabelText('Name'), 'Katharina Muster-Beispielhausen');
     await user.type(screen.getByLabelText('Startpasswort *'), 'SyntheticPassword123!');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Rolle' }), 'READ_ONLY');
+    chooseOption(screen.getByRole('combobox', { name: 'Rolle' }), 'READ_ONLY');
     await user.click(screen.getByRole('button', { name: /^Benutzer anlegen$/ }));
     expect(await screen.findByText(error.message, { exact: true })).toBeVisible();
     expect(createUser).toHaveBeenCalledExactlyOnceWith('team-audit@example.invalid', 'SyntheticPassword123!', 'Katharina Muster-Beispielhausen', 'READ_ONLY');
     expect(screen.getByLabelText('E-Mail *')).toHaveValue('team-audit@example.invalid');
     expect(screen.getByLabelText('Name')).toHaveValue('Katharina Muster-Beispielhausen');
     expect(screen.getByLabelText('Startpasswort *')).toHaveValue('SyntheticPassword123!');
-    expect(screen.getByRole('combobox', { name: 'Rolle' })).toHaveValue('READ_ONLY');
+    expect(nativeSelect(screen.getByRole('combobox', { name: 'Rolle' }))).toHaveValue('READ_ONLY');
     expect(screen.getByRole('button', { name: /^Benutzer anlegen$/ })).toBeEnabled();
   });
 
@@ -71,7 +72,7 @@ describe('user creation', () => {
     await user.tab(); expect(password).toHaveFocus();
     await user.keyboard('SyntheticPassword123!');
     await user.tab(); expect(role).toHaveFocus();
-    await user.selectOptions(role, 'READ_ONLY');
+    chooseOption(role, 'READ_ONLY');
     for (const label of ['E-Mail *', 'Name', 'Startpasswort *', 'Rolle']) {
       expect(within(form).getByText(label, { exact: true })).toBeVisible();
     }
@@ -84,7 +85,7 @@ describe('user creation', () => {
     }
     await act(async () => resolve());
     expect(email).toHaveValue(''); expect(name).toHaveValue(''); expect(password).toHaveValue('');
-    expect(role).toHaveValue('CLERK');
+    expect(nativeSelect(role)).toHaveValue('CLERK');
     expect(screen.getByRole('button', { name: 'Benutzer anlegen' })).toBeEnabled();
   });
 
@@ -185,6 +186,20 @@ it('returns focus to the second user edit action after dismissal', async () => {
   await user.keyboard('{Enter}');
   const dialog = screen.getByRole('dialog', { name: 'Benutzer bearbeiten' });
   expect(within(dialog).getByText(/Eva · eva@example.invalid/)).toBeVisible();
+  const role = within(dialog).getByRole('combobox', { name: 'Rolle' });
+  const toggle = within(dialog).getByRole('checkbox', { name: 'Aktiv' });
+  const submit = within(dialog).getByRole('button', { name: 'Änderungen speichern' });
+  const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' });
+  expect(role.closest('.select-caption-row')).toBeInTheDocument();
+  for (const control of [toggle, submit, cancel]) {
+    expect(control.closest('.select-caption-column, .select-caption-row, .select-caption-grid, .select-caption-stack')).toBeNull();
+  }
+  await user.click(toggle);
+  const confirmation = within(dialog).getByRole('checkbox', { name: /Deaktivierung bestätigen/ });
+  expect(confirmation.closest('.select-caption-column, .select-caption-row, .select-caption-grid, .select-caption-stack')).toBeNull();
+  expect(submit).toBeDisabled();
+  await user.click(confirmation);
+  expect(submit).toBeEnabled();
   await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(opener).toHaveFocus());

@@ -29,7 +29,7 @@ from app.core.security import (
     create_session_token,
     hash_password,
     normalize_email,
-    read_session_token,
+    read_session_token_for_sign_out,
     validate_new_password,
     verify_password,
 )
@@ -381,11 +381,12 @@ async def current_session(request: Request, auth: AuthContext = Depends(get_curr
 async def logout(request: Request, response: Response, background: BackgroundTasks):
     """End the presented session on the server, then clear the cookie (issue #741).
 
-    Idempotent and public like before: a missing, malformed, foreign-signed or expired cookie names no session and is
-    answered 204 as well, and so is a second sign-out of the same session. A failure to record the revocation is
-    not hidden: the answer is an error and the cookie stays, so the user is never told a session ended that did not.
+    Idempotent and public: a missing or unusable cookie (malformed, foreign-signed, future-dated or older than
+    the 30-day ceiling) names no session and is answered 204 as well, and so is a second sign-out of the same
+    session. A failure to record the revocation is not hidden: the answer is an error and the cookie stays,
+    so the user is never told a session ended that did not.
     """
-    session_token = read_session_token(request.cookies.get(settings.session_cookie_name) or "")
+    session_token = read_session_token_for_sign_out(request.cookies.get(settings.session_cookie_name) or "")
     if session_token is not None:
         async with get_session_factory()() as session:
             async with session.begin():

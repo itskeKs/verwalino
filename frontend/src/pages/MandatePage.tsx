@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Mandate -- Verwaltungsmandate (Verwalteraufträge) der Organisation.
  *
@@ -109,10 +110,10 @@ export function MandatePage() {
           <CardContent className="p-5">
             <h2>Neues Mandat anlegen</h2>
             {formError && <p className="error-text">{formError}</p>}
-            <form onSubmit={handleSubmit} className="form-grid">
+            <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
               <label>
                 Art des Mandats *
-                <select
+                <Select
                   required
                   value={form.mandate_type}
                   onChange={(e) =>
@@ -125,7 +126,7 @@ export function MandatePage() {
                   <option value="WEG">WEG-Verwaltung</option>
                   <option value="MIET">Mietverwaltung</option>
                   <option value="SEV">Sondereigentumsverwaltung (SEV)</option>
-                </select>
+                </Select>
               </label>
               <label>
                 Bezeichnung

@@ -12,7 +12,7 @@ from app.models.user import User
 from app.models.membership import Membership
 from app.core.security import hash_password
 from tests.conftest import _api_test_client
-from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, sign_in_identity
+from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose, native, sign_in_identity
 from tests.bdd.steps.browser_setup import create
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -79,7 +79,7 @@ async def follow_hint(browser_world, kind, width):
     await b.visit(f"/objekte/{d['profile_property']['id']}/einheiten/{d['profile_unit']['id']}")
     action, select, role = labels(kind)
     await button(page, action).click()
-    await expect(page.get_by_role('combobox', name=select, exact=True).locator('option')).to_have_count(1)
+    await expect((await native(page.get_by_role('combobox', name=select, exact=True))).locator('option')).to_have_count(1)
     hint = page.get_by_text('Noch keine Person als', exact=False)
     await page.get_by_role('combobox', name=select, exact=True).scroll_into_view_if_needed()
     if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
@@ -106,7 +106,7 @@ async def return_to_unit(browser_world, kind):
     action, select, _ = labels(kind)
     await button(page, action).click()
     selection = page.get_by_role('combobox', name=select, exact=True)
-    await expect(selection.locator('option')).to_have_text(['-- wählen --', 'Anna Beispiel'])
+    await expect((await native(selection)).locator('option')).to_have_text(['-- wählen --', 'Anna Beispiel'])
     await expect(page.get_by_text('Noch keine Person als', exact=False)).to_have_count(0)
-    await selection.select_option(label='Anna Beispiel')
-    assert await selection.input_value()
+    await choose(selection, label='Anna Beispiel')
+    assert await (await native(selection)).input_value()

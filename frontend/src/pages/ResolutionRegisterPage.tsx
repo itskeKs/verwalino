@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Resolution register page -- Beschluss-Sammlung (read-only per GoBD/§24 VII).
  *
@@ -173,11 +174,11 @@ export function ResolutionRegisterPage() {
           flexWrap: "wrap",
         }}
       >
-        <select
+        <Select
           aria-label="Objektfilter"
           value={propertyFilter}
           onChange={(e) => setFilter("property_id", e.target.value)}
-          style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
+          className="compact-filter"
         >
           <option value="">-- WEG-Objekt wählen --</option>
           {wegProperties.map((p) => (
@@ -185,7 +186,7 @@ export function ResolutionRegisterPage() {
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {/* GoBD/§24 VII notice */}

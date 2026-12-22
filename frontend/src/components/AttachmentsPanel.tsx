@@ -1,3 +1,4 @@
+import { Select } from "./ui/select";
 import { formatDate } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from "../lib/uploads";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -164,15 +165,15 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
     <h2 id={headingId}>Dokumente</h2>
     <p>Originale bleiben erhalten. Archivieren löscht keine Datei. Maximal {formatUploadLimit(maxUploadBytes)} je Dokument.</p>
     {status && <p role="status">{status}</p>}
-    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className="form-grid">
+    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className={`form-grid ${propertyId ? "" : "select-caption-grid"}`}>
       {!propertyId && <>
-        <label>Objekt *<select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
+        <label>Objekt *<Select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
           if (mutationLock.current) return;
           setSelectedProperty(e.target.value); setUploadError(null); setStatus(null);
         }}>
           <option value="">Bitte Objekt auswählen</option>
           {properties.map((property) => <option key={property.id} value={property.id}>{[property.name, property.street, [property.zip_code, property.city].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</option>)}
-        </select></label>
+        </Select></label>
         {propertiesLoading && <p role="status">Lade Objekte…</p>}
         {propertiesError && <div role="alert">{propertiesError} <button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div>}
         {!propertiesLoading && !propertiesError && properties.length === 0 && <p>Keine zugänglichen Objekte für den Upload vorhanden.</p>}

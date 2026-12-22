@@ -9,7 +9,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
 from tests.bdd.steps.browser_bank import return_to_transactions, review_transaction
-from tests.bdd.steps.browser_common import button, field, german_date, list_until_visible
+from tests.bdd.steps.browser_common import button, choose, field, german_date, list_until_visible, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
 
@@ -155,7 +155,7 @@ def save_named_pages(browser_world, width, request):
 
         b.observe_bank_save(request.config, width)
         await b.visit(f"/bankkonten/{d['account']['id']}/umsaetze")
-        await field(page, 'Status').select_option('')
+        await choose(field(page, 'Status'), '')
         row = page.get_by_role('row').filter(has=page.get_by_text('Warmmiete Januar 2026', exact=True))
         dossier = await review_transaction(page, row)
         await save(button(dossier, 'Vorschlag übernehmen'), '/api/bank-transactions', 'Umsatz zugeordnet.', page.get_by_role('table', include_hidden=True))
@@ -207,7 +207,7 @@ def assign_imported_statement(browser_world, width, request):
             await expect(action).to_be_in_viewport()
         await button(dossier, 'Aufteilen').click()
         dialog = page.get_by_role('dialog', name='Umsatz aufteilen', exact=True)
-        await expect(dialog.get_by_label('Mietvertrag', exact=True).first.locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
+        await expect((await native(dialog.get_by_role('combobox', name='Mietvertrag', exact=True).first)).locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
         while await dialog.get_by_role('button', name='Zeile entfernen', exact=True).count() > 1:
             await dialog.get_by_role('button', name='Zeile entfernen', exact=True).last.click()
         await b.select('Zahlungstyp', 'KALTMIETE', dialog)
@@ -222,7 +222,7 @@ def assign_imported_statement(browser_world, width, request):
         await expect(confirmation).to_be_focused()
         await expect(confirmation).to_contain_text('05.03.2026 · Synthetischer Absender · 700,00 €')
         await expect(confirmation.get_by_role('link', name='Kaltmiete · 700,00 €')).to_be_visible()
-        await expect(field(page, 'Status')).to_have_value('NEU')
+        await expect(await native(field(page, 'Status'))).to_have_value('NEU')
         assert '?import=1' in page.url
         if directory:
             image = directory / f'assignment-after-import-{width}.png'

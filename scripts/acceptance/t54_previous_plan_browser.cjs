@@ -5,6 +5,7 @@
  * Authored without commands/tests/browser execution; parent owns checks/run.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -41,14 +42,13 @@ async function json(response, status = 200) {
 }
 async function selectId(scope, label, id) {
   const control = scope.getByRole('combobox', { name: label, exact: true });
-  await eventually(async () => assert.ok((await control.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(control).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${label}: live option ${id} required`));
-  await control.selectOption(id);
+  await choose(control, id);
 }
 async function selectLabel(scope, label, text) {
   const control = field(scope, label);
-  await control.getByRole('option', { name: text, exact: true }).waitFor({ state: 'attached' });
-  await control.selectOption({ label: text });
+  await choose(control, { label: text });
 }
 function receiptPdf(code, amount) {
   const lines = ['T54 SYNTHETIC INVOICE - NOT A REAL CLAIM', `${prefix} ${code}`,
@@ -230,7 +230,7 @@ let browser;
       await page.getByRole('row').filter({ has: page.getByRole('cell', { name: filename, exact: true }) })
         .getByRole('link', { name: 'Details', exact: true }).click();
       await button(page, 'Kostenposition erstellen').click(); await selectId(page, 'Objekt *', property.id);
-      const option = field(page, 'Kategorie *').getByRole('option', { name: `${cat.code} ${cat.label}`, exact: true });
+      const option = carrier(field(page, 'Kategorie *')).getByRole('option', { includeHidden: true, name: `${cat.code} ${cat.label}`, exact: true });
       try { await option.waitFor({ state: 'attached' }); }
       catch (error) { throw new Error(`T54 setup blocked: ${cat.code} is unavailable in the actual invoice cost form. ERHALTUNGSRUECKLAGE must not be dropped or replaced. ${error.message}`); }
       assert.equal(await option.count(), 1, `${cat.code} MUST be available in actual invoice cost UI; reserve may not be skipped`);
@@ -306,7 +306,7 @@ let browser;
       const choices = await json(await waiting);
       assert.ok(choices.items.some(item => item.id === scope.id), `${capability}: explicit live scoped choice required`);
       await selectId(group, 'Abrechnungskreis', scope.id);
-      assert.equal(await field(group, 'Abrechnungskreis').inputValue(), scope.id);
+      assert.equal(await carrier(field(group, 'Abrechnungskreis')).inputValue(), scope.id);
       assert.ok(scopeQueries.slice(start).some(url => url.searchParams.get('capability') === capability
         && url.searchParams.get('property_id') === property.id && url.searchParams.get('q') === scope.label));
     }
@@ -318,8 +318,8 @@ let browser;
     await button(panel(), 'Plan aus Vorjahres-Ist').click();
     await selectId(panel(), 'Objekt für Vorjahresplan', property.id); await field(panel(), 'Zieljahr').fill('2027');
     await chooseScope(readGroup(), source, 'read'); await chooseScope(prepareGroup(), target, 'prepare');
-    assert.equal(await field(readGroup(), 'Abrechnungskreis').inputValue(), source.id);
-    assert.equal(await field(prepareGroup(), 'Abrechnungskreis').inputValue(), target.id);
+    assert.equal(await carrier(field(readGroup(), 'Abrechnungskreis')).inputValue(), source.id);
+    assert.equal(await carrier(field(prepareGroup(), 'Abrechnungskreis')).inputValue(), target.id);
     await eventually(async () => assert.equal(await button(panel(), 'Vorjahres-Ist prüfen').isEnabled(), true));
     assert.equal(previews.length, 0, 'No implicit preview while choosing scope/year');
     assert.deepEqual(writes, setupWrites);
@@ -372,7 +372,7 @@ let browser;
     await field(panel(), 'Zieljahr').fill('2027');
     assert.equal(await proposalPanel().count(), 0); assert.equal(previews.length, 1);
     const second = await preview(); assert.equal(second.source_digest, first.source_digest);
-    await field(readGroup(), 'Abrechnungskreis').selectOption('');
+    await choose(field(readGroup(), 'Abrechnungskreis'), '');
     await eventually(async () => assert.equal(await proposalPanel().count(), 0));
     assert.equal(await button(panel(), 'Plan aus Vorjahr anlegen').count(), 0);
     await selectId(readGroup(), 'Abrechnungskreis', source.id);
@@ -415,9 +415,9 @@ let browser;
         assert.equal(await editor.getByRole('combobox').count(), 2);
       });
       for (const [i, row] of adoptedRows.entries()) {
-        const control = field(editor, `Kategorie ${i + 1}`);
+        const control = carrier(field(editor, `Kategorie ${i + 1}`));
         assert.equal(await control.inputValue(), row.category_code);
-        assert.equal(await control.locator('option:checked').innerText(), `${row.category_code} ${row.label}`);
+        assert.equal(await control.locator('option:checked').textContent(), `${row.category_code} ${row.label}`);
         const canonical = categories.filter(cat => cat.code === row.category_code);
         assert.equal(canonical.length, 1); assert.equal(canonical[0].id, row.category_id, 'Visible code resolves to persisted canonical category UUID');
         const tr = control.locator('xpath=ancestor::tr');

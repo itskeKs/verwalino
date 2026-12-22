@@ -875,8 +875,9 @@ SHA-256 digest of the token id, never the token, in the tenant table
 primary key `(organization_id, token_digest)`, composite key to the user, RLS,
 lifecycle guard). The revocation is in the database (design rule 3), so it survives
 a restart and holds for every application process. A cookie that names no session
-(missing, malformed, signed with another secret, expired) and a second sign-out of
-the same session answer 204 as well; if the revocation cannot be written the answer
+(missing, malformed, signed with another secret, future-dated or older than the 30-day
+ceiling) and a second sign-out of the same session answer 204 as well; if the
+revocation cannot be written the answer
 is an error and the cookie stays, so the user is never told that a session ended
 that did not. `get_current_user` reads "revoked?" in the statement that already
 reads the deletion state and the confirmed factor, a lookup by the table's primary
@@ -891,10 +892,15 @@ no expiry of its own, it verifies while its age is within the maximum age in for
 *at the request*, so an operator who raises the maximum age (7200 to 86400) would
 revive every revoked token whose row was already gone. Issue #976 therefore fixes a
 ceiling, `SESSION_MAX_AGE_CEILING_SECONDS` (30 days, `core/config.py`): the setting
-is refused above it at start-up, and `expires_at` is the token's issue plus the
-ceiling plus a fixed five-minute clock margin (`REVOCATION_RETENTION`,
-`core/security.py`), whatever maximum age was in force at the sign-out. The
-database keeps a sign-out for that long: one row of about 100 bytes, so an
+is refused above it at start-up. Issue #1365 uses two verification windows:
+`read_session_token` and `decode_session_token` verify tokens for authentication
+from issue through the configured maximum age, while `read_session_token_for_sign_out`
+verifies tokens from issue through the ceiling. Both windows include their upper
+boundary and require the same signature and claims. A sign-out can therefore revoke
+a session even during a temporary reduction of the configured maximum age.
+`expires_at` is the token's issue plus the ceiling plus a fixed five-minute clock
+margin (`REVOCATION_RETENTION`, `core/security.py`), whatever maximum age was in force
+at the sign-out. The database keeps a sign-out for that long: one row of about 100 bytes, so an
 organization with a thousand sign-outs a day holds about 30,000 rows. The cleanup
 is not part of the sign-out's transaction (the lifecycle guard trigger fires once
 per deleted row: 3.3 s for 100,000 expired rows). After the sign-out has committed
@@ -2040,6 +2046,8 @@ receive counts/deadlines; only operator maintenance can retrieve the complete
 retention-key list. [ADR-0012](adr/0012-gdpr-erasure-vs-gobd-retention.md) controls
 restriction versus anonymization. Immutable vouchers, originals and audit
 evidence plus required dependencies are retained, with hashes checked at erasure.
+Since revision 0250 (#1465), each pass raises both deadlines of every retained cost in
+`document_cost_link` to at least those of its source invoice, including extensions from replacements.
 The plan finds the retained entry of a child row by equality with the object of
 the child's primary key since revision 0233 (#296); up to 0232 it used JSON
 containment, which no index answers, so its time grew with the square of the

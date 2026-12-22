@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AuthCtx } from "../auth/useAuth";
@@ -12,9 +13,9 @@ function show(role = "CLERK") {
   return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><LettersPage /></AuthCtx.Provider>);
 }
 async function selectInputs() {
-  await screen.findByRole("option", { name: "Hinweis" });
-  fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "p1" } });
-  fireEvent.change(screen.getByLabelText("Vorlage *"), { target: { value: "t1" } });
+  await screen.findByRole("option", { hidden: true, name: "Hinweis" });
+  chooseOption(screen.getByLabelText("Objekt *"), "p1");
+  chooseOption(screen.getByLabelText("Vorlage *"), "t1");
   fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-21" } });
   await waitFor(() => expect(screen.getByRole("button", { name: "Briefe erstellen" })).toBeEnabled());
 }
@@ -47,9 +48,9 @@ it("requires explicit inputs and confirmation, then shows retained recipient PDF
   expect(link).toHaveAttribute("href", document.pdf_url); expect(link).toHaveAttribute("target", "_blank"); expect(link).toHaveAttribute("rel", "noopener noreferrer");
 });
 it.each(["READ_ONLY", "UNKNOWN"])("permits history and plaintext template viewing but no writes for %s", async role => {
-  show(role); await screen.findByRole("option", { name: "Hinweis" });
-  fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "p1" } });
-  fireEvent.change(screen.getByLabelText("Vorlage *"), { target: { value: "t1" } });
+  show(role); await screen.findByRole("option", { hidden: true, name: "Hinweis" });
+  chooseOption(screen.getByLabelText("Objekt *"), "p1");
+  chooseOption(screen.getByLabelText("Vorlage *"), "t1");
   expect(await screen.findByRole("link", { name: "PDF für Anna Mieter" })).toBeVisible();
   expect(screen.getByText(template.body)).toBeVisible();
   for (const name of ["Briefe erstellen", "Neue Vorlage", "Vorlage bearbeiten"]) expect(screen.queryByRole("button", { name })).toBeNull();
@@ -63,7 +64,7 @@ it("creates and updates saved templates without changing issued history", async 
   fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
   await waitFor(() => expect(letters.createLetterTemplate).toHaveBeenCalledWith({ name: "Neue Vorlage", subject: "Hallo {{mieter.name}}", body: "<b>Nur Text</b>" }));
   await waitFor(() => expect(screen.queryByLabelText("Vorlagenname *")).toBeNull());
-  fireEvent.change(screen.getByLabelText("Vorlage *"), { target: { value: "t1" } });
+  chooseOption(screen.getByLabelText("Vorlage *"), "t1");
   fireEvent.click(screen.getByRole("button", { name: "Vorlage bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Brieftext *"), { target: { value: "Geändert" } });
   fireEvent.click(screen.getByRole("button", { name: "Vorlage speichern" }));
@@ -103,7 +104,7 @@ it("locks issue inputs and duplicate clicks synchronously while busy", async () 
 it("ignores obsolete history after switching properties and retries a history error", async () => {
   let finish!: (value: typeof document[]) => void;
   vi.mocked(letters.listLetterDocuments).mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockRejectedValueOnce(new ApiError(403, "Kein Zugriff"));
-  show(); await selectInputs(); fireEvent.change(screen.getByLabelText("Objekt *"), { target: { value: "p2" } });
+  show(); await selectInputs(); chooseOption(screen.getByLabelText("Objekt *"), "p2");
   await screen.findByText("Kein Zugriff");
   await act(async () => finish([document]));
   expect(screen.queryByRole("link", { name: "PDF für Anna Mieter" })).toBeNull();

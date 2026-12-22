@@ -7,6 +7,7 @@
  * Accounts 1111/2222/3333/4444 are synthetic TEST identifiers, NOT tax advice.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -53,14 +54,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -283,8 +283,8 @@ let browser;
 
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function readDetail(pathname, uiPath) {
     await page.goto(base + uiPath);
@@ -396,7 +396,7 @@ let browser;
     await button(page, 'Kostenposition erstellen').click();
     await selectLabel(page, 'Objekt *', propertyName);
     await eventually(async () => {
-      const labels = (await field(page, 'Kategorie *').getByRole('option').allTextContents()).map(label => label.trim());
+      const labels = (await carrier(field(page, 'Kategorie *')).locator('option').allTextContents()).map(label => label.trim());
       const matches = labels.filter(label => /\bGrundsteuer\b/.test(label));
       assert.equal(matches.length, 1, `Exactly one canonical Grundsteuer category required: ${JSON.stringify(matches)}`);
       await selectLabel(page, 'Kategorie *', matches[0]);
@@ -470,7 +470,8 @@ let browser;
   const previewButton = () => button(ui, 'DATEV-Vorschau erstellen');
   const confirmation = () => ui.getByRole('checkbox', { name: /^Ich habe alle Kontenzuordnungen fachlich geprüft/ });
   const resultRegion = () => ui.getByRole('region', { name: 'Geprüfter DATEV-Buchungsstapel', exact: true });
-  for (const label of ['Kontenrahmen *', 'Wirtschaftsjahresbeginn *', 'Beraternummer *',
+  assert.equal(await carrier(field(ui, 'Kontenrahmen *')).inputValue(), '');
+  for (const label of ['Wirtschaftsjahresbeginn *', 'Beraternummer *',
     'Mandantennummer *', 'Sachkontenlänge *']) {
     assert.equal(await field(ui, label).inputValue(), '', `${label}: no implicit configuration`);
   }
@@ -480,8 +481,8 @@ let browser;
   await field(ui, 'Zeitraum von *').fill('2026-01-01');
   await field(ui, 'Zeitraum bis *').fill('2026-03-31');
   await field(ui, 'Abrechnungskreis suchen').fill(scopeName);
-  await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-  assert.equal(await field(ui, 'Abrechnungskreis').inputValue(), scope.id);
+  await selectLabel(ui, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+  assert.equal(await carrier(field(ui, 'Abrechnungskreis')).inputValue(), scope.id);
   assert.ok(scopeChoices.some(url => url.searchParams.get('capability') === 'export'
     && url.searchParams.get('property_id') === property.id), 'DATEV selector requires object-bound EXPORT scopes');
   assert.equal(exportRequests.length, 0, 'No blind report request on navigation or selection');

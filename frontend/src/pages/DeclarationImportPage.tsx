@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { DeclarationImportStatus, DeclarationImportTarget } from "../components/declarations/DeclarationImportStatus";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
 import { useMeldungen } from "../components/meldungen/useMeldungen";
@@ -451,7 +452,7 @@ export function DeclarationImportPage() {
           <div className="declaration-document-list" aria-label="Ausgewählte Dokumente">
             {documents.map((document, index) => (
               <article key={document.localId} className="declaration-document-item">
-                <div className="declaration-document-main">
+                <div className="select-caption-grid declaration-document-main">
                   <label>
                     Dokumenttitel
                     <input
@@ -463,7 +464,7 @@ export function DeclarationImportPage() {
                   </label>
                   <label>
                     Dokumenttyp
-                    <select
+                    <Select
                       aria-label="Dokumenttyp"
                       value={document.role}
                       disabled={document.status !== "uploaded" || !draftEditable}
@@ -473,7 +474,7 @@ export function DeclarationImportPage() {
                       <option value="AMENDMENT">Nachtrag</option>
                       <option value="ANNEX">Anlage</option>
                       <option value="OTHER">Sonstiges</option>
-                    </select>
+                    </Select>
                   </label>
                 </div>
                 <p className="empty-hint" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
