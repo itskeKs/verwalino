@@ -156,8 +156,8 @@ class HausgeldBookingService:
                 raise _error(409, "HAUSGELD_MONTH_DRAFT",
                              f"Für Einheit {numbers[key[0]]} gibt es zum Monat {key[2]:02d}/{key[1]} einen "
                              "Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, "
-                             "weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung wird "
-                             "zuerst die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über "
+                             "weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung werden "
+                             "zuerst offene Rückzahlungen und dann die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über "
                              "„Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen "
                              "Sie den Monat hier.")
             if offer[key].draft:

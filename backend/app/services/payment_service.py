@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import uuid
 from calendar import monthrange
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from functools import cache
 from enum import StrEnum
+from functools import cache
+from types import MappingProxyType
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -48,7 +50,7 @@ from app.engine.reserve_ledger import hausgeld_paid_month
 from app.engine.rounding import distribute_amount
 from app.engine.unit_account import (
     HausgeldPlanAmbiguous, KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_input, credit_to_units,
-    needs_allocation,
+    needs_allocation, settle_unit,
     unit_account as engine_unit_account, unit_expected_charges,
 )
 from app.engine.mietkonto import (
@@ -301,12 +303,13 @@ class HausgeldDraft(NamedTuple):
 
 class PropertyCredits(NamedTuple):
     """What the unit accounts of one property read: its booked owner payments with their credits (`credit_to_units`),
-    the uncorrected ownership rows of all its units and the levy claims per unit."""
+    the ownership history, levy allocations and the claims walked per unit."""
 
     payments: dict[uuid.UUID, Payment]
     credits: dict[uuid.UUID, tuple[UnitCredit, ...]]
     history: list[OwnerPeriodInput]
-    levies: dict[uuid.UUID, list[ExpectedCharge]]
+    levies: list
+    claims: Mapping[uuid.UUID, list[ExpectedCharge]] = MappingProxyType({})
 
 
 def _ambiguous_plan_error() -> HTTPException:
@@ -1175,7 +1178,7 @@ class PaymentService:
     def _unit_account_of(self, unit, basis: PropertyCredits, charges, period_start: date, period_end: date, as_of: date,
                          include_payment_dates: bool, *, for_dunning: bool = False):
         """The account of one unit from the credits its property's accounts share, and the credits it counts (#1125)."""
-        charges = [*charges, *(charge for charge in basis.levies.get(unit.id, ())
+        charges = [*charges, *(charge for charge in self._unit_levies(basis.levies).get(unit.id, ())
                                if for_dunning or period_start <= charge.due_date <= period_end)]
         credits = []
         for payment_id, shares in basis.credits.items():
@@ -1185,17 +1188,17 @@ class PaymentService:
             for share in shares:
                 if share.unit_id != unit.id:
                     continue
-                # A clipped month can contain only one of several levy due dates.
-                if (not for_dunning and share.claim and share.claim[2] == 'SONDERZAHLUNG'
-                        and share.claim_due_date is not None and not period_start <= share.claim_due_date <= period_end):
-                    continue
                 credits.append(credit_input(share, p.id, p.payment_type, p.period_year, p.period_month,
                                             p.owner_profile_id, p.value_date))
+        holdings = [h for h in basis.history if h.unit_id == unit.id]
+        credits = settle_unit(credits, basis.claims.get(unit.id, ()), charges, holdings, as_of=as_of)
         # One payment can count in several report periods, including a surplus dated by value date.
         if not for_dunning:
+            credits = [c for c in credits if c.payment_type != 'SONDERZAHLUNG' or c.claim_due_date is None
+                       or period_start <= c.claim_due_date <= period_end]
             credits = self._scope_payments_to_period(credits, period_start, period_end)
         account = engine_unit_account(
-            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of,
+            charges, credits, holdings, as_of=as_of,
             period=(period_start, period_end), include_payment_dates=include_payment_dates, for_dunning=for_dunning)
         return account, credits
 
@@ -1284,7 +1287,7 @@ class PaymentService:
                 'code': 'unit_mea_missing',
                 'message': 'Ein Eigentümer hält mehrere Einheiten, von denen eine keinen Miteigentumsanteil (MEA) hat. '
                            'Bitte tragen Sie die MEA der Einheiten ein, damit seine Zahlungen ohne Einheit zugeordnet werden können.'}) from error
-        result = PropertyCredits({p.id: p for p in rows}, credits, history, unit_levies)
+        result = PropertyCredits({p.id: p for p in rows}, credits, history, levies, claims)
         self._credit_cache[key] = result
         if not competing:
             self._shared_credit_cache[key[:2]] = result

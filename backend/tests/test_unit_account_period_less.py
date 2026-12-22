@@ -151,7 +151,8 @@ async def test_whole_plans_compete_only_when_a_receipt_needs_claims(monkeypatch,
     else:
         basis = await service._property_credits(prop, None)
         assert basis.credits[payment.id][0].amount == 60
-        assert basis.credits[payment.id][0].claim == (2026, 1, 'SONDERZAHLUNG')
+        assert basis.credits[payment.id][0].claim == (2026, 1)
+        assert basis.credits[payment.id][0].claim_type == 'SONDERZAHLUNG'
     if named and conflict:
         own, claims = (await service._hausgeld_basis(prop, rows, first, allocate=True))[:2]
         assert own == []
@@ -163,7 +164,7 @@ async def test_whole_plans_compete_only_when_a_receipt_needs_claims(monkeypatch,
         assert claims[unit][0].due_date == date(2026, 1, 2)
         first.monthly_due_day = 5
         preferred = await service._property_credits(prop, None, first)
-        assert [(share.claim[2] if share.claim else None, share.amount) for share in preferred.credits[payment.id]] == [
+        assert [(share.claim_type, share.amount) for share in preferred.credits[payment.id]] == [
             ('SONDERZAHLUNG', 60), (None if Decimal(pinned) else 'HAUSGELD_VORSCHUSS', 40)]
 
 
@@ -175,12 +176,34 @@ async def test_a_partial_month_counts_only_the_segment_of_the_levy_in_the_report
     first, second = date(2026, 6, 1), date(2026, 6, 20)
     levies = [(SimpleNamespace(unit_id=unit.id, special_levy_id=uuid4(), amount=Decimal('200')), due)
               for due in (first, second)]
-    key = (2026, 6, 'SONDERZAHLUNG')
-    shares = (UnitCredit(unit.id, Decimal('200'), key, first), UnitCredit(unit.id, Decimal('50'), key, second))
+    key = (2026, 6)
+    shares = (UnitCredit(unit.id, Decimal('200'), key, claim_due_date=first), UnitCredit(unit.id, Decimal('50'), key, claim_due_date=second))
     basis = PropertyCredits({p.id: p}, {p.id: shares}, [OwnerPeriodInput(unit.id, owner, first, None)],
-                            PaymentService._unit_levies(levies))
+                            levies)
     service = PaymentService(None, uuid4(), uuid4())
     for dunning in (False, True):
         account, _ = service._unit_account_of(unit, basis, [], date(2026, 6, 10), date(2026, 6, 30),
                                               p.value_date, False, for_dunning=dunning)
         assert [(i.due_date, i.ist, i.open_amount) for i in account.open_items] == [(second, 50, 150)]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('for_dunning', [False, True])
+async def test_cached_receipt_reopens_only_at_the_readers_reference_date(for_dunning):
+    unit, owner = SimpleNamespace(id=uuid4()), uuid4()
+    kind = 'HAUSGELD_VORSCHUSS'
+    due, paid, refunded = [date(2026, 12, day) for day in (6, 10, 20)]
+    charges = [ExpectedCharge(2026, 12, kind, Decimal('400'), due_date=due)]
+    history = [OwnerPeriodInput(unit.id, owner, DECEMBER, None)]
+    rows = [SimpleNamespace(id=uuid4(), payment_type=kind, period_year=None, period_month=None,
+                            owner_profile_id=owner, value_date=d, reversed_by_id=None, reverses_id=None)
+            for d in (paid, refunded)]
+    shares = {rows[0].id: (UnitCredit(unit.id, Decimal('400'), (2026, 12), claim_due_date=due, rank=0),),
+              rows[1].id: (UnitCredit(unit.id, Decimal('-50'), rank=1),)}
+    basis = PropertyCredits({p.id: p for p in rows}, shares, history, [], {unit.id: charges})
+    service = PaymentService(None, uuid4(), uuid4())
+    for cutoff, expected in [(21, 50), (15, 0)]:
+        account, _ = service._unit_account_of(unit, basis, charges, DECEMBER, date(2026, 12, 31),
+                                              date(2026, 12, cutoff), True, for_dunning=for_dunning)
+        december = [i for i in account.open_items if i.due_date == due]
+        assert [i.open_amount for i in december] == [expected]

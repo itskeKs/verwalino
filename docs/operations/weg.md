@@ -185,7 +185,7 @@ pays in the next year is credited to her and leaves the reserve whatever the tak
 Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
 year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
-The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ use the assigned month or the month of the settled claim, so the account
+The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ use the month credited on the unit, including the single open levy month described below, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
@@ -336,10 +336,16 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
 - A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
   on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
   30,00 € each (the weight is what he owes, not what he paid). A late Sonderzahlung with no levy due in its month uses
-  the payer's remaining levy amounts as weights. If there are no weights, the split follows the units’ MEA. Name the unit when a transfer meant a different split.
-- Fill both „Periode Jahr“ and „Periode Monat“ to keep a payment in that month. Leave either blank and each
-  unit's share first repays open refunds without a year of the same payment type for the same debtor group
-  and accounting scope. This works even if the receipt predates the refund or falls in another year.
+  the payer's remaining levy amounts. Without a complete period, add the payer's yearless refunds
+  less unused receipts on each unit through that date, with a minimum addition of zero.
+  If there are no weights, the split follows the units’ MEA.
+- Fill both „Periode Jahr“ and „Periode Monat“ to assign a payment. For a Sonderzahlung without a
+  unit or a levy in that month, the only open levy month the payer owes on a unit at the value date
+  gets its share. With zero or several open months the booked month stands.
+- Leave either period field blank and each unit's share first repays open refunds without a year
+  of the same type owed by the payer (the refund's debtors) in that accounting scope. A refund
+  after the account's reference date takes nothing yet. A receipt can predate the refund or fall
+  in another year. Money taken back from a paid claim reopens it on the refund date.
 - For example, Hausgeld of 400,00 € is due on 6 March. You refund 50,00 € on 10 March and receive 50,00 €
   without a period on 18 March. The refund is settled and the full 400,00 € of Hausgeld stays open.
 - Only the rest pays the oldest open instalment or levy the payer owes on that unit. Only claims due by

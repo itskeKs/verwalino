@@ -250,10 +250,10 @@ differs, and confirm once: all ticked months are created and booked together as
 Hausgeld advances (type `HAUSGELD_VORSCHUSS`, naming the unit), or none if a row is refused. Months that the account of the
 unit shows paid are shown as „gebucht“ and are not offered again, so repeating
 the action cannot book a month twice, whichever co-owner paid it; a month paid in part is offered with the rest; a receipt
-without a complete period pays the oldest eligible claim first; a reversed (Storno) month is offered again. A month for which a Hausgeld payment that is still a draft, naming the unit or none, exists is shown as „Entwurf“ and is not offered either, when
+without a complete period repays open refunds first and then pays the oldest eligible claim; a reversed (Storno) month is offered again. A month for which a Hausgeld payment that is still a draft, naming the unit or none, exists is shown as „Entwurf“ and is not offered either, when
 the payer of the draft owes that month for that unit. Its row reads „Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen“.
 A draft missing either „Periode Jahr“ or „Periode Monat“ holds the month of its value date where its payer owes it.
-Once booked, the receipt pays the oldest open claim due by that date first. To pay a specific month,
+Once booked, the receipt repays open refunds first and then pays the oldest open claim due by that date. To pay a specific month,
 open the draft under „Zahlungen“, enter Monat and Jahr
 under „Bearbeiten“ and book it there, or discard it and book the month here. A payer who does not owe the month is refused with „<Name> schuldet das Hausgeld
 der Einheit <Nummer> für <Monat> nicht.“; a month whose due date falls in a gap of the ownership history reads „Eigentümer
@@ -438,9 +438,11 @@ the same interest) on every day of the year, also across New Year.
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
 - **Repayment across years (#1439).** Notices, draft checks and the deadline monitor use the entire lease
-  across accounting scopes (#803), or one WEG unit within one scope and debtor group. Annual statements are unchanged.
+  across accounting scopes (#803), or one WEG unit within one scope. A receipt can repay a refund if
+  the payer belongs to the refund's debtor group, even if the group has since changed. Assigned
+  surplus stays in its own group. Annual statements are unchanged.
 
-  Allocate each payment type separately. Assigned payments cover their own positions first. A position
+  Match refunds by payment type. Assigned payments cover their own positions first. A position
   claims its shortfall if due by the reference date. Net bookings without a year by month key and value
   date. A net payout is a refund due that day. A later refund takes nothing until its value date.
 
@@ -449,11 +451,12 @@ the same interest) on every day of the year, also across New Year.
   year. Rent and lease advances can use money of their own year and type only (#806). This includes
   payments assigned to a year without a month or to a month with no charge in the calculation,
   such as a month before the lease starts or after it ends. These payments never settle a refund.
-  WEG positions and other types keep only their assigned payments. A refund can use net yearless
+  WEG unit receipts without a complete period repay yearless refunds of their booked type first,
+  then pay eligible instalments and levies in due order. Other types keep their assigned payments. A refund can use net yearless
   receipts and the surplus above a known positive charge of its type, across years and
   month keys, before or after its value date.
 
-  Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
+  For leases, leave the least possible total open. Pay the oldest claim first, with a position before a refund on
   the same day. Once each share is fixed, give each claim the oldest eligible money in that order,
   preserving the shares of younger claims that need a particular year. Select overdue items by due date
   within the notice period or plan. Interest follows each item's dated payments through the reference

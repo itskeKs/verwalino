@@ -3268,8 +3268,8 @@ class TestHausgeldBookingDraft:
         assert detail["code"] == "HAUSGELD_MONTH_DRAFT"
         assert detail["message"] == (
             "Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner "
-            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung wird "
-            "zuerst die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
+            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung werden "
+            "zuerst offene Rückzahlungen und dann die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
             "und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.")
         assert "buchen oder verwerfen Sie ihn" not in detail["message"]
         assert await _booked(client_a_admin, world, status="booked") == []  # January was not booked either
@@ -3286,7 +3286,7 @@ class TestHausgeldBookingDraft:
         assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT"
         message = refused.json()["detail"]["message"]
         assert message.startswith("Für Einheit 2 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat:")
-        assert "zuerst die älteste offene Forderung beglichen" in message
+        assert "zuerst offene Rückzahlungen und dann die älteste offene Forderung beglichen" in message
 
     @pytest.mark.asyncio
     async def test_a_month_held_by_a_draft_with_and_one_without_a_month_gets_the_sentence_for_the_one_without(

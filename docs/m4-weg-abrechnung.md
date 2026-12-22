@@ -1139,7 +1139,7 @@ the payer as `owner_profile_id`), all or none.
   **A draft without a month** (either period field missing) holds the value-date month where its payer owes it.
   This guards against booking twice. Once booked, the receipt may settle an earlier claim. For example, a draft of
   600,00 € dated 02.03.2026 holds March, but January takes the full amount if 600,00 € is still due for January.
-  The refusal uses the same status and code and explains the choice. „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung wird zuerst die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
+  The refusal uses the same status and code and explains the choice. „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung werden zuerst offene Rückzahlungen und dann die älteste offene Forderung beglichen. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
   and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
   it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
   for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
@@ -1242,36 +1242,40 @@ since #1126 (§2.4a) and owner dunning since #1127 (§2.4c); the annual settleme
   open, the page marks it „Eigentümer unbekannt“, no payment settles it, and it counts as overdue. The response adds
   `owners`, the owners of the unit in the period (and of every due date it lists) with their inclusive dates, which the
   page shows as „Eigentümer im Zeitraum: …“.
-- **Placing a credit.** Under the owner decisions of 8 and 22 December 2026 (#1180), split each incoming
-  `HAUSGELD_VORSCHUSS` or `SONDERZAHLUNG` without a complete period by unit first. On each unit, including
-  a named unit, reserve money for open refunds without a year of the same payment type and debtor group
-  in the same accounting scope (#1439). A receipt can predate the refund or fall in another year. An assigned
-  payment contributes only its excess over a known charge. Earlier receipts can keep paying claims to the
-  extent that known later receipts cover the refund. Dunning applies the money to the oldest refund
-  first and keeps each refund's value date for the principal recheck.
-- For example, 400,00 € of Hausgeld falls due on 6 March. The owner receives a 50,00 € refund on 10 March
-  and pays 50,00 € without a period on 18 March. The refund is settled and the full 400,00 € remains open.
-  A receipt of 80,00 € instead would leave 30,00 € for the instalment and 370,00 € open.
-- Only the remainder settles the oldest eligible claim first. It can pay either Hausgeld or a levy on that
-  unit, regardless of receipt type. The claim must be due by the value date and the payer must be among
-  its owners on the due date. A gap in ownership rules the claim out.
-- Payments with a complete period keep their own month and type, even if no levy falls in that month. They count
-  first, regardless of value date. Then receipts without a period run by value date, booking time and payment id.
-  The account determines the remaining open amounts. Claims run by due date, Hausgeld before levy on a tie
-  (claims have no creation order), then year and month. Levies due on different days of one month remain separate.
-  Each takes at most its positive open amount. A Storno mirrors every segment with the opposite sign. Neither
-  the reversed original nor its Storno reduces the claims available to later receipts.
-- Each segment applied to an instalment or levy carries the claim's year, month and type (`UnitCredit.claim`,
-  `credit_key`). The due date distinguishes debtor groups within a month. The segment belongs to the claim's report period even across a year boundary.
-  A report covering part of a month includes a levy segment only when it includes the levy’s due date.
-  Money reserved for refunds retains its original type and value date. Any surplus appears separately with
-  negative „Offen“, selected by value date in the payer's group
-  (on that day, otherwise the latest previous holding or the first later one). Outgoing refunds, `RUECKLAGENANTEIL` and
-  `NACHZAHLUNG` do not themselves pay instalments or levies. No payment row or finalized annual statement changes.
+- **Placing a credit.** Split each payment once within its accounting scope, as described below.
+  A Storno mirrors the original. Neither side of a reversed pair affects open amounts.
+- Count complete periods first, in order of value date, booking time and id. A payment with a unit
+  keeps its booked key. For an unnamed `SONDERZAHLUNG` without a levy weight in its month, use the
+  payer's single open levy month on each unit at the value date if there is exactly one. Otherwise
+  keep the booked month. This pass sees only earlier payments with complete periods.
+- Walk incoming `HAUSGELD_VORSCHUSS` and `SONDERZAHLUNG` shares missing either period field in the same
+  order, initially without refunds. Each pays up to the open amount of claims the payer owes that
+  are due by the receipt's value date, across both types. Sort by due date, Hausgeld before levy,
+  then year and month. This determines unused money and the weights for later payments.
+- At the reader's reference date D, settle refunds without a year valued through D in payment order.
+  A later refund takes nothing yet. The debtors are the payee's owners' group on the value date,
+  otherwise the last group before it, the first after it or the payee alone, in that order. Refunds
+  of one type, day and group form one claim. Each uses money of its booked type on this unit only.
+  First count the group's assigned surplus above positive charges carried by this reader. Then use
+  unused receipts from the refund's debtors in this group, then in other groups, then receipts those
+  debtors applied to claims. Within each category take the earliest money first, even across years.
+- Walk what remains again in the same claim order. Each part belongs to its claim's period and
+  debtor group. A partial-month report includes levy parts only for due dates it covers. Any leftover
+  appears once with negative „Offen“ in the payer's group by value date. The page shows yearless
+  payments separately. Dunning also uses assigned surplus to cover refunds.
+- Money taken back from an earlier receipt covers eligible claims still open after this walk
+  until the refund's value date. The dated debit reopens the amount that day for interest.
+  A receipt on or after the refund date contributes only its remaining amount to claims.
+  No payment row or finalized annual statement changes.
+- In the 22 December decision, 400,00 € falls due on 6 March, a 50,00 € refund follows on 10 March
+  and a receipt without a period on 18 March pays 50,00 €. At 9 March, March has 350,00 € open.
+  At 20 March the refund is paid and March has 400,00 € open.
+- For 400,00 € due on 6 December, paid on 10 December without a period, a 50,00 € refund on
+  20 December takes nothing at 15 December. At 21 December, December has 50,00 € open from 20 December.
 - The unit account, Fristenmonitor, bank suggestion, owner dunning and „Hausgeld buchen“ read this allocation.
   It uses live levy amounts and frozen unit lines across finalized, non-superseded plans in the selected scope.
-  For overlapping months the requested plan wins if it covers the month, otherwise ambiguity gives
-  `hausgeld_plan_ambiguous`. At issue a dunning draft still overlays its frozen charges for the recheck.
+  For overlapping months the requested plan wins if it covers the month, otherwise only a receipt reaching an open
+  competing claim in the initial walk gives `hausgeld_plan_ambiguous`. At issue a dunning draft still overlays its frozen charges for the recheck.
 
 **The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
 with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
@@ -1286,8 +1290,9 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
    earlier credits counted against that levy from their own Soll, floor at zero, then sum. The credited claim
    type matters. A surplus without a claim reduces no weight. In the first pass a payment with a period sees
    only earlier payments with a period. In the second pass all pinned months have already been counted.
-   An unnamed refund that needs open levy weights takes its unit split at its value date. If an earlier
-   receipt must cover it, the split of the refund stays fixed while receipt weights follow the revised payments.
+   For unnamed Sonderzahlung receipts and refunds in the second pass, add the payer's yearless
+   refunds of either type on this unit less that payer's unused receipts from the initial walk,
+   floored at zero. Count entries through the value date in payment order. The split is independent of D.
    Where no unit has a weight (no finalized plan or levy covers M, which is unknown and never 0,00, or the payer owes nothing in
    M and has no open levy), the units he holds on the value date receive it by their MEA, else those he held on the last day he
    held any before it, else those he holds from the first day he holds any after it (a buyer paying ahead). A payer who never
