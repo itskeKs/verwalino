@@ -5,6 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.bdd.steps.browser_common import choose
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 
@@ -63,7 +64,7 @@ async def calculate(b, w):
         await page.set_viewport_size({"width": 1280, "height": 720})
         await b.visit(f"/wirtschaftsplaene/{w['id']}")
         await page.get_by_role("button", name="+ Position", exact=True).click()
-        await page.get_by_role("combobox", name="Kategorie 1", exact=True).select_option(w["category"]["code"])
+        await choose(page.get_by_role("combobox", name="Kategorie 1", exact=True), w["category"]["code"])
         await page.get_by_label(f"{w['category']['label']} – Jahresbetrag", exact=True).fill("12000.00")
         await page.get_by_label("Rücklagenzuführung (Jahr)", exact=True).fill("0.00")
         w["opened"] = True

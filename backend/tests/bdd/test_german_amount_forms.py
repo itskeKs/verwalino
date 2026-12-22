@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, capture_amount_form as capture, field
+from tests.bdd.steps.browser_common import choose, button, capture_amount_form as capture, field
 from tests.bdd.steps.browser_scope_forms import unique
 from tests.bdd.steps.browser_setup import create, create_scope, rental
 from tests.bdd.steps.records import create_person
@@ -56,7 +56,7 @@ def calculate_plan(browser_world, plan, width):
         await b.visit(f"/wirtschaftsplaene/{plan['id']}")
         for number, (category, amount) in enumerate(zip(plan["categories"], ("4.000,00", "3.000,00")), start=1):
             await button(page, "+ Position").click()
-            await page.get_by_role("combobox", name=f"Kategorie {number}", exact=True).select_option(category["code"])
+            await choose(page.get_by_role("combobox", name=f"Kategorie {number}", exact=True), category["code"])
             await field(page, f"{category['label']} – Jahresbetrag").fill(amount)
         await field(page, "Rücklagenzuführung (Jahr)").fill("6.000,00")
         await field(page, "Grundlage der Prüfung").fill("Synthetic fixture: complete period records checked")

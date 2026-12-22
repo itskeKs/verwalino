@@ -92,7 +92,7 @@
 }
 
 @layer base {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea {
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), select, textarea {
     min-width: 0;
     max-width: 100%;
     border: 1px solid hsl(var(--ui-input));
@@ -102,13 +102,13 @@
     padding: .6rem .75rem;
     font: inherit;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select { min-height: 42px; }
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), select { min-height: 42px; }
   input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, select:disabled, .ui-select-trigger:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
   button { min-height: 40px; }
 }
 
@@ -269,8 +269,8 @@
   .app-layout button, .btn, .btn--small, .btn--wrap { min-height: 44px; height: auto; padding-block: 10px; }
   .app-layout button { min-width: 44px; }
   .btn { white-space: normal; }
-  :root input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root select, :root textarea,
-  :root .form-grid input:not([type="checkbox"]):not([type="radio"]), :root .form-grid select, :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
+  :root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger), :root select, :root textarea,
+  :root .form-grid :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger), :root .form-grid select, :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
   .form-grid > *, .form-grid label { min-width: 0; }
   .theme-options { grid-template-columns: 1fr; gap: 17px; }
   .theme-mini { height: 148px; }
@@ -620,6 +620,7 @@ code {
 
 .form-grid input,
 .form-grid select,
+.form-grid .ui-select-trigger,
 .form-grid textarea {
   min-width: 0;
   max-width: 100%;

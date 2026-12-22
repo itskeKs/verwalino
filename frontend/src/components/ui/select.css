@@ -1,0 +1,180 @@
+.ui-select {
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+  gap: .35rem;
+  vertical-align: middle;
+}
+
+/* The table owns horizontal overflow; use the carrier's natural width there. */
+td > .ui-select {
+  min-width: max-content;
+}
+
+.ui-select > select {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+  /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
+     field gets a fixed cushion: the widest option never touches the app's arrow. */
+  margin-inline-end: 16px;
+}
+
+.ui-select-trigger {
+  grid-area: 1 / 1;
+  contain: inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.ui-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select-arrow {
+  flex: none;
+}
+
+.ui-select-trigger[aria-expanded="true"] .ui-select-arrow {
+  transform: rotate(180deg);
+}
+
+.ui-select > button.ui-select-trigger:not(:disabled):hover {
+  background: hsl(var(--accent));
+}
+
+.ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled) {
+  border-color: hsl(var(--ring));
+  background: hsl(var(--accent));
+}
+
+.ui-select > button.ui-select-trigger[aria-invalid="true"]:not(:disabled) {
+  border-color: hsl(var(--destructive));
+}
+
+/* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
+.ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
+  outline: 3px solid hsl(var(--ring));
+  outline-offset: 3px;
+}
+
+/* Without a top layer, a transformed dialog would establish the fixed list's
+   containing block and clip it. Center the same dialog without a transform. */
+[role="dialog"]:has(.ui-select-list:not([popover])) {
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  transform: none;
+  translate: none;
+  transition-property: none;
+}
+
+.ui-select-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 60;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: 20rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid hsl(var(--ui-input));
+  border-radius: calc(var(--radius) - 4px);
+  padding: 0;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  box-shadow: 0 6px 12px hsl(var(--foreground) / .16);
+  font: inherit;
+  font-weight: 400;
+  pointer-events: auto;
+}
+
+.ui-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-height: 42px;
+  padding: .6rem .75rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.ui-select-option > span {
+  min-width: 0;
+}
+
+.ui-select-option svg {
+  flex: none;
+}
+
+.ui-select-option[aria-selected="false"] svg {
+  visibility: hidden;
+}
+
+.ui-select-option[aria-selected="true"] {
+  font-weight: 600;
+}
+
+.ui-select-option[data-active="true"] {
+  box-shadow: inset 3px 0 hsl(var(--ring));
+}
+
+.ui-select-option[data-active="true"],
+.ui-select-option:not([aria-disabled="true"]):hover {
+  background: hsl(var(--accent));
+}
+
+.today .ui-select > button.ui-select-trigger:not(:disabled):hover,
+.today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
+.today .ui-select-option[data-active="true"],
+.today .ui-select-option:not([aria-disabled="true"]):hover {
+  background: var(--today-selection);
+}
+
+.ui-select-option[aria-disabled="true"] {
+  color: hsl(var(--muted-foreground));
+  cursor: not-allowed;
+}
+
+/* A list that scrolls says so at rest: its own scrollbar is always drawn, in the field's boundary colour. */
+.ui-select-list::-webkit-scrollbar { width: 10px; }
+.ui-select-list::-webkit-scrollbar-thumb {
+  border: 3px solid hsl(var(--card));
+  border-radius: 5px;
+  background: hsl(var(--ui-input));
+}
+@supports not selector(::-webkit-scrollbar) {
+  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--card)); }
+}
+
+.ui-select-group {
+  display: block;
+}
+
+.ui-select-group-label, .ui-select-empty {
+  display: block;
+  padding: .6rem .75rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.ui-select-group-label {
+  font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  .ui-select-trigger, .ui-select-option {
+    min-height: 44px;
+  }
+}

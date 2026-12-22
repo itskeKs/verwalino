@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DashboardKpis } from "./DashboardKpis";
@@ -10,8 +11,8 @@ const properties = [{ id: "p", name: "Sonnenhof" }, { id: "other", name: "Nebenh
 const result: DashboardKpiResult = { property_id: "p", property_name: "Sonnenhof", year: 2026, month: 10, period_start: "2026-10-01", period_end: "2026-10-31", accounting_scope_id: null, occupancy_date: "2026-10-31", payment_basis: "assigned_rent_period", expected_rent: "850.00", received_rent: "650.00", arrears: "7850.00", arrears_count: 2, unit_count: 3, occupied_units: 2, vacant_units: 1, unassigned_rent_count: 0, unassigned_rent_amount: "0.00", footnote: "Aktueller Einheitenbestand; Belegung zum Monatsende." };
 function show(requiresScope: boolean | null = false) { return render(<DashboardKpis properties={properties} requiresScope={requiresScope} sessionKey="org:user:READ_ONLY" />); }
 function select() {
-  fireEvent.change(screen.getByLabelText("Objekt für Mietkennzahlen"), { target: { value: "p" } });
-  fireEvent.change(screen.getByLabelText("Mietmonat"), { target: { value: "10" } });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt für Mietkennzahlen" }), "p");
+  chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "10");
   fireEvent.change(screen.getByLabelText("Mietjahr"), { target: { value: "2026" } });
 }
 function load() { fireEvent.click(screen.getByRole("button", { name: "Mietkennzahlen laden" })); }
@@ -40,13 +41,14 @@ it("uses a property-filtered READ selector, requires a valid scope and clears it
   fireEvent.change(scope, { target: { value: "invalid" } }); load(); expect(getDashboardKpis).not.toHaveBeenCalled();
   fireEvent.change(scope, { target: { value: "scope" } }); load();
   await waitFor(() => expect(getDashboardKpis).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope" }), expect.any(AbortSignal)));
-  fireEvent.change(screen.getByLabelText("Objekt für Mietkennzahlen"), { target: { value: "other" } });
+  chooseOption(screen.getByRole("combobox", { name: "Objekt für Mietkennzahlen" }), "other");
   expect(screen.getByLabelText("KPI-Abrechnungskreis")).toHaveValue(""); expect(screen.getByRole("button", { name: "Mietkennzahlen laden" })).toBeDisabled();
 });
 it.each(["Mietmonat", "Mietjahr", "Objekt für Mietkennzahlen", "KPI-Abrechnungskreis"])("invalidates displayed values immediately when %s changes", async label => {
   show(); select(); load(); await (await loadedMoney("Soll-Miete")).findByText(/^850,00 €$/);
   const value = label === "Mietmonat" ? "11" : label === "Mietjahr" ? "2025" : label === "KPI-Abrechnungskreis" ? "scope" : "other";
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  if (label === "Mietmonat" || label === "Objekt für Mietkennzahlen") chooseOption(screen.getByRole("combobox", { name: label }), value);
+  else fireEvent.change(screen.getByLabelText(label), { target: { value } });
   expect(screen.queryByText(/^850,00 €$/)).toBeNull();
 });
 it("aborts obsolete work, discards a late reply, and guards duplicate loading", async () => {
@@ -55,7 +57,7 @@ it("aborts obsolete work, discards a late reply, and guards duplicate loading", 
   show(); select(); load(); load(); expect(getDashboardKpis).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status")).toHaveTextContent(/geladen/);
   const signal = vi.mocked(getDashboardKpis).mock.calls[0][1];
-  fireEvent.change(screen.getByLabelText("Mietmonat"), { target: { value: "11" } });
+  chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
   expect(signal?.aborted).toBe(true);
   vi.mocked(getDashboardKpis).mockResolvedValue({ ...result, month: 11, expected_rent: "900.00" }); load();
   await screen.findByText(/900,00/); await act(async () => resolve(result));
@@ -89,7 +91,7 @@ it("drops data and aborts requests across session changes and unmount", async ()
   vi.mocked(getDashboardKpis).mockReturnValue(new Promise(r => { resolve = r; }));
   const view = show(); select(); load(); const signal = vi.mocked(getDashboardKpis).mock.calls[0][1];
   view.rerender(<DashboardKpis properties={properties} requiresScope={false} sessionKey="other:user:READ_ONLY" />);
-  expect(signal?.aborted).toBe(true); expect(screen.getByLabelText("Objekt für Mietkennzahlen")).toHaveValue("");
+  expect(signal?.aborted).toBe(true); expect(nativeSelect(screen.getByRole("combobox", { name: "Objekt für Mietkennzahlen" }))).toHaveValue("");
   await act(async () => resolve(result)); expect(screen.queryByText(/^850,00 €$/)).toBeNull();
   select(); load(); const secondSignal = vi.mocked(getDashboardKpis).mock.calls.at(-1)?.[1]; view.unmount(); expect(secondSignal?.aborted).toBe(true);
 });

@@ -1,0 +1,424 @@
+import {
+  forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type ComponentPropsWithoutRef, type KeyboardEvent,
+} from "react";
+import { Check, ChevronDown } from "lucide-react";
+import "./select.css";
+
+type CarrierProps = Pick<ComponentPropsWithoutRef<"select">,
+  "name" | "form" | "value" | "defaultValue" | "autoComplete" | "required" | "onChange" | "onInput" | "onInvalid">;
+type SelectProps = Omit<ComponentPropsWithoutRef<"button">, keyof CarrierProps | "type"> & CarrierProps;
+
+function fold(text: string) {
+  return text.toLocaleLowerCase("de").normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+function readOptions(select: HTMLSelectElement) {
+  return Array.from(select.options, option => {
+    const group = option.parentElement instanceof HTMLOptGroupElement ? option.parentElement : null;
+    return {
+      index: option.index,
+      label: option.label,
+      value: option.value,
+      disabled: option.disabled || !!group?.disabled,
+      group: group ? Array.from(select.children).indexOf(group) : -1,
+      groupLabel: group?.label,
+    };
+  });
+}
+
+const listGap = 8;
+const narrowViewport = 640;
+const narrowListMin = 200;
+
+function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
+  // Intersect the trigger with its clipping ancestors and the viewport. A
+  // partially visible trigger still owns its list, a fully scrolled-away one doesn't.
+  if (!rect.width || !rect.height) return true;
+  if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight) return false;
+  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    // An ancestor without a box of its own (`display: contents`) clips nothing, whatever its overflow says.
+    if (style.display === "contents") continue;
+    const bounds = parent.getBoundingClientRect();
+    if (!bounds.width && !bounds.height) continue;
+    const clips = (overflow: string) => /^(auto|scroll|hidden|clip)$/.test(overflow);
+    if (clips(style.overflowX || style.overflow) && (rect.right <= bounds.left || rect.left >= bounds.right)) return false;
+    if (clips(style.overflowY || style.overflow) && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return false;
+  }
+  return true;
+}
+
+function positionList(button: HTMLButtonElement, list: HTMLElement) {
+  const rect = button.getBoundingClientRect();
+  if (!triggerVisible(button, rect)) return false;
+  const font = getComputedStyle(button);
+  list.style.fontFamily = font.fontFamily;
+  list.style.fontSize = font.fontSize;
+  list.style.lineHeight = font.lineHeight;
+  const room = window.innerWidth - 16;
+  list.style.minWidth = `${Math.min(rect.width, room)}px`;
+  // On a phone the list keeps the field's edges and wraps its rows instead of spilling past the card.
+  list.style.maxWidth = window.innerWidth <= narrowViewport ? `${Math.min(Math.max(rect.width, narrowListMin), room)}px` : "";
+  const scrollTop = list.scrollTop;
+  list.style.maxHeight = "20rem";
+  const { width, height } = list.getBoundingClientRect();
+  const below = Math.max(0, window.innerHeight - rect.bottom - listGap - 8);
+  const above = Math.max(0, rect.top - listGap - 8);
+  const flip = height > below && above > below;
+  list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
+  list.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+  list.style.top = `${flip ? rect.top - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
+  list.scrollTop = scrollTop;
+  return true;
+}
+
+function firstInvalid(select: HTMLSelectElement) {
+  return !select.form || Array.from(select.form.elements).find(control =>
+    "willValidate" in control && control.willValidate && "validity" in control
+    && !(control.validity as ValidityState).valid) === select;
+}
+
+export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select({
+  id, className, style, children, disabled, required, tabIndex, title,
+  "aria-label": ariaLabel, "aria-labelledby": labelledBy, "aria-describedby": describedBy,
+  "aria-invalid": ariaInvalid, name, form, value, defaultValue, autoComplete, onChange, onInput, onInvalid,
+  onFocus, onBlur, onKeyDown, onClick, ...props
+}, ref) {
+  const uid = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const carrier = useRef<HTMLSelectElement>(null);
+  const wrapper = useRef<HTMLSpanElement>(null);
+  const list = useRef<HTMLSpanElement>(null);
+  const [snapshot, setSnapshot] = useState({ options: [] as ReturnType<typeof readOptions>, selected: -1, label: "", valid: true });
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [invalid, setInvalid] = useState(false);
+  const [implicitLabel, setImplicitLabel] = useState<string>();
+  const search = useRef({ text: "", time: 0 });
+  const pointer = useRef<"mouse" | "touch" | null>(null);
+  const labelClick = useRef(false);
+  const invalidFocusTimer = useRef<number>(0);
+
+  useImperativeHandle(ref, () => button.current!, []);
+
+  // Read the committed DOM, including the browser's selection for an unknown value
+  // and React's restoration of a rejected controlled change.
+  const sync = useCallback(() => {
+    const select = carrier.current;
+    if (!select) return;
+    const next = {
+      options: readOptions(select), selected: select.selectedIndex,
+      label: select.options[select.selectedIndex]?.label ?? "", valid: select.validity.valid,
+    };
+    setSnapshot(previous => previous.selected === next.selected && previous.label === next.label
+      && previous.valid === next.valid && previous.options.length === next.options.length
+      && previous.options.every((option, i) => {
+        const other = next.options[i];
+        return option.label === other.label && option.value === other.value && option.disabled === other.disabled
+          && option.group === other.group && option.groupLabel === other.groupLabel;
+      }) ? previous : next);
+    if (next.valid) setInvalid(false);
+  }, []);
+
+  useLayoutEffect(sync, [sync, children, value, defaultValue, required, disabled, open, snapshot.selected]);
+
+  useLayoutEffect(() => {
+    if (!carrier.current) return;
+    const observer = new MutationObserver(sync);
+    observer.observe(carrier.current, { childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ["value", "label", "disabled", "selected"] });
+    return () => observer.disconnect();
+  }, [sync]);
+
+  useLayoutEffect(() => {
+    const form = carrier.current?.form;
+    if (!form) return;
+    let timeout = 0;
+    const reset = (event: Event) => {
+      window.clearTimeout(timeout);
+      // A real reset button can drain microtasks before the reset default action.
+      timeout = window.setTimeout(() => {
+        if (event.defaultPrevented) return;
+        sync();
+        setInvalid(false);
+        setOpen(false);
+      }, 0);
+    };
+    form.addEventListener("reset", reset);
+    return () => {
+      form.removeEventListener("reset", reset);
+      window.clearTimeout(timeout);
+    };
+  }, [sync, form]);
+
+  useLayoutEffect(() => () => window.clearTimeout(invalidFocusTimer.current), []);
+
+  useLayoutEffect(() => {
+    // An implicit wrapping label also contains the open list and the validation
+    // message. Exclude the component itself from its accessible name.
+    const labels = button.current?.labels;
+    if (labels?.length && !ariaLabel && !labelledBy) {
+      function labelText(node: Node): string {
+        if (node === wrapper.current || (node instanceof Element && node.getAttribute("aria-hidden") === "true")) return "";
+        if (!node.contains(wrapper.current)) return node.textContent ?? "";
+        return Array.from(node.childNodes, labelText).join("");
+      }
+      setImplicitLabel(Array.from(labels, labelText).join(" ").trim());
+    }
+  }, [children, ariaLabel, labelledBy, id]);
+
+  useLayoutEffect(() => {
+    const labels = Array.from(button.current?.labels ?? []);
+    let timeout = 0;
+    const markLabelClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Node) || wrapper.current?.contains(event.target)) return;
+      labelClick.current = true;
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => { labelClick.current = false; }, 0);
+    };
+    labels.forEach(label => label.addEventListener("click", markLabelClick, true));
+    return () => {
+      labels.forEach(label => label.removeEventListener("click", markLabelClick, true));
+      window.clearTimeout(timeout);
+    };
+  }, [id, children]);
+
+  function close() {
+    search.current = { text: "", time: 0 };
+    setOpen(false);
+  }
+
+  function choose(index: number) {
+    const select = carrier.current;
+    close();
+    const choice = snapshot.options[index];
+    const option = select?.options[index];
+    if (!select || !choice || choice.disabled || !option || select.matches(":disabled") || option.matches(":disabled")
+        || option.value !== choice.value || option.label !== choice.label) return;
+    if (select.selectedIndex !== index) {
+      select.selectedIndex = index;
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+    }
+  }
+
+  const enabled = useMemo(() => snapshot.options.filter(option => !option.disabled).map(option => option.index),
+    [snapshot.options]);
+  const first = enabled[0] ?? -1;
+  const last = enabled.at(-1) ?? -1;
+  const current = enabled.includes(snapshot.selected) ? snapshot.selected : first;
+
+  useLayoutEffect(() => {
+    if (open && !enabled.includes(active)) {
+      setActive(enabled.find(index => index >= active) ?? last);
+    }
+  }, [open, enabled, active, last]);
+
+  function show(index = current) {
+    if (button.current?.matches(":disabled")) return;
+    setActive(index);
+    setOpen(true);
+  }
+
+  useLayoutEffect(() => {
+    if (!open || !list.current || !button.current) return;
+    const popup = list.current;
+    const trigger = button.current;
+    if (typeof popup.showPopover === "function") popup.showPopover();
+    const update = () => { if (!positionList(trigger, popup)) close(); };
+    const onScroll = (event: Event) => { if (event.target !== popup) update(); };
+    update();
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
+        close();
+        // Keep focus on the combobox when pressing a non-focusable surface.
+        if (!(event.target instanceof Element && event.target.closest("button, a[href], input, select, textarea, [tabindex]"))) {
+          event.preventDefault();
+          trigger.focus({ preventScroll: true });
+        }
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", update);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    observer?.observe(trigger);
+    observer?.observe(popup);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+      if (typeof popup.hidePopover === "function") popup.hidePopover();
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !list.current || !button.current) return;
+    const popup = list.current;
+    if (!positionList(button.current, popup)) { close(); return; }
+    const row = document.getElementById(`${uid}-option-${active}`);
+    if (row) {
+      const bounds = popup.getBoundingClientRect();
+      const target = row.getBoundingClientRect();
+      if (target.top < bounds.top) popup.scrollTop += target.top - bounds.top;
+      if (target.bottom > bounds.bottom) popup.scrollTop += target.bottom - bounds.bottom;
+    }
+  }, [open, active, uid, snapshot.options]);
+
+  function handleKey(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.currentTarget.matches(":disabled")) return;
+    const index = enabled.indexOf(active);
+    const move = (offset: number) => enabled[Math.max(0, Math.min(enabled.length - 1, index + offset))] ?? -1;
+    switch (event.key) {
+      case "Escape":
+        if (!open) return;
+        event.stopPropagation();
+        close();
+        break;
+      case "Tab":
+        if (open) choose(active);
+        return;
+      case "Enter":
+      case " ":
+        if (open) choose(active);
+        else show();
+        break;
+      case "ArrowDown":
+        if (open && !event.altKey) setActive(move(1));
+        else if (!open) show();
+        break;
+      case "ArrowUp":
+        if (open && event.altKey) choose(active);
+        else if (open) setActive(move(-1));
+        else show(first);
+        break;
+      case "Home":
+        show(first);
+        break;
+      case "End":
+        show(last);
+        break;
+      case "PageUp":
+        if (open) setActive(move(-10));
+        else show(first);
+        break;
+      case "PageDown":
+        if (open) setActive(move(10));
+        else show(last);
+        break;
+      default: {
+        if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
+        const letter = fold(event.key);
+        const now = Date.now();
+        const previous = now - search.current.time <= 500 ? search.current.text : "";
+        const repeated = previous === letter;
+        const text = repeated ? letter : previous + letter;
+        search.current = { text, time: now };
+        const start = enabled.indexOf(open ? active : current);
+        const offset = repeated || !previous ? 1 : 0;
+        const order = enabled.slice(Math.max(0, start + offset)).concat(enabled.slice(0, Math.max(0, start + offset)));
+        const match = order.find(i => fold(snapshot.options[i].label).startsWith(text));
+        show(match ?? (open ? active : current));
+        break;
+      }
+    }
+    event.preventDefault();
+  }
+
+  function renderOption(option: (typeof snapshot.options)[number]) {
+    const selected = snapshot.selected === option.index;
+    return <span key={option.index} id={`${uid}-option-${option.index}`} role="option" aria-selected={selected}
+      aria-disabled={option.disabled || undefined} data-active={active === option.index}
+      className="ui-select-option" onPointerDown={event => {
+        if (event.pointerType === "mouse") event.preventDefault();
+      }} onClick={event => {
+        event.preventDefault();
+        if (!option.disabled) {
+          button.current?.focus({ preventScroll: true });
+          choose(option.index);
+        }
+      }}>
+      <span>{option.label}</span><Check size="1em" aria-hidden="true" />
+    </span>;
+  }
+
+  const description = [describedBy, invalid && `${uid}-error`].filter(Boolean).join(" ") || undefined;
+
+  return <span ref={wrapper} className={`ui-select ${className ?? ""}`} style={style}>
+    <button {...props} ref={button} id={id} type="button" className="ui-select-trigger" role="combobox"
+      aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${uid}-list` : undefined}
+      aria-activedescendant={open && active >= 0 ? `${uid}-option-${active}` : undefined}
+      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} aria-describedby={description}
+      aria-required={required || props["aria-required"]} aria-invalid={invalid || ariaInvalid} disabled={disabled} tabIndex={tabIndex} title={title}
+      onFocus={onFocus} onKeyDown={event => {
+        // Radix cancels dialog dismissal in capture. Give the caller a separate
+        // cancellation decision for the list without changing the native event.
+        const key: typeof event = open && event.key === "Escape" && event.defaultPrevented
+          && event.currentTarget.closest("[role=dialog]")
+          ? Object.assign(Object.create(event), { defaultPrevented: false, isDefaultPrevented: () => false })
+          : event;
+        onKeyDown?.(key);
+        if (!key.defaultPrevented) handleKey(event);
+      }} onPointerDown={event => {
+        props.onPointerDown?.(event);
+        if (event.defaultPrevented || event.button !== 0 || event.currentTarget.matches(":disabled")) return;
+        pointer.current = event.pointerType === "touch" || event.pointerType === "pen" ? "touch" : "mouse";
+        if (pointer.current === "mouse") {
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          if (open) close();
+          else show();
+        }
+      }} onPointerCancel={event => { pointer.current = null; props.onPointerCancel?.(event); }} onClick={event => {
+        onClick?.(event);
+        // Mouse presses already toggle the list. A forwarded label activation
+        // only focuses; a direct synthetic click (e.g. assistive technology)
+        // and a touch tap toggle on click.
+        if (!event.defaultPrevented && !labelClick.current && (pointer.current !== "mouse" || event.detail === 0)) {
+          if (open) close();
+          else show();
+        }
+        labelClick.current = false;
+        pointer.current = null;
+        event.currentTarget.focus({ preventScroll: true });
+      }} onBlur={event => { onBlur?.(event); if (open) close(); }}>
+      <span className="ui-select-value" title={snapshot.label}>{snapshot.label}</span>
+      <ChevronDown size="1em" className="ui-select-arrow" aria-hidden="true" />
+    </button>
+    {/* The carrier owns form association, values, constraints and native input/change/invalid events. */}
+    <select ref={carrier} name={name} form={form} value={value} defaultValue={defaultValue} autoComplete={autoComplete} onInput={onInput} aria-hidden="true" tabIndex={-1}
+      disabled={disabled} required={required} onChange={event => { onChange?.(event); sync(); }}
+      onInvalid={event => {
+        onInvalid?.(event);
+        if (!event.defaultPrevented) {
+          event.preventDefault();
+          setInvalid(true);
+          if (firstInvalid(event.currentTarget)) {
+            button.current?.focus();
+            // Native validation may focus a later uncancelled native field.
+            // Restore DOM-order focus after the validation task completes.
+            window.clearTimeout(invalidFocusTimer.current);
+            invalidFocusTimer.current = window.setTimeout(() => {
+              if (carrier.current && firstInvalid(carrier.current) && !carrier.current.validity.valid) button.current?.focus();
+            }, 0);
+          }
+        }
+      }}>{children}</select>
+    {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
+      aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list" onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
+      {snapshot.options.map((option, index) => {
+        if (option.group === -1) return renderOption(option);
+        if (snapshot.options[index - 1]?.group === option.group) return null;
+        return <span key={option.group} role="group" aria-label={option.groupLabel} className="ui-select-group">
+          <span aria-hidden="true" className="ui-select-group-label">{option.groupLabel}</span>
+          {snapshot.options.filter(row => row.group === option.group).map(renderOption)}
+        </span>;
+      })}
+      {!snapshot.options.length && <span className="ui-select-empty">Keine Einträge</span>}
+    </span>}
+    {invalid && <span id={`${uid}-error`} role="alert" className="error-text">Bitte wählen Sie einen Eintrag aus.</span>}
+  </span>;
+});

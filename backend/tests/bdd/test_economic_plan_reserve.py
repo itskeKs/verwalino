@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import capture_amount_form
+from tests.bdd.steps.browser_common import choose, capture_amount_form
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.settlement_period_support import period_property
 
@@ -41,7 +41,7 @@ def compute_draft(browser_world, plan_property, width):
         await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
         await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="+ Position", exact=True).click()
-        await b.select("Kategorie 1", "GARTENPFLEGE")
+        await choose(page.get_by_role("combobox", name="Kategorie 1", exact=True), "GARTENPFLEGE")
         await page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$")).fill("7200.00")
         await confirm_basis(page)
         await page.get_by_role("button", name="Berechnen", exact=True).click()

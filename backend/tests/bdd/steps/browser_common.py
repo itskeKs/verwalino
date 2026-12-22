@@ -9,12 +9,46 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.async_api import expect
+from playwright.async_api import Locator, expect
 
 from tests.bdd.browser import VIEWPORT, hosted_stack
 
 
 NAVIGATION_SOURCE = Path(__file__).resolve().parents[4] / "frontend/src/components/navigation.ts"
+
+
+async def native(field: Locator) -> Locator:
+    """Return the value carrier for a shared or native select."""
+    if await field.evaluate("element => element.tagName === 'SELECT'"):
+        return field
+    return field.locator("..").locator("select")
+
+
+async def choose(field: Locator, value: str | None = None, *, label: str | None = None,
+                 index: int | None = None) -> None:
+    """Choose through the visible list of a shared select, or the native picker."""
+    carrier = await native(field)
+    if await field.evaluate("element => element.tagName === 'SELECT'"):
+        await field.select_option(value=value, label=label, index=index)
+        return
+    if index is None:
+        # Wait for the option data to arrive, just as a native select_option does.
+        handle = await carrier.element_handle()
+        assert handle is not None
+        found = await field.page.wait_for_function(
+            """([select, value, label]) => {
+                const option = Array.from(select.options).find(row =>
+                    value !== null ? row.value === value : row.label === label);
+                return option ? option.index + 1 : 0;
+            }""",
+            arg=[handle, value, label],
+        )
+        index = await found.json_value() - 1
+        await found.dispose()
+        await handle.dispose()
+    if await field.get_attribute("aria-expanded") != "true":
+        await field.click()
+    await field.locator("..").get_by_role("listbox").get_by_role("option").nth(index).click()
 
 
 def warm_bar_width():

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { HausgeldBooking } from "../components/HausgeldBooking";
@@ -315,20 +316,20 @@ export function EconomicPlanDetailPage() {
       {isDraft && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Geplante Kosten</h2>
-          <div style={{ overflowX: "auto" }}>
+          <div className="max-sm:-mx-[1.4rem] max-sm:[&_tr>*:first-child]:pl-2" style={{ overflowX: "auto" }}>
             <table className="data-table">
               <thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Geplant (Jahr)</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r, idx) => (
                   <tr key={idx}>
                     <td>
-                      <select aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
+                      <Select aria-label={`Kategorie ${idx + 1}`} value={r.category_code} onChange={(e) => setRow(idx, e.target.value)}>
                         <option value="">-- Kategorie --</option>
                         {r.category_code && !categories.some(c => c.code === r.category_code && (!r.category_id || c.id === r.category_id)) && (
                           <option value={r.category_code} disabled>{r.category_code} {r.label} (historische Kategorie · {r.category_id})</option>
                         )}
                         {categories.filter(c => c.code !== r.category_code || !r.category_id || c.id === r.category_id).map((c) => <option key={c.id} value={c.code}>{c.code} {c.label}</option>)}
-                      </select>
+                      </Select>
                       {r.category_id && <div>{r.label} · Kategorie-ID: {r.category_id}</div>}
                     </td>
                     <td>{r.distribution_key}</td>

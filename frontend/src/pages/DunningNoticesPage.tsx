@@ -413,6 +413,7 @@ export function DunningNoticesPage() {
         }}
       >
         <select
+          aria-label="Mahnstatus"
           value={statusFilter}
           onChange={(e) => setFilter("status", e.target.value)}
           style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}
@@ -424,6 +425,7 @@ export function DunningNoticesPage() {
           ))}
         </select>
         <select
+          aria-label="Mahnstufe"
           value={levelFilter}
           onChange={(e) => setFilter("level", e.target.value)}
           style={{ padding: "0.4rem 0.5rem", fontSize: "0.85rem" }}

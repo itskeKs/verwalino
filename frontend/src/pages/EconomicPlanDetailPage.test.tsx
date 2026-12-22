@@ -31,7 +31,11 @@ it("names the rule that moves a due date below the plan's due day", async () => 
 it("rehydrates uncomputed stored rows and reserve on reload and computes exact category IDs/strings", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue(draft);
   let view = show(); await screen.findByDisplayValue("7.100,10");
-  expect(screen.getByRole("option", { name: /OLD Historische Heizung/ })).toBeDisabled();
+  const category = screen.getByRole("combobox", { name: "Kategorie 1" });
+  expect(category).toHaveTextContent(/OLD Historische Heizung/);
+  fireEvent.keyDown(category, { key: "Enter" });
+  expect(screen.getByRole("option", { name: /OLD Historische Heizung/ })).toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(category, { key: "Escape" });
   expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.200,20");
   view.unmount(); view = show(); await screen.findByDisplayValue("7.100,10");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));

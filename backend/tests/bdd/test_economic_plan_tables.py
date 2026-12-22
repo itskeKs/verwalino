@@ -6,6 +6,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.bdd.steps.browser_common import choose
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 
@@ -87,7 +88,7 @@ def display_plan(browser_world, world, table_plan, state):
         await b.page.set_viewport_size({"width": 360, "height": 900})
         await b.visit(f"/wirtschaftsplaene/{w['id']}")
         await b.page.get_by_role("button", name="+ Position", exact=True).click()
-        await b.page.get_by_role("combobox", name="Kategorie 1", exact=True).select_option(w["category"]["code"])
+        await choose(b.page.get_by_role("combobox", name="Kategorie 1", exact=True), w["category"]["code"])
         await b.page.get_by_label(f"{w['category']['label']} – Jahresbetrag", exact=True).fill(w["cost"])
         await b.page.get_by_label("Rücklagenzuführung (Jahr)", exact=True).fill(w["reserve"])
         await b.page.get_by_label("Grundlage der Prüfung", exact=True).fill("Synthetic fixture: complete period records checked")
