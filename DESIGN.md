@@ -638,9 +638,11 @@ The empty queue says “Keine fälligen Vorgänge.”, “Keine passenden Vorgä
 with a search or filter, or “Auf dieser Seite gibt es keine Treffer.” on a
 paged result. In task views, “Alle Aufgaben” links to `/aufgaben` with a gap
 after the message. The link has a 44 px tap target and can wrap to its own line.
-The [360 px capture](docs/assets/design/work-overview/empty-360.png) and
-[1280 px capture](docs/assets/design/work-overview/empty-1280.png) show the
-empty queue with a 12 px column gap.
+The empty queue before ([360 px](docs/assets/design/work-overview/before-empty-360.png),
+[1280 px](docs/assets/design/work-overview/before-empty-1280.png)) carried a reload
+button; after ([360 px](docs/assets/design/work-overview/after-empty-360.png),
+[1280 px](docs/assets/design/work-overview/after-empty-1280.png)) the message and
+the link share one row with a 12 px column gap.
 Only a failed task load offers “Aufgaben erneut laden”, inside the alert.
 Completing a task refreshes the list automatically.
 
