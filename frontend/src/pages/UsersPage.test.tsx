@@ -186,6 +186,20 @@ it('returns focus to the second user edit action after dismissal', async () => {
   await user.keyboard('{Enter}');
   const dialog = screen.getByRole('dialog', { name: 'Benutzer bearbeiten' });
   expect(within(dialog).getByText(/Eva · eva@example.invalid/)).toBeVisible();
+  const role = within(dialog).getByRole('combobox', { name: 'Rolle' });
+  const toggle = within(dialog).getByRole('checkbox', { name: 'Aktiv' });
+  const submit = within(dialog).getByRole('button', { name: 'Änderungen speichern' });
+  const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' });
+  expect(role.closest('.select-caption-row')).toBeInTheDocument();
+  for (const control of [toggle, submit, cancel]) {
+    expect(control.closest('.select-caption-column, .select-caption-row, .select-caption-grid, .select-caption-stack')).toBeNull();
+  }
+  await user.click(toggle);
+  const confirmation = within(dialog).getByRole('checkbox', { name: /Deaktivierung bestätigen/ });
+  expect(confirmation.closest('.select-caption-column, .select-caption-row, .select-caption-grid, .select-caption-stack')).toBeNull();
+  expect(submit).toBeDisabled();
+  await user.click(confirmation);
+  expect(submit).toBeEnabled();
   await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }));
   expect(dialog).not.toBeInTheDocument();
   await waitFor(() => expect(opener).toHaveFocus());

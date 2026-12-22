@@ -76,6 +76,7 @@ it("offers only available task pages, keeps the clicked button during loading an
   expect(queue.getByRole("heading", { name: "Fällig" })).toHaveFocus();
   await act(async () => finish(lastPage));
   const previous = await queue.findByRole("button", { name: "Vorherige Aufgaben" });
+  await waitFor(() => expect(previous).toBeEnabled());
   expect(previous).toHaveClass("btn");
   expect(queue.queryByRole("button", { name: "Weitere Aufgaben" })).toBeNull();
   fireEvent.click(previous);

@@ -126,9 +126,11 @@ def caption_properties(world, seed_data, period_data_cleanup):
     roof_repair(world, seed_data)
 
 
-async def stacked_captions(container):
+async def stacked_captions(container, expected_fields):
     """All visible ordinary fields have the same measured label gap and wrapper width."""
     await expect(container).to_be_visible()
+    for name in expected_fields:
+        await expect(container.get_by_label(name, exact=True)).to_be_visible()
     metrics = await container.evaluate("""root => {
         return Array.from(root.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, .ui-select-trigger'))
             .filter(field => field.getClientRects().length && field.labels?.length)
@@ -153,7 +155,7 @@ async def stacked_captions(container):
                 };
             });
     }""")
-    assert metrics, 'Expected visible labelled fields'
+    assert len(metrics) >= len(expected_fields), (expected_fields, metrics)
     for field in metrics:
         assert abs(field['gap'] - 8) <= 0.5, field
         assert abs(field['width'] - field['available']) <= 0.5, field
@@ -166,21 +168,35 @@ async def mixed_field_captions(browser_world, width):
     await resize_window(page, width, 900)
     await b.visit('/einstellungen')
     await expect(page.locator('#ai-provider')).to_be_visible()
-    await stacked_captions(page.locator('#ai-provider').locator('xpath=ancestor::fieldset'))
+    await stacked_captions(page.locator('#ai-provider').locator('xpath=ancestor::fieldset'), [
+        'Anbieter', 'Zeitlimit pro Anfrage in Sekunden (optional)', 'API-Schlüssel',
+        'Dokumente einlesen', 'Informationen extrahieren', 'Monatliches Limit in USD (optional)',
+    ])
 
     property_id, unit_id = b.world.data['caption_rental']
     await b.visit(f'/objekte/{property_id}/einheiten/{unit_id}')
     await button(page, '+ Mietvertrag').click()
     lease_form = page.locator('form').filter(has=page.get_by_role('combobox', name='Vorauszahlungsart'))
-    await stacked_captions(lease_form)
+    await stacked_captions(lease_form, [
+        'Mieter *', 'Vertragsbeginn *', 'Vertragsende', 'Kaltmiete (EUR) *', 'Vorauszahlungsart',
+        'Betriebskosten-Vorauszahlung (EUR) *', 'Heizkosten-Vorauszahlung (EUR) *', 'Kaution (EUR)', 'Notizen',
+    ])
     picker = await lease_form.get_by_role('combobox', name='Vorauszahlungsart').bounding_box()
     sibling = await lease_form.get_by_label('Kaltmiete (EUR) *', exact=True).bounding_box()
     assert abs(picker['width'] - sibling['width']) <= 0.5, (picker, sibling)
     await button(page, 'Abbrechen').click()
-    for action, title in [('Miete ändern ab …', 'Miete ändern'), ('Staffelmiete anlegen', 'Staffelmiete anlegen')]:
+    for action, title, fields in [
+        ('Miete ändern ab …', 'Miete ändern', [
+            'Gültig ab', 'Kaltmiete (EUR)', 'Vorauszahlungsart',
+            'Betriebskosten-Vorauszahlung (EUR)', 'Heizkosten-Vorauszahlung (EUR)',
+        ]),
+        ('Staffelmiete anlegen', 'Staffelmiete anlegen', [
+            'Erste Erhöhung ab', 'Erhöhungsart', 'Erhöhung (EUR)', 'Intervall (Monate)', 'Anzahl Erhöhungen',
+        ]),
+    ]:
         await button(page, action).click()
         dialog = page.get_by_role('dialog', name=title, exact=True)
-        await stacked_captions(dialog.locator('form'))
+        await stacked_captions(dialog.locator('form'), fields)
         await button(dialog, 'Abbrechen').click()
 
     await b.visit('/wirtschaftsplaene')
@@ -196,7 +212,10 @@ async def mixed_field_captions(browser_world, width):
     else:
         assert abs(property_box['width'] - year_box['width']) <= 0.5
     form = await prepare_levy_form(b, width)
-    await stacked_captions(form)
+    await stacked_captions(form, [
+        'Abrechnungskreis der Sonderumlage suchen', 'Abrechnungskreis der Sonderumlage',
+        'Beschluss *', 'Betrag (EUR) *', 'Fällig am *',
+    ])
     if width == 1280:
         filter_row = page.get_by_role('combobox', name='WEG-Objekt *', exact=True).locator('xpath=ancestor::div[contains(@class, "select-caption-row")][1]')
         await clear_caption(filter_row.get_by_role('combobox', name='WEG-Objekt *', exact=True))

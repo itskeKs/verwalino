@@ -152,6 +152,36 @@ function firstInvalid(select: HTMLSelectElement) {
     && !(control.validity as ValidityState).valid) === select;
 }
 
+function suppressTouchClick() {
+  // The list disappears on pointerup. A browser can then send compatibility
+  // mouse events to the control beneath it, including a focus-changing mousedown.
+  // Keep this capture guard alive even if choosing unmounts the Select.
+  const stop = (event: MouseEvent) => {
+    if (event.type === "click" && event.detail === 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "click") cleanup();
+  };
+  const cleanup = () => {
+    window.clearTimeout(timeout);
+    window.removeEventListener("pointerdown", cleanup, true);
+    window.removeEventListener("mousedown", stop, true);
+    window.removeEventListener("mouseup", stop, true);
+    window.removeEventListener("click", stop, true);
+  };
+  const timeout = window.setTimeout(cleanup, 500);
+  window.addEventListener("pointerdown", cleanup, true);
+  window.addEventListener("mousedown", stop, true);
+  window.addEventListener("mouseup", stop, true);
+  window.addEventListener("click", stop, true);
+}
+
+function boundsChanged(element: HTMLElement, before: DOMRect) {
+  const after = element.getBoundingClientRect();
+  return Math.abs(before.x - after.x) > 0.5 || Math.abs(before.y - after.y) > 0.5
+    || Math.abs(before.width - after.width) > 0.5 || Math.abs(before.height - after.height) > 0.5;
+}
+
 export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select({
   id, className, style, children, disabled, required, tabIndex, title,
   "aria-label": ariaLabel, "aria-labelledby": labelledBy, "aria-describedby": describedBy,
@@ -173,7 +203,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const [implicitLabel, setImplicitLabel] = useState<string>();
   const search = useRef({ text: "", time: 0 });
   const pointer = useRef<"mouse" | "touch" | null>(null);
-  const pressedOption = useRef<{ index: number; pointerId: number } | null>(null);
+  const pressedOption = useRef<{
+    index: number; pointerId: number; touch: boolean; moved: boolean; scrollTop: number;
+    row: HTMLElement; rowBounds: DOMRect; anchorBounds: DOMRect;
+  } | null>(null);
   const listPointer = useRef<{ x: number; y: number; ownsHighlight: boolean } | null>(null);
   const labelClick = useRef(false);
   const invalidFocusTimer = useRef<number>(0);
@@ -306,10 +339,31 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     setOpen(true);
   }
 
-  function activatePointerRow(target: Element | null) {
+  function pointerRow(target: Element | null) {
     const row = target?.closest<HTMLElement>('[role="option"]');
-    if (!row || !list.current?.contains(row) || row.getAttribute("aria-disabled") === "true") return;
-    setActive(Number(row.dataset.index));
+    if (!row || !list.current?.contains(row) || row.getAttribute("aria-disabled") === "true") return null;
+    return row;
+  }
+
+  function activatePointerRow(target: Element | null) {
+    const row = pointerRow(target);
+    if (row) setActive(Number(row.dataset.index));
+  }
+
+  function refreshPress() {
+    const press = pressedOption.current;
+    if (!press || !list.current || !button.current) return press;
+    const scrolled = list.current.scrollTop !== press.scrollTop;
+    if (press.touch && scrolled) {
+      pressedOption.current = null;
+      return null;
+    }
+    if (!press.moved && (scrolled || boundsChanged(button.current, press.anchorBounds)
+      || boundsChanged(press.row, press.rowBounds))) {
+      press.moved = true;
+      setActive(press.index);
+    }
+    return press;
   }
 
   useLayoutEffect(() => {
@@ -349,7 +403,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       return () => { if (typeof popup.hidePopover === "function") popup.hidePopover(); };
     }
     listPlaced.current = true;
-    const update = () => { if (pressedOption.current === null && !positionList(trigger, popup)) close(); };
+    const update = () => { if (!refreshPress() && !positionList(trigger, popup)) close(); };
     const onScroll = (event: Event) => { if (event.target !== popup) update(); };
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
@@ -473,11 +527,16 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       aria-disabled={option.disabled || undefined} data-active={active === option.index} data-index={option.index}
       className="ui-select-option" onPointerDown={event => {
         if (event.button !== 0 || option.disabled || pressedOption.current !== null) return;
-        pressedOption.current = { index: option.index, pointerId: event.pointerId };
+        pressedOption.current = {
+          index: option.index, pointerId: event.pointerId, touch: event.pointerType !== "mouse",
+          moved: false, scrollTop: list.current!.scrollTop,
+          row: event.currentTarget, rowBounds: event.currentTarget.getBoundingClientRect(),
+          anchorBounds: button.current!.getBoundingClientRect(),
+        };
+        setActive(option.index);
         if (event.pointerType === "mouse") {
           event.preventDefault();
           listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
-          if (!option.disabled) setActive(option.index);
         } else listPointer.current = null;
       }} onClick={event => {
         event.preventDefault();
@@ -556,9 +615,18 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     {open && <span ref={list} id={`${uid}-list`} role="listbox" popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
       aria-label={ariaLabel ?? implicitLabel} aria-labelledby={labelledBy} className="ui-select-list"
       onPointerMove={event => {
-        if (pressedOption.current) {
-          if (pressedOption.current.pointerId !== event.pointerId) return;
-          if (!pressInside(event)) pressedOption.current = null;
+        const press = refreshPress();
+        if (press) {
+          if (press.pointerId !== event.pointerId) return;
+          if (!pressInside(event)) {
+            pressedOption.current = null;
+            return;
+          }
+          if (press.moved) return;
+          if (press.touch) {
+            activatePointerRow(document.elementFromPoint(event.clientX, event.clientY));
+            return;
+          }
         }
         if (event.pointerType === "touch") { listPointer.current = null; return; }
         const { clientX: x, clientY: y } = event;
@@ -572,12 +640,20 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       }} onPointerCancel={event => {
         if (pressedOption.current?.pointerId === event.pointerId) pressedOption.current = null;
       }} onPointerUp={event => {
-        const press = pressedOption.current;
+        const press = refreshPress();
         if (!press || press.pointerId !== event.pointerId) return;
         pressedOption.current = null;
         if (event.button === 0 && pressInside(event)) {
+          // Captured touch/pen releases target the pressed row even if the
+          // pointer has moved to another row. Use the actual hit for selection.
+          const target = press.touch ? document.elementFromPoint(event.clientX, event.clientY)
+            : event.target instanceof Element ? event.target : null;
+          const row = pointerRow(target);
+          const index = press.moved ? press.index : row ? Number(row.dataset.index) : null;
+          if (index === null) return;
+          if (press.touch) suppressTouchClick();
           button.current?.focus({ preventScroll: true });
-          choose(press.index);
+          choose(index);
         }
       }} onWheel={event => {
         listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
@@ -586,6 +662,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           listPointer.current = { x: event.clientX, y: event.clientY, ownsHighlight: true };
         }
       }} onScroll={() => {
+        const press = refreshPress();
+        if (press?.moved) return;
         const coordinates = listPointer.current;
         if (coordinates?.ownsHighlight) activatePointerRow(document.elementFromPoint(coordinates.x, coordinates.y));
       }} onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>

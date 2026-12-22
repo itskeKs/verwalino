@@ -1176,8 +1176,11 @@ a stationary pointer after wheel scrolling, including when the list was opened w
 the keyboard. A pointer on the scrollbar has no row underneath it, so using the
 scrollbar preserves the keyboard's active row. Keyboard navigation keeps its active row until
 the pointer moves, presses or scrolls over another enabled choice. During a press the
-list keeps its position and release inside the list commits the pressed choice.
-Leaving the list or cancelling the pointer gesture cancels the press. The active row has a full-width accent fill
+list keeps its position. Releasing over an enabled choice in a stationary list commits
+that choice. If the list or its anchor moves during a press, the pressed choice
+keeps its fill and release inside the list commits it. Leaving the list or
+cancelling the pointer gesture cancels the press. Touch scrolling cancels the selection;
+a completed touch selection consumes the trailing click. The active row has a full-width accent fill
 (the work overview uses its selection colour) and a 3 px inset bar in the ring
 colour. When the selected row is active it keeps its check mark and weight. Disabled row text uses the muted foreground.
 Touch rows are at least 44 px high. The list scrolls above 20 rem. A list that

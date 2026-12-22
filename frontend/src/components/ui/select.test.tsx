@@ -373,13 +373,137 @@ describe("shared select", () => {
     const first = screen.getByRole("option", { name: "Lindenhof 3" });
     const next = screen.getByRole("option", { name: "Ährenweg" });
     expect(popup.style.top).toBe("88px");
-    position.mockReturnValue(new DOMRect(20, 74, 200, 40));
     fireEvent.pointerDown(first, { pointerType: "mouse", button: 0 });
+    position.mockReturnValue(new DOMRect(20, 74, 200, 40));
     fireEvent.scroll(window);
     expect(popup.style.top).toBe("88px");
+    fireEvent.pointerMove(next, { pointerType: "mouse", clientX: 75, clientY: 100 });
+    expect(active()).toBe(first);
     fireEvent.pointerUp(next, { pointerType: "mouse", button: 0 });
     expect(carrier()).toHaveValue("l");
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("chooses the filled release row when the list stays still", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const first = screen.getByRole("option", { name: "Lindenhof 3" });
+    const next = screen.getByRole("option", { name: "Ährenweg" });
+    fireEvent.pointerDown(first, { pointerType: "mouse", button: 0 });
+    // A scroll or resize notification alone does not mean the list moved.
+    fireEvent.scroll(window);
+    fireEvent.resize(window);
+    fireEvent.pointerMove(next, { pointerType: "mouse", clientX: 75, clientY: 100 });
+    expect(active()).toBe(next);
+    fireEvent.pointerUp(next, { pointerType: "mouse", button: 0 });
+    expect(carrier()).toHaveValue("a");
+  });
+
+  it.each([false, true])("tracks a captured touch release and fill after movement (repositioned: %s)", moved => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    const position = vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 200, 40));
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 88, 200, 200));
+    const first = screen.getByRole("option", { name: "Lindenhof 3" });
+    const next = screen.getByRole("option", { name: "Ährenweg" });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => next });
+    const touch = { pointerType: "touch", pointerId: 7, button: 0, clientX: 40, clientY: 100 };
+    try {
+      fireEvent.pointerDown(first, touch);
+      if (moved) {
+        position.mockReturnValue(new DOMRect(20, 74, 200, 40));
+        fireEvent.resize(window);
+      }
+      fireEvent.pointerMove(first, { ...touch, clientY: 140 });
+      expect(active()).toBe(moved ? first : next);
+      fireEvent.pointerUp(first, { ...touch, clientY: 140 });
+      expect(carrier()).toHaveValue(moved ? "l" : "a");
+      fireEvent.click(document.body, { detail: 1 });
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  it.each(["background", "disabled"])("does not commit on release over %s in a stable list", target => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Lindenhof 3" }), { pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(target === "background" ? popup : screen.getByRole("option", { name: "Historisch" }),
+      { pointerType: "mouse", button: 0 });
+    expect(carrier()).toHaveValue("");
+    expect(popup).toBeVisible();
+  });
+
+  it("pins the pressed fill if the list scrolls during a mouse press", () => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    const first = screen.getByRole("option", { name: "Lindenhof 3" });
+    const next = screen.getByRole("option", { name: "Ährenweg" });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => next });
+    try {
+      fireEvent.pointerDown(first, { pointerType: "mouse", button: 0 });
+      popup.scrollTop = 42;
+      fireEvent.scroll(popup);
+      expect(active()).toBe(first);
+      fireEvent.pointerMove(next, { pointerType: "mouse", clientX: 75, clientY: 100 });
+      expect(active()).toBe(first);
+      fireEvent.pointerUp(next, { pointerType: "mouse", button: 0 });
+      expect(carrier()).toHaveValue("l");
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  it.each(["touch", "pen"])("consumes the compatibility mouse events after a %s selection, then allows a real click", async pointerType => {
+    const clicked = vi.fn();
+    const user = userEvent.setup();
+    render(<><Select aria-label="Haus">{options}</Select><button onClick={clicked}>Darunter</button></>);
+    field().focus();
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 88, 200, 200));
+    const row = screen.getByRole("option", { name: "Lindenhof 3" });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => row });
+    try {
+      fireEvent.pointerDown(row, { pointerType, pointerId: 7, button: 0, clientX: 40, clientY: 100 });
+      fireEvent.pointerUp(row, { pointerType, pointerId: 7, button: 0, clientX: 40, clientY: 100 });
+      expect(carrier()).toHaveValue("l");
+      expect(popup).not.toBeInTheDocument();
+      const underneath = screen.getByRole("button", { name: "Darunter" });
+      fireEvent.click(underneath, { detail: 0 });
+      expect(clicked).toHaveBeenCalledOnce();
+      if (fireEvent.mouseDown(underneath, { detail: 1 })) underneath.focus();
+      fireEvent.mouseUp(underneath, { detail: 1 });
+      fireEvent.click(underneath, { detail: 1 });
+      expect(field()).toHaveFocus();
+      expect(clicked).toHaveBeenCalledOnce();
+      await user.click(underneath);
+      expect(clicked).toHaveBeenCalledTimes(2);
+      expect(underneath).toHaveFocus();
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  it.each(["scroll", "pointercancel"])("cancels the touch selection on %s", cancel => {
+    render(<Select aria-label="Haus">{options}</Select>);
+    key("Enter");
+    const popup = screen.getByRole("listbox");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 88, 200, 200));
+    const row = screen.getByRole("option", { name: "Lindenhof 3" });
+    const touch = { pointerType: "touch", pointerId: 7, button: 0, clientX: 40, clientY: 100 };
+    fireEvent.pointerDown(row, touch);
+    if (cancel === "scroll") {
+      popup.scrollTop = 42;
+      fireEvent.scroll(popup);
+    } else fireEvent.pointerCancel(row, touch);
+    fireEvent.pointerUp(row, touch);
+    fireEvent.click(row, { detail: 1 });
+    expect(carrier()).toHaveValue("");
+    expect(popup).toBeVisible();
   });
 
   it("cancels a press that leaves the list before release", () => {

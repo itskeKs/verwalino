@@ -281,16 +281,20 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
       <DialogDescription>{user.display_name || "Ohne Namen"} · {user.email}</DialogDescription>
       <form onSubmit={submit}>
         {error && <p role="alert" className="error-text">{error}</p>}
-        <fieldset disabled={saving} className={mode === "edit" ? "select-caption-column" : undefined} style={{ border: 0, padding: 0 }}>
+        <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
           {mode === "edit" ? <>
-            <label className="select-caption-row">Rolle<Select value={role} disabled={self} onChange={event => {
-              const value = event.target.value;
-              if (isUserRole(value)) setRole(value);
-            }}>
-              {!initialRole && <option value="" disabled>Keine bekannte Rolle</option>}
-              {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </Select></label>
-            <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
+            <div className="flex flex-wrap items-end gap-2 md:items-center">
+              <div className="min-w-0 max-w-full">
+                <label className="select-caption-row">Rolle<Select value={role} disabled={self} onChange={event => {
+                  const value = event.target.value;
+                  if (isUserRole(value)) setRole(value);
+                }}>
+                  {!initialRole && <option value="" disabled>Keine bekannte Rolle</option>}
+                  {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </Select></label>
+              </div>
+              <label><input type="checkbox" checked={active} disabled={self} onChange={event => { setActive(event.target.checked); setConfirmed(false); }} />Aktiv</label>
+            </div>
             {self && <p>Die eigene Admin-Rolle und der eigene Aktivstatus können hier nicht geändert werden. Der Server verhindert Selbstherabstufung und Selbstdeaktivierung (409).</p>}
             {deactivating && !self && <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Deaktivierung bestätigen: {user.email} verliert den Zugang.</label>}
           </> : <>

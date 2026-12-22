@@ -312,6 +312,30 @@ function jsxClasses(node: ts.JsxElement, source: ts.SourceFile) {
   return attribute && ts.isJsxAttribute(attribute) && attribute.initializer ? classTokens(attribute.initializer) : [];
 }
 
+function inlineLayoutOverride(node: ts.Node, source: ts.SourceFile) {
+  if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
+  const attributes = node.attributes.properties;
+  const style = attributes.find(prop =>
+    ts.isJsxAttribute(prop) && prop.name.getText(source) === 'style');
+  if (!style || !ts.isJsxAttribute(style) || !style.initializer) return false;
+  const klass = attributes.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'className');
+  if (!klass || !ts.isJsxAttribute(klass) || !klass.initializer
+    || !classTokens(klass.initializer).some(token => captionLayouts.has(token))) return false;
+  let override = false;
+  visit(style.initializer, child => {
+    if ((ts.isPropertyAssignment(child) || ts.isShorthandPropertyAssignment(child))
+      && (ts.isIdentifier(child.name) || ts.isStringLiteral(child.name)) && child.name.text === 'display') override = true;
+  });
+  return override;
+}
+
+it.each(['display: "flex"', '"display": "grid"', 'display'])('detects an inline caption display override %s', property => {
+  const source = ts.createSourceFile('example.tsx', `<section className="select-caption-row" style={{${property}}} />`,
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const statement = source.statements[0];
+  expect(ts.isExpressionStatement(statement) && inlineLayoutOverride(statement.expression, source)).toBe(true);
+});
+
 // Model the real wrapper and its ancestors so selectors such as `.form-grid label`
 // and `.dialog-body > div` are checked even if they do not mention a caption class.
 function wrapperElement(node: ts.JsxElement, source: ts.SourceFile) {
@@ -378,6 +402,7 @@ it('prevents form-container wrapper rules and utilities from overriding the shar
   for (const [path, text] of Object.entries(sources)) {
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     visit(source, node => {
+      if (inlineLayoutOverride(node, source)) failures.add(`${path}: inline display override`);
       if (!ts.isJsxElement(node)) return;
       const tag = jsxTag(node, source);
       if (!['label', 'div', 'fieldset', 'form'].includes(tag)) return;
