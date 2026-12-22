@@ -851,6 +851,13 @@ former-owner access path; only the operator can retrieve them during retention.
 | Other unretained mutable rows, drafts, notes | Delete in dependency order; any database guard failure rolls back the transaction |
 | Unreferenced document files and transient exports | Remove only after successful database commit; never remove retained URIs |
 
+Both the record and personal-data deadlines of every cost booked from an invoice original
+follow that original at least through its own deadlines (revision 0250, #1465). This covers
+the cost named on the invoice and every cost linked through its allocation. A replacement
+extends the original's deadlines to at least its own. For example, if an invoice dated
+10.03.2021 replaces one dated 15.05.2019 with two costs, the original and both costs
+stay through at least 31.12.2029.
+
 The statement or plan deadline in this table includes extensions from later records (#1446).
 For example, the lines, resolution link and frozen recipients of a 2024 Jahresabrechnung
 made and resolved in 2025 end on 31.12.2033. A payment against it on 10.01.2026
