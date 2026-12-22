@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { wegReviewError } from '../lib/wegSettlementContext';
 import { ReserveLedgerPanel } from './ReserveLedgerPanel';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -466,6 +467,34 @@ it('shows the sentence of a refused take-back in the dialog and keeps the reason
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
   expect(screen.getByLabelText('Begründung *')).toHaveValue('Versehentlich erfasst');
   expect(screen.getByRole('dialog', { name: 'Korrektur zurücknehmen' })).toBeInTheDocument();
+});
+
+it.each([
+  ['Korrektur erfassen', 'Speichern'],
+  ['Korrektur ändern / löschen', 'Korrektur speichern'],
+  ['Korrektur zurücknehmen', 'Zurücknehmen'],
+])('uses the WEG error formatter for a refused correction action %s', async (action, submit) => {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+    ? json({ detail: 'Forbidden' }, 403)
+    : json({ ...ledger, entries: [
+      { ...correction, id: 'contribution-1', component: 'CONTRIBUTION', amount: '300.00', current_amount: '300.00', unit_id: 'unit-1', unit_number: '1', can_take_back: true },
+      { ...correction, id: 'withdrawal-1', component: 'WITHDRAWAL', amount: '100.00', can_take_back: true },
+    ] })));
+  const changed = vi.fn();
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={changed} formatError={wegReviewError} />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const dialog = within(screen.getByRole('dialog'));
+  if (action === 'Korrektur erfassen') {
+    fireEvent.change(dialog.getByLabelText('Art'), { target: { value: 'OPENING' } });
+    fireEvent.change(dialog.getByLabelText('Korrigierter Anfangsbestand (gesamt) *'), { target: { value: '19.500,00' } });
+  } else if (action === 'Korrektur ändern / löschen') {
+    fireEvent.change(dialog.getByLabelText('Verbleibender Korrekturbetrag *'), { target: { value: '200,00' } });
+  }
+  fireEvent.change(dialog.getByLabelText('Begründung *'), { target: { value: 'Bankunterlagen geprüft' } });
+  fireEvent.click(dialog.getByRole('button', { name: submit }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Kein Zugriff. Bitte wenden Sie sich an die Verwaltung.');
+  expect(dialog.getByLabelText('Begründung *')).toHaveValue('Bankunterlagen geprüft');
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it('labels the counter-entry of each component and marks the taken-back original', async () => {

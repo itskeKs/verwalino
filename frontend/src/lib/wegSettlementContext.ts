@@ -14,7 +14,7 @@ export function wegStatus(run: Pick<WegRun, "status" | "resolution_date">): stri
 }
 
 export function wegOwnerName(id: string | null, owners: OwnerProfile[], persons: Person[]): string {
-  if (id === null) return "Objektweit";
+  if (id === null) return "Rücklage des Objekts";
   const owner = owners.find(item => item.id === id);
   const person = persons.find(item => item.id === owner?.person_id);
   return person ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "—" : "—";
@@ -28,7 +28,7 @@ export function wegSettlementContext(
     property: properties.find(item => item.id === run?.property_id)?.name ?? "—",
     period: run?.period_start && run.period_end ? `${formatDate(run.period_start)} bis ${formatDate(run.period_end)}` : "—",
     unit: selection?.unit ? `Einheit ${selection.unit}` : "—",
-    owner: selection ? wegOwnerName(selection.ownerId === "—" ? null : selection.ownerId, owners, persons) : "—",
+    owner: selection && selection.ownerId !== "—" ? wegOwnerName(selection.ownerId, owners, persons) : "—",
   };
 }
 

@@ -286,7 +286,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
   const selections = run ? wegSelections(run) : [];
   const selected = selections.find(item => wegSelectionKey(item) === selectionKey) ?? null;
   const context = wegSettlementContext(run, properties, selected, ownerProfiles, persons);
-  const ownerScope = selected && selected.ownerId !== "—" ? ` · ${context.owner} · alle Einheiten` : "";
+  const ownerScope = selected && run?.owner_results?.some(owner => owner.owner_profile_id === selected.ownerId) ? ` · ${context.owner} · alle Einheiten` : "";
   useLayoutEffect(() => {
     if (!pendingFocus.current || !run) return;
     const target = pendingFocus.current;
@@ -523,7 +523,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           {selections.map(item => {
             const key = wegSelectionKey(item);
             return <button key={key} ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }} className="btn" aria-pressed={key === selectionKey} onClick={() => choose(key)}>
-              <span className="min-w-0 weg-user-text">{item.unit ? `Einheit ${item.unit}` : "Einheit nicht verfügbar"} · {ownerName(item.ownerId === "—" ? null : item.ownerId)}</span>
+              <span className="min-w-0 weg-user-text">{item.unit && `Einheit ${item.unit} · `}{ownerName(item.ownerId === "—" ? null : item.ownerId)}</span>
             </button>;
           })}
         </section>
@@ -574,7 +574,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             {(!selected || evidence) && <>
               {selected && <>
                 <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung{ownerScope}</h4>
-                <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : "Gespeicherte Kostenpositionen des Objekts."}</p>
+                <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : oid === "—" ? "Gespeicherte Positionen der Rücklage." : "Gespeicherte Positionen"}</p>
                 <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
               </>}
               <div className="overflow-x-auto">
@@ -590,8 +590,8 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                           {LINE_LABELS[l.line_type] ?? l.label}
                           {l.note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}
                         </td>
-                        <td data-label="Schlüssel">{l.distribution_key ?? ""}</td>
-                        <td data-label="Gesamt" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : ""}</td>
+                        <td data-label="Schlüssel">{l.distribution_key || "—"}</td>
+                        <td data-label="Gesamt" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
                         <td data-label="Betrag" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", color: isSpitze ? spitzeColor(l.amount) : undefined }}>
                           {formatMoney(centsFromDecimal(l.amount))}
                         </td>

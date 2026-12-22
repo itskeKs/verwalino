@@ -5,6 +5,9 @@
 .today.weg-settlement-journey :is(.weg-user-text, .data-table td, .info-table td, p, li, label) { min-width: 0; }
 .today.weg-settlement-journey :is(.data-table .whitespace-nowrap, .weg-money, .weg-owner-balance dd) { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .weg-review { display: grid; min-width: 0; gap: 16px; }
+.weg-review, .weg-settlement-journey [aria-label="Finanzvorgang korrigieren"] { margin-bottom: 1rem; }
+.weg-settlement-journey [aria-label="Datengrundlage bestätigen"],
+.weg-settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(> input) { margin-block: 1rem; }
 .weg-review > * { min-width: 0; }
 .weg-unit-list { display: grid; align-content: start; gap: 8px; }
 .weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; width: 100%; }
@@ -42,6 +45,8 @@
 .weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
 .weg-settlement-journey h1 .weg-status { font-size: .8rem; vertical-align: middle; }
 .weg-settlement-journey .weg-resolution select { margin-block: 6px; }
+.weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
+.weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
 .today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
 @media (max-width: 767px) {
   .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin-block: .75rem; }

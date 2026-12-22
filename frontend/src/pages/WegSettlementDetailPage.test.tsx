@@ -1081,8 +1081,11 @@ it("selects Anna's unit, shows the six saved amounts and returns focus from evid
   expect(screen.getByRole("heading", { name: "Kostenaufstellung · Anna Alt · alle Einheiten" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Zurück zur Einzelabrechnung" }));
   expect(evidence).toHaveFocus();
+  const storageKey = wegReviewStorageKey(runId, auth.session as LoginResponse);
+  expect(sessionStorage.getItem(storageKey)).toBe(wegSelectionKey({ ownerId: seller, unit: "1" }));
   fireEvent.click(screen.getByRole("button", { name: "Zurück zur Auswahl" }));
   expect(opener).toHaveFocus();
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
   expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Einheit 2 · Berta Neu" }));
   expect(screen.getByRole("heading", { name: "Berta Neu" })).toHaveFocus();
@@ -1141,13 +1144,20 @@ it("cancelling finalization keeps the selected draft intact and sends nothing", 
 });
 
 it("shows the actual resolution state in the context and labels each table cell", async () => {
-  const fetchMock = install([{ ...reviewRun(), resolution_date: "2027-04-20", resolution_id: "resolution" }]);
+  const fetchMock = install([{ ...reviewRun(), resolution_date: "2027-04-20", resolution_id: "resolution",
+    lines: [...reviewRun().lines, { ...frozenLine("opening", seller, "100.00"), addressee_owner_profile_id: null,
+      line_type: "RESERVE_OPENING", distribution_key: null, total_amount: null }] }]);
   const original = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation((url, init) => url.endsWith('/reserve-ledger') ? Promise.resolve(json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [{ kind: 'CONTRIBUTION', date: '2026-03-01', amount: '10.00' }], frozen: true, overdrawn: false, booking_basis: 'CASH' })) : original(url, init));
   show();
   expect(await screen.findByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027");
+  expect(screen.queryByRole("region", { name: "Beschlussstatus" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Zum Beschluss" })).not.toBeInTheDocument();
   await screen.findByRole("cell", { name: "10,00 €" });
-  for (const cell of screen.getAllByRole("cell")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+  for (const cell of screen.getAllByRole("cell")) {
+    expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+    expect(cell.textContent?.trim()).toBeTruthy();
+  }
 });
 
 it.each(["OWNER_ADMIN", "CLERK"])("offers the actual unclassified-account next step only to the administrator %s", async role => {
@@ -1270,13 +1280,23 @@ it("identifies frozen cost evidence as covering all of the owner's units", async
   expect(screen.getByLabelText("Abrechnungsspitze Einheit 1")).toHaveTextContent("6.400,00 €");
 });
 
+it("uses a neutral introduction for legacy owner lines without results", async () => {
+  install([{ ...draft(), lines: [frozenLine("legacy", seller, "100.00")] }]);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Anna Alt$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Kostenaufstellung ansehen" }));
+  expect(screen.getByText("Gespeicherte Positionen")).toBeVisible();
+});
+
 it("does not assign owner-wide figures to an object-wide line with no owner or unit", async () => {
   install([{ ...draft(), lines: [{ ...frozenLine("object", seller, "100.00"), addressee_owner_profile_id: null }] }]); show();
-  fireEvent.click(await screen.findByRole("button", { name: "Einheit nicht verfügbar · Objektweit" }));
-  expect(screen.getByRole("heading", { name: "Objektweit" })).toHaveFocus();
+  fireEvent.click(await screen.findByRole("button", { name: "Rücklage des Objekts" }));
+  expect(screen.getByRole("heading", { name: "Rücklage des Objekts" })).toHaveFocus();
+  const context = within(screen.getByRole("region", { name: "Abrechnungskontext" }));
+  for (const label of ["Einheit", "Eigentümer"]) expect(context.getByText(label).nextElementSibling?.textContent).toBe("—");
   expect(screen.queryByText(/alle Einheiten des Eigentümers/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Kostenaufstellung ansehen" }));
-  expect(screen.getByText("Gespeicherte Kostenpositionen des Objekts.")).toBeVisible();
+  expect(screen.getByText("Gespeicherte Positionen der Rücklage.")).toBeVisible();
   expect(screen.queryByText(/Die Hausgeld-Beträge und der Zahlbetrag/)).toBeNull();
   expect(screen.queryAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(0);
 });
@@ -1291,6 +1311,76 @@ it("clears the selection when a write discovers authentication is lost", async (
   expect(screen.queryByRole("heading", { name: "Anna Alt" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it("clears the selection when the paid-advances read discovers authentication is lost", async () => {
+  const requests = install([{ ...reviewRun(), status: "draft" }]);
+  const original = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => url.endsWith("/paid-advances-derived")
+    ? json({ detail: "Unauthorized" }, 401) : original(url, init));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  const storageKey = wegReviewStorageKey(runId, auth.session as LoginResponse);
+  expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Aus Zahlenstand übernehmen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Nicht authentifiziert. Bitte melden Sie sich erneut an.");
+  expect(screen.queryByText("Anna Alt")).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it.each(["/api/properties", "/api/owner-profiles", "/api/persons", `/api/weg-settlements/${runId}/input-owners`])(
+  "forgets a saved selection when authentication is lost during the companion read %s", async path => {
+    const requests = install([{ ...reviewRun(), status: "draft" }]);
+    const view = show();
+    fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+    const storageKey = wegReviewStorageKey(runId, auth.session as LoginResponse);
+    expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+    view.unmount();
+    const original = requests.getMockImplementation()!;
+    requests.mockImplementation(async (url, init) => url === path ? json({ detail: "Unauthorized" }, 401) : original(url, init));
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nicht authentifiziert. Bitte melden Sie sich erneut an.");
+    expect(screen.queryByText("Anna Alt")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(storageKey)).toBeNull();
+    requests.mockImplementation(original);
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+    expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+it.each([true, false])("restores focus after a successful calculation with a selection: %s", async hasSelection => {
+  install([{ ...reviewRun(), status: "draft" }]);
+  show();
+  const opener = await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" });
+  if (hasSelection) fireEvent.click(opener);
+  const compute = screen.getByRole("button", { name: "Berechnen" });
+  compute.focus();
+  fireEvent.click(compute);
+  const expectedHeading = screen.getByRole("heading", { name: hasSelection ? "Anna Alt" : /WEG-Jahresabrechnung/ });
+  await waitFor(() => expect(expectedHeading).toHaveFocus());
+  expect(opener).toHaveAttribute("aria-pressed", String(hasSelection));
+});
+
+it("focuses and scrolls to the repeated local calculation refusal", async () => {
+  const requests = install();
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    show();
+    fireEvent.change(await screen.findByRole("textbox", { name: paymentLabel("Anna Alt") }), { target: { value: "abc" } });
+    const compute = screen.getByRole("button", { name: "Berechnen" });
+    fireEvent.click(compute);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Tatsächlich gezahltes Hausgeld · Anna Alt: Bitte eine Zahl/);
+    expect(alert).toHaveFocus();
+    compute.focus();
+    scroll.mockClear();
+    fireEvent.click(compute);
+    expect(alert).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert);
+    expect(requests.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
 
 const reviewRoles = ["READ_ONLY", "CLERK", "OWNER_ADMIN"];
@@ -1399,18 +1489,24 @@ it.each(["CLERK", "OWNER_ADMIN"])("offers portfolio classification only to admin
   expect(!!screen.queryByRole("link", { name: "Bestand prüfen" })).toBe(role === "OWNER_ADMIN");
 });
 
-it("clears a denied run reload after saving the coverage review", async () => {
+it.each([
+  [403, "Forbidden", "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [404, "Not Found", "WEG-Abrechnung nicht gefunden."],
+] as const)("clears a denied run reload (%s) after saving the coverage review", async (status, detail, expected) => {
   const requests = install([{ ...reviewRun(), status: "draft" }]);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
+  const storageKey = wegReviewStorageKey(runId, auth.session as LoginResponse);
+  expect(sessionStorage.getItem(storageKey)).not.toBeNull();
   const original = requests.getMockImplementation()!;
   requests.mockImplementation(async (url, init) => url === `/api/weg-settlements/${runId}`
-    ? json({ detail: "Not Found" }, 404) : original(url, init));
+    ? json({ detail }, status) : original(url, init));
   fireEvent.change(screen.getByLabelText("Grundlage der Prüfung"), { target: { value: "Geprüft" } });
   fireEvent.click(screen.getByLabelText(/Alle angezeigten Beträge/));
   fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung nicht gefunden.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
   expect(screen.queryByText("Anna Alt")).toBeNull();
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
   requests.mockImplementation(original);
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" })).toHaveAttribute("aria-pressed", "false");

@@ -632,8 +632,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Hausgeld Soll, payments, arrears and levy block are the owner's own, by the owner's time, whatever unit Spitze the
   owner receives). A seller's late payments therefore count in the seller's block only. These are
   informational amounts, not a new fee, claim, resolution or dunning action.
-- **Since `m4.14.0` (#899) page and PDF show the unit block apart from the owner's Hausgeld block.** For each
-  unit the owner receives the Spitze of: „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
+- **Unit results since `m4.14.0` (#899).** The page shows owner summaries until a unit is selected.
+  Only the selected unit's block appears above the recipient's Hausgeld figures. The PDF remains unchanged
+  and includes every unit whose Spitze the owner receives. Each unit block shows „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
   (Ist)“, „zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)“ (only when not zero), „abzüglich Hausgeld-Soll
   der Einheit laut Wirtschaftsplan“, „abzüglich Sonderumlage-Soll der Einheit“ (only when not zero), „Abrechnungsspitze
   der Einheit (vorläufig)“ and, for a co-owner whose share differs from it, „Ihr Anteil an der Abrechnungsspitze

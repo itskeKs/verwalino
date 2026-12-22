@@ -71,7 +71,9 @@ function WegList({ session }: { session: LoginResponse | null }) {
       setShowForm(false);
       navigate(`/weg-abrechnungen/${created.id}`);
     } catch (err) {
-      setError(wegReviewError(err, "WEG-Abrechnung konnte nicht angelegt werden."));
+      const message = wegReviewError(err, "WEG-Abrechnung konnte nicht angelegt werden.");
+      setError(err instanceof ApiError && [409, 422].includes(err.status)
+        ? `${message} Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.` : message);
     } finally {
       setSaving(false);
     }
@@ -84,7 +86,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>
 
-      {error && <p role="alert" className="error-text">{error} Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
 
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>

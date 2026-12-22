@@ -3164,8 +3164,8 @@ user, organization, role and run, reread only after a successful access check an
 validated against the returned units and owners. Denied access clears it.
 
 „Einzelabrechnungen“ offers „Einheit {Nummer} · {Eigentümer}“ from the returned
-ownership periods and unit results. An older statement without a unit label uses
-„Einheit nicht verfügbar“. Choosing a row focuses the selected owner's heading.
+ownership periods and unit results. Without a unit number the button shows the owner's
+name alone. Choosing a row focuses the corresponding heading.
 The selection and the selected statement sit in two columns from 1024 px; on a
 phone „Zurück zur Auswahl“ restores focus to the selected row. A return to the
 list and reopening the run, or reloading it, restores a saved selection.
@@ -3179,8 +3179,9 @@ Each selected owner's balance row ends in „ · {Name} · alle Einheiten“, in
 „Abrechnungsspitze erhalten (vorläufig)“ and any Sonderumlage rows. The notice
 reads „Die erhaltene Abrechnungsspitze, die Hausgeld- und Sonderumlage-Beträge
 sowie der Zahlbetrag gelten für {Name} und alle Einheiten des Eigentümers im
-Abrechnungsobjekt.“ Older statements include „Kostenanteil (Ist) · {Name} · alle Einheiten“ and begin the notice with „Der Kostenanteil, die Abrechnungsspitze“. The choice „Einheit nicht verfügbar · Objektweit“ carries
-no owner notice.
+Abrechnungsobjekt.“ Older statements include „Kostenanteil (Ist) · {Name} · alle Einheiten“ and begin the notice with „Der Kostenanteil, die Abrechnungsspitze“.
+The button and heading „Rücklage des Objekts“ identify the reserve development.
+Its context shows „—“ for both „Einheit“ and „Eigentümer“ and it has no owner notice.
 
 The selected unit's „Abrechnungsspitze der Einheit (vorläufig)“ (or „beschlossen
 am TT.MM.JJJJ“) adds „ · Guthaben“, „ · Nachschuss“ or „ · ausgeglichen“. The
@@ -3195,12 +3196,13 @@ all-owner labels and historical findings remain as documented below.
 
 „Kostenaufstellung ansehen“ opens the frozen table and moves focus to
 „Kostenaufstellung · {Name} · alle Einheiten“. The introduction reads
-„Gespeicherte Kostenpositionen für {Name}, alle Einheiten.“ For object-wide
-lines it reads „Gespeicherte Kostenpositionen des Objekts.“ under „Kostenaufstellung“. „Zurück zur Einzelabrechnung“ closes it and restores focus. The review
+„Gespeicherte Kostenpositionen für {Name}, alle Einheiten.“ Under „Kostenaufstellung“ the reserve
+reads „Gespeicherte Positionen der Rücklage.“ and legacy owners without results
+see „Gespeicherte Positionen“. „Zurück zur Einzelabrechnung“ closes it and restores focus. The review
 says „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“ Every
 mobile table cell stacks with its label, including the Rücklagenbuch („Datum“,
 „Art / Beleg“, „Betrag“) and frozen cost rows („Position“, „Schlüssel“, „Gesamt“,
-„Betrag“). The overview uses a definition list. Long user values wrap, while codes,
+„Betrag“). Missing keys and totals display „—“. The overview uses a definition list. Long user values wrap, while codes,
 dates, amounts and button words stay intact. Controls are at least 44 px tall,
 checkboxes do not shrink and focus follows the same ring and clearance as #1405.
 
@@ -3211,6 +3213,10 @@ Zahlungen bleiben unverändert.“ The finalization question repeats that booked
 payments remain unchanged. Cancelling leaves the selected unit intact. A new
 calculation or status change focuses its heading. A refused action preserves
 the statement and selection, focuses the alert and scrolls it into view.
+The alert and resolution section have 8 px scroll margins for the focus ring.
+„Zum Beschluss“ and „Zu den Versammlungen“ are underlined on their own lines
+with 44 px targets. A 1 rem gap separates the review and correction cards from
+the following controls and surrounds the data confirmation card and its checkbox row.
 A 401 clears the selection and prompts the user to sign in again. A denied run load clears the selection. Transport
 failures use the German fallback. A finalized statement without a resolution
 shows „Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.“
@@ -3234,8 +3240,9 @@ day receive the unchanged unit assessment.
 Load failures have the German fallback „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
 wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen
 werden.“ or „WEG-Abrechnung konnte nicht geladen werden.“ and „Erneut laden“.
-Creation failure reads „WEG-Abrechnung konnte nicht angelegt werden.“ and „Bitte
-prüfen Sie die Eingaben und versuchen Sie es erneut.“; action failure reads
+Creation falls back to „WEG-Abrechnung konnte nicht angelegt werden.“ Only
+HTTP 409 and 422 append „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
+Action failure reads
 „Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
 „Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
 werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut
@@ -3255,9 +3262,9 @@ characters, booked Hausgeld of 6.600,00 € and 4.800,00 €, and a second prope
 Wirtschaftsplan. Because Anna owns two units, Einheit 1 reads 5.333,33 € costs, 6.000,00 € plan and −666,67 €
 assessment while the owner rows keep 7.200,00 €, 6.600,00 €, 600,00 € and −200,00 €. „Before“ is `main`
 (`e175c804`) served by Vite against the same API, captured in the 2026 statement of that organization. `main` has
-no unit selection, so the selected-unit captures have no „Before“. „After“ is the branch after the review rounds
+no unit selection, so the selected-unit captures have no „Before“. „After“ shows the branch before the second review fixes
 (list without unit and owner columns, no unit card before a selection, owner-wide rows and the cost table marked
-„ · {Name} · alle Einheiten“, own text for „Objektweit“, the hint about the missing resolution with „Zum Beschluss“
+„ · {Name} · alle Einheiten“, a separate reserve choice, the hint about the missing resolution with „Zum Beschluss“
 after finalising, refused actions focusing their alert, German text for a failed load, badge spacing, stacked rows
 at 360 px). They were retaken on a second statement of the same organization, the one of 2025 with the same
 costs, plan and bookings moved back by one year (Gartenpflege paid on 03.02.2025, Hausgeld booked on 01.12.2025,
@@ -3286,7 +3293,7 @@ no „After“ capture.
 | Selected „Einheit 1 · Anna Berg“ | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-1440.png) · [at 1024 px](docs/assets/design/weg-unit-statement/after-unit-anna-1024.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-360.png) |
 | Selected „Einheit 3 · Anna Berg“, the second unit of the same owner | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-anna-3-360.png) |
 | Selected „Einheit 2 · Berta Vollständig“ | — | — | [View](docs/assets/design/weg-unit-statement/after-unit-berta-1440.png) | [View](docs/assets/design/weg-unit-statement/after-unit-berta-360.png) |
-| Selected „Einheit nicht verfügbar · Objektweit“ | — | — | [View](docs/assets/design/weg-unit-statement/after-objektweit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-objektweit-360.png) |
+| Selected reserve (earlier wording) | — | — | [View](docs/assets/design/weg-unit-statement/after-objektweit-1440.png) | [View](docs/assets/design/weg-unit-statement/after-objektweit-360.png) |
 | „Kostenaufstellung ansehen“ opened for Anna (focus on „Kostenaufstellung · Anna Berg · alle Einheiten“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-360.png) |
 | Returned with „Zurück zur Einzelabrechnung“ by keyboard (focus ring on „Kostenaufstellung ansehen“) | — | — | [View](docs/assets/design/weg-unit-statement/after-costs-return-1440.png) | [View](docs/assets/design/weg-unit-statement/after-costs-return-360.png) |
 | „Freigegebene Belege auswählen“ opened, receipt file name of 80 characters (1440 px: all owners; 360 px: Anna selected) | [View](docs/assets/design/weg-unit-statement/before-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/before-receipt-360.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-1440.png) | [View](docs/assets/design/weg-unit-statement/after-receipt-unit-360.png) |
@@ -3304,8 +3311,8 @@ no „After“ capture.
 ### WEG annual statement: the Spitze of a unit (#899)
 
 From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
-key date, the last day of the statement year. An owner block therefore starts, for each unit whose Spitze the
-owner receives, with a unit block above the Hausgeld block: a `weg-owner-balance` section labelled
+key date, the last day of the statement year. The page initially shows owner summaries. Only after selection
+does the matching unit block appear above the recipient's Hausgeld block. It is a `weg-owner-balance` section labelled
 “Abrechnungsspitze Einheit N” with the heading “Einheit N: Eigentümer am TT.MM.JJJJ” and the same wrapping
 definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)” and
 “abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
@@ -3319,7 +3326,7 @@ owner has no Spitze row, no unit block and no cost table, and one sentence per u
 another owner owns it and receives its Spitze.
 Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
 scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (vorläufig, § 28 Abs. 2
-WEG)”, #900); the PDF has the same blocks and rows.
+WEG)”, #900); the unchanged PDF includes every unit block for which the owner receives a share.
 
 | WEG unit Spitze (#899) | 1280 px | 360 px |
 | --- | --- | --- |
@@ -3381,11 +3388,11 @@ link, whatever its engine. The PDF has the same rows.
 ### WEG annual statement: the owners on the day of the resolution (#901)
 
 Once a resolution is linked, the Spitze of each unit belongs to the owners of the unit on the day of the resolution
-instead of the owners of the key date, and the cards move with it. The unit block's heading names that day
+instead of the owners of the key date, and the cards move with it. Only the selected unit's block appears on the page. Its heading names that day
 (“Einheit N: Eigentümer am TT.MM.JJJJ”, the day of the resolution) and the Spitze rows read “(beschlossen am
 TT.MM.JJJJ)”; the explanation says the Spitze goes to the owners of the unit “am Tag des Beschlusses” (“am Stichtag
 TT.MM.JJJJ” for a statement whose link froze no recipients). An owner of the day who owned no unit in the statement
-period has no line in the statement but gets a card of their own: the unit block and a `weg-owner-balance` section
+period has no line in the statement but gets a card of their own with a `weg-owner-balance` section
 “Hausgeld-Abgleich · Name” with only the rows “Abrechnungsspitze erhalten (beschlossen am TT.MM.JJJJ)” and the bold
 “Zahlbetrag”, the direction text and the sentence “Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des
 Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is shown for them (the statement has none), no
@@ -3393,7 +3400,7 @@ Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is show
 card, Hausgeld rows and cost table, shows no unit block and no “Abrechnungsspitze erhalten” row, and one sentence per unit
 says “Einheit N: Am TT.MM.JJJJ ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.” with the day
 of the resolution; their Zahlbetrag no longer includes the Spitze. Amounts, direction text and the 360 px rules are
-those of the blocks above, and the PDF has the same blocks, rows and sentences (the recipient's name is the one frozen
+those of the blocks above. The unchanged PDF includes all applicable unit blocks (the recipient's name is the one frozen
 with the link). A statement whose link froze no recipients keeps the key date, the labels and the sentences of #899 and #900.
 
 | WEG Spitze on the day of the resolution (#901) | 1280 px | 360 px |

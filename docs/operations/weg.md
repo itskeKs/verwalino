@@ -71,14 +71,15 @@ See [the UI copy and behaviour](../../DESIGN.md#reviewing-a-selected-weg-unit-14
 The selected review uses these labels and messages.
 
 - „Abrechnungskontext“ contains „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
-  „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. A unit without a recorded number reads „Einheit nicht
-  verfügbar“. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
+  „Eigentümer“ and „Status“. The list omits unit and owner and adds „Σ Abrechnungsspitze“ and „Aktion“. Without a unit number the button shows only the owner’s name. On a load, the status reads „Lade…“; after failure „Nicht verfügbar“.
 - „Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.“
   The selected unit's assessment reads „Abrechnungsspitze der Einheit (vorläufig) ·
   Guthaben“ or names the payment direction and resolution date as applicable.
   The received assessment, Hausgeld, special levy and payment rows each end in
   „ · {Name} · alle Einheiten“. The same scope appears on „Kostenaufstellung ·
-  {Name} · alle Einheiten“. „Objektweit“ has no owner notice.
+  {Name} · alle Einheiten“. „Rücklage des Objekts“ shows „—“ for unit and owner and
+  „Gespeicherte Positionen der Rücklage.“ above the reserve lines. For older owner
+  lines without results the introduction reads „Gespeicherte Positionen“.
 - „Eine Berechnung steht noch aus.“ or „Die gespeicherte Berechnung steht zur
   Prüfung bereit.“. „Noch nicht berechnet. Klicken Sie „Berechnen“.“ (writers),
   „Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen.“ (readers).
@@ -99,7 +100,8 @@ The selected review uses these labels and messages.
 - „Nicht authentifiziert. Bitte melden Sie sich erneut an.“, „Kein Zugriff. Bitte
 wenden Sie sich an die Verwaltung.“, „WEG-Abrechnungen konnten nicht geladen werden.“ or „WEG-Abrechnung konnte nicht
   geladen werden.“ followed by „Erneut laden“. „WEG-Abrechnung konnte nicht angelegt
-  werden.“ and „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
+  werden.“ is the creation fallback. Only 409 and 422 responses add
+  „Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.“
   „Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.“,
 „Rücklagenbuch konnte nicht geladen werden.“, „Korrektur konnte nicht gespeichert
 werden. Bitte erneut versuchen.“, „Korrektur konnte nicht geändert werden. Bitte erneut

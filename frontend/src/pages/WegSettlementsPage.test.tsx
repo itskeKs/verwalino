@@ -112,14 +112,20 @@ it.each([401, 403, 404])("only clears remembered runs on a list failure if signe
   expect(screen.queryByText("Keine WEG-Abrechnungen vorhanden.")).toBeNull();
 });
 
-it("explains the plan prerequisite and a failed creation", async () => {
+it.each([
+  [new ApiError(409, "Konflikt."), "Konflikt. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut."],
+  [new ApiError(422, "Zeitraum fehlt."), "Zeitraum fehlt. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut."],
+  [new ApiError(403, "Forbidden"), "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung."],
+  [new ApiError(500, "Internal Server Error"), "WEG-Abrechnung konnte nicht angelegt werden."],
+  [new Error("Network failure"), "WEG-Abrechnung konnte nicht angelegt werden."],
+] as const)("explains the plan prerequisite and a failed creation (%s)", async (failure, message) => {
   vi.spyOn(api, "get").mockImplementation(async path => {
     if (path === "/api/properties") return ["p", "q"].map(id => ({ id, name: "WEG " + id, management_type: "WEG" })) as never;
     if (path === "/api/economic-plans") return [{ id: "plan", property_id: "q", plan_year: 2026,
       period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized" }] as never;
     return [] as never;
   });
-  vi.spyOn(api, "post").mockRejectedValue(new Error("Network failure"));
+  vi.spyOn(api, "post").mockRejectedValue(failure);
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
   await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
@@ -129,5 +135,5 @@ it("explains the plan prerequisite and a failed creation", async () => {
   fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "q" } });
   fireEvent.change(screen.getByLabelText("Wirtschaftsplan (Soll) *"), { target: { value: "plan" } });
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung konnte nicht angelegt werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.");
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
 });

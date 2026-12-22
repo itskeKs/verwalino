@@ -510,11 +510,23 @@ async def assert_weg_review_layout(page, width):
     assert not overflow, overflow
     grid = page.locator('.weg-review')
     assert await grid.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == (2 if width >= 1024 else 1)
+    for link in await page.locator('.settlement-state a, .weg-resolution a').all():
+        assert await link.evaluate("""el => {
+            const style = getComputedStyle(el);
+            return style.textDecorationLine.includes('underline') && style.display === 'flex';
+        }"""), 'Resolution link must be underlined on its own line'
+    coverage = '[aria-label="Datengrundlage bestätigen"]'
+    for block in await page.locator(f'.weg-review, [aria-label="Finanzvorgang korrigieren"], {coverage}, '
+                                    f'{coverage} > div, {coverage} > label:has(input), .form-grid:has(+ {coverage})').all():
+        assert await block.evaluate("""el =>
+            el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 8
+        """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
     for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
         assert await control.evaluate('el => el.getBoundingClientRect().height >= 43.9'), 'Control below 44 px'
     for cell in await page.locator('main table td:visible').all():
         assert await cell.get_attribute('data-label'), 'Missing mobile cell label'
         if width == 360:
+            assert (await cell.text_content() or '').strip(), 'Mobile cell label without a value'
             assert await cell.evaluate("el => getComputedStyle(el, '::before').content !== 'none'")
             assert await cell.evaluate("el => getComputedStyle(el, '::before').fontFamily.includes('Source Sans 3')")
     for amount in await page.locator('.weg-owner-balance dd:visible, td[data-label="Betrag"]:visible, td[data-label="Gesamt"]:visible, td[data-label="Datum"]:visible').all():
@@ -531,9 +543,11 @@ async def assert_review_focus(element):
         const style = getComputedStyle(el);
         const probe = document.createElement('span'); probe.style.color = 'hsl(var(--ring))';
         el.append(probe); const expected = getComputedStyle(probe).color; probe.remove();
-        return style.outlineStyle === 'solid' && style.outlineWidth === '3px'
+        const top = el.closest('main').getBoundingClientRect().top;
+        const edge = el.getBoundingClientRect().top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset);
+        return edge >= top && style.outlineStyle === 'solid' && style.outlineWidth === '3px'
             && style.outlineOffset === '2px' && style.outlineColor === expected;
-    }'''), 'Focus outline is missing or uses another token'
+    }'''), 'Focus outline is clipped, missing or uses another token'
 
 
 @then("I review Anna's selected unit, return from evidence, switch units and reload at desktop and phone widths")
@@ -578,6 +592,14 @@ def selected_unit_review(browser_world, weg_balance):
             await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).focus()
             await page.keyboard.press('Enter')
             await assert_review_focus(anna)
+            await page.get_by_role('button', name='Rücklage des Objekts', exact=True).click()
+            await expect(context.locator('dd').filter(has_text='—')).to_have_count(2)
+            await page.get_by_role('button', name='Kostenaufstellung ansehen', exact=True).click()
+            await expect(page.get_by_text('Gespeicherte Positionen der Rücklage.', exact=True)).to_be_visible()
+            await assert_weg_review_layout(page, width)
+            await page.get_by_role('link', name='Zum Beschluss', exact=True).click()
+            await assert_review_focus(page.locator('.weg-resolution'))
+            await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
             await berta.click()
             await expect(context).to_contain_text('Einheit 2')
             await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
@@ -636,6 +658,9 @@ def long_selected_review(browser_world, weg_balance):
         assert messages and 'Gebuchte Zahlungen bleiben unverändert.' in messages[0]
         await expect(context).to_contain_text(w['second_owner_name'])
         await expect(context).to_contain_text('Entwurf')
+        await page.get_by_placeholder('700,00', exact=True).fill('abc')
+        await page.get_by_role('button', name='Berechnen', exact=True).click()
+        await assert_review_focus(page.locator('.weg-action-error'))
         await page.get_by_role('button', name='Zurück zur Auswahl', exact=True).click()
     b.run(check())
 
