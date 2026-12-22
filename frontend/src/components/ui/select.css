@@ -18,16 +18,15 @@ td > .ui-select {
   pointer-events: none;
   appearance: none;
   align-self: start;
-  height: 0;
-  min-height: 0;
+  /* The carrier contributes width only, even inside a field-height override. */
+  height: 0 !important;
+  min-height: 0 !important;
   /* Measure the widest option at the selected row's weight. The app's 1em arrow/check,
      8px gap and up to 12px for the list's scrollbar and border fit outside that width. */
   margin-inline-end: calc(1em + 8px + 12px);
 }
 
-.ui-select > .ui-select-carrier { font-weight: 600; }
-
-.ui-select > :is(.ui-select-trigger, .ui-select-carrier) { line-height: normal; }
+.ui-select > .ui-select-carrier { font-weight: 600 !important; }
 
 .ui-select-trigger {
   grid-area: 1 / 1;
@@ -191,18 +190,21 @@ td > .ui-select {
   }
 }
 
-/* Both parts receive identical size modifiers. Mobile fields keep the shared 16px font. */
-.compact-filter > :is(.ui-select-trigger, .ui-select-carrier) {
-  padding: .4rem .5rem;
+/* Full-width fields may shrink below the longest option in a grid. */
+.select-tight, .select-padded, .select-small { grid-template-columns: minmax(0, 1fr); }
+.select-small > :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { height: 2.5rem; }
+
+/* Phone filters fill their row. The Costs list keeps its two filters together. */
+@media (max-width: 767px) {
+  .compact-filter { flex: 1 1 100%; }
+  .cost-entry-filters .compact-filter { flex: 1 1 min(100%, 10rem); }
+  .planned-cost-category.ui-select { min-width: 0; width: calc(100vw - 3.5rem); max-width: none; }
 }
 
-:is(.select-tight, .select-small, .select-padded) > :is(.ui-select-trigger, .ui-select-carrier) {
-  padding: .5rem;
-  border-radius: calc(var(--radius) - 2px);
-}
-
-.select-padded > :is(.ui-select-trigger, .ui-select-carrier) { padding-inline: .75rem; }
 @media (min-width: 768px) {
-  .compact-filter > :is(.ui-select-trigger, .ui-select-carrier) { font-size: .85rem; }
-  .select-small > :is(.ui-select-trigger, .ui-select-carrier) { font-size: .875rem; line-height: 1.25rem; }
+  .compact-filter { font-size: .82rem; }
+}
+
+@media (min-width: 768px) and (pointer: fine) {
+  .compact-filter > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 42px; }
 }

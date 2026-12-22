@@ -1,8 +1,8 @@
 .dunning-journey { padding-block: 16px 24px; }
 .dunning-journey .card { min-width: 0; border-color: var(--today-line); border-radius: 0; background: var(--today-base); }
 .dunning-journey .dunning-context { background: var(--today-panel); }
-.dunning-journey .form-grid :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger) { min-height: 44px; }
-.dunning-journey .form-grid :is(input:not([type="checkbox"]):not([type="radio"]), .ui-select-trigger, .ui-select-carrier) { min-width: 0; max-width: 100%; border-radius: 0; }
+.dunning-journey .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+.dunning-journey .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]) { min-width: 0; max-width: 100%; border-radius: 0; }
 .dunning-journey .form-grid > * { min-width: 0; }
 .dunning-journey .info-table { table-layout: fixed; width: 100%; }
 .dunning-journey .info-table td { overflow-wrap: anywhere; }

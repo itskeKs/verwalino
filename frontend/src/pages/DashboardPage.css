@@ -107,7 +107,7 @@
 .today .today-muted { color: var(--today-muted-ink); }
 .today .today-overdue { color: var(--today-red); }
 .today :is(h1, h2, h3, p, a, dt, dd, li, small, strong, label, button, span) { overflow-wrap: anywhere; }
-.today :is(.btn, .ui-select-trigger, .ui-select-carrier, input[type="search"]) { border-radius: 0; }
+.today .btn { border-radius: 0; }
 .today :is(.btn, .today-back) { min-height: 44px; }
 .today .btn--primary { background: var(--today-forest); color: white; }
 .today .btn--primary:hover { background: #19382a; }
@@ -128,14 +128,8 @@
 }
 .today-context > * { min-width: 0; }
 .today-org { font-weight: 600; color: var(--today-ink); }
-.today-property { display: flex; gap: 3px; align-items: center; color: var(--today-ink); }
-.today-property .ui-select { max-width: min(240px, 52vw); }
-.today-property :is(.ui-select-trigger, .ui-select-carrier) {
-  padding: 3px 4px;
-  border: 0;
-  background: transparent;
-  color: var(--today-forest);
-}
+.today-property { display: flex; flex: 1; gap: .35rem; align-items: center; color: var(--today-ink); }
+.today-property .ui-select { flex: 1; }
 
 .today-heading {
   display: grid;
@@ -172,12 +166,10 @@
   gap: 5px 14px;
   margin-block: 4px 10px;
 }
-.today-scope { max-width: 100%; }
+.today-scope { width: min(100%, 560px); }
 .today-scope summary { color: var(--today-forest); cursor: pointer; min-height: 32px; align-content: center; }
-.today-scope > div { padding-block-start: 4px; max-width: min(100%, 560px); }
-.today-scope fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.today-scope :is(legend, p, button) { grid-column: 1 / -1; }
-.today-scope fieldset input[type="search"], .today-scope fieldset .ui-select-trigger { margin: 0; }
+.today-scope > div { padding-block-start: 4px; width: 100%; }
+.today-scope fieldset { grid-template-columns: minmax(0, 1fr); }
 
 .today-workspace {
   display: grid;
@@ -209,7 +201,7 @@
   padding-inline: 12px 0;
 }
 .today-search:focus-within { outline: 2px solid var(--today-forest); outline-offset: -2px; }
-.today .today-controls .today-search input[type="search"] { width: 100%; min-height: 44px; border: 0; background: transparent; padding-inline: 10px; outline: 0; }
+.today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; min-height: 44px; border: 0; background: transparent; padding-inline: 10px; outline: 0; }
 .today-columns, .today-row {
   display: grid;
   grid-template-columns: var(--today-row-grid);
@@ -326,8 +318,7 @@
 .app-layout[data-page="today"][data-navigation="mobile"] .app-menu-button { border: 1px solid hsl(var(--ui-input)); border-radius: 0; }
 .today[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
 .today[data-layout="mobile"] .today-org { flex-basis: 100%; }
-.today[data-layout="mobile"] .today-property .ui-select { max-width: 34vw; }
-.today[data-layout="mobile"] .today-property .ui-select-trigger { min-height: 44px; }
+.today[data-layout="mobile"] .today-property { flex-basis: 100%; }
 .today[data-layout="mobile"] .today-long-date, .today[data-layout="mobile"] .today-subtitle { display: none; }
 .today[data-layout="mobile"] .today-heading { grid-template-columns: minmax(0, 1fr); margin-block: 10px; gap: 9px; }
 .app-layout[data-page="today"][data-navigation="mobile"] .today-heading h1, .today[data-layout="mobile"] .today-heading h1 { font-size: 1.85rem; }
@@ -338,7 +329,7 @@
 .today[data-layout="mobile"] .today-totals strong { font-size: 1.35rem; }
 .today[data-layout="mobile"] .today-financial { margin-block: 3px 8px; }
 .today[data-layout="mobile"] .today-scope summary { min-height: 44px; }
-.today[data-layout="mobile"] .today-scope input, .today[data-layout="mobile"] .today-scope :is(.ui-select-trigger, .ui-select-carrier), .today[data-layout="mobile"] .today-controls .today-search input[type="search"] { font-size: 16px; }
+.today[data-layout="mobile"] .today-property :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .today[data-layout="mobile"] .today-scope :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .today[data-layout="mobile"] .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) { font-size: 16px; min-height: 44px; }
 .today[data-layout="mobile"] .today-workspace { display: block; min-height: 0; }
 .today[data-layout="mobile"][data-dossier="true"] { display: flex; flex-direction: column; min-height: calc(100dvh - 62px); }
 .today[data-layout="mobile"][data-dossier="true"] .today-workspace { flex: 1; }

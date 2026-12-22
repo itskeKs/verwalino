@@ -92,7 +92,7 @@
 }
 
 @layer base {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :is(.ui-select-trigger, .ui-select-carrier), textarea {
+  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea {
     min-width: 0;
     max-width: 100%;
     border: 1px solid hsl(var(--ui-input));
@@ -102,13 +102,13 @@
     padding: .6rem .75rem;
     font: inherit;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .ui-select-trigger { min-height: 42px; }
+  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 42px; }
   input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, .ui-select-trigger:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
   button { min-height: 40px; }
 }
 
@@ -221,7 +221,7 @@
 .property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: 25px; }
 .list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
 .list-search label { display: grid; gap: 7px; flex: 1; min-width: min(100%,200px); font-size: .82rem; font-weight: 500; }
-.list-search input { display: block; width: 100%; }
+.list-search :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .list-search .ui-select { width: 100%; }
 .property-page-header h1 { margin: 0; }
 .property-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .property-cards { display: none; }
@@ -245,7 +245,7 @@
 }
 @media (max-width: 767px) {
   /* Radix dialogs render outside the application shell. */
-  button { min-height: 44px; min-width: 44px; }
+  button:not(:where(.ui-select-trigger)) { min-height: 44px; min-width: 44px; }
   [role="dialog"] > button:last-child { display: inline-flex; align-items: center; justify-content: center; }
   .app-main, .app-layout--warm .app-main { padding: 24px 18px; }
   .app-topbar, .app-layout--warm .app-topbar { min-height: 72px; padding: 10px 12px; gap: 6px; border-bottom: 1px solid hsl(var(--ui-border)); background: hsl(var(--card)); }
@@ -267,12 +267,10 @@
   .mobile-shortcuts svg { width: 19px; height: 19px; }
   .app-page h1, .app-layout--warm .app-page h1 { font-size: 1.8rem; }
   .app-layout button:not(:where(.ui-select-trigger)), .btn, .btn--small, .btn--wrap { min-height: 44px; height: auto; padding-block: 10px; }
-  .app-layout button { min-width: 44px; }
+  .app-layout button:not(:where(.ui-select-trigger)) { min-width: 44px; }
   .btn { white-space: normal; }
-  :root input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root textarea,
-  :root .form-grid input:not([type="checkbox"]):not([type="radio"]), :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
-  :root :is(.ui-select-trigger, .ui-select-carrier), :root .form-grid :is(.ui-select-trigger, .ui-select-carrier) { font-size: 16px; min-width: 0; }
-  .ui-select-trigger { min-height: 44px; }
+  :root :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root textarea,
+  :root .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), :root .form-grid textarea { font-size: 16px; min-height: 44px; min-width: 0; }
   .form-grid > *, .form-grid label { min-width: 0; }
   .theme-options { grid-template-columns: 1fr; gap: 17px; }
   .theme-mini { height: 148px; }
@@ -283,6 +281,10 @@
   .property-table { display: none; }
   .property-cards, .app-layout--warm .property-cards { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
   .property-card { padding: 18px; }
+}
+
+@media (pointer: coarse) {
+  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 44px; }
 }
 
 @layer base {
@@ -606,7 +608,7 @@ code {
   min-width: 0;
 }
 
-.form-grid label {
+.form-grid :is(label, .search-choice) {
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -616,8 +618,7 @@ code {
   gap: 0.35rem;
 }
 
-.form-grid input,
-.form-grid :is(.ui-select-trigger, .ui-select-carrier),
+.form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .form-grid textarea {
   min-width: 0;
   max-width: 100%;
@@ -634,6 +635,20 @@ code {
 .form-grid textarea {
   resize: vertical;
 }
+
+.search-choice {
+  display: grid;
+  gap: 0.35rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.search-choice :is(legend, label) {
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.search-choice legend { margin-bottom: 0.35rem; }
 
 .form-full-width {
   grid-column: 1 / -1;
@@ -718,8 +733,7 @@ code {
   margin-bottom: 0.4rem;
 }
 
-.declaration-import-section input,
-.declaration-import-section :is(.ui-select-trigger, .ui-select-carrier) {
+.declaration-import-section :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {
   border: 1px solid hsl(var(--ui-input));
   border-radius: calc(var(--radius) - 2px);
   color: hsl(var(--foreground));
@@ -750,7 +764,7 @@ code {
   gap: 0.8rem;
 }
 
-.declaration-document-main input,
+.declaration-document-main :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .declaration-document-main .ui-select {
   width: 100%;
 }
@@ -943,7 +957,7 @@ code {
 .declaration-publication-choice { display: flex; align-items: baseline; gap: 0.5rem; }
 .declaration-publication-choice input { flex: none; }
 .declaration-publication-field { display: grid; gap: 0.35rem; }
-.declaration-publication-field input,
+.declaration-publication-field :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .declaration-publication-field textarea {
   width: 100%;
   min-width: 0;
@@ -1085,7 +1099,7 @@ code {
 
 .knowledge-search-label,
 .knowledge-question-form label { display: grid; gap: 0.35rem; font-weight: 600; }
-.knowledge-search-label input,
+.knowledge-search-label :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .knowledge-question-form textarea { width: 100%; }
 .knowledge-question-form { display: grid; gap: 0.75rem; }
 .knowledge-question-form textarea { min-height: 5.5rem; resize: vertical; }
@@ -1172,7 +1186,7 @@ code {
 }
 .reserve-correction-dialog form { display: flex; flex-direction: column; min-height: 0; }
 .reserve-correction-dialog fieldset { min-height: 0; overflow-y: auto; padding: 0.5rem; margin: 0; border: 0; }
-.reserve-correction-dialog fieldset :is(input, .ui-select-trigger, textarea) { scroll-margin: 8px; }
+.reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
 .reserve-correction-dialog .form-actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 0.75rem; }
 @media (max-width: 768px) {
   .settlement-detail .info-table td:first-child { width: 45%; }
@@ -1192,14 +1206,13 @@ code {
 .paged-list { min-width: 0; }
 .paged-list > div:first-child { flex-wrap: wrap; gap: 0.75rem; }
 .paged-list .paged-table { max-width: 100%; overflow-x: auto; }
-.paged-list input, .paged-list .ui-select { max-width: 100%; }
+.paged-list :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .paged-list .ui-select { max-width: 100%; }
 
 /* Reviewed accounting-scope setup uses the same controls as master-data forms. */
 .scope-setup .card { margin-block: 1rem; }
 .scope-setup .form-grid { padding: 0; margin-top: 1rem; }
-.scope-setup .form-grid input:not([type="checkbox"]) { display: block; width: 100%; }
+.scope-setup .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]) { width: 100%; }
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
-.scope-setup .form-grid fieldset > input { margin-block: 0.4rem; }
 .scope-setup .form-grid > button { justify-self: start; align-self: end; }
 .scope-setup .scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; }
 .scope-setup .form-grid .scope-check { display: flex; flex-direction: row; align-items: center; gap: 0.5rem; }
@@ -1208,8 +1221,7 @@ code {
 .source-admission-review .review-decision,
 .source-admission-review .review-reason { display: grid; gap: 0.5rem; margin-block: 1rem; }
 .source-admission-review textarea,
-.source-admission-review :is(.ui-select-trigger, .ui-select-carrier),
-.source-admission-review input[type="search"] {
+.source-admission-review :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) {
   min-width: 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid hsl(var(--ui-input));
@@ -1229,7 +1241,7 @@ code {
 }
 .reserve-payment-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .reserve-payment-form > *, .reserve-evidence-fields > * { min-width: 0; }
-.reserve-payment-form :is(input, .ui-select-trigger, textarea), .reserve-evidence-fields :is(input, .ui-select-trigger, textarea) {
+.reserve-payment-form :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea), .reserve-evidence-fields :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) {
   min-width: 0;
   max-width: 100%;
 }

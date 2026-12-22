@@ -48,6 +48,19 @@ function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
   return true;
 }
 
+function labelTop(button: HTMLButtonElement, top: number) {
+  const labels: HTMLElement[] = Array.from(button.labels ?? []);
+  for (const id of button.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
+    const label = document.getElementById(id);
+    if (label) labels.push(label);
+  }
+  for (const label of labels) {
+    const box = label.getBoundingClientRect();
+    if (box.height) top = Math.min(top, box.top);
+  }
+  return top;
+}
+
 function positionList(button: HTMLButtonElement, list: HTMLElement) {
   const rect = button.getBoundingClientRect();
   if (!triggerVisible(button, rect)) return false;
@@ -60,18 +73,25 @@ function positionList(button: HTMLButtonElement, list: HTMLElement) {
   list.style.setProperty("--select-padding-start", fieldStyle.paddingInlineStart);
   list.style.setProperty("--select-padding-end", fieldStyle.paddingInlineEnd);
   const room = Math.max(0, window.innerWidth - 16);
-  const width = Math.min(Math.max(rect.width, narrowListMin), room);
+  const phoneFilter = window.innerWidth < 768 && button.parentElement?.classList.contains("compact-filter");
+  const width = Math.min(phoneFilter ? rect.width : Math.max(rect.width, narrowListMin), room);
   list.style.width = `${width}px`;
   const scrollTop = list.scrollTop;
   list.style.maxHeight = "20rem";
-  const { height } = list.getBoundingClientRect();
+  const bounds = list.getBoundingClientRect();
   const below = Math.max(0, window.innerHeight - rect.bottom - listGap - 8);
-  const above = Math.max(0, rect.top - listGap - 8);
-  const flip = height > below && above > below;
+  // Include wrapped names, group headings and both borders in the five-row budget.
+  const fifth = bounds.height > below && list.querySelectorAll('[role="option"]')[4];
+  const required = fifth
+    ? fifth.getBoundingClientRect().bottom - bounds.top + list.scrollTop + list.clientTop
+    : bounds.height;
+  const anchor = required > below ? labelTop(button, rect.top) : rect.top;
+  const above = Math.max(0, anchor - listGap - 8);
+  const flip = required > below && above > below;
   list.style.maxHeight = `min(20rem, ${flip ? above : below}px)`;
   const left = rect.left + width > window.innerWidth - 8 ? rect.right - width : rect.left;
   list.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
-  list.style.top = `${flip ? rect.top - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
+  list.style.top = `${flip ? anchor - listGap - list.getBoundingClientRect().height : rect.bottom + listGap}px`;
   list.scrollTop = scrollTop;
   return true;
 }

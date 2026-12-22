@@ -190,11 +190,11 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Draw the visible ring on the compound search control instead of its input.',
     declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
   },
-  '../pages/DashboardPage.css | .today .today-controls .today-search input[type="search"]': {
+  '../pages/DashboardPage.css | .today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier))': {
     reason: 'The enclosing search control has the focus-within ring.',
     declarations: { outline: '0' },
   },
-  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, input, textarea, .ui-select-trigger):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
+  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
     reason: 'Show focus on expanded actions and programmatically focused headings, with spacing for the settlement layout.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px', 'box-shadow': 'none' },
   },
@@ -397,7 +397,7 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, .ui-select-trigger:disabled, textarea:disabled') {
+        if (path === '../index.css' && rule.selector === ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled') {
           rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {

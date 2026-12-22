@@ -762,7 +762,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
         <fieldset className="contents min-w-0" disabled={busy || !targets}>
           {rows.map((item, index) => <fieldset key={item.key} className={`card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <legend>Splitzeile {index + 1}</legend>
-            <label className="form-full-width min-w-0">Zahlungstyp<Select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
+            <label className="min-w-0">Zahlungstyp<Select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];
               const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : item.targetKind;
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });

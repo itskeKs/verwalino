@@ -6,7 +6,7 @@ function carrier(field) {
 async function choose(field, choice) {
   const list = field.locator('..').getByRole('listbox');
   if (typeof choice === 'object') {
-    await field.click();
+    if (await field.getAttribute('aria-expanded') !== 'true') await field.click();
     await list.getByRole('option', { name: choice.label, exact: true }).click();
     return;
   }
@@ -19,7 +19,7 @@ async function choose(field, choice) {
     }, [select, String(choice)]);
     const { index, name } = await match.jsonValue();
     await match.dispose();
-    await field.click();
+    if (await field.getAttribute('aria-expanded') !== 'true') await field.click();
     // Different records can share a label. Require both the ID's row and its exact name.
     await list.getByRole('option').nth(index).and(list.getByRole('option', { name, exact: true })).click();
   } finally {

@@ -310,7 +310,7 @@ export function CostEntriesPage() {
       </div>
 
       {/* Filters */}
-      <div
+      <div className="cost-entry-filters"
         style={{
           display: "flex",
           gap: "0.75rem",

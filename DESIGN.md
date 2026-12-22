@@ -1126,23 +1126,25 @@ and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
 field states use the shared tokens.
 
-The shared size classes apply to both the trigger and its carrier:
+Field rules use `:is(input, :where(.ui-select-trigger, .ui-select-carrier))`
+so the input, trigger and sizing carrier receive the same declarations at the
+specificity of an input, including in forms and media queries. A PostCSS test
+checks every authored stylesheet for field selectors outside this pattern,
+with explicit exceptions for native choices, compound controls and select internals.
 
-- `compact-filter` for list filters (Payments, Costs, Dunning, Meetings,
-  Resolution Register and Settlements) uses 0.4 rem vertical and 0.5 rem
-  horizontal padding, with 0.85 rem text on desktop.
-- `select-tight` for dense forms (quarantine decisions, access panels, lease
-  documents and intake extraction) uses 0.5 rem padding and the form radius.
-- `select-small` for AI settings adds 0.875 rem text and a 1.25 rem line height
-  on desktop to the tight styling.
-- `select-padded` for exception and intake decision forms uses the tight styling
-  with 0.75 rem horizontal padding.
-
-All four use the shared 16 px mobile font and 44 px minimum height.
+Desktop compact filters use 0.82 rem text and a 42 px minimum height.
+Phones use 16 px field text and a 44 px minimum height. Coarse pointers also
+get the 44 px minimum on wider screens. Stacked phone filters fill the row.
+The two Costs filters share it when two 10 rem columns and their gap fit.
+AI settings fields use the same 2.5 rem height with the shared minimum.
+Search and choice each have a caption with a 0.35 rem gap to the control.
+On the work overview the property field fills the remaining space and both
+scope controls fill their container (up to 560 px). The planned-cost category
+field fits within the phone viewport while its table still scrolls.
 
 The list uses the trigger's font family, size, line height, corner radius and
 border colour. It has the same width and edges as the field at every viewport
-width. Fields narrower than 200 px open a list up to 200 px wide, left-aligned
+width. Except for phone filters, fields narrower than 200 px open a list up to 200 px wide, left-aligned
 unless right-alignment is needed to stay on screen. The list always stays within
 the viewport with an 8 px margin, including its scrollbar. Labels wrap at word
 boundaries; a word longer than the available width may break.
@@ -1162,8 +1164,10 @@ horizontal padding. The carrier contributes width only; the visible trigger
 determines height like a neighbouring text input (42 px at desktop, 44 px on
 phones and in journeys that require larger fields). A field
 refused on submit takes focus and shows the shared 3 px ring at 3 px offset. The list maintains
-an 8 px gap from the trigger in either direction, flips above when needed, follows
-scrolling and resizing, and closes without a change when its trigger scrolls out
+an 8 px gap below the trigger and shrinks to the available space when five rows
+(or all rows for shorter lists) fit. Otherwise it opens above only if there is
+more room there, leaving 8 px above the label or the unlabelled field. It follows
+scrolling and resizing and closes without a change when its trigger scrolls out
 of view. An empty list says „Keine Einträge“.
 
 Mouse press and touch tap open the app's list; a label click focuses the field.
@@ -1190,7 +1194,7 @@ first invalid control in form order, including native fields. A caller's prevent
 | Task dialog, closed | [1280](docs/assets/design/select/task-dialog-after-1280.png) | [360](docs/assets/design/select/task-dialog-after-360.png) |
 | Task dialog, open | [1280](docs/assets/design/select/task-dialog-open-after-1280.png) | [360](docs/assets/design/select/task-dialog-open-after-360.png) |
 | Task dialog, refused submit | [1280](docs/assets/design/select/task-dialog-required-after-1280.png) | |
-| Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | |
+| Economic plan table, open | [1280](docs/assets/design/select/plan-table-open-after-1280.png) | [360](docs/assets/design/select/plan-table-open-after-360.png) |
 
 The filter names „Mahnstatus“, „Mahnstufe“, „Objektfilter“ and
 „Versammlungsstatus“ are exposed to assistive technology.

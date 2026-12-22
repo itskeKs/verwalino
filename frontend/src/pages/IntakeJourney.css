@@ -22,12 +22,12 @@
   padding: 12px;
   background: var(--today-panel);
 }
-.intake-journey :is(.btn, .ui-select-trigger, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
+.intake-journey :is(.btn, textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), summary) {
   min-width: 0;
   max-width: 100%;
   min-height: 44px;
 }
-.intake-journey :is(.btn, .ui-select-trigger, .ui-select-carrier, textarea, input:not([type="checkbox"]):not([type="radio"]), summary) {
+.intake-journey :is(.btn, textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), summary) {
   border-radius: 0;
 }
 .intake-journey .btn {
@@ -39,7 +39,7 @@
 .intake-journey summary {
   align-content: center;
 }
-.intake-journey :is(fieldset, .ui-select-trigger, textarea, input) {
+.intake-journey :is(fieldset, textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) {
   min-width: 0;
   max-width: 100%;
 }

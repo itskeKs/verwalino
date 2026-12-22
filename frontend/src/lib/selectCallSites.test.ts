@@ -46,7 +46,7 @@ function bareSelect(selector: string) {
 }
 
 function tailwindSelect(source: string) {
-  return /\[&[^\]]*[_>+~, (|]select(?![\w-])/.test(source);
+  return /has-\[select(?![\w-])|\[&[^\]]*[_>+~, (|]select(?![\w-])/.test(source);
 }
 
 function forbiddenSelect(path: string, selector: string) {
@@ -66,6 +66,8 @@ it.each([
 });
 
 it.each([
+  ["has-[select]:w-full", true],
+  ["group-has-[select:disabled]:hidden", true],
   ["[&_select]:w-full", true],
   ["[&>select]:w-full", true],
   ["[&_:is(input,select)]:w-full", true],

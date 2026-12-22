@@ -1,0 +1,51 @@
+"""Compare the rendered field cascade in both application frames."""
+from pathlib import Path
+
+from playwright.async_api import expect
+from pytest_bdd import parsers, scenarios, then
+
+from tests.bdd.steps.browser_common import browser_step, button, resize_window
+
+scenarios(str(Path(__file__).resolve().parents[3] / "features/select_browser.feature"))
+
+
+async def same_field(trigger, reference):
+    metrics = """element => {
+        const s = getComputedStyle(element);
+        return [s.fontSize, s.lineHeight, s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft,
+                s.borderRadius, s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor,
+                s.backgroundColor, element.getBoundingClientRect().height];
+    }"""
+    await expect(trigger).to_be_visible()
+    await expect(reference).to_be_visible()
+    actual, expected = await trigger.evaluate(metrics), await reference.evaluate(metrics)
+    assert actual[:-1] == expected[:-1], (trigger, actual, expected)
+    assert abs(actual[-1] - expected[-1]) <= 0.5, (trigger, actual, expected)
+
+
+@then(parsers.parse("selects match the surrounding text fields at {width:d} pixels"))
+@browser_step
+async def matching_fields(browser_world, width):
+    page = browser_world.page
+    await resize_window(page, width, 900)
+    await page.mouse.move(0, 0)
+    await browser_world.visit("/kosten")
+    await button(page, "+ Neue Kostenposition").click()
+    await same_field(page.locator(".form-grid .ui-select-trigger").first, page.get_by_placeholder("700,00").first)
+
+    await browser_world.visit("/zahlungen")
+    await button(page, "+ Neue Zahlung").click()
+    amount = page.get_by_placeholder("700,00", exact=True)
+    await same_field(page.locator(".form-grid .ui-select-trigger").first, amount)
+    # The compact filter bar contains only selects. Use the same page's text field.
+    await same_field(page.get_by_role("combobox", name="Statusfilter", exact=True), amount)
+
+    await browser_world.visit("/einstellungen")
+    await same_field(page.locator("#ai-provider"), page.locator("#ai-timeout"))
+
+    await browser_world.visit("/")
+    scope = page.locator(".today-scope")
+    await expect(scope).to_be_visible()
+    if not await scope.evaluate("details => details.open"):
+        await scope.locator("summary").click()
+    await same_field(scope.get_by_role("combobox"), scope.get_by_role("searchbox"))

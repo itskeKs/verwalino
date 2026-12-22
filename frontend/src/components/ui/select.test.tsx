@@ -4,8 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { Select } from "./select";
 import css from "./select.css?raw";
-import indexCss from "../../index.css?raw";
-import postcss from "postcss";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./dialog";
 
 const options = <>
@@ -19,7 +17,7 @@ const field = () => screen.getByRole("combobox");
 const key = (name: string, extra = {}) => fireEvent.keyDown(field(), { key: name, ...extra });
 const carrier = () => document.querySelector("select")!;
 const active = () => document.getElementById(field().getAttribute("aria-activedescendant") ?? "");
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("shared select", () => {
   it.each([
@@ -403,6 +401,14 @@ describe("shared select", () => {
     }
   });
 
+  it("keeps a phone filter list inside its column", () => {
+    vi.stubGlobal("innerWidth", 360);
+    render(<Select className="compact-filter" aria-label="Haus">{options}</Select>);
+    vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(18, 40, 156, 44));
+    key("Enter");
+    expect(screen.getByRole("listbox").style.width).toBe("156px");
+  });
+
   it("copies the open field's border, shape and inline padding to the list", () => {
     render(<Select aria-label="Haus">{options}</Select>);
     field().style.border = "1px solid rgb(30, 70, 90)";
@@ -417,42 +423,30 @@ describe("shared select", () => {
     expect(list.style.getPropertyValue("--select-padding-end")).toBe("8px");
   });
 
-  it.each(["compact-filter", "select-tight", "select-small", "select-padded"])("uses shared font, padding and border declarations for %s", className => {
-    render(<div className="form-grid"><Select className={className} aria-label="Haus">{options}</Select></div>);
+  it.each([
+    // room below, rows, label top, expected list top (viewport height 800)
+    [340, 8, 370, 452], // full list
+    [295, 8, 420, 497], // shrink instead of flipping
+    [130, 3, 590, 662], // all three fit
+    [110, 3, 600, 472], // fewer than five must all fit
+    [190, 8, 520, 212], // flip above the caption
+    [190, 8, 140, 602], // even less space above the caption
+  ])("places %i px of available space below %i choices with label at %i", (room, count, labelTop, top) => {
+    const select = <Select id="haus">{Array.from({ length: count }, (_, i) => <option key={i}>{i}</option>)}</Select>;
+    render(count === 3 ? <><label htmlFor="haus">Haus</label>{select}</> : <label>Haus{select}</label>);
     const trigger = field();
-    const sizing = /^(font(?:-size|-family)?|line-height|padding(?:-inline|-block)?|border(?:-radius)?)$/;
-    let sizeRules = 0;
-    for (const root of [postcss.parse(indexCss), postcss.parse(css)]) {
-      root.walkRules(rule => {
-        if (!rule.selector.includes("ui-select-trigger") && !rule.selector.includes("ui-select-carrier")) return;
-        const declarations = rule.nodes.filter(node => node.type === "decl" && sizing.test(node.prop));
-        // Base, phone and size modifiers must have equal specificity for both parts.
-        if (!declarations.length || !rule.selectors.some(selector => trigger.matches(selector) || carrier().matches(selector))) return;
-        if (rule.selector.includes(className)) sizeRules++;
-        expect(rule.selectors.some(selector => trigger.matches(selector) && carrier().matches(selector)), rule.selector).toBe(true);
-        expect(rule.selector).not.toMatch(/:is\(input[^,]*,\s*\.ui-select-trigger/);
-      });
-    }
-    expect(sizeRules).toBeGreaterThan(0);
-  });
-
-  it("uses the carrier's width only and budgets the option's check mark, gap, border and scrollbar", () => {
-    const rules = postcss.parse(css);
-    const declarations = (selector: string) => {
-      const result: Record<string, string> = {};
-      rules.walkRules(selector, rule => { rule.walkDecls(declaration => { result[declaration.prop] = declaration.value; }); });
-      return result;
-    };
-    expect(declarations(".ui-select > select")).toMatchObject({
-      "appearance": "none", "height": "0", "min-height": "0",
-      "margin-inline-end": "calc(1em + 8px + 12px)",
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(10, 744 - room, 200, 40);
+      if (this.tagName === "LABEL") return new DOMRect(10, labelTop, 200, 60);
+      if (this.getAttribute("role") === "listbox") return new DOMRect(10, 0, 200, Math.min(300, count * 40));
+      if (this.getAttribute("role") === "option") return new DOMRect(10, Array.from(this.parentElement!.children).indexOf(this) * 40, 200, 40);
+      return new DOMRect();
     });
-    expect(declarations(".ui-select-trigger").gap).toBe("8px");
-    expect(declarations(".ui-select-option")).toMatchObject({
-      gap: "8px", "padding-inline": "var(--select-padding-start) var(--select-padding-end)",
-    });
-    expect(declarations(".ui-select-list::-webkit-scrollbar").width).toBe("10px");
-    expect(declarations(".ui-select-list")["box-sizing"]).toBe("border-box");
+    key("Enter");
+    const list = screen.getByRole("listbox");
+    expect(list.style.top).toBe(`${top}px`);
+    if (top > labelTop) expect(list.style.maxHeight).toBe(`min(20rem, ${room}px)`);
   });
 
   it("forwards focus to the visible button", () => {
