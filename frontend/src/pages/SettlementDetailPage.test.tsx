@@ -1265,6 +1265,7 @@ it("labels the cost and summary tables, closes open evidence on recalculation an
 
 it.each([
   ["correction", "CLERK", true],
+  ["consumption-blocked", "CLERK", true],
   ["first", "CLERK", false],
   ["finalized", "CLERK", false],
   ["correction", "READER", false],
@@ -1274,15 +1275,29 @@ it.each([
   const run: SettlementRun = { ...finalized, status: kind === "finalized" ? "finalized" : "draft",
     run_type: kind === "WEG" ? "WEG" : "BK_MIETER" };
   vi.mocked(api.getSettlement).mockResolvedValue(run);
-  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  const cost = createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG" });
+  const extras = { manual_amounts: [{ cost_entry_id: cost.id, unit_id: run.unit_id!, amount: "80.00" }],
+    external_amounts: [], unit_metrics: [] };
+  const costs = [cost];
+  if (kind === "consumption-blocked") {
+    costs.push(createCostEntry({ id: "metered", tenant_distribution_key: "VERBRAUCH" }));
+    vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(403, "Zählerbasis gesperrt"));
+  }
+  vi.mocked(api.listCostEntries).mockResolvedValue(costs);
   vi.mocked(api.listSettlements).mockResolvedValue([
-    run, { ...finalized, id: "original", superseded_by_id: kind === "first" ? null : run.id },
+    run, { ...finalized, id: "original", extra_inputs: extras, superseded_by_id: kind === "first" ? null : run.id },
     { ...run, id: "second", period_start: kind === "alone" ? "2027-01-01" : run.period_start },
-    { ...finalized, id: "previous", superseded_by_id: "second" },
+    { ...finalized, id: "previous", extra_inputs: kind === "alone" ? undefined : extras, superseded_by_id: "second" },
   ]);
   showProposal(role);
   await screen.findByLabelText("Abrechnungskontext");
   const button = { name: "Korrekturen gemeinsam finalisieren" };
-  if (visible) expect(await screen.findByRole("button", button)).toBeVisible();
-  else expect(screen.queryByRole("button", button)).toBeNull();
+  if (visible) {
+    const group = await screen.findByRole("button", button);
+    expect(group).toBeVisible();
+    if (kind === "consumption-blocked") {
+      expect(group).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Finalisieren" })).toBeDisabled();
+    }
+  } else expect(screen.queryByRole("button", button)).toBeNull();
 });

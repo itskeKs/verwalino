@@ -44,10 +44,13 @@ rights in the same scope. For an external charge, check the occupancy dates besi
    advances and confirm the financial inputs for each draft. Only manual amounts and external
    charges can be changed in the joint dialog.
 2. Open one correction and choose „Korrekturen gemeinsam finalisieren“. The list includes
-   overlapping tenant corrections for the property. Use „Entfernen“ to exclude unrelated
-   corrections. Keep 2 to 10 drafts in one accounting scope connected by shared cost positions.
-3. Enter „80,00“ for „Manueller Betrag“ in both rows. A blank field leaves that amount out.
-   Choose „Gemeinsam prüfen“. Compare the previous and proposed costs and balances.
+   up to ten corrections in the same property and mandate connected through saved manual or
+   external cost inputs. The dialog reports when there are more. Use „Entfernen“ to exclude
+   drafts. The server verifies that the final selection of 2 to 10 drafts belongs to one
+   accounting scope and is connected by shared confirmed cost chains.
+3. Enter „80,00“ for „Manueller Betrag“ in both rows. Every billable manual or external position
+   needs a member amount. Enter „0,00“ explicitly for a zero charge. The saved amounts of other
+   units are retained. Choose „Gemeinsam prüfen“. Compare the previous and proposed costs and balances.
    The new charges are 39,67 € and 40,33 €. Advances still reduce each tenant's balance.
 4. Choose „Gemeinsam finalisieren“. Open each result via „Abrechnung öffnen“. Both originals
    remain readable. A refusal leaves all drafts unchanged. If the preview has expired or you

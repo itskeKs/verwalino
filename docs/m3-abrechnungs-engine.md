@@ -811,7 +811,11 @@ These two keys **do not distribute** — they adopt an **already fixed amount pe
   statements in one organization, property and accounting scope. Shared confirmed cost chains
   with a manual or external version must connect all members, directly or through other members.
   Each calculation starts from the saved inputs. Omitted or null amount lists keep the saved
-  values and empty lists clear them. The service checks each member against the other members'
+  values. A supplied list replaces the member's unit amounts and any explicitly supplied
+  other-unit cost/unit amounts, keeping unspecified other-unit values. Empty lists clear the
+  member's own amounts. The service refuses a missing member amount on a billable direct
+  position (`correction_group_direct_amount_required`, identifying the member and cost); zero
+  remains an explicit amount. The service checks each member against the other members'
   proposed replacements and the unchanged standing chains outside the group. The shared manual
   amount and both limits still apply. For a change on 1 July 2025, 181 and 184 days split 100,00 €
   into 49,59 € and 50,41 €. Reducing the amount to 80,00 € gives 39,67 € and 40,33 €. Neither
@@ -828,7 +832,7 @@ The engine checks **before** calculating and **escalates** instead of silently p
 
 1. Every `cost_entry` to be distributed is **active & confirmed** (m2 §3.4) and belongs to the property; its service period **overlaps** the settlement period (otherwise it does not belong in this settlement).
 2. For every weighted key: all participating units have the **required base quantity** (no NULL for `area`/`mea`/`heated_area`/consumption); `Σw > 0`.
-3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357). For joint corrections the service checks the end state after writing all member calculations in the transaction.
+3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357). For joint corrections every billable direct position requires an amount for the member's unit, and the same engine validation runs before the service checks the end state after writing all member calculations in the transaction.
 4. Tenant periods + vacancy periods cover the settlement period per unit **without gaps & without overlaps** (follows from the M1 EXCLUDE; the engine nevertheless checks defensively, §3.4).
 5. `tenant_apportionable` sphere consistent (no `GEMISCHT_PRUEFEN`/`TEILWEISE_PRUEFEN` without a determined tenant share on any key, and a tenant share between zero and the cost, §6, #1344).
 

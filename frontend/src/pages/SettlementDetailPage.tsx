@@ -1331,7 +1331,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             >
               Finalisieren
             </button>
-            {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting}
+            {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting || consumptionBlocked || heatingBlocked}
               label={correctionLabel} leases={leases} costs={costEntries} costLabel={getCostEntryLabel} notice={FINALIZATION_NOTICE}
               manual={manualAmounts} external={externalAmounts} onSuccess={items => { setCorrected(items); reload(); }} />}
             {canDelete && (

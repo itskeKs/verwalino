@@ -552,7 +552,7 @@ def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path()
         ("engine/weg.py", "_distribute_one_position"),
         ("repositories/settlement_repo.py", "standing_direct_amounts"),
         ("services/settlement_service.py", "_correction_group"),
-        ("services/settlement_service.py", "_group_calculation_input"),
+        ("services/settlement_service.py", "_require_group_direct_amounts"),
         ("api/settlements.py", "to_member"),
         ("services/settlement_service.py", "_load_engine_input"),
         ("services/settlement_service.py", "_require_direct_amounts_across_statements"),
@@ -593,17 +593,15 @@ def test_group_request_distinguishes_saved_and_cleared_amounts_and_limits_member
         CorrectionGroupFinalizeIn.model_validate({"members": [first, second], "preview_digest": "wrong"})
 
 
-def test_group_calculation_omits_blank_direct_positions_but_keeps_explicit_zero_and_other_costs():
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+@pytest.mark.parametrize("other_unit_only", [False, True])
+def test_group_requires_direct_amount_for_its_unit_and_preserves_explicit_zero(key, other_unit_only):
+    from fastapi import HTTPException
     from app.engine.types import PropertyInput, SettlementInput, UnitInput, LeasePeriodInput
-    from app.engine.settlement import compute_bk_settlement
-    from app.services.settlement_service import _group_calculation_input
+    from app.services.settlement_service import _require_group_direct_amounts
 
-    blank = position("MANUELLER_BETRAG")
-    blank_external = replace(position("EXTERNE_ABRECHNUNG"), cost_entry_id=uuid.uuid4())
-    explicit_zero = replace(position("MANUELLER_BETRAG", [(UNIT_1, "0.00"), (UNIT_2, "10.00")]), cost_entry_id=uuid.uuid4())
-    weighted = replace(position("WOHNFLAECHE"), cost_entry_id=uuid.uuid4())
-    nonrecoverable = replace(position("MANUELLER_BETRAG", tenant_apportionable="NICHT_UMLAGEFAEHIG"),
-                             cost_entry_id=uuid.uuid4())
+    blank = position(key, [(UNIT_2, "10.00")] if other_unit_only else [])
+    zero = position(key, [(UNIT_1, "0.00"), (UNIT_2, "10.00")])
     inp = SettlementInput(
         period_start=JAN_JUN[0], period_end=JUL_DEC[1],
         property=PropertyInput(uuid.uuid4(), "Group fixture", "MIET"),
@@ -611,14 +609,26 @@ def test_group_calculation_omits_blank_direct_positions_but_keeps_explicit_zero_
         units=(UnitInput(UNIT_1, "01", "WOHNUNG", area=D(50)), UnitInput(UNIT_2, "02", "WOHNUNG", area=D(50))),
         lease_periods=(LeasePeriodInput(THIS, UNIT_1, FIRST, JAN_JUN[0], JUL_DEC[1]),
                        LeasePeriodInput(SECOND, UNIT_2, THIRD, JAN_JUN[0], JUL_DEC[1])),
-        owner_periods=(), cost_positions=(blank, blank_external, explicit_zero, weighted, nonrecoverable),
-        advance_payments_total=D(0))
-    with pytest.raises(DistributionError):
-        compute_bk_settlement(inp)
-    group = _group_calculation_input(inp)
-    assert group.cost_positions == (explicit_zero, weighted, nonrecoverable)
-    assert _group_calculation_input(replace(inp, allocation_inputs=(inp,))).allocation_inputs == (group,)
-    result = compute_bk_settlement(group)
-    assert result.total_cost == D(50)
-    assert {line.cost_entry_id: line.amount for line in result.lines if line.line_type == "COST"} == {
-        explicit_zero.cost_entry_id: D(0), weighted.cost_entry_id: D(50)}
+        owner_periods=(), cost_positions=(blank,), advance_payments_total=D(0))
+    with pytest.raises(HTTPException) as exc:
+        _require_group_direct_amounts(inp, UNIT_1)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["code"] == "correction_group_direct_amount_required"
+    assert exc.value.detail["cost_entry_id"] == str(blank.cost_entry_id)
+    _require_group_direct_amounts(replace(inp, cost_positions=(zero,)), UNIT_1)
+    _require_group_direct_amounts(replace(inp, cost_positions=(replace(blank, tenant_apportionable="NICHT_UMLAGEFAEHIG"),)), UNIT_1)
+
+
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+def test_group_edits_preserve_saved_amounts_for_other_units(key):
+    from app.services.settlement_service import _merge_group_amounts, ExternalAmountEntry, ManualAmountEntry
+
+    amount_entry = ManualAmountEntry if key == "MANUELLER_BETRAG" else ExternalAmountEntry
+    cost = uuid.uuid4()
+    saved = [amount_entry(cost, UNIT_1, D(70)), amount_entry(cost, UNIT_2, D(10))]
+    edited = [amount_entry(cost, UNIT_1, D(60))]
+    assert _merge_group_amounts(saved, edited, UNIT_1) == [saved[1], edited[0]]
+    assert _merge_group_amounts(saved, [], UNIT_1) == [saved[1]]
+    assert _merge_group_amounts(saved, None, UNIT_1) == saved
+    explicit = amount_entry(cost, UNIT_2, D(20))
+    assert _merge_group_amounts(saved, [*edited, explicit], UNIT_1) == [*edited, explicit]

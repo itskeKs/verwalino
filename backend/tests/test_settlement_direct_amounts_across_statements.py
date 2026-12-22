@@ -933,14 +933,14 @@ GROUP = "/api/settlements/correction-group"
 
 
 async def group_case(api, tenants=(2,), originals=("100.00", "100.00"), replacements=("80.00", "80.00"),
-                     reduction="80.00", nonrecoverable=False, sign=1):
-    house = await flats(api, 100, tenants=tenants)
+                     reduction="80.00", nonrecoverable=False, sign=1, key="MANUELLER_BETRAG"):
+    house = await flats(api, 100, tenants=tenants, cost_more={"tenant_distribution_key": key})
     if sign < 0:
         house["cost"] = await signed_cost_correction(api, house["cost"], -100, tenant_distribution_key="WOHNFLAECHE")
         for row in house["rows"]:
             await attest_statement(api, row["run"])
     for index, (row, amount) in enumerate(zip(house["rows"], originals), 1):
-        answer = await post(api, house, index, "finalize", [(row["flat"], amount)] if amount else [])
+        answer = await post(api, house, index, "finalize", [(row["flat"], amount)] if amount else [], key=key)
         assert answer.status_code == 200, answer.text
     if nonrecoverable:
         latest = await correct_cost(api, house["cost"], tenant_apportionable="NICHT_UMLAGEFAEHIG")
@@ -950,7 +950,7 @@ async def group_case(api, tenants=(2,), originals=("100.00", "100.00"), replacem
     for row, amount in zip(house["rows"], replacements):
         draft = await create(api, f"/api/settlements/{row['run']['id']}/correction", {})
         await attest_statement(api, draft)
-        members.append({"run_id": draft["id"], **amounts_body(house, [(row["flat"], amount)] if amount else [], cost=latest)})
+        members.append({"run_id": draft["id"], **amounts_body(house, [(row["flat"], amount)] if amount else [], key=key, cost=latest)})
     return house, members
 
 
@@ -1264,23 +1264,69 @@ async def test_group_rejects_different_accounting_scopes_in_one_property(migrato
     assert [run["status"] for run in await group_runs(api, members)] == ["draft", "draft"]
 
 
-@pytest.mark.parametrize("explicit_zero", [False, True])
-async def test_group_distinguishes_an_omitted_manual_amount_from_explicit_zero(
-    client_a_admin, period_data_cleanup, explicit_zero,
-):
+@pytest.mark.parametrize("key", sorted(DIRECT_KEYS))
+@pytest.mark.parametrize("other_unit_only", [False, True])
+async def test_group_refuses_missing_billable_direct_amounts(client_a_admin, period_data_cleanup, key, other_unit_only):
     api = client_a_admin
-    house, members = await group_case(api, tenants=(2, 0), replacements=("0.00" if explicit_zero else None, "80.00"))
-    if explicit_zero:
-        # A nonzero vacancy allocation gives the engine distributable weights.
-        # The zero on the tenants' flat must still be compared with the 80,00.
-        members[0]["manual_amounts"].append({**members[0]["manual_amounts"][0],
-                                             "unit_id": house["units"][1]["id"], "amount": "0.01"})
+    house, members = await group_case(api, tenants=(1, 1), originals=("60.00", "40.00"),
+                                      replacements=("60.00", "20.00"), key=key)
     preview = await group_preview(api, members)
-    if explicit_zero:
-        assert preview.status_code == 422, preview.text
-        assert preview.json()["detail"]["code"] == "manual_amount_differs_across_statements"
-    else:
-        assert preview.status_code == 200, preview.text
-        result = await group_finalize(api, members, preview.json()["preview_digest"])
-        assert result.status_code == 200, result.text
-        assert [Decimal(run["total_cost"]) for run in await group_runs(api, members)] == [Decimal(0), Decimal("40.33")]
+    assert preview.status_code == 200, preview.text
+    field = "manual_amounts" if key == "MANUELLER_BETRAG" else "external_amounts"
+    cost_id = members[0][field][0]["cost_entry_id"]
+    members[0][field] = members[1][field] if other_unit_only else []
+    drafts = await group_runs(api, members)
+    for refused in (await group_preview(api, members), await group_finalize(api, members, preview.json()["preview_digest"])):
+        assert refused.status_code == 422, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "correction_group_direct_amount_required"
+        assert detail["cost_entry_id"] == cost_id
+        assert detail["settlement_run_id"] == members[0]["run_id"]
+    assert await group_runs(api, members) == drafts
+    await assert_finalization_counts(drafts)
+
+
+async def test_group_refuses_a_blank_manual_amount_after_a_tenant_change(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api)
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    members[0]["manual_amounts"] = []
+    drafts = await group_runs(api, members)
+    for refused in (await group_preview(api, members), await group_finalize(api, members, preview.json()["preview_digest"])):
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "correction_group_direct_amount_required"
+        assert refused.json()["detail"]["settlement_run_id"] == members[0]["run_id"]
+    assert await group_runs(api, members) == drafts
+
+
+async def test_group_compares_an_explicit_zero_manual_amount(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    house, members = await group_case(api, tenants=(2, 0), replacements=("0.00", "80.00"))
+    # The vacancy allocation supplies positive weights, but the zero on the tenants' flat must still be compared.
+    members[0]["manual_amounts"].append({**members[0]["manual_amounts"][0],
+                                         "unit_id": house["units"][1]["id"], "amount": "0.01"})
+    preview = await group_preview(api, members)
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["detail"]["code"] == "manual_amount_differs_across_statements"
+
+
+async def test_group_preserves_saved_manual_amounts_for_other_units(client_a_admin, period_data_cleanup):
+    api = client_a_admin
+    _, members = await group_case(api, tenants=(1, 1), originals=("60.00", "40.00"),
+                                  replacements=("60.00", "40.00"), reduction="100.00")
+    hidden = members[0]["manual_amounts"][0]
+    own = members[1]["manual_amounts"][0]
+    saved = await api.post(f"/api/settlements/{members[1]['run_id']}/compute",
+                           json={"manual_amounts": [hidden, own]})
+    assert saved.status_code == 200, saved.text
+    members[1]["manual_amounts"] = [{**own, "amount": "30.00"}]
+    preview = await group_preview(api, members)
+    assert preview.status_code == 200, preview.text
+    result = await group_finalize(api, members, preview.json()["preview_digest"])
+    assert result.status_code == 200, result.text
+    first, second = await group_runs(api, members)
+    assert [Decimal(run["total_cost"]) for run in (first, second)] == [Decimal(60), Decimal(30)]
+    amounts = second["extra_inputs"]["manual_amounts"]
+    assert {amount["unit_id"]: Decimal(amount["amount"]) for amount in amounts} == {
+        hidden["unit_id"]: Decimal(60), own["unit_id"]: Decimal(30)}

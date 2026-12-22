@@ -62,6 +62,31 @@ function makeRow(props: Props, draft: SettlementRun, original: SettlementRun): R
   return { draft, original, fields };
 }
 
+function connectedCorrections(run: SettlementRun, runs: SettlementRun[], originals: Map<string | null, SettlementRun>, costs: CostEntry[]) {
+  // The list exposes mandate and saved input evidence. The server validates
+  // the actual accounting scope and confirmed cost-chain membership.
+  const counted = new Map(costs.map(cost => [cost.id, cost.counted_entry_id ?? cost.id]));
+  function chains(item: SettlementRun) {
+    return new Set([item, originals.get(item.id)].flatMap(member => [
+      ...(member?.extra_inputs?.manual_amounts ?? []),
+      ...(member?.extra_inputs?.external_amounts ?? []),
+    ]).map(amount => counted.get(amount.cost_entry_id) ?? amount.cost_entry_id));
+  }
+  const eligible = runs.filter(item => item.id !== run.id && item.run_type === "BK_MIETER" &&
+    item.status === "draft" && originals.has(item.id) && item.management_mandate_id === run.management_mandate_id);
+  const links = chains(run);
+  const remaining = eligible.map(item => ({ item, chains: chains(item) }));
+  const connected: SettlementRun[] = [];
+  while (connected.length < 10) {
+    const index = remaining.findIndex(candidate => [...candidate.chains].some(chain => links.has(chain)));
+    if (index < 0) break;
+    const [candidate] = remaining.splice(index, 1);
+    connected.push(candidate.item);
+    candidate.chains.forEach(chain => links.add(chain));
+  }
+  return connected;
+}
+
 function totals(item: { total_cost: string | null; balance: string | null }) {
   const money = (value: string | null) => value === null ? "—" : formatMoney(centsFromDecimal(value));
   return `${money(item.total_cost)} / ${money(item.balance)}`;
@@ -81,7 +106,7 @@ export function SettlementCorrectionGroup(props: Props) {
   const [failed, setFailed] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [preview, setPreview] = useState<CorrectionGroupPreview>();
-  const [error, setError] = useState<{ message: string; id?: string }>();
+  const [error, setError] = useState<{ message: string; id?: string; costId?: string }>();
   const [busy, setBusy] = useState<"preview" | "finalize">();
   const summary = useRef<HTMLParagraphElement>(null);
 
@@ -95,10 +120,9 @@ export function SettlementCorrectionGroup(props: Props) {
 
   const originals = new Map(runs.filter(item => item.status === "finalized" && item.superseded_by_id)
     .map(item => [item.superseded_by_id, item]));
-  const candidates = runs.filter(item => item.id !== run.id && item.run_type === "BK_MIETER" &&
-    item.status === "draft" && originals.has(item.id) &&
-    item.period_start <= run.period_end && item.period_end >= run.period_start);
-  if (failed) return <p className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p>;
+  const candidates = connectedCorrections(run, runs, originals, props.costs);
+  if (failed) return run.delete_restriction?.code === "SETTLEMENT_DELETE_CORRECTION"
+    ? <p role="alert" className="error-text">Weitere Korrekturen konnten nicht geladen werden.</p> : null;
   if (!originals.has(run.id) || !candidates.length) return null;
 
   function edit(next: Row[]) {
@@ -107,9 +131,9 @@ export function SettlementCorrectionGroup(props: Props) {
     setError(undefined);
   }
 
-  function refuse(message: string, id?: string) {
+  function refuse(message: string, id?: string, costId?: string) {
     setPreview(undefined);
-    setError({ message, id });
+    setError({ message, id, costId });
     requestAnimationFrame(() => summary.current?.focus());
   }
 
@@ -121,12 +145,12 @@ export function SettlementCorrectionGroup(props: Props) {
       const external_amounts: ExternalAmountIn[] = [];
       for (const field of fields) {
         const amount = reader.optional(field.label, field.value, null);
+        if (reader.refusal) return refuse(`${label(draft)}: ${reader.refusal.message}`, draft.id, field.id);
         if (amount === null) continue;
         const key = { cost_entry_id: field.id, unit_id: draft.unit_id! };
         if (field.manual) manual_amounts.push({ ...key, amount });
         else external_amounts.push({ ...field.period, ...key, tenant_amount: amount });
       }
-      if (reader.refusal) return refuse(reader.refusal.message, draft.id);
       members.push({ run_id: draft.id, manual_amounts, external_amounts });
     }
     setError(undefined);
@@ -139,8 +163,18 @@ export function SettlementCorrectionGroup(props: Props) {
         setPreview(await previewSettlementCorrectionGroup({ members }));
       }
     } catch (err) {
-      const detail = err instanceof ApiError ? err.payload as { settlement_run_id?: string } : undefined;
-      refuse(err instanceof ApiError ? err.message : "Die Korrekturen konnten nicht verarbeitet werden.", detail?.settlement_run_id);
+      const detail = err instanceof ApiError ? err.payload as { settlement_run_id?: string; cost_entry_id?: string } : undefined;
+      let message = "Die Korrekturen konnten nicht verarbeitet werden.";
+      if (err instanceof ApiError) {
+        if (err.status === 404) message = "Ein Entwurf wurde nicht gefunden. Bitte laden Sie die Abrechnung erneut.";
+        else if (err.status === 409 && !err.code) message = "Ein Entwurf ist nicht mehr verfügbar. Bitte laden Sie die Abrechnung erneut.";
+        else message = err.message;
+        if (err.code === "correction_group_direct_amount_required") {
+          const member = rows.find(row => row.draft.id === detail?.settlement_run_id);
+          if (member) message = `${label(member.draft)}: ${message}`;
+        }
+      }
+      refuse(message, detail?.settlement_run_id, detail?.cost_entry_id);
     } finally {
       setBusy(undefined);
     }
@@ -148,17 +182,19 @@ export function SettlementCorrectionGroup(props: Props) {
 
   const title = "Korrekturen gemeinsam finalisieren";
   return <>
-    <button className="btn" disabled={props.disabled} onClick={() => edit([run, ...candidates].map(item => makeRow(props, item, originals.get(item.id)!)))}>{title}</button>
+    <button className="btn" disabled={props.disabled} onClick={() => edit([run, ...candidates.slice(0, 9)].map(item => makeRow(props, item, originals.get(item.id)!)))}>{title}</button>
     <Dialog open={rows.length > 0} onOpenChange={open => { if (!open && !busy) edit([]); }}>
       <DialogContent className="today settlement-journey correction-group">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die zuletzt gespeicherte Berechnung der jeweiligen Korrektur.</DialogDescription>
         <p>{props.notice}</p>
+        {candidates.length > 9 && <p>Es können höchstens zehn Korrekturen gemeinsam geprüft werden. Weitere verbundene Entwürfe wurden nicht ausgewählt.</p>}
         {error && <p role="alert" ref={summary} tabIndex={-1} className="error-text">{error.message}</p>}
-        {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy} aria-invalid={error?.id === row.draft.id}>
+        {rows.map(row => <fieldset key={row.draft.id} disabled={!!busy} data-invalid={error?.id === row.draft.id}>
           <legend>{label(row.draft)}</legend>
           {row.fields.map((field, index) => <label key={field.id + index}>{field.label}
-            <input inputMode="decimal" placeholder="700,00" value={field.value} onChange={event => edit(rows.map(item =>
+            <input inputMode="decimal" placeholder="700,00" value={field.value}
+              aria-invalid={error?.id === row.draft.id && error.costId === field.id} onChange={event => edit(rows.map(item =>
               item !== row ? item : { ...row, fields: row.fields.map(f => f === field ? { ...f, value: event.target.value } : f) }
             ))} />
           </label>)}
@@ -166,7 +202,6 @@ export function SettlementCorrectionGroup(props: Props) {
           {error?.id === row.draft.id && <p className="error-text">{error.message}</p>}
         </fieldset>)}
         {rows.length < 2 && <p>Bitte schließen und erneut öffnen, um weitere Korrekturen auszuwählen.</p>}
-        {rows.length > 10 && <p>Bitte wählen Sie höchstens zehn Korrekturen aus.</p>}
         {preview && <table>
           <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
           <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
@@ -176,7 +211,7 @@ export function SettlementCorrectionGroup(props: Props) {
           </tr>)}</tbody>
         </table>}
         <div className="form-actions">
-          <button className="btn" disabled={!!busy || rows.length < 2 || rows.length > 10} onClick={() => submit(false)}>
+          <button className="btn" disabled={!!busy || rows.length < 2} onClick={() => submit(false)}>
             {busy === "preview" ? "Prüfung läuft…" : "Gemeinsam prüfen"}
           </button>
           <button className="btn btn--primary" disabled={!!busy || !preview} onClick={() => submit(true)}>

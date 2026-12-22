@@ -278,26 +278,40 @@ def _group_member_refusals(run_id: uuid.UUID):
         raise HTTPException(exc.status_code, {**detail, "settlement_run_id": str(run_id)}) from exc
 
 
-def _group_calculation_input(inp: SettlementInput) -> SettlementInput:
-    """An omitted direct amount states no charge; an explicit zero remains a statement.
+def _merge_group_amounts[T: (ManualAmountEntry, ExternalAmountEntry)](
+    saved: list[T], edited: list[T] | None, unit_id: uuid.UUID,
+) -> list[T]:
+    """Replace the member's amounts and any explicitly supplied other-unit amounts."""
+    if edited is None:
+        return saved
+    edited_keys = {(entry.cost_entry_id, entry.unit_id) for entry in edited}
+    return [entry for entry in saved if entry.unit_id != unit_id
+            and (entry.cost_entry_id, entry.unit_id) not in edited_keys] + edited
 
-    Only group replacements may omit a billable direct position completely.
-    The original's participation is still checked against the standing set.
-    """
-    positions = []
-    for position in inp.cost_positions:
-        missing = (
-            position.tenant_distribution_key == "MANUELLER_BETRAG" and not position.manual_amounts
-            or position.tenant_distribution_key == "EXTERNE_ABRECHNUNG" and not position.external_amounts
-        )
-        if (missing and position.heating is None and is_billable_to_tenant(position)
-                and position.commercial_share_percent is None and position.commercial_amount is None
-                and position.commercial_reason is None):
-            direct_amounts_cap(position)  # A missing or invalid tenant pool is still an error.
-            continue
-        positions.append(position)
-    return replace(inp, cost_positions=tuple(positions),
-                   allocation_inputs=tuple(_group_calculation_input(part) for part in inp.allocation_inputs))
+
+def _require_group_direct_amounts(inp: SettlementInput, unit_id: uuid.UUID) -> None:
+    """A missing member amount must never silently remove a billable position."""
+    for part in inp.allocation_inputs or (inp,):
+        unit = next((unit for unit in part.units if unit.id == unit_id), None)
+        lease = next((lease for lease in part.lease_periods if lease.lease_agreement_id == part.target_lease_agreement_id), None)
+        if unit is None or lease is None:
+            continue  # The engine validates missing lease or unit data.
+        for position in part.cost_positions:
+            key = position.tenant_distribution_key
+            if (key not in DIRECT_KEYS or position.heating is not None
+                    or not is_billable_to_tenant(position)):
+                continue
+            amounts = position.manual_amounts if key == "MANUELLER_BETRAG" else position.external_amounts
+            if any(amount.unit_id == unit_id for amount in amounts):
+                continue
+            name = "Manueller Betrag" if key == "MANUELLER_BETRAG" else "Externe Abrechnung"
+            raise HTTPException(422, {
+                "code": "correction_group_direct_amount_required",
+                "cost_entry_id": str(position.cost_entry_id),
+                "message": f"Einheit {unit.number}, Mietbeginn {lease.valid_from:%d.%m.%Y}: "
+                           f"{name} für die Kostenposition „{position.label}“ fehlt. "
+                           "Bitte geben Sie einen Betrag ein, auch wenn dieser 0,00 € beträgt.",
+            })
 
 
 def decode_compute_extras(payload: dict) -> ComputeExtras:
@@ -1039,10 +1053,8 @@ class SettlementService:
                 extras = decode_compute_extras((run.snapshot_payload or {}).get("extra_inputs", {}))
                 extras.commercial_preallocations = None
                 member = by_id[run_id]
-                if member.manual_amounts is not None:
-                    extras.manual_amounts = member.manual_amounts
-                if member.external_amounts is not None:
-                    extras.external_amounts = member.external_amounts
+                extras.manual_amounts = _merge_group_amounts(extras.manual_amounts, member.manual_amounts, run.unit_id)
+                extras.external_amounts = _merge_group_amounts(extras.external_amounts, member.external_amounts, run.unit_id)
                 inp, result = await self._compute_engine(run, extras, finalizing=True, across_statements=False)
                 payload = self._snapshot_with_meter_sources(inp, result)
                 payload["financial_input_coverage"] = self._coverage
@@ -1422,7 +1434,7 @@ class SettlementService:
             unallocated_advance_payments_total=unallocated)
         with _engine_refusals():
             if not across_statements:
-                inp = _group_calculation_input(inp)
+                _require_group_direct_amounts(inp, run.unit_id)
             result = compute_bk_settlement(inp)
             # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
             if across_statements:
