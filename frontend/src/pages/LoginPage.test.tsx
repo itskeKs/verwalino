@@ -32,9 +32,9 @@ describe("LoginPage", () => {
     const user = userEvent.setup();
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <LoginPage />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await user.type(screen.getByLabelText("E-Mail"), "alpha@example.test");
@@ -75,9 +75,9 @@ describe("LoginPage", () => {
     const user = userEvent.setup();
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <LoginPage />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
@@ -113,9 +113,9 @@ describe("LoginPage", () => {
     const user = userEvent.setup();
 
     render(
-      <AuthProvider>
+      <MemoryRouter><AuthProvider>
         <LoginPage />
-      </AuthProvider>,
+      </AuthProvider></MemoryRouter>,
     );
 
     await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
@@ -163,7 +163,7 @@ describe("LoginPage second step (issue #208, user check step 4)", () => {
   }
 
   async function signInToSecondStep(user: ReturnType<typeof userEvent.setup>) {
-    render(<AuthProvider><Gate /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await user.type(await screen.findByLabelText("E-Mail"), "sabine@example.test");
     await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));
@@ -229,7 +229,7 @@ describe("LoginPage hint for an account that lost its second factor", () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
       .mockResolvedValueOnce(jsonResponse({ ...principal, second_factor_required: true, pending_token: "pending-token" })));
-    render(<AuthProvider><LoginPage /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
     await user.type(await screen.findByLabelText("E-Mail"), "sabine@example.test");
     await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
     expect(screen.queryByText(/Admin-Rechten/)).not.toBeInTheDocument();
@@ -256,7 +256,7 @@ describe("LoginPage hint for an account that lost its second factor", () => {
       .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
       .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401)));
     const user = userEvent.setup();
-    render(<AuthProvider><LoginPage /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
     await user.type(await screen.findByLabelText("E-Mail"), "unknown@example.test");
     await user.type(screen.getByLabelText("Passwort"), "not-the-right-password");
     await user.click(screen.getByRole("button", { name: "Anmelden" }));
@@ -276,7 +276,7 @@ describe("LoginPage after the session ended", () => {
 
   async function holdASession() {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(principal)));
-    const first = render(<AuthProvider><Gate /></AuthProvider>);
+    const first = render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await screen.findByText("Anwendung geöffnet");
     first.unmount();
   }
@@ -284,7 +284,7 @@ describe("LoginPage after the session ended", () => {
   it("says so when a browser tab that held a session is refused on the next load", async () => {
     await holdASession();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
-    render(<AuthProvider><Gate /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     expect(await screen.findByRole("status")).toHaveTextContent(ended);
     expect(screen.getByRole("heading", { name: "Anmelden" })).toBeInTheDocument();
     // The notice does not take the focus from the first field.
@@ -293,7 +293,7 @@ describe("LoginPage after the session ended", () => {
 
   it("shows the plain sign-in to a visitor who never held a session", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
-    render(<AuthProvider><Gate /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await screen.findByRole("heading", { name: "Anmelden" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
@@ -304,7 +304,7 @@ describe("LoginPage after the session ended", () => {
       .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
       .mockResolvedValueOnce(jsonResponse(principal)));
     const user = userEvent.setup();
-    render(<AuthProvider><Gate /></AuthProvider>);
+    render(<MemoryRouter><AuthProvider><Gate /></AuthProvider></MemoryRouter>);
     await screen.findByRole("status");
     await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
     await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");

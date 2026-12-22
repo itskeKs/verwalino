@@ -3,9 +3,21 @@ import { api, ApiError } from "../api/client";
 
 export interface Page<T> { items: T[]; next_cursor: string | null }
 
-export function usePagedList<T extends { id: string }>(endpoint: string, { keepOnReload = false }: { keepOnReload?: boolean } = {}) {
+interface ListOptions {
+  keepOnReload?: boolean;
+  initialQuery?: string;
+  onQueryChange?: (query: string) => void;
+}
+
+export function usePagedList<T extends { id: string }>(endpoint: string, { keepOnReload = false, initialQuery = "", onQueryChange }: ListOptions = {}) {
   const [items, setItems] = useState<T[]>([]);
-  const [query, setQuery] = useState("");
+  const [localQuery, setLocalQuery] = useState(initialQuery);
+  // A list with a change callback reads the submitted query from its external owner.
+  const query = onQueryChange ? initialQuery : localQuery;
+  const setQuery = useCallback((value: string) => {
+    if (onQueryChange) onQueryChange(value);
+    else setLocalQuery(value);
+  }, [onQueryChange]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

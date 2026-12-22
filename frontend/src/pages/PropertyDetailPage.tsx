@@ -3,6 +3,8 @@
  * Units can be created/edited inline.
  */
 
+import { useForwardListReturnState } from "../lib/listNavigation";
+import { ListBackLink } from "../components/ListBackLink";
 import { settlementPeriodPattern } from "../lib/settlementPeriod";
 import { formatLegalMea } from "../lib/mea";
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -56,6 +58,7 @@ export function PropertyDetailPage() {
 }
 
 function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
+  const listReturnState = useForwardListReturnState("/objekte");
   const navigate = useNavigate();
 
   const { session } = useAuth();
@@ -242,7 +245,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   return (
     <div style={{ overflowAnchor: "none" }}>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/objekte" className="link">&larr; Alle Objekte</Link>
+        <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
       <h1>{property.name}</h1>
       <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
@@ -446,7 +449,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
               {units.map((u) => (
                 <tr key={u.id}>
                   <td>
-                    <Link to={`/objekte/${propertyId}/einheiten/${u.id}`} className="link">
+                    <Link to={`/objekte/${propertyId}/einheiten/${u.id}`} state={listReturnState} className="link">
                       {u.number}
                     </Link>
                   </td>
@@ -458,7 +461,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="flex flex-wrap gap-2">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
-                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
+                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} state={listReturnState} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
                   </div>}</td>
                 </tr>
               ))}

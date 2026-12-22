@@ -3,8 +3,9 @@
  * A person can be designated as owner, tenant, or vendor (Dienstleister).
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
 import {
   getPerson,
   deletePerson,
@@ -157,7 +158,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   return (
     <div style={{ overflowAnchor: "none" }}>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/personen" className="link">&larr; Alle Personen</Link>
+        <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
       <h1>{person.first_name} {person.last_name}</h1>
       {isWrite && person.can_prepare && <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />}

@@ -6,6 +6,7 @@
  * Inline creation with category defaults pre-populated.
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -87,6 +88,7 @@ function makeEmptyForm(): CostEntryCreate {
 }
 
 export function CostEntriesPage() {
+  const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
   const [entries, setEntries] = useState<CostEntry[]>([]);
   const [categories, setCategories] = useState<CostCategory[]>([]);
@@ -629,7 +631,7 @@ export function CostEntriesPage() {
                   <td><SourceBadge source={entry.source} /></td>
                   <td>
                     <Link
-                      to={`/kosten/${entry.id}`}
+                      to={`/kosten/${entry.id}`} state={listReturnState}
                       className="btn btn--small"
                     >
                       Details

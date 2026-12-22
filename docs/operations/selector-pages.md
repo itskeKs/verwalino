@@ -22,6 +22,26 @@ the checks wait for the matching rows after selection, keeping the table populat
 without relying on records from earlier scenarios.
 Synthetic [before/after captures](../../DESIGN.md) show the affected selectors.
 
+## Returning from a detail page
+
+Properties, people, team rights and both building and contact data domain lists
+store the search submitted with „Suchen“ in the current history entry. Each
+submission replaces that entry. Reload and browser Back and Forward restore
+the search from older entries only for the same user, organization and role.
+Free text stays out of the
+list address and links. The list discards an incoming `q` parameter.
+Clearing the field, including with ×, immediately shows the unfiltered first
+page. Opening the list from the navigation starts with an empty search.
+Signing out replaces the current entry with the app’s start address. If the session
+expires or the user signs out in another tab, the next reload opens the start page.
+
+Opening a row and following the detail page’s back link restores the first
+page of matches, including after visiting a unit and returning to its property.
+Extra pages loaded with „Weitere laden“ and scroll position are not restored.
+The same links preserve existing URL filters on payments, cost entries, meetings,
+dunning notices, settlements and the bank account list. A detail opened directly
+or in a new tab has no list address and links back to the unfiltered list.
+
 ## Bounded master-data selectors
 
 `GET /api/properties/page`, `/api/persons/page`, `/api/users/page` and
@@ -53,11 +73,11 @@ mobile layout.
 
 Reproduce with the disposable pytest seed and
 `make test-browser PYTEST_ARGS="-q -k property_listing"`: the journey in
-`features/property_listing.feature` creates the 55 equal-name properties through
-the API World and drives the real UI for the paging, the bounded bank-account filter
-with its retained selection and the empty contact search; the user list is covered by
-`features/user_creation.feature`. No installation, deployment or external account is
-required.
+`features/property_listing.feature` checks search, return and clearing with four properties.
+The other scenarios create 55 equal-name properties through the API World and
+check paging, the bounded bank-account filter with its retained selection and
+the empty contact search. `features/user_creation.feature` covers the user list.
+No installation, deployment or external account is required.
 
 ## Deleting unused erroneous entries
 

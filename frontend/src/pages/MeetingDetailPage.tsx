@@ -11,8 +11,9 @@
  * M8 Versammlung: full meeting lifecycle with 409 handling for held meetings.
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
   getMeeting,
   updateMeeting,
@@ -463,9 +464,9 @@ export function MeetingDetailPage() {
   return (
     <div>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/versammlungen" className="link">
+        <ListBackLink to="/versammlungen" className="link">
           &larr; Alle Versammlungen
-        </Link>
+        </ListBackLink>
       </p>
 
       <div

@@ -8,6 +8,7 @@
  */
 
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { isStandaloneAuthPath } from "./auth/publicAuthPaths";
 import { AuthProvider } from "./auth/AuthContext";
 import { DesignThemeProvider } from "./design/DesignThemeContext";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -131,14 +132,7 @@ export function AppRoutes() {
 
   if (location.pathname === "/setup") return <Navigate to="/login" replace />;
 
-  if (
-    !session ||
-    location.pathname === "/signup" ||
-    location.pathname === "/signup/confirm" ||
-    location.pathname === "/passwort-vergessen" ||
-    location.pathname === "/passwort-zuruecksetzen" ||
-    location.pathname === "/einladung"
-  ) {
+  if (!session || isStandaloneAuthPath(location.pathname)) {
     return <PublicAuthRoutes />;
   }
 

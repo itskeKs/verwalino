@@ -6,6 +6,7 @@
  * 422 validation errors on confirm are displayed clearly.
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader, type AmountRefusal } from "../lib/germanAmount";
@@ -302,9 +303,9 @@ export function CostEntryDetailPage() {
   return (
     <div>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/kosten" className="link">
+        <ListBackLink to="/kosten" className="link">
           &larr; Alle Kostenpositionen
-        </Link>
+        </ListBackLink>
       </p>
       <div
         style={{

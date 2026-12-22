@@ -7,6 +7,7 @@
  * Storno chain visible in the list (reversed-by / reverses links).
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import {
@@ -93,6 +94,7 @@ function makeEmptyForm(): PaymentCreate {
 }
 
 export function PaymentsPage() {
+  const listReturnState = useListReturnState();
   const [showSepa, setShowSepa] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -719,7 +721,7 @@ export function PaymentsPage() {
                     </td>
                     <td>
                       <Link
-                        to={`/zahlungen/${p.id}`}
+                        to={`/zahlungen/${p.id}`} state={listReturnState}
                         className="btn btn--small"
                       >
                         Details

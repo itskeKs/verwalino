@@ -5,6 +5,7 @@
  * Status badges: Entwurf (draft) / Finalisiert (finalized).
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import "./SettlementJourney.css";
 import { SettlementContext } from "../components/SettlementContext";
 import { settlementContext } from "../lib/settlementContext";
@@ -67,6 +68,7 @@ function makeEmptyForm(): SettlementRunCreate {
 }
 
 export function SettlementsPage() {
+  const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -515,7 +517,7 @@ export function SettlementsPage() {
                   </td>
                   <td data-label="Aktion">
                     <Link
-                      to={`/abrechnungen/${run.id}`}
+                      to={`/abrechnungen/${run.id}`} state={listReturnState}
                       className="btn btn--small"
                     >
                       Details

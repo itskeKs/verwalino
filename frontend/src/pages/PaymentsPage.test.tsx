@@ -7,6 +7,8 @@ import type { Mock, MockInstance } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import { PaymentsPage } from "./PaymentsPage";
 
+const adminAuth = { loading: false, session: { user_id: "admin", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() };
+
 const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
 beforeEach(() => {
   const fixtures: Record<string, unknown[]> = {
@@ -29,7 +31,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function openCreate() {
-  render(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><PaymentsPage /></MemoryRouter></AuthCtx.Provider>);
   await screen.findByText("Keine Zahlungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Zahlung" }));
 }
@@ -174,7 +176,7 @@ describe("T40 filtered list CSV", () => {
       { ...row("out", "50.00"), status: "booked" },
     ];
     const query = "?status=booked&bank_account_id=account&payment_type=KALTMIETE&keep=a%2Fb#selection";
-    render(<MemoryRouter initialEntries={["/zahlungen" + query]}><PaymentsPage /><CurrentUrl /></MemoryRouter>);
+    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/zahlungen" + query]}><PaymentsPage /><CurrentUrl /></MemoryRouter></AuthCtx.Provider>);
     await loaded();
     const table = screen.getByRole("table");
     const tableBefore = table.innerHTML;
@@ -450,7 +452,7 @@ it.each([
 ])("renders load errors without the API class prefix and preserves auth and fallback: %s", async (error, expected) => {
   const get = vi.spyOn(api, "get").mockRejectedValue(error);
   try {
-    render(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+    render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><PaymentsPage /></MemoryRouter></AuthCtx.Provider>);
     const rendered = await screen.findByText(expected, { exact: true });
     expect(rendered.firstChild?.textContent?.trim()).toBe(expected);
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
@@ -559,7 +561,7 @@ it("shows the unit a payment names under its counterparty", async () => {
     payment_type: "HAUSGELD_VORSCHUSS", owner_profile_id: "bernd", tenant_profile_id: null, unit_id: null, status: "booked",
     period_year: 2026, period_month: 3, reverses_id: null, reversed_by_id: null,
   }] });
-  render(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><PaymentsPage /></MemoryRouter></AuthCtx.Provider>);
   const rows = (await screen.findAllByRole("row")).slice(1);
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("Einheit: 2")).toBeInTheDocument();

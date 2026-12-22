@@ -1,8 +1,10 @@
 """Property list paging and bounded filters through the real UI."""
+import re
+
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
-from tests.bdd.steps.browser_common import assert_fits_mobile, button, field
+from tests.bdd.steps.browser_common import assert_fits_mobile, button, field, resize_window
 from tests.bdd.steps.browser_setup import create
 
 SHARED_NAME = "Paging-selector-acceptance"
@@ -10,7 +12,19 @@ SHARED_NAME = "Paging-selector-acceptance"
 
 @given(parsers.parse('55 properties named "{name}" exist'))
 def same_name_properties(world, name, request):
-    ids = [create(world, "/api/properties", {"name": name, "management_type": "MIET"})["id"] for _ in range(55)]
+    create_properties(world, request, [name] * 55)
+
+
+RETURN_NAMES = ["000-Hof Nord", "000-Hof Ost", "000-Hof Süd", "000-Hof West"]
+
+
+@given("four properties for the return search exist")
+def return_properties(world, request):
+    create_properties(world, request, RETURN_NAMES)
+
+
+def create_properties(world, request, names):
+    ids = [create(world, "/api/properties", {"name": name, "management_type": "MIET"})["id"] for name in names]
 
     def remove_them():
         # The organization is shared by every browser feature: a long property list would
@@ -29,6 +43,52 @@ def search_properties(browser_world, text):
         await browser_world.visit("/objekte")
         await field(page, "Objekte suchen").fill(text)
         await button(page.get_by_role("search"), "Suchen").click()
+    browser_world.run(run())
+
+
+@when(parsers.parse('the manager opens "{name}" and returns to all properties'))
+def open_and_return(browser_world, name):
+    async def run():
+        page = browser_world.page
+        await page.get_by_role("link", name=name, exact=True).click()
+        back = page.get_by_role("link", name="← Alle Objekte", exact=True)
+        await expect(back).to_have_attribute("href", "/objekte")
+        await back.click()
+    browser_world.run(run())
+
+
+@then(parsers.parse('the property search shows "{name}" as its only match'))
+def restored_search(browser_world, name):
+    async def run():
+        page = browser_world.page
+        await expect(field(page, "Objekte suchen")).to_have_value(name)
+        await expect(page.locator("tbody tr")).to_have_count(1)
+        await expect(page).to_have_url(re.compile(r"/objekte$"))
+        row = page.get_by_role("link", name=name, exact=True)
+        await expect(row).to_have_attribute("href", re.compile(r"^/objekte/[^/?#]+$"))
+        await expect(row).to_be_visible()
+    browser_world.run(run())
+
+
+@when("the manager switches to the mobile property list")
+def mobile_property_list(browser_world):
+    browser_world.run(resize_window(browser_world.page, 360, 800))
+
+
+@when("the manager empties the property search without submitting")
+def clear_search(browser_world):
+    async def run():
+        page = browser_world.page
+        await field(page, "Objekte suchen").fill("")
+    browser_world.run(run())
+
+
+@then("all four return search properties are visible")
+def all_return_properties(browser_world):
+    async def run():
+        # Other scenarios share this organization, so count only our four rows.
+        for name in RETURN_NAMES:
+            await expect(browser_world.page.get_by_role("link", name=name, exact=True)).to_be_visible()
     browser_world.run(run())
 
 
