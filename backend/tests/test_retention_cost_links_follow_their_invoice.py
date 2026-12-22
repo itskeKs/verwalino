@@ -180,17 +180,17 @@ def test_the_revision_adds_the_edge_and_the_downgrade_restores_the_text_of_0249(
 def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects_or_is_done_already():
     migration = import_module(MODULE)
     with migrator() as connection, Operations.context(MigrationContext.configure(connection)):
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             migration.upgrade()
         migration.downgrade()
         parent = definition(connection)
         assert parent.count(migration.ANCHOR) == 1
         changed_text = parent.replace('FOR fk IN SELECT child.relname', 'FOR fk IN  SELECT child.relname')
         connection.execute(text(changed_text))
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             migration.upgrade()
         connection.execute(text(parent))
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             migration.downgrade()
 
 
@@ -202,8 +202,8 @@ def test_the_patch_round_trips_and_refuses_unexpected_or_already_patched_text():
     assert head == 'before\n' + migration.EDGE + migration.ANCHOR + 'after\n'
     assert migration.patched(head, reverse=True) == parent
     for unexpected in ('missing anchor', parent + migration.ANCHOR, head):
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             migration.patched(unexpected)
     for unexpected in (parent, head + migration.ANCHOR, head + migration.EDGE, parent + migration.EDGE):
-        with pytest.raises(AssertionError):
+        with pytest.raises(RuntimeError):
             migration.patched(unexpected, reverse=True)

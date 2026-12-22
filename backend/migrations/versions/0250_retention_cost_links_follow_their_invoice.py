@@ -45,11 +45,17 @@ EDGE = """        -- Every cost an allocation set links to its source invoice is
 """
 
 
+def _require(condition, fragment):
+    # A plain assert would vanish under `python -O` and record the revision without changing the function.
+    if not condition:
+        raise RuntimeError(f'organization_retention_plan does not have the expected text around: {fragment[:80]!r}')
+
+
 def patched(definition, *, reverse=False):
-    assert definition.count(ANCHOR) == 1, ANCHOR
-    assert definition.count(EDGE) == int(reverse), EDGE
+    _require(definition.count(ANCHOR) == 1, ANCHOR)
+    _require(definition.count(EDGE) == int(reverse), EDGE)
     if reverse:
-        assert definition.count(EDGE + ANCHOR) == 1
+        _require(definition.count(EDGE + ANCHOR) == 1, EDGE)
         return definition.replace(EDGE + ANCHOR, ANCHOR)
     return definition.replace(ANCHOR, EDGE + ANCHOR)
 
