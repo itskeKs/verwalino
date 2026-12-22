@@ -160,7 +160,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       {policyError && <div role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button type="button" onClick={() => setPolicyRevision(value => value + 1)}>Berechtigung erneut prüfen</button></div>}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
-      <fieldset disabled={!!pending} className="form-grid min-w-0 border-0 p-0 mb-3">
+      <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 mb-3">
         <label>Stichtag *<input type="date" value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>

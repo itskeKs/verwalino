@@ -216,7 +216,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
               <p className="mb-3 text-sm font-medium">Dokument hochladen</p>
               <p className="mb-3 text-sm">Laden Sie ein eigenständig vorliegendes Original in einen ausdrücklich berechtigten Bereich hoch. Alte Unterlagen ohne geprüfte Zuordnung bleiben in Quarantäne; historische Upload-Angaben belegen keine Herkunft.</p>
               {uploadError && <p className="error-text mb-2">{uploadError}</p>}
-              <fieldset className="form-grid" disabled={uploading} style={{ border: 0, padding: 0, minWidth: 0 }}>
+              <fieldset className="select-caption-grid form-grid" disabled={uploading} style={{ border: 0, padding: 0, minWidth: 0 }}>
                 <SearchChoice<DocumentScope> endpoint={`/api/accounting-scopes/page?management_mandate_id=${mandateId}&capability=prepare`}
                   value={scope} onChange={setScope} required label="Bereich für neuen Upload *"
                   display={item => `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />

@@ -466,7 +466,7 @@ export function DunningNoticesPage() {
             Es entsteht ein Entwurf, der separat ausgegeben werden kann. Der E-Mail-Versand ist erst nach der Ausgabe möglich.
           </p>
           <form onSubmit={handleSubmit}>
-            <fieldset disabled={saving} className="form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <fieldset disabled={saving} className="select-caption-grid form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             {/* Recipient type toggle */}
             <label>
               Empfängertyp *

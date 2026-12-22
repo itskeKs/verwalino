@@ -84,7 +84,7 @@ function AdvanceModePicker({ mode, allowLegacy, disabled, onChange }: {
   disabled?: boolean;
   onChange: (mode: AdvanceMode | null) => void;
 }) {
-  return <label>Vorauszahlungsart
+  return <label className="select-caption-row">Vorauszahlungsart
     <Select aria-label="Vorauszahlungsart" value={mode ?? ""} disabled={disabled}
       onChange={event => onChange((event.target.value || null) as AdvanceMode | null)}>
       {allowLegacy && <option value="">Bisherige Vorauszahlungsart</option>}
@@ -403,7 +403,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </p>
           )}
           {ownerFormError && <p className="error-text">{ownerFormError}</p>}
-          <form onSubmit={handleOwnerSubmit} className="form-grid">
+          <form onSubmit={handleOwnerSubmit} className="select-caption-grid form-grid">
             <label>
               Eigentümer *
               <Select
@@ -543,7 +543,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </p>
           )}
           {leaseFormError && <p id="lease-form-error" role="alert" className="error-text">{leaseFormError}</p>}
-          <form onSubmit={handleLeaseSubmit} className="form-grid">
+          <form onSubmit={handleLeaseSubmit} className="select-caption-grid form-grid">
             <label>
               <span id="lease-tenant-label">Mieter *</span>
               <Select
@@ -1166,7 +1166,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         </DialogDescription>
         <form onSubmit={submitStaffel} noValidate>
           <label>Erste Erhöhung ab<Input type="date" value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
-          <label>Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
+          <label className="select-caption-row">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>
           </Select></label>
           {staffelMode === "amount"

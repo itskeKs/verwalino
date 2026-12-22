@@ -18,7 +18,7 @@ type ReasonCode = "INITIAL_SETUP" | "TEAM_ACCESS" | "TEMPORARY_ACCESS" | "REPLAC
 const reasons: Record<ReasonCode, string> = { INITIAL_SETUP: "Ersteinrichtung", TEAM_ACCESS: "Teamzugriff", TEMPORARY_ACCESS: "Befristeter Zugriff", REPLACEMENT: "Ersatz einer Freigabe" };
 interface Contact { id: string; first_name: string; last_name: string }
 function ReasonChoice({ value, onChange }: { value: ReasonCode; onChange: (value: ReasonCode) => void }) {
-  return <label>Begründung<Select value={value} onChange={e => onChange(e.target.value as ReasonCode)}>{Object.entries(reasons).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select></label>;
+  return <label className="select-caption-stack">Begründung<Select value={value} onChange={e => onChange(e.target.value as ReasonCode)}>{Object.entries(reasons).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select></label>;
 }
 
 interface Member { id: string; display_name: string; email: string }
@@ -55,7 +55,7 @@ function DomainList() {
     {created ? <p role="status">Datenbereich vorbereitet: <Link to={`/kontaktdaten-rechte/${created.id}`}>{created.label} – Teamfreigaben vorbereiten</Link></p> :
       <form className="card" onSubmit={submit}><h2>Datenbereich vorbereiten</h2>
         <p>Jeder Kontakt erhält einen eigenen Datenbereich. Die Zuordnung wird dauerhaft festgehalten; die Kennung enthält keinen Kontaktnamen.</p>
-        <fieldset disabled={busy} className="form-grid" style={{ border: 0, minWidth: 0 }}>
+        <fieldset disabled={busy} className="form-grid select-caption-grid" style={{ border: 0, minWidth: 0 }}>
           <SearchChoice endpoint="/api/persons/page" value={person} onChange={setPerson} label="Kontakt" display={item => `${item.first_name} ${item.last_name}`} required />
           <ReasonChoice value={reason} onChange={setReason} />
           <button className="btn btn--primary" disabled={!person || busy} type="submit">Datenbereich vorbereiten</button>
@@ -106,7 +106,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
     {domain && <><h2>{domain.label}</h2><p>{reasons[domain.reason_code]} · <Link to={`/personen/${domain.person_id}`}>Kontakt anzeigen</Link></p></>}
     {detailError && <p role="alert" className="error-text">{detailError}</p>}
     <form className="card" onSubmit={submit}><h2>Teamfreigabe vorbereiten</h2>
-      <fieldset disabled={busy || !domain} className="form-grid" style={{ border: 0, minWidth: 0 }}>
+      <fieldset disabled={busy || !domain} className="form-grid select-caption-grid" style={{ border: 0, minWidth: 0 }}>
         <SearchChoice endpoint="/api/users/page?eligible_for_scope=true" value={member} onChange={setMember} label="Teammitglied" display={item => `${item.display_name} (${item.email})`} required />
         <div className="scope-capabilities">{Object.entries(capabilities).map(([value, caption]) => <label className="scope-check" key={value}>
           <input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}

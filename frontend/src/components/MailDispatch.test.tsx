@@ -21,8 +21,10 @@ it("keeps the recipient label and field in a wrapping baseline row", async () =>
   render(view());
   const field = await screen.findByRole("combobox", { name: "E-Mail-Empfänger" }) as HTMLButtonElement;
   const row = field.closest(".ui-select")?.parentElement;
-  expect(row).toHaveClass("inline-flex", "flex-wrap", "items-baseline", "gap-[8px]");
+  expect(row).toHaveClass("select-caption-row");
   expect(field.labels?.[0].parentElement).toBe(row);
+  expect(row?.parentElement).toHaveClass("flex", "flex-wrap", "gap-[8px]");
+  expect(send().parentElement).toBe(row?.parentElement);
 });
 
 it.each(["OWNER_ADMIN", "CLERK"])("requires explicit selection and email, confirms local dispatch for %s", async role => {

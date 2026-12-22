@@ -47,7 +47,7 @@ export function SettlementPeriodSelect({ propertyId, year, start, end, lease, ke
   if (!propertyId) return null;
   const selected = periods.find(p => p.period_start === start && p.period_end === end);
   return <>
-    <label>Abrechnungszeitraum
+    <label className="select-caption-stack">Abrechnungszeitraum
       <Select aria-label="Abrechnungszeitraum" value={selected?.period_start ?? ""} onChange={event => {
         const period = periods.find(p => p.period_start === event.target.value);
         if (period) onSelect(period);

@@ -737,7 +737,7 @@ export function InvoiceDocumentDetailPage() {
             Die erkannten Felder wurden vorbelegt. Bitte prüfen und
             ergänzen Sie die Daten, bevor Sie den Entwurf speichern.
           </p>
-          <form onSubmit={handleCostSubmit} className="form-grid">
+          <form onSubmit={handleCostSubmit} className="select-caption-grid form-grid">
             <label>
               Objekt *
               <Select

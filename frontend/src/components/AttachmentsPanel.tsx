@@ -165,7 +165,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
     <h2 id={headingId}>Dokumente</h2>
     <p>Originale bleiben erhalten. Archivieren löscht keine Datei. Maximal {formatUploadLimit(maxUploadBytes)} je Dokument.</p>
     {status && <p role="status">{status}</p>}
-    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className="form-grid">
+    {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className={`form-grid ${propertyId ? "" : "select-caption-grid"}`}>
       {!propertyId && <>
         <label>Objekt *<Select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
           if (mutationLock.current) return;

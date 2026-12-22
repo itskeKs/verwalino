@@ -534,7 +534,7 @@ export function CostEntryDetailPage() {
       {editing && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Entwurf bearbeiten</h2>
-          <form onSubmit={handleEditSubmit} className="form-grid">
+          <form onSubmit={handleEditSubmit} className="select-caption-grid form-grid">
             <label>
               Kategorie
               <Select
@@ -754,7 +754,7 @@ export function CostEntryDetailPage() {
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
               : "Die bestehende Kostenposition bleibt unverändert erhalten (GoBD). Es wird eine neue Korrekturversion angelegt."}
           </p>
-          <form onSubmit={handleCorrectionSubmit} className="form-grid">
+          <form onSubmit={handleCorrectionSubmit} className="select-caption-grid form-grid">
             <label>
               Kategorie
               <Select

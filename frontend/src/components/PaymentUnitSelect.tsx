@@ -9,7 +9,7 @@ export function PaymentUnitSelect({ units, value, disabled, className, onChange 
   className?: string;
   onChange: (unit: string) => void;
 }) {
-  return <label className={className}>
+  return <label className={`select-caption-stack ${className ?? ""}`}>
     Einheit
     <Select aria-label="Einheit" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
       <option value="">Nicht angegeben</option>

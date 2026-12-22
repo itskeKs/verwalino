@@ -19,7 +19,7 @@ export function WegCostPayments({ costs, accounts, choices, onChange }: {
       const name = `${cost.label}${cost.document_number ? ` · Rechnung ${cost.document_number}` : ""}`;
       return <fieldset key={cost.cost_entry_id} className="min-w-0">
         <legend>{name} vom {formatDate(cost.invoice_date)} · offen {formatMoney(centsFromDecimal(cost.remainder))}</legend>
-        <div className="form-grid">
+        <div className="select-caption-grid form-grid">
           <label>Zahlung · {name}
             <Select value={choice.state} onChange={event => onChange(cost.cost_entry_id, { ...choice, state: event.target.value as CostPaymentChoice["state"] })}>
               <option value="">Bitte wählen</option>

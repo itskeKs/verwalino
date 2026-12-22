@@ -1000,7 +1000,7 @@ export function MeetingDetailPage() {
           <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
             Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
           </p>
-          <form onSubmit={handleCreateResolution} className="form-grid">
+          <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
             <label className="form-full-width">
               Beschlusswortlaut *
               <textarea

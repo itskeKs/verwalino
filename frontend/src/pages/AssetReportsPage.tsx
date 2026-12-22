@@ -71,7 +71,7 @@ export function AssetReportsPage() {
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neuen Vermögensbericht anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
               WEG-Objekt *
               <Select required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>

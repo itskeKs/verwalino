@@ -91,7 +91,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
         </div>
       ))}
       {loaded && canAssign && (
-        <form onSubmit={assign} className="form-grid" style={{ marginTop: "1rem" }}>
+        <form onSubmit={assign} className="select-caption-grid form-grid" style={{ marginTop: "1rem" }}>
           <label>
             Einheit *
             <Select aria-label="Einheit *" required value={unitId} onChange={event => setUnitId(event.target.value)}>

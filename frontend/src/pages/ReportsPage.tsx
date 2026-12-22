@@ -211,7 +211,7 @@ export function ReportsPage() {
       setLookupError(null); setLookupLoading(true); setLookupAttempt(attempt => attempt + 1);
     }}>Objekte erneut laden</button></div>}
     <form noValidate onSubmit={event => { event.preventDefault(); void showReport(); }} className="mb-6 space-y-4">
-      <div className="flex flex-wrap items-baseline gap-[8px]"><label htmlFor="report-property">Objekt *</label>
+      <div className="select-caption-row"><label htmlFor="report-property">Objekt *</label>
         <Select id="report-property" required value={propertyId} disabled={lookupLoading} onChange={event => {
           invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
         }}>
@@ -219,8 +219,11 @@ export function ReportsPage() {
           {properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
         </Select>
       </div>
-      <div><label htmlFor="report-year">Jahr *</label>
-        <input id="report-year" type="number" min="1" max="9999" step="1" required value={year} onChange={event => { invalidate(); setYear(event.target.value); }} />
+      <div>
+        <div className="select-caption-row">
+          <label htmlFor="report-year">Jahr *</label>
+          <input id="report-year" type="number" min="1" max="9999" step="1" required value={year} onChange={event => { invalidate(); setYear(event.target.value); }} />
+        </div>
         <p>Ganzes Kalenderjahr von 1 bis 9999.</p>
       </div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="read" value={scopeId} onValidityChange={setScopeValid} onChange={value => { invalidate(); setScopeId(value); }} />}

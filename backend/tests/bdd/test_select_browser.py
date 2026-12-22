@@ -53,6 +53,65 @@ async def matching_fields(browser_world, width):
     await same_field(scope.get_by_role("combobox"), scope.get_by_role("searchbox"))
 
 
+async def clear_caption(trigger):
+    await expect(trigger).to_be_visible()
+    await expect(trigger).to_be_enabled()
+    metrics = await trigger.evaluate("""element => {
+        const field = element.closest('.ui-select');
+        const label = element.labels[0];
+        const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        const rects = [];
+        let first = null;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (field.contains(node) || !node.textContent.trim()) continue;
+            const range = document.createRange();
+            range.setStart(node, node.textContent.search(/\\S/));
+            range.setEnd(node, node.textContent.trimEnd().length);
+            rects.push(...range.getClientRects());
+            first ??= node;
+        }
+        const control = element.getBoundingClientRect();
+        const captionRight = Math.max(...rects.map(rect => rect.right));
+        const captionBottom = Math.max(...rects.map(rect => rect.bottom));
+        const beside = captionRight <= control.left && captionBottom > control.top;
+        const value = element.querySelector('.ui-select-value');
+        function baseline(parent, before) {
+            const marker = document.createElement('span');
+            marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+            parent.insertBefore(marker, before);
+            const y = marker.getBoundingClientRect().top;
+            marker.remove();
+            return y;
+        }
+        return {
+            gap: beside ? control.left - captionRight : control.top - captionBottom,
+            baseline: beside ? Math.abs(baseline(first.parentNode, first) - baseline(value, value.firstChild)) : null,
+            beside,
+        };
+    }""")
+    assert metrics['gap'] >= 8, (trigger, metrics)
+    if metrics['beside']:
+        assert metrics['gap'] >= 12, (trigger, metrics)
+        assert metrics['baseline'] <= 1, (trigger, metrics)
+
+
+@then(parsers.parse("visible select captions keep clear of the focus ring at {width:d} pixels"))
+@browser_step
+async def caption_spacing(browser_world, width):
+    page = browser_world.page
+    await resize_window(page, width, 900)
+    await browser_world.visit("/berichte")
+    await clear_caption(page.get_by_role("combobox", name="Objekt *", exact=True))
+
+    await browser_world.visit("/zahlungen")
+    await button(page, "+ Neue Zahlung").click()
+    await clear_caption(page.get_by_role("combobox", name="Bankkonto *", exact=True))
+    await clear_caption(page.get_by_role("combobox", name="Zahlungstyp *", exact=True))
+
+    await browser_world.visit("/einstellungen")
+    await clear_caption(page.get_by_role("combobox", name="Anbieter", exact=True))
+
+
 async def document_fits_viewport(page):
     height, viewport = await page.evaluate("[document.scrollingElement.scrollHeight, window.innerHeight]")
     assert height <= viewport, (height, viewport)

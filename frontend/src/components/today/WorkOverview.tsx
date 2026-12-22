@@ -301,7 +301,7 @@ export function WorkOverview({
       {!showingDossier && <>
         <div className="today-context">
           {organizationName && <span className="today-org">{organizationName}</span>}
-          <label className="today-property">
+          <label className="select-caption-row today-property">
             Objekt
             <Select aria-label="Objekt" value={propertyId} disabled={pending || !properties?.length} onChange={event => {
               setPropertyId(event.target.value);

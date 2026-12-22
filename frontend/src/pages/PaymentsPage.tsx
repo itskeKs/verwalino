@@ -403,7 +403,7 @@ export function PaymentsPage() {
       {showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Zahlung anlegen</h2>
-          <form onSubmit={handleSubmit} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`form-grid ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
+          <form onSubmit={handleSubmit} noValidate={form.payment_type === 'RUECKLAGENENTNAHME'} className={`select-caption-grid form-grid ${form.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <label>
               Bankkonto *
               <Select

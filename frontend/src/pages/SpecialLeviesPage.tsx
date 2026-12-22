@@ -193,7 +193,7 @@ export default function SpecialLeviesPage() {
     if (row.resolution_id) return <p>Beschluss: {reference ? <Link to={reference.href}>{formatDate(reference.date)} · {reference.top === null ? "ohne TOP" : `TOP ${reference.top}`}</Link> : resolutionsLoading ? "Lade Beschluss…" : "Beschluss nicht verfügbar."}</p>;
     return <><p>ohne Beschlussbezug</p>
       {canWrite && prepareScope === row.accounting_scope_id && prepareValid && <div>
-        <label>Beschluss einmalig zuordnen<Select className="w-full min-w-0" value={linkChoices[row.id] ?? ""} disabled={pending || !!resolutionError}
+        <label className="select-caption-stack">Beschluss einmalig zuordnen<Select className="w-full min-w-0" value={linkChoices[row.id] ?? ""} disabled={pending || !!resolutionError}
           onChange={event => setLinkChoices(items => ({ ...items, [row.id]: event.target.value }))}>{resolutionOptions()}</Select></label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Betrag, Fälligkeit und Anteile bleiben unverändert.</p>
         <button className="btn" disabled={pending || !linkChoices[row.id]} onClick={() => linkResolution(row)}>Beschluss zuordnen</button>
@@ -216,7 +216,7 @@ export default function SpecialLeviesPage() {
     {contextError && <div role="alert">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></div>}
     {!context && !contextError && <p role="status">Lade Stammdaten…</p>}
     <div className="card mb-4">
-      <label>WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
+      <label className="select-caption-row mr-[8px] mb-[8px]">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
         <option value="">-- WEG-Objekt wählen --</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
@@ -228,11 +228,11 @@ export default function SpecialLeviesPage() {
       <h2>Sonderumlage anlegen</h2>
       <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} label={prepareScopeLabel} onChange={id => { generation.current++; setPrepareScope(id); setScopeMissing(false); }} onValidityChange={setPrepareValid} />
       {scopeMissing && <p role="alert" className="error-text">Bitte den {prepareScopeLabel} wählen.</p>}
-      <label>Beschluss *<Select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
+      <label className="select-caption-stack my-[8px]">Beschluss *<Select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
         onInvalid={event => { event.preventDefault(); setError({ message: missingResolutionMessage }); }}
         onChange={event => setResolutionId(event.target.value)}>{resolutionOptions()}</Select></label>
-      <label>Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
-      <label>Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
+      <label className="select-caption-row">Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
+      <label className="select-caption-row">Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
       <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       {pending && <p role="status">Sonderumlage wird angelegt…</p>}
       {saved && <p role="status">Sonderumlage gespeichert.</p>}

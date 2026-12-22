@@ -11,7 +11,7 @@ export function SearchChoice<T extends { id: string }>({ endpoint, value, onChan
   const id = useId();
   const page = usePagedList<T>(endpoint);
   const choices = value && !page.items.some(item => item.id === value.id) ? [value, ...page.items] : page.items;
-  return <fieldset className="search-choice" role="presentation">
+  return <fieldset className="search-choice select-caption-stack" role="presentation">
     <legend><label htmlFor={`${id}-search`}>{label} suchen</label></legend>
     <input id={`${id}-search`} className="w-full min-w-0" placeholder="Suchen…" type="search" maxLength={100} value={page.query} onChange={e => page.setQuery(e.target.value)} />
     <label htmlFor={id}>{label}</label>

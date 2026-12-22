@@ -192,7 +192,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
           {rows && rows.length === 0 && <p>Der Plan enthält kein Hausgeld, das gebucht werden kann.</p>}
           {rows && rows.length > 0 && (
             <>
-              <div className="form-grid">
+              <div className="select-caption-grid form-grid">
                 <label>
                   Bankkonto
                   <Select aria-label="Bankkonto" value={accountId} onChange={e => setAccountId(e.target.value)}>

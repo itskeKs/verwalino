@@ -625,8 +625,8 @@ export function DunningNoticeDetailPage() {
       {isIssued && notice.id === dunningId && <MailDispatch kind="dunning" documentId={notice.id} />}
 
       {canIssue && bankChoices && (
-        <div style={{ marginBottom: "1rem", maxWidth: "32rem" }}>
-          <label htmlFor="dunning-bank-account" style={{ display: "block", marginBottom: "0.25rem" }}>
+        <div className="select-caption-stack" style={{ marginBottom: "1rem", maxWidth: "32rem" }}>
+          <label htmlFor="dunning-bank-account" style={{ display: "block" }}>
             Zielkonto für die Zahlung
           </label>
           <Select

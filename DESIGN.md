@@ -1093,9 +1093,12 @@ New screens follow these page structures and use a German noun as their `h1`.
   text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
-  Leave at least 8 px between a select and its visible caption beside or above it where the focus
-  ring would touch the caption. Preserve existing local form layouts; form-wide spacing is tracked
-  in #1401.
+  Visible select captions have at least 8 px of clear vertical space above the control, or a
+  12 px horizontal layout gap with text baselines aligned within 1 px beside it. The 6 px
+  focus ring remains clear of captions and neighbouring controls. Opt in with
+  `.select-caption-stack`, `.select-caption-row` or `.select-caption-grid` for a shared grid
+  including its sibling fields. Existing adequate layouts keep their spacing. Standalone
+  text-input caption spacing follows #1401.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
@@ -1126,7 +1129,9 @@ Closed fields match adjacent inputs in both frames. A visually hidden native
 carrier shares the trigger's grid cell, sizing inline and table fields by the
 widest option. Fields in stretched form labels fill the available width,
 including the Tasks create/edit dialog. Inline captions and fields share a
-wrapping baseline row with an 8 px gap. On narrow screens the planned-cost table
+wrapping baseline row with 12 px between columns and 8 px between lines.
+Mail dispatch leaves 8 px between the recipient field and the send button or
+the selected address below it. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
 and rotates on opening; a long value truncates with an ellipsis and its title
 contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
@@ -1144,13 +1149,13 @@ get the 44 px minimum on wider screens. Stacked phone filters fill the row.
 The two Costs filters share it when two 10 rem columns and their gap fit.
 AI settings fields use the same 2.5 rem height with the shared minimum.
 SearchChoice associates one visible label with each control and omits the
-duplicate group announcement. Its caption gap is 0.35 rem. PropertySelector
+duplicate group announcement. Each caption has an 8 px layout gap. PropertySelector
 uses the same typography as surrounding text inputs and leaves 8 px between
 the search label, input and select. On „Fristen“ the accounting scope spans
 both grid columns. „Umsatz aufteilen“ uses up to 48 rem so the payment type
 fits on desktop. Long phone values wrap in the list.
 On the work overview the property field fills the remaining space, with 8 px
-above, below and between its label and trigger for the focus ring. Both
+above and below and 12 px between its label and trigger. Both
 scope controls fill their container (up to 560 px). The planned-cost category
 field fits within the phone viewport while its table still scrolls.
 
@@ -1212,6 +1217,7 @@ first invalid control in form order, including native fields. A caller's prevent
 
 | State | Desktop | Phone |
 |---|---|---|
+| Reports, focused property and year rows | [1280](docs/assets/design/select/caption-1280.png) | [360](docs/assets/design/select/caption-360.png) |
 | Work overview, closed (before) | [1280](docs/assets/design/select/kpi-closed-before-1280.png) | [360](docs/assets/design/select/kpi-closed-before-360.png) |
 | Work overview, closed | [1280](docs/assets/design/select/kpi-closed-after-1280.png) | [360](docs/assets/design/select/kpi-closed-after-360.png) |
 | Work overview, keyboard focus | [1280](docs/assets/design/select/kpi-focus-after-1280.png) | |

@@ -110,7 +110,7 @@ export function MandatePage() {
           <CardContent className="p-5">
             <h2>Neues Mandat anlegen</h2>
             {formError && <p className="error-text">{formError}</p>}
-            <form onSubmit={handleSubmit} className="form-grid">
+            <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
               <label>
                 Art des Mandats *
                 <Select

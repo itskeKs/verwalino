@@ -332,7 +332,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       {isWrite && showUnitForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>{editingUnit ? "Einheit bearbeiten" : "Neue Einheit anlegen"}</h2>
-          <form onSubmit={handleUnitSubmit} className="form-grid">
+          <form onSubmit={handleUnitSubmit} className="select-caption-grid form-grid">
             <div>
               <label>
                 Nummer *

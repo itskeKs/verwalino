@@ -322,7 +322,7 @@ export function SettlementsPage() {
         <section aria-label="BK-Sammellauf" className="card" style={{ marginBottom: "1rem" }}>
           <h2>BK-Sammellauf</h2>
           <form onSubmit={handleBatchSubmit} noValidate>
-            <fieldset disabled={batchSaving} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full" style={{ border: 0, padding: 0, margin: 0 }}>
+            <fieldset disabled={batchSaving} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full" style={{ border: 0, padding: 0, margin: 0 }}>
               <label>
                 Objekt *
                 <Select aria-label="Objekt *" required value={batchForm.property_id} onChange={e => {
@@ -361,7 +361,7 @@ export function SettlementsPage() {
       {showForm && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Abrechnung anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
               Objekt *
               <Select

@@ -113,7 +113,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
   }
   function select(index: number, field: keyof Line, label: string, options: Record<string, string>) {
     const id = `treatment-${field}-${draft!.lines[index].allocation_line_id}`;
-    return <div><label htmlFor={id}>{label} · Zeile {index + 1}</label><Select id={id} className="w-full select-padded" value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</Select></div>;
+    return <div className="select-caption-stack"><label htmlFor={id}>{label} · Zeile {index + 1}</label><Select id={id} className="w-full select-padded" value={draft!.lines[index][field]} onChange={event => edit(index, field, event.target.value)}><option value="">Bitte ausdrücklich wählen</option>{Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</Select></div>;
   }
   return <section className="min-w-0 space-y-4 border-t border-border pt-4" aria-label="Behandlung der Kosten prüfen">
     <div className="flex flex-wrap justify-between gap-3"><h2>Behandlung der Kosten prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Behandlung aktualisieren</button></div>

@@ -618,6 +618,27 @@ code {
   gap: 0.35rem;
 }
 
+/* Select captions opt in at a field, row, or shared grid. Keep the 6px focus ring clear. */
+.select-caption-stack {
+  display: grid;
+  min-width: 0;
+  row-gap: 8px;
+}
+.select-caption-stack > label { line-height: 1.5; }
+.form-grid .select-caption-stack, .search-choice.select-caption-stack { row-gap: 8px; }
+.search-choice.select-caption-stack legend { margin-bottom: 8px; }
+.form-grid.select-caption-grid :is(label, .search-choice) { row-gap: 8px; }
+.select-caption-grid:not(.form-grid) > :is(label, div) { display: grid; row-gap: 8px; min-width: 0; }
+label.select-caption-row { display: inline-flex; vertical-align: middle; }
+.select-caption-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
 .form-grid textarea {
   min-width: 0;

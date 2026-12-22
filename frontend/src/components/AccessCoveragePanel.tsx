@@ -124,7 +124,7 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
     {error && <p role="alert" className="error-text">{error}</p>}
     {history.loading && <p role="status">Prüfstände werden geladen…</p>}
     {history.error && <p role="alert" className="error-text">Gespeicherte Prüfstände nicht verfügbar. Bitte erneut laden.</p>}
-    {history.items.length>0 && <label className="block">Gespeicherten Stand auswählen
+    {history.items.length>0 && <label className="select-caption-stack">Gespeicherten Stand auswählen
       <Select className="w-full select-tight" disabled={busy} value={selected ?? ""} onChange={event=>{setSelected(event.target.value || null);setError(null);}}>
         <option value="">Bitte auswählen</option>{history.items.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.generated_at)} · {row.item_count} Einträge{row.review ? " · geprüft" : ""}</option>)}
       </Select></label>}

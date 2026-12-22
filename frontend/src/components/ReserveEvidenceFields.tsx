@@ -19,7 +19,7 @@ export function ReserveEvidenceFields({ propertyId, cost, register, onChange, re
       .catch(() => { if (active) setError('Belege konnten nicht geladen werden. Bitte öffnen Sie das Formular erneut.'); });
     return () => { active = false; };
   }, [propertyId]);
-  return <div className="form-grid form-full-width reserve-evidence-fields" data-reserve-evidence>
+  return <div className="select-caption-grid form-grid form-full-width reserve-evidence-fields" data-reserve-evidence>
     <p className="form-full-width">Bitte verknüpfen Sie vor dem Buchen einen bestätigten Kostenbeleg und einen angenommenen Beschluss aus der Beschluss-Sammlung.</p>
     {error && <p role="alert" className="error-text form-full-width">{error}</p>}
     <label>Bestätigter Kostenbeleg{required ? ' *' : ''}<Select aria-label={`Bestätigter Kostenbeleg${required ? ' *' : ''}`} required={required} disabled={!sources} value={cost} onChange={e => onChange(e.target.value, register)}>

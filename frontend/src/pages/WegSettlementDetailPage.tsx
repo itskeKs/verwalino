@@ -199,7 +199,7 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
         {canWrite && <>
         {loadError && <p role="alert" className="error-text">{loadError} Bitte laden Sie die Abrechnung erneut.</p>}
         {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link" to="/versammlungen">Zu den Versammlungen</Link></p>}
-        <label>Beschluss einmalig zuordnen
+        <label className="select-caption-stack">Beschluss einmalig zuordnen
           <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
             <option value="">-- Angenommenen Beschluss wählen --</option>

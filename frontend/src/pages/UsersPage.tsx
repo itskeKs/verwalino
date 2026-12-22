@@ -66,7 +66,7 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
       <h3>Neuen Benutzer anlegen</h3>
       {error && <p role="alert" className="error-text">{error}</p>}
       <fieldset disabled={creating} className="m-0 min-w-0 border-0 p-0">
-        <div className="form-grid">
+        <div className="select-caption-grid form-grid">
           <label className="min-w-0">E-Mail *
             <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
           </label>
@@ -130,7 +130,7 @@ function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
       {notice && <p role="status">{notice}</p>}
       <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
       <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
-        <div className="form-grid">
+        <div className="select-caption-grid form-grid">
           <label className="min-w-0">E-Mail *
             <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
           </label>
@@ -283,7 +283,7 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
         {error && <p role="alert" className="error-text">{error}</p>}
         <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
           {mode === "edit" ? <>
-            <label>Rolle<Select value={role} disabled={self} onChange={event => {
+            <label className="select-caption-row mr-[8px]">Rolle<Select value={role} disabled={self} onChange={event => {
               const value = event.target.value;
               if (isUserRole(value)) setRole(value);
             }}>

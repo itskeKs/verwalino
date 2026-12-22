@@ -239,6 +239,73 @@ function classTokens(node: ts.Node, variables: Map<string, ts.Expression> = new 
   return tokens;
 }
 
+// A select with a visible caption opts into the shared layout at its field or form grid.
+// Each remaining site has established spacing or no separate visible caption.
+const selectCaptionExceptions: Record<string, string> = {
+  'components/PropertySelector.tsx | label': 'The select follows an entire search field with 8px spacing; its legend names the group.',
+  'components/intake/AllocationProposalPanel.tsx | `allocation-category-${line.key}`': 'The block label and field have space-y-2 spacing.',
+  'components/intake/DuplicateComparisonPanel.tsx | duplicate-verdict': 'The block label and field have space-y-3 spacing.',
+  'components/intake/VisualExtractPanel.tsx | selectionId': 'The block label and field have space-y-3 spacing.',
+  'pages/ExceptionDetailPage.tsx | exception-action': 'The block label and field have space-y-3 spacing.',
+  'pages/ExceptionsPage.tsx | exception-filter': 'The separate label and field have space-y-2 spacing.',
+  'pages/IntakeSourcePage.tsx | logical-source': 'The separate label and field have space-y-2 spacing.',
+  'pages/SourceClassificationsPage.tsx | `decision-${source.id}`': 'The review-decision grid has an 8px gap.',
+  'pages/CostEntriesPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/CostEntriesPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/DunningNoticesPage.tsx | Mahnstatus': 'The filter displays its own selected option and has an accessible name.',
+  'pages/DunningNoticesPage.tsx | Mahnstufe': 'The filter displays its own selected option and has an accessible name.',
+  'pages/EconomicPlanDetailPage.tsx | `Kategorie ${idx + 1}`': 'The category column is headed by a table header.',
+  'pages/MeetingsPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/MeetingsPage.tsx | Versammlungsstatus': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Bankkontofilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/PaymentsPage.tsx | Zahlungstypfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/ResolutionRegisterPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/SettlementsPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
+  'pages/SettlementsPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
+};
+
+it('classifies every shared select caption and uses the opted-in caption layouts', () => {
+  const failures: string[] = [];
+  const exempted = new Set<string>();
+  for (const [path, text] of Object.entries(sources)) {
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const tags = new Set(['Select']);
+    visit(source, node => {
+      if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === 'Select') tags.add(node.name.text);
+    });
+    visit(source, node => {
+      if (!(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !tags.has(node.tagName.getText(source))) return;
+      const ancestors: { tag: string; classes: string[] }[] = [];
+      for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+        if (!ts.isJsxElement(ancestor) || ancestor.openingElement === node) continue;
+        const klass = ancestor.openingElement.attributes.properties.find(attribute =>
+          ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'className');
+        ancestors.push({
+          tag: ancestor.openingElement.tagName.getText(source),
+          classes: klass && ts.isJsxAttribute(klass) && klass.initializer ? classTokens(klass.initializer) : [],
+        });
+      }
+      const parent = ancestors[0];
+      if (parent?.classes.some(token => ['select-caption-stack', 'select-caption-row'].includes(token))) return;
+      if (parent?.tag === 'label' && ancestors.some(ancestor =>
+        ancestor.classes.includes('select-caption-grid') && ancestor.classes.includes('form-grid'))) return;
+      const grid = ancestors[1]?.classes;
+      if (['label', 'div'].includes(parent?.tag) && grid?.includes('select-caption-grid') && !grid.includes('form-grid')) return;
+      const identity = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'id')
+        ?? node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'aria-label');
+      const initializer = identity && ts.isJsxAttribute(identity) ? identity.initializer : undefined;
+      const name = initializer && ts.isStringLiteral(initializer) ? initializer.text
+        : initializer && ts.isJsxExpression(initializer) ? initializer.expression?.getText(source) : undefined;
+      const key = `${path.slice(3)} | ${name ?? ''}`;
+      if (key in selectCaptionExceptions && !exempted.has(key)) exempted.add(key);
+      else failures.push(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} ${name ?? 'wrapped caption'}`);
+    });
+  }
+  expect(failures).toEqual([]);
+  expect([...exempted].sort()).toEqual(Object.keys(selectCaptionExceptions).sort());
+});
+
 describe('accessible control styling', () => {
   const klar = tokensFor('../index.css', [':root', ':root, :root[data-design-theme="klar"]']);
   const warm = { ...klar, ...tokensFor('../index.css', [':root[data-design-theme="warm"]']) };
@@ -381,7 +448,10 @@ describe('accessible control styling', () => {
     dashboard.root.walkRules('.today-property', rule => {
       rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
     });
-    expect(declarations).toMatchObject({ gap: '8px', 'padding-block': '8px' });
+    expect(declarations).toMatchObject({ 'padding-block': '8px' });
+    const index = authoredStyles.find(style => style.path === '../index.css')!;
+    const row = index.root.nodes.find(node => node.type === 'rule' && node.selector === '.select-caption-row');
+    expect(row?.toString()).toContain('gap: 8px 12px');
   });
 
   it('lets a figure tile link fill its cell and keeps a scrolled-to focus ring inside the main area', () => {

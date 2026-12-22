@@ -96,7 +96,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
             <p className="empty-hint">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
-          <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <p>Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
             <label>
               WEG-Objekt *

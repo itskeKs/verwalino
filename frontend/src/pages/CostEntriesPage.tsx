@@ -358,7 +358,7 @@ export function CostEntriesPage() {
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neue Kostenposition anlegen</h2>
           {amountError && <p id="cost-amount-error" role="alert" className="error-text">{amountError.message}</p>}
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
               Objekt *
               <Select

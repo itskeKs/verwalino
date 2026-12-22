@@ -452,7 +452,7 @@ export function DeclarationImportPage() {
           <div className="declaration-document-list" aria-label="Ausgewählte Dokumente">
             {documents.map((document, index) => (
               <article key={document.localId} className="declaration-document-item">
-                <div className="declaration-document-main">
+                <div className="select-caption-grid declaration-document-main">
                   <label>
                     Dokumenttitel
                     <input

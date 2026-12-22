@@ -22,7 +22,7 @@ export function CommercialPreallocationInputs({ options, rules, onChange, disabl
       const errorId = `commercial-${option.id}-error`;
       return <fieldset key={option.id} disabled={disabled} style={{ minWidth: 0, marginBottom: '1rem' }}>
         <legend>{option.label}</legend>
-        <div className="form-grid">
+        <div className="select-caption-grid form-grid">
           <label>Vorwegabzug<Select aria-label="Vorwegabzug" value={mode} onChange={event => update(option.id, {
             commercial_share_percent: event.target.value === 'percent' ? '' : null,
             commercial_amount: event.target.value === 'fixed' ? '' : null,

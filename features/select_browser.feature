@@ -3,6 +3,7 @@ Feature: Shared select field appearance
   Scenario Outline: Selects follow the same field styles as text inputs
     Given an administrator of "Verwaltung Alpha" is signed in
     Then selects match the surrounding text fields at <width> pixels
+    And visible select captions keep clear of the focus ring at <width> pixels
     And opening a select below the fold keeps document height at <width> pixels
 
     Examples:

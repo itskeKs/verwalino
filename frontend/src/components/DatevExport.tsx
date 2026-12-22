@@ -126,20 +126,20 @@ export function DatevExport({ properties }: { properties: Property[] }) {
     <p>Nur geprüfte Bruttobuchungen ohne Umsatzsteueraufteilung und ohne BU-Schlüssel. Keine automatische Umsatzsteuerunterstützung oder steuerliche Kontenempfehlung.</p>
     <p>Rechnungen gegen Verrechnungskonten, Bankbewegungen gegen Konten je Zahlungstyp zuordnen. Die expliziten Zuordnungen müssen doppelte Aufwendungen verhindern; Kosten nicht nochmals über die Bank als Aufwand buchen.</p>
     <form noValidate className="space-y-4" onSubmit={event => { event.preventDefault(); void showPreview(); }}>
-      <div><label htmlFor="datev-property">DATEV-Objekt *</label><Select id="datev-property" required value={propertyId} onChange={event => {
+      <div className="select-caption-row"><label htmlFor="datev-property">DATEV-Objekt *</label><Select id="datev-property" required value={propertyId} onChange={event => {
         invalidate(true); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
       }}><option value="">Bitte wählen</option>{properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select></div>
-      <div><label htmlFor="datev-start">Zeitraum von *</label><input id="datev-start" type="date" required value={start} onChange={event => { invalidate(true); setStart(event.target.value); }} /></div>
-      <div><label htmlFor="datev-end">Zeitraum bis *</label><input id="datev-end" type="date" required value={end} onChange={event => { invalidate(true); setEnd(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-start">Zeitraum von *</label><input id="datev-start" type="date" required value={start} onChange={event => { invalidate(true); setStart(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-end">Zeitraum bis *</label><input id="datev-end" type="date" required value={end} onChange={event => { invalidate(true); setEnd(event.target.value); }} /></div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="export" value={scopeId} onValidityChange={handleScopeValidity} onChange={value => { invalidate(true); setScopeId(value); }} />}
       <button type="button" disabled={!validSelection || !!busy} onClick={() => void loadSources()}>{busy === "sources" ? "DATEV-Quellen werden geladen…" : "DATEV-Quellen laden"}</button>
-      <div><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
+      <div className="select-caption-row"><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
         invalidate(false, true); setChart(event.target.value as "" | DatevConfig["chart"]);
       }}><option value="">Bitte ausdrücklich wählen</option><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></Select></div>
-      <div><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><input id="datev-fiscal" type="date" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
-      <div><label htmlFor="datev-advisor">Beraternummer *</label><input id="datev-advisor" inputMode="numeric" required value={advisor} onChange={event => { invalidate(); setAdvisor(event.target.value); }} /></div>
-      <div><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
-      <div><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><input id="datev-fiscal" type="date" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-advisor">Beraternummer *</label><input id="datev-advisor" inputMode="numeric" required value={advisor} onChange={event => { invalidate(); setAdvisor(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>
       <p>Alle Konten ausdrücklich mit der gewählten Sachkontenlänge (4–8 Stellen) konfigurieren. Es gibt keine vorbelegten Konten; beim Wechsel des Kontenrahmens werden Zuordnungen und Bestätigung gelöscht.</p>
       {sources && <fieldset className="space-y-4"><legend>Kontenzuordnungen für die geladenen Quellen</legend>
         <p>Zahlungen: {formatMoney(centsFromDecimal(sources.payment_total))} · Kosten: {formatMoney(centsFromDecimal(sources.cost_total))}</p>

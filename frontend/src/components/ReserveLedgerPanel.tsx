@@ -246,7 +246,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     <Dialog open={open} onOpenChange={value => { if (!saving) setOpen(value); }}><DialogContent className="reserve-correction-dialog">
       <DialogTitle>{component === 'OPENING' ? 'Anfangsbestand korrigieren' : 'Rücklagenkorrektur'}</DialogTitle>
       <DialogDescription>{component === 'OPENING' ? 'Geben Sie den korrigierten Gesamtbestand ein. Die Differenz wird mit Ihrer Begründung im Rücklagenbuch festgehalten.' : 'Erfassen Sie eine begründete Differenz. Positive sonstige Korrekturen vermindern belegte Entnahmen; negative erhöhen sie.'}</DialogDescription>
-      <form noValidate onSubmit={save}><fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+      <form noValidate onSubmit={save}><fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="select-caption-grid form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
         <label>Art<Select aria-label="Art" value={component} onChange={e => { setComponent(e.target.value as typeof component); setAmount(e.target.value === 'OPENING' ? amountInputValue(ledger?.opening_balance) : ''); setPayment(''); setUnit(''); setFormError(''); setCost(''); setRegister(''); }}>
           {(['ADJUSTMENT', 'OPENING', 'CONTRIBUTION', 'WITHDRAWAL', 'FUNDING'] as const).map(kind => <option key={kind} value={kind}>{kind === 'OPENING' ? 'Anfangsbestand korrigieren' : componentLabels[kind]}</option>)}
           {ledger?.entries.some(entry => entry.kind === 'UNASSIGNED') && <option value="PAYMENT_ASSIGNMENT">Gebuchte Zuführung</option>}

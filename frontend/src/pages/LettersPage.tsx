@@ -124,7 +124,7 @@ export function LettersPage() {
     {loading && <p role="status">Vorlagen und Objekte werden geladen…</p>}
     {loadError && <div role="alert"><p className="error-text">{loadError}</p><button className="btn" disabled={!!busy || loading} onClick={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}>Erneut laden</button></div>}
     <section className="card" style={{ marginBottom: "1rem" }} aria-label="Briefauswahl">
-      <div className="form-grid">
+      <div className="select-caption-grid form-grid">
         <label>Objekt *<Select aria-label="Objekt *" value={propertyId} disabled={!!busy || loading || !!loadError} onChange={event => changeProperty(event.target.value)}>
           <option value="">-- Objekt wählen --</option>{properties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></label>

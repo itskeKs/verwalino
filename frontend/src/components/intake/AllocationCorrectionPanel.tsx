@@ -33,7 +33,7 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
       {covered.length > 0 && <div className="space-y-2">
         <h4>Bankumsätze übernehmen</h4>
         <p>Wählen Sie für jede bereits zugeordnete Position den passenden neuen Teil. Der Bankumsatz bleibt mit der bisherigen Position verknüpft.</p>
-        {covered.map(cost => <label key={cost.id} className="block">
+        {covered.map(cost => <label key={cost.id} className="select-caption-stack">
           Nachfolger für Teil {cost.position} ({formatMoney(centsFromDecimal(cost.amount))} zugeordnet)
           <Select className="w-full select-padded"
             value={successors[cost.id] ?? ''} onChange={event => setSuccessors(previous => ({ ...previous, [cost.id]: event.target.value }))}>

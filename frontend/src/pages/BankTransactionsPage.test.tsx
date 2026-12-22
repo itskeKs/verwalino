@@ -257,7 +257,7 @@ it("beschriftet den Statusfilter eindeutig ohne Optionstexte im Label", async ()
   const select = screen.getByRole("combobox") as HTMLButtonElement;
   expect(select.labels?.[0].textContent).toBe("Status");
   const row = select.closest(".ui-select")?.parentElement;
-  expect(row).toHaveClass("flex", "flex-wrap", "items-baseline", "gap-[8px]");
+  expect(row).toHaveClass("select-caption-row");
   expect(select.labels?.[0].parentElement).toBe(row);
 });
 

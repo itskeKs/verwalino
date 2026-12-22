@@ -195,7 +195,7 @@ function BankAccounts() {
       {canImport && showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Neues Bankkonto anlegen</h2>
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <PropertySelector label="Objekt *" required value={form.property_id} emptyLabel="Objekt wählen" onChange={value => setForm({ ...form, accounting_scope_id: null, property_id: value })} />
             <label>
               Kontotyp *

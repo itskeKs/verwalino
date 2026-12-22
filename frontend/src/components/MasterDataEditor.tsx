@@ -78,7 +78,7 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
       <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description ?? "Stammdaten ändern. Historische Buchungen bleiben erhalten."}</DialogDescription>
-        <form onSubmit={submit} className="form-grid">
+        <form onSubmit={submit} className={`form-grid ${fields.some(field => field.options) ? "select-caption-grid" : ""}`}>
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             {fields.map(field => <label key={field.key}>{field.label}
               {field.options ? <Select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>

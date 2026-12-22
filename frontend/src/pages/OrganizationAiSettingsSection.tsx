@@ -15,7 +15,7 @@ const list = (parts: string[]) => parts.length < 2 ? parts.join('') : `${parts.s
 function ModelSelect({ id, label, value, models, hint, onChange }: {
   id: string; label: string; value: string | null | undefined; models: AiModel[]; hint: string; onChange: (model: AiModel | undefined, id: string | null) => void;
 }) {
-  return <div>
+  return <div className="select-caption-stack">
     <Label htmlFor={id}>{label}</Label>
     <Select id={id} className="w-full select-small" value={value ?? ''} aria-describedby={`${id}-hint`} onChange={event => {
       onChange(models.find(item => item.id === event.target.value), event.target.value || null);
@@ -102,7 +102,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     {!settings ? error ? <Button variant="outline" onClick={() => setReload(value => value + 1)}>Erneut laden</Button> : <p role="status" className="mt-4">KI-Einstellungen werden geladen …</p> :
       <form onSubmit={event => void submit(event)} className="mt-5">
         <fieldset disabled={busy} className="space-y-5 min-w-0">
-          <div><Label htmlFor="ai-provider">Anbieter</Label>
+          <div className="select-caption-stack"><Label htmlFor="ai-provider">Anbieter</Label>
             <Select id="ai-provider" className="w-full select-small" value={settings.provider} onChange={event => {
               setSettings({...settings, provider:event.target.value as OrganizationAiSettings['provider'], base_url:null, request_timeout_seconds:null, model:null, document_model:null, key_set:false, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false});
               setKey(''); setModels([]); setRemoveKey(false); setConfirmation(false); setConfirmationError(null); setMessage('Bitte geben Sie für den neuen Anbieter einen eigenen Schlüssel ein und laden Sie dessen Modelle.');

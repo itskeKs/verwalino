@@ -179,7 +179,7 @@ export function PropertiesPage() {
       {isWrite && showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>{editId ? "Objekt bearbeiten" : "Neues Objekt anlegen"}</h2>
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <fieldset disabled={saving} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             <label>
               Name *

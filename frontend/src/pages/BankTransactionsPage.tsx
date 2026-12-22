@@ -427,7 +427,7 @@ function AccountTransactions({ id }: { id: string }) {
       <div className="today-workspace">
       <section className="today-queue" aria-label="Umsatzliste" hidden={showingDossier}>
       <div className="today-list-heading"><h2 ref={listHeading} tabIndex={-1}>Umsätze</h2></div>
-      <div className="flex flex-wrap items-baseline gap-[8px]">
+      <div className="select-caption-row">
         <label htmlFor="bank-transaction-status">Status</label>
         <Select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
           <option value="">Alle</option>
@@ -729,10 +729,10 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
       <DialogTitle>Umsatz aufteilen</DialogTitle>
       <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang" : "Eingang"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
       <p className="today-muted">Bankkonto: {account?.label ?? "Bankkonto wird geladen…"} · Buchung: {date(transaction.booking_date)} · Wertstellung: {date(transaction.value_date)}</p>
-      {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<Select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
+      {outgoing && <div className="select-caption-grid form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<Select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>
       </Select></label></div>}
-      {mode === "cost" ? <form className="form-grid min-w-0" onSubmit={event => {
+      {mode === "cost" ? <form className="select-caption-grid form-grid min-w-0" onSubmit={event => {
         event.preventDefault();
         if (!busy && selectedCost && !exceedsCost) onSubmit(selectedCost.id);
       }}>
@@ -762,7 +762,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
       {error && <p role="alert" className="error-text">{error}</p>}
       <form className="form-grid min-w-0" onSubmit={event => { event.preventDefault(); submit(); }} noValidate>
         <fieldset className="contents min-w-0" disabled={busy || !targets}>
-          {rows.map((item, index) => <fieldset key={item.key} className={`card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
+          {rows.map((item, index) => <fieldset key={item.key} className={`select-caption-grid card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <legend>Splitzeile {index + 1}</legend>
             <label className="min-w-0">Zahlungstyp<Select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];

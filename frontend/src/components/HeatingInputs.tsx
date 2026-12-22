@@ -34,7 +34,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
           : configs.filter(current => current.cost_entry_id !== option.id))} />Intern nach HeizkostenV abrechnen: {option.label}</label>
         {config && <>
           <p>{config.kind === "HEATING" ? "Heizung" : "Warmwasser"} · Externe Messdienstbeträge für diese Position werden nicht gesendet.</p>
-          <div className="form-grid">
+          <div className="select-caption-grid form-grid">
             <label>Verbrauchsanteil (0,50–0,70)<input type="text" inputMode="decimal" value={config.consumption_fraction}
               onChange={event => update(config, { consumption_fraction: event.target.value })} /></label>
             <label>Grundkostenschlüssel<Select value={config.base_key} onChange={event => update(config, { base_key: event.target.value as HeatingBaseKey, slices: [] })}>
