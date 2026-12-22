@@ -2,6 +2,8 @@
  * Persons list page -- shows all Personen with inline creation/editing.
  */
 
+import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { createPerson, updatePerson } from "../api/endpoints";
@@ -40,11 +42,12 @@ const EMPTY_FORM: PersonFormData = {
 };
 
 export function PersonsPage() {
-  const page = usePagedList<Person>("/api/persons/page", { keepOnReload: true });
+  const page = useUrlPagedList<Person>("/api/persons/page", { keepOnReload: true });
   return <Persons key={page.accessDenied ? "denied" : "available"} page={page} />;
 }
 
 function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
+  const listReturnState = useListReturnState();
   const { session } = useAuth();
   const canWrite = !page.accessDenied && (session?.role === "OWNER_ADMIN" || session?.role === "CLERK");
   const active = useRef(false);
@@ -136,7 +139,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         </button>}
       </div>
 
-      <ListSearch label="Personen suchen" onSearch={page.setQuery} />
+      <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery} />
       {(error || page.error) && <p className="error-text">{error || page.error}</p>}
 
       {canWrite && showForm && (
@@ -271,7 +274,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
               {persons.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <Link to={`/personen/${p.id}`} className="link">
+                    <Link to={`/personen/${p.id}`} state={listReturnState} className="link">
                       {p.first_name} {p.last_name}
                     </Link>
                   </td>

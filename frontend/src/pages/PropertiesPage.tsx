@@ -2,13 +2,14 @@
  * Properties list -- shows all Objekte (properties) with inline creation.
  */
 
+import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useListReturnState } from "../lib/listNavigation";
 import { settlementPeriodPattern } from "../lib/settlementPeriod";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Building2, ArrowRight } from "lucide-react";
 import { createProperty, updateProperty } from "../api/endpoints";
 import type { Property, PropertyCreate, ManagementType } from "../api/types";
-import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
@@ -44,12 +45,13 @@ const EMPTY_FORM: PropertyCreate = {
 };
 
 export function PropertiesPage() {
+  const listReturnState = useListReturnState();
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   // During the cooling-off period of a pending deletion the API refuses every write: say so up front instead of on save.
   const { coolingOff } = useOrganizationLifecycle();
   const lock = coolingOff ? { disabled: true, "aria-describedby": "properties-read-only-reason" } : {};
-  const page = usePagedList<Property>("/api/properties/page");
+  const page = useUrlPagedList<Property>("/api/properties/page");
   const properties = page.items;
   const reload = page.reload;
   const loading = page.loading;
@@ -170,7 +172,7 @@ export function PropertiesPage() {
       {isWrite && coolingOff && <p id="properties-read-only-reason" className="mb-3 text-sm text-muted-foreground">{COOLING_OFF_READ_ONLY_REASON}</p>}
 
       {isWrite && masterImportOpened && <div id="master-import-panel" hidden={!showMasterImport}><MasterImport onImported={reload} /></div>}
-      <ListSearch label="Objekte suchen" onSearch={page.setQuery} />
+      <ListSearch label="Objekte suchen" initialValue={page.query} onSearch={page.setQuery} />
       {(error || page.error) && <p className="error-text">{error || page.error}</p>}
 
       {isWrite && showForm && (
@@ -303,7 +305,7 @@ export function PropertiesPage() {
               {properties.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <Link to={`/objekte/${p.id}`} className="link">
+                    <Link to={`/objekte/${p.id}`} state={listReturnState} className="link">
                       {p.name}
                     </Link>
                   </td>
@@ -323,10 +325,10 @@ export function PropertiesPage() {
         <div className="property-cards">
           {properties.map(property => <article className="property-card" key={property.id}>
             <div className="property-card-heading"><Building2 aria-hidden="true" /><span className={`badge badge--${property.management_type.toLowerCase()}`}>{MANAGEMENT_TYPES.find(type => type.value === property.management_type)?.label ?? property.management_type}</span></div>
-            <h2><Link className="link" to={`/objekte/${property.id}`}>{property.name}</Link></h2>
+            <h2><Link className="link" to={`/objekte/${property.id}`} state={listReturnState}>{property.name}</Link></h2>
             <p className="property-card-address">{[property.street, property.zip_code, property.city].filter(Boolean).join(", ") || "Keine Adresse hinterlegt"}</p>
             <dl><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>
-            <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)} {...lock}>Bearbeiten</button>}</div>
+            <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`} state={listReturnState}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)} {...lock}>Bearbeiten</button>}</div>
           </article>)}
         </div></>
       )}

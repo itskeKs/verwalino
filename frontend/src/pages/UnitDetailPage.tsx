@@ -3,6 +3,7 @@
  * Overlap errors from DB EXCLUDE constraints are displayed as user-friendly messages.
  */
 
+import { useForwardListReturnState } from "../lib/listNavigation";
 import { Fragment, useEffect, useState, useCallback, useRef } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -106,6 +107,7 @@ export function UnitDetailPage() {
 }
 
 function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; unitId?: string }) {
+  const listReturnState = useForwardListReturnState("/objekte");
   const navigate = useNavigate();
   const { session } = useAuth();
   const canWriteOwnership = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
@@ -347,7 +349,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   return (
     <div style={{ overflowAnchor: "none" }}>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to={`/objekte/${propertyId}`} className="link">&larr; {property.name}</Link>
+        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="link">&larr; {property.name}</Link>
       </p>
       <h1>Einheit {unit.number}</h1>
       {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}

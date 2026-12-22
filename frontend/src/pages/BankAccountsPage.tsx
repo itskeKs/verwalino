@@ -5,6 +5,7 @@
  * Account types: LAUFEND (laufendes Konto), RUECKLAGE, KAUTION.
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -56,6 +57,7 @@ export function BankAccountsPage() {
 }
 
 function BankAccounts() {
+  const listReturnState = useListReturnState();
   const { session } = useAuth();
   const canImport = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const canAssignScope = session?.role === "OWNER_ADMIN";
@@ -319,7 +321,7 @@ function BankAccounts() {
                   </td>
                   <td>{a.bank_name ?? "—"}</td>
                   <td>
-                    <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`}>Umsätze</Link>
+                    <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>
                     {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"
                       initial={{ label: a.label, iban: a.iban, bic: a.bic, bank_name: a.bank_name }}
                       fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "iban", label: "IBAN", maxLength: 34, nullable: true }, { key: "bic", label: "BIC", maxLength: 11, nullable: true }, { key: "bank_name", label: "Bank", maxLength: 255, nullable: true }]}
@@ -329,7 +331,7 @@ function BankAccounts() {
 
                     {canAssignScope && !a.accounting_scope_label && <BankAccountScopeAssignment account={a}
                       onAssigned={() => { setSuccess("Abrechnungskreis zugeordnet."); reload(); }} />}
-                    {canImport && a.is_active !== false && <Link className="btn" to={`/bankkonten/${a.id}/umsaetze?import=1`}>Kontoauszug importieren</Link>}
+                    {canImport && a.is_active !== false && <Link className="btn" to={`/bankkonten/${a.id}/umsaetze?import=1`} state={listReturnState}>Kontoauszug importieren</Link>}
                   </td>
                 </tr>
               ))}

@@ -1,3 +1,4 @@
+import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
 import { SettlementContext } from "../components/SettlementContext";
 import { settlementContext, settlementUnitLabel } from "../lib/settlementContext";
@@ -1018,9 +1019,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
   return (
     <div className="today settlement-journey settlement-detail">
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/abrechnungen" className="link">
+        <ListBackLink to="/abrechnungen" className="link">
           &larr; Alle Abrechnungen
-        </Link>
+        </ListBackLink>
       </p>
 
       <div

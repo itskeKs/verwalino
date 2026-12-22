@@ -1,3 +1,6 @@
+import { ListBackLink } from "../components/ListBackLink";
+import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useListReturnState } from "../lib/listNavigation";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -33,7 +36,8 @@ function useRequestKey() {
 }
 
 function DomainList() {
-  const page = usePagedList<Domain>("/api/person-data-domains/page");
+  const listReturnState = useListReturnState();
+  const page = useUrlPagedList<Domain>("/api/person-data-domains/page");
   const [person, setPerson] = useState<Contact | null>(null);
   const [reason, setReason] = useState<ReasonCode>("INITIAL_SETUP");
   const [busy, setBusy] = useState(false);
@@ -57,9 +61,9 @@ function DomainList() {
         </fieldset>
       </form>}
     {(error || page.error) && <p role="alert" className="error-text">{error || page.error}</p>}
-    <ListSearch label="Datenbereiche suchen" onSearch={page.setQuery} />
+    <ListSearch label="Datenbereiche suchen" initialValue={page.query} onSearch={page.setQuery} />
     {page.loading && !page.items.length ? <p role="status">Lade Datenbereiche…</p> : <ul className="card">
-      {page.items.map(domain => <li key={domain.id}><Link to={`/kontaktdaten-rechte/${domain.id}`}>{domain.label}</Link> · Vorbereitet</li>)}
+      {page.items.map(domain => <li key={domain.id}><Link to={`/kontaktdaten-rechte/${domain.id}`} state={listReturnState}>{domain.label}</Link> · Vorbereitet</li>)}
       {!page.items.length && <li>Noch keine Datenbereiche vorbereitet.</li>}
     </ul>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
@@ -97,7 +101,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
     catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   return <>
-    <Link to="/kontaktdaten-rechte">Zurück zu den Datenbereichen</Link>
+    <ListBackLink to="/kontaktdaten-rechte">Zurück zu den Datenbereichen</ListBackLink>
     {domain && <><h2>{domain.label}</h2><p>{reasons[domain.reason_code]} · <Link to={`/personen/${domain.person_id}`}>Kontakt anzeigen</Link></p></>}
     {detailError && <p role="alert" className="error-text">{detailError}</p>}
     <form className="card" onSubmit={submit}><h2>Teamfreigabe vorbereiten</h2>

@@ -1,3 +1,4 @@
+import { ListBackLink } from "../components/ListBackLink";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { amountInputValue, parseGermanAmount } from "../lib/germanAmount";
 import { centsFromDecimal, formatDate, formatIban, formatMoney } from "../lib/format";
@@ -352,7 +353,7 @@ function AccountTransactions({ id }: { id: string }) {
   return (
     <div className="today paged-list bank-review" data-layout={mobile ? "mobile" : "desktop"} data-receipt={!!success || undefined} style={{ overflowAnchor: "none" }}>
       <div hidden={showingDossier}>
-      <Link to="/bankkonten">← Bankkonten</Link>
+      <ListBackLink to="/bankkonten">← Bankkonten</ListBackLink>
       <h1>Umsätze{account ? ` – ${account.label}` : ""}</h1>
       {account?.iban && <p>{formatIban(account.iban)}</p>}
       {!account && !accountError && !accessDenied && <p>Bankkonto wird geladen…</p>}
@@ -360,7 +361,7 @@ function AccountTransactions({ id }: { id: string }) {
       {canWrite && !showImport && <button className="btn btn--primary" onClick={() => {
         const params = new URLSearchParams(searchParams);
         params.set("import", "1");
-        setSearchParams(params);
+        setSearchParams(params, { state: location.state });
       }}>Kontoauszug importieren</button>}
 
       {showImport && <section className="card" style={{ marginBottom: "1rem" }} aria-label="Kontoauszug importieren">

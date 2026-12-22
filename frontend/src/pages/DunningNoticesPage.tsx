@@ -7,6 +7,7 @@
  * Supports dunning for tenants (Mieter) and owners (Eigentümer).
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import {
@@ -102,6 +103,7 @@ function makeEmptyOwnerForm(): DunningCreateOwner {
 }
 
 export function DunningNoticesPage() {
+  const listReturnState = useListReturnState();
   const { session } = useAuth();
   const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const sessionKey = openItemsSessionKey(session);
@@ -812,7 +814,7 @@ export function DunningNoticesPage() {
                     </td>
                     <td>
                       <Link
-                        to={`/mahnungen/${n.id}`}
+                        to={`/mahnungen/${n.id}`} state={listReturnState}
                         className="btn btn--small"
                       >
                         Details

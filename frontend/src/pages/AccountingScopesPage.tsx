@@ -1,3 +1,6 @@
+import { ListBackLink } from "../components/ListBackLink";
+import { useUrlPagedList } from "../lib/useUrlPagedList";
+import { useListReturnState } from "../lib/listNavigation";
 import { formatDate, formatDateTime } from "../lib/format";
 import { ScopeControl } from "../components/ScopeControl";
 import { ScopePaymentReconciliation } from "../components/ScopePaymentReconciliation";
@@ -86,13 +89,14 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
 }
 
 function ScopeList() {
-  const page = usePagedList<Scope>("/api/accounting-scopes/page");
+  const listReturnState = useListReturnState();
+  const page = useUrlPagedList<Scope>("/api/accounting-scopes/page");
   return <>
     <CreateScope onCreated={page.reload} />
-    <ListSearch label="Bereiche suchen" onSearch={page.setQuery} />
+    <ListSearch label="Bereiche suchen" initialValue={page.query} onSearch={page.setQuery} />
     {page.error && <p role="alert" className="error-text">{page.error}</p>}
     <div className="card paged-table"><table className="data-table"><thead><tr><th>Bereich</th><th>Art</th><th>Gültigkeit</th></tr></thead><tbody>
-      {page.items.map(item => <tr key={item.id}><td><Link to={`/berechtigungen/teamrechte/${item.id}`}>{item.label}</Link></td><td>{item.scope_type}</td><td>{formatDate(item.valid_from)} – {item.valid_to ? formatDate(item.valid_to) : "offen"}</td></tr>)}
+      {page.items.map(item => <tr key={item.id}><td><Link to={`/berechtigungen/teamrechte/${item.id}`} state={listReturnState}>{item.label}</Link></td><td>{item.scope_type}</td><td>{formatDate(item.valid_from)} – {item.valid_to ? formatDate(item.valid_to) : "offen"}</td></tr>)}
     </tbody></table></div>
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
   </>;
@@ -128,7 +132,7 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
     catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   return <>
-    <Link to="/berechtigungen/teamrechte">Alle Teamrechte</Link>
+    <ListBackLink to="/berechtigungen/teamrechte">Alle Teamrechte</ListBackLink>
     {scope && <><h2>{scope.label} ({scope.scope_type})</h2><p>Gültig {formatDate(scope.valid_from)} bis {scope.valid_to ? formatDate(scope.valid_to) : "offen"} · <Link to={`/objekte/${scope.property_id}`}>Objekt anzeigen</Link></p></>}
     {scopeError && <p role="alert" className="error-text">{scopeError}</p>}
     <form className="card" onSubmit={submit}><h2>Teamfreigabe erteilen</h2>

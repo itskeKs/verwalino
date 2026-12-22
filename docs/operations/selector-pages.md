@@ -22,6 +22,20 @@ the checks wait for the matching rows after selection, keeping the table populat
 without relying on records from earlier scenarios.
 Synthetic [before/after captures](../../DESIGN.md) show the affected selectors.
 
+## Returning from a detail page
+
+Properties, people, team rights and both building and contact data domain lists
+keep the search submitted with „Suchen“ in the URL as `q`. Submitting an empty
+field removes `q` and shows the unfiltered first page. Opening the list from
+the navigation starts with an empty search.
+
+Opening a row and following the detail page’s back link restores the first
+page of matches, including after visiting a unit and returning to its property.
+Extra pages loaded with „Weitere laden“ and scroll position are not restored.
+The same links preserve existing URL filters on payments, cost entries, meetings,
+dunning notices, settlements and the bank account list. A detail opened directly
+or in a new tab has no list address and links back to the unfiltered list.
+
 ## Bounded master-data selectors
 
 `GET /api/properties/page`, `/api/persons/page`, `/api/users/page` and
@@ -53,11 +67,11 @@ mobile layout.
 
 Reproduce with the disposable pytest seed and
 `make test-browser PYTEST_ARGS="-q -k property_listing"`: the journey in
-`features/property_listing.feature` creates the 55 equal-name properties through
-the API World and drives the real UI for the paging, the bounded bank-account filter
-with its retained selection and the empty contact search; the user list is covered by
-`features/user_creation.feature`. No installation, deployment or external account is
-required.
+`features/property_listing.feature` checks search, return and clearing with four properties.
+The other scenarios create 55 equal-name properties through the API World and
+check paging, the bounded bank-account filter with its retained selection and
+the empty contact search. `features/user_creation.feature` covers the user list.
+No installation, deployment or external account is required.
 
 ## Deleting unused erroneous entries
 

@@ -7,8 +7,9 @@
  * and status-dependent actions.
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   getDunningNotice,
   issueDunningNotice,
@@ -343,9 +344,9 @@ export function DunningNoticeDetailPage() {
     <div className="today dunning-journey">
       {source && <p><OpenItemsBackLink source={source} /></p>}
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/mahnungen" className="link">
+        <ListBackLink to="/mahnungen" className="link">
           &larr; Alle Mahnungen
-        </Link>
+        </ListBackLink>
       </p>
 
       <div

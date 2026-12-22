@@ -6,6 +6,7 @@
  * Supports ordentlich/ausserordentlich meeting types.
  */
 
+import { useListReturnState } from "../lib/listNavigation";
 import { useEffect, useState, useCallback } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import {
@@ -53,6 +54,7 @@ function makeEmptyForm(): MeetingCreate {
 }
 
 export function MeetingsPage() {
+  const listReturnState = useListReturnState();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -318,7 +320,7 @@ export function MeetingsPage() {
                     </td>
                     <td>
                       <Link
-                        to={`/versammlungen/${m.id}`}
+                        to={`/versammlungen/${m.id}`} state={listReturnState}
                         className="btn btn--small"
                       >
                         Details

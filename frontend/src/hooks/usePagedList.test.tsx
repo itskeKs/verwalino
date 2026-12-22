@@ -61,3 +61,23 @@ it("refreshes already opened continuation pages instead of dropping a saved late
   await waitFor(() => expect(result.current.items).toEqual([{ id: "a", name: "First" }, { id: "b", name: "Saved" }]));
   expect(get.mock.calls.at(-1)?.[0]).toContain("cursor=new-cursor");
 });
+
+it("starts with the supplied query, reports changes, and follows a changed external query", async () => {
+  const change = vi.fn();
+  const get = vi.spyOn(api, "get").mockImplementation(async path => ({
+    items: [{ id: new URL(path, "http://test").searchParams.get("q") }], next_cursor: null,
+  }));
+  const { result, rerender } = renderHook(({ query }) => usePagedList<{ id: string }>("/api/properties/page",
+    { initialQuery: query, onQueryChange: change }), { initialProps: { query: "Haus" } });
+  await waitFor(() => expect(result.current.items).toEqual([{ id: "Haus" }]));
+  expect(get.mock.calls[0][0]).toBe("/api/properties/page?q=Haus");
+  expect(change).not.toHaveBeenCalled();
+  act(() => result.current.setQuery("Süd"));
+  expect(change).toHaveBeenCalledWith("Süd");
+  rerender({ query: "Süd" });
+  await waitFor(() => expect(result.current.items).toEqual([{ id: "Süd" }]));
+  rerender({ query: "" });
+  await waitFor(() => expect(result.current.items).toEqual([{ id: "" }]));
+  expect(result.current.query).toBe("");
+  expect(change).toHaveBeenCalledTimes(1);
+});

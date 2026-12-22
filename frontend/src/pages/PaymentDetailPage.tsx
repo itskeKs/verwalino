@@ -6,6 +6,7 @@
  * if this IS a Storno, link to the original.
  */
 
+import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
@@ -313,9 +314,9 @@ export function PaymentDetailPage() {
   return (
     <div>
       <p style={{ marginBottom: "0.5rem" }}>
-        <Link to="/zahlungen" className="link">
+        <ListBackLink to="/zahlungen" className="link">
           &larr; Alle Zahlungen
-        </Link>
+        </ListBackLink>
       </p>
 
       <div
