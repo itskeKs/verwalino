@@ -1022,6 +1022,20 @@ def check_walk(rng, held, soll, claims, payments):
     for unit in claims:
         history = []
         unit_holdings = [h for h in held if h.unit_id == unit]
+
+        def refund_bucket(p):
+            # An unassigned credit belongs to the group on its value date.
+            credit = credit_input(UnitCredit(unit, p.signed_amount), p.payment_id, p.payment_type,
+                                  None, None, p.payer, p.value_date)
+            account = unit_account([], [credit], unit_holdings, as_of=p.value_date, period=period)
+            return account.items[0].debtors, p.payment_type
+
+        refund_budget = {}
+        for p in counted:
+            if p.period_year is None and p.direction == 'OUT':
+                key = refund_bucket(p)
+                refund_budget[key] = refund_budget.get(key, Decimal('0.00')) - sum(
+                    c.amount for c in credits[p.payment_id] if c.unit_id == unit)
         for p in walk:
             shares = [c for c in credits[p.payment_id] if c.unit_id == unit]
             if needs_allocation(p) and shares:
@@ -1030,12 +1044,21 @@ def check_walk(rng, held, soll, claims, payments):
                               and entry.item.soll and entry.item.open_amount > 0 and entry.item.due_date <= p.value_date),
                              key=lambda item: (item.due_date, item.payment_type, item.period_year, item.period_month))
                 remaining = sum(c.amount for c in shares)
+                allocated = sum(c.amount for c in shares if c.claim is not None)
+                reserved = min(remaining, sum(item.open_amount for item in due)) - allocated
+                if reserved:
+                    # The otherwise eligible claim can lose money only to a refund
+                    # on the same unit, debtor group and booked payment type.
+                    key = refund_bucket(p)
+                    assert 0 < reserved <= refund_budget.get(key, Decimal('0.00'))
+                    refund_budget[key] -= reserved
                 for share in shares:
-                    if due:
+                    if allocated:
                         item = due.pop(0)
                         assert share.claim == (item.period_year, item.period_month, item.payment_type)
                         assert share.claim_due_date == item.due_date
-                        assert share.amount == min(item.open_amount, remaining)
+                        assert share.amount == min(item.open_amount, allocated)
+                        allocated -= share.amount
                         marked += 1
                     else:
                         assert share.claim is None and share.amount == remaining
@@ -1183,3 +1206,203 @@ def test_an_unassigned_refund_never_reopens_a_paid_claim():
     assert [credits[p.payment_id][0].claim for p in payments] == [(2026, 6, 'SONDERZAHLUNG'), None, None]
     assert rows(account_of(U3, payments, [levy('200.00')])) == [
         (None, None, '0.00', '10.00', '-10.00'), (2026, 6, '200.00', '200.00', '0.00')]
+
+
+def refund_account(payments, claims, *, held=HELD, unit=U3, period=YEAR, as_of=date(2027, 1, 10)):
+    credits = credits_of(payments, soll=[], held=held, claims={unit: claims})
+    return unit_account(claims, credit_inputs(unit, payments, credits), [h for h in held if h.unit_id == unit],
+                        as_of=as_of, period=period, for_dunning=True)
+
+
+def refund_positions(account):
+    return [(entry.item.due_date, entry.item.open_amount) for entry in account.items]
+
+
+@pytest.mark.parametrize('day', [date(2026, 3, 9), date(2026, 3, 18)])
+def test_a_periodless_receipt_repays_the_refund_before_the_installment(day):
+    kind = 'HAUSGELD_VORSCHUSS'
+    claims = [ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=date(2026, 3, 6))]
+    refund = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    receipt = pay(BERND, kind, '50.00', day, unit=U3)
+    account = refund_account([refund, receipt], claims)
+    assert refund_positions(account) == [(date(2026, 3, 10), 0), (date(2026, 3, 6), 400)]
+
+
+def test_the_oldest_of_two_refunds_is_settled_before_an_installment():
+    kind = 'HAUSGELD_VORSCHUSS'
+    claims = [ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=date(2026, 3, 6))]
+    first = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    second = pay(BERND, kind, '30.00', date(2026, 3, 15), unit=U3, out=True)
+    receipt = pay(BERND, kind, '50.00', date(2026, 3, 18), unit=U3)
+    assert refund_positions(refund_account([first, second], claims)) == [
+        (date(2026, 3, 10), 50), (date(2026, 3, 15), 30), (date(2026, 3, 6), 400)]
+    assert refund_positions(refund_account([first, second, receipt], claims)) == [
+        (date(2026, 3, 10), 0), (date(2026, 3, 15), 30), (date(2026, 3, 6), 400)]
+
+
+def test_a_cross_year_refund_keeps_its_day_until_settled_despite_older_installments():
+    kind = 'HAUSGELD_VORSCHUSS'
+    claims = [ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=date(2026, 3, 6))]
+    refund = pay(BERND, kind, '50.00', date(2026, 12, 20), unit=U3, out=True)
+    part = pay(BERND, kind, '20.00', date(2027, 1, 5), unit=U3)
+    rest = pay(BERND, kind, '30.00', date(2027, 1, 6), unit=U3)
+    period = (date(2026, 12, 1), date(2026, 12, 31))
+    assert refund_positions(refund_account([refund, part], claims, period=period)) == [(date(2026, 12, 20), 30)]
+    assert refund_positions(refund_account([refund, part, rest], claims, period=period)) == [(date(2026, 12, 20), 0)]
+
+
+def test_known_assigned_excess_and_periodless_money_repay_refunds_before_installments():
+    kind = 'HAUSGELD_VORSCHUSS'
+    claims = [ExpectedCharge(2026, month, kind, Decimal('400.00'), due_date=date(2026, month, 6)) for month in (3, 4)]
+    refund = pay(BERND, kind, '50.00', date(2026, 4, 10), unit=U3, out=True)
+    pinned = pay(BERND, kind, '420.00', date(2026, 3, 6), year=2026, month=3, unit=U3)
+    receipt = pay(BERND, kind, '60.00', date(2026, 4, 18), unit=U3)
+    assert refund_positions(refund_account([refund, pinned, receipt], claims)) == [
+        (date(2026, 4, 10), 0), (date(2026, 3, 6), 0), (date(2026, 4, 6), 370)]
+
+
+def test_refund_priority_stays_with_its_unit_debtor_group_and_payment_type():
+    kind = 'HAUSGELD_VORSCHUSS'
+    day = date(2026, 3, 6)
+    claims = [ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=day)]
+    # None of these refunds can use Bernd's Hausgeld receipt on U3.
+    refunds = [pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U2, out=True),
+               pay(CARLA, kind, '50.00', date(2026, 3, 10), unit=U3, out=True),
+               pay(BERND, 'SONDERZAHLUNG', '50.00', date(2026, 3, 10), unit=U3, out=True)]
+    receipt = pay(BERND, kind, '50.00', date(2026, 3, 18), unit=U3)
+    credits = credits_of([*refunds, receipt], soll=[], claims={U3: claims})
+    assert credits[receipt.payment_id] == (UnitCredit(U3, Decimal('50.00'), (2026, 3, kind), day),)
+
+
+def test_a_backdated_receipt_reserves_money_for_a_later_refund_before_due_levies():
+    claim = levy('200.00', 3, 6)
+    receipt = pay(BERND, 'SONDERZAHLUNG', '80.00', date(2026, 3, 9), unit=U3)
+    refund = pay(BERND, 'SONDERZAHLUNG', '50.00', date(2026, 3, 10), unit=U3, out=True)
+    assert refund_positions(refund_account([receipt, refund], [claim])) == [
+        (date(2026, 3, 10), 0), (date(2026, 3, 6), 170)]
+
+
+def test_a_refund_does_not_consume_a_successor_groups_receipt_on_the_same_unit():
+    day = date(2026, 4, 6)
+    kind = 'HAUSGELD_VORSCHUSS'
+    held = [OwnerPeriodInput(U3, BERND, START, date(2026, 3, 31)),
+            OwnerPeriodInput(U3, CARLA, date(2026, 4, 1), None)]
+    claims = [ExpectedCharge(2026, 4, kind, Decimal('400.00'), due_date=day)]
+    refund = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    receipt = pay(CARLA, kind, '50.00', date(2026, 4, 18), unit=U3)
+    assert refund_positions(refund_account([refund, receipt], claims, held=held)) == [
+        (date(2026, 3, 10), 50), (day, 350)]
+
+
+def test_a_cancelled_refund_leaves_the_receipt_available_for_its_installment():
+    day = date(2026, 3, 6)
+    kind = 'HAUSGELD_VORSCHUSS'
+    claims = [ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=day)]
+    refund = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    reversal = pay(BERND, kind, '50.00', refund.value_date, unit=U3, reverses=refund.payment_id)
+    receipt = pay(BERND, kind, '50.00', date(2026, 3, 18), unit=U3)
+    assert refund_positions(refund_account([refund, reversal, receipt], claims)) == [(day, 350)]
+
+
+def test_an_ambiguous_plan_is_refused_only_if_money_remains_after_the_refund():
+    kind = 'HAUSGELD_VORSCHUSS'
+    day = date(2026, 3, 6)
+    alternatives = {U3: [[ExpectedCharge(2026, 3, kind, Decimal(amount), due_date=day)]
+                        for amount in ('400.00', '500.00')]}
+    refund = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    receipt = pay(BERND, kind, '50.00', date(2026, 3, 18), unit=U3)
+    credits = credit_to_units([refund, receipt], [], HELD, MEA, {}, ambiguous_claims=alternatives)
+    assert credits[receipt.payment_id] == (UnitCredit(U3, Decimal('50.00')),)
+    with pytest.raises(unit_engine.HausgeldPlanAmbiguous):
+        credit_to_units([refund, replace(receipt, amount=Decimal('50.01'))], [], HELD, MEA, {}, ambiguous_claims=alternatives)
+
+
+def test_refund_repayment_leaves_both_levies_open_for_a_later_unnamed_receipt():
+    kind = 'HAUSGELD_VORSCHUSS'
+    refund = pay(BERND, kind, '100.00', date(2026, 6, 10), unit=U2, out=True)
+    repayment = pay(BERND, kind, '100.00', date(2026, 6, 18), unit=U2)
+    receipt = late(BERND, '200.00', date(2026, 7, 1))
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    credits = credits_of([refund, repayment, receipt], soll=soll)
+    assert credits[repayment.payment_id] == (UnitCredit(U2, Decimal('100.00')),)
+    assert shares(credits, receipt) == {U2: '100.00', U3: '100.00'}
+
+
+def test_early_unassigned_money_repays_the_refund_without_reserving_the_later_receipt():
+    kind = 'HAUSGELD_VORSCHUSS'
+    claim = ExpectedCharge(2026, 3, kind, Decimal('400.00'), due_date=date(2026, 3, 6))
+    early = pay(BERND, kind, '50.00', date(2026, 3, 1), unit=U3)
+    refund = pay(BERND, kind, '50.00', date(2026, 3, 10), unit=U3, out=True)
+    later = pay(BERND, kind, '50.00', date(2026, 3, 18), unit=U3)
+    assert refund_positions(refund_account([early, refund, later], [claim])) == [
+        (date(2026, 3, 10), 0), (date(2026, 3, 6), 350)]
+
+
+def test_an_unnamed_receipt_uses_its_actual_open_levy_weights_and_repays_the_refund_on_its_unit():
+    kind = 'SONDERZAHLUNG'
+    refund = pay(BERND, kind, '200.00', date(2026, 6, 10), unit=U2, out=True)
+    repayment = pay(BERND, kind, '100.00', date(2026, 6, 18), unit=U2)
+    receipt = late(BERND, '100.00', date(2026, 7, 1))
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    credits = credits_of([refund, repayment, receipt], soll=soll)
+    assert credits[repayment.payment_id] == (UnitCredit(U2, Decimal('100.00')),)
+    assert credits[receipt.payment_id] == (UnitCredit(U2, Decimal('50.00')),
+                                          UnitCredit(U3, Decimal('50.00'), (2026, 6, kind), LEVY_DUE))
+
+
+def test_missing_mea_does_not_refuse_a_receipt_when_refund_repayments_leave_levy_weights_open():
+    kind = 'SONDERZAHLUNG'
+    payments = [pay(BERND, kind, '100.00', date(2026, 6, day), unit=unit, out=out)
+                for unit in (U2, U3) for day, out in [(10, True), (18, False)]]
+    receipt = late(BERND, '200.00', date(2026, 7, 1))
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    credits = credits_of([*payments, receipt], soll=soll, mea={U2: None, U3: None})
+    assert credits[receipt.payment_id] == tuple(UnitCredit(unit, Decimal('100.00'), (2026, 6, kind), LEVY_DUE)
+                                                for unit in (U2, U3))
+
+
+def test_an_unnamed_refund_uses_open_levies_after_named_refunds_were_repaid():
+    kind = 'SONDERZAHLUNG'
+    payments = [pay(BERND, kind, '100.00', date(2026, 6, day), unit=unit, out=out)
+                for unit in (U2, U3) for day, out in [(10, True), (18, False)]]
+    refund = late(BERND, '20.00', date(2026, 7, 1), out=True)
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    credits = credits_of([*payments, refund], soll=soll, mea={U2: None, U3: None})
+    assert shares(credits, refund) == {U2: '-10.00', U3: '-10.00'}
+
+
+def test_each_refund_uses_its_later_repayment_before_taking_money_from_an_earlier_claim():
+    kind = 'HAUSGELD_VORSCHUSS'
+    held = [OwnerPeriodInput(U3, BERND, START, None), OwnerPeriodInput(U3, CARLA, date(2026, 3, 1), None)]
+    claim = ExpectedCharge(2026, 2, kind, Decimal('100.00'), due_date=date(2026, 2, 6))
+    payments = [pay(BERND, kind, '50.00', date(2026, month, 10), unit=U3, out=True) for month in (3, 4)]
+    payments += [pay(BERND, kind, '100.00', date(2026, 3, 18), unit=U3),
+                 pay(CARLA, kind, '50.00', date(2026, 4, 18), unit=U3)]
+    result = refund_account(payments, [claim], held=held)
+    assert refund_positions(result) == [(date(2026, 3, 10), 0), (date(2026, 4, 10), 0), (date(2026, 2, 6), 50)]
+
+
+def test_an_unrelated_unnamed_refund_does_not_change_the_money_available_to_a_refund():
+    kind = 'SONDERZAHLUNG'
+    payments = [pay(BERND, kind, '50.00', date(2026, 6, 1), unit=U2),
+                pay(BERND, kind, '50.00', date(2026, 6, 10), unit=U2, out=True),
+                pay(BERND, kind, '100.00', date(2026, 6, 10), unit=U3, out=True),
+                pay(BERND, kind, '100.00', date(2026, 6, 18), unit=U3),
+                late(BERND, '50.00', date(2026, 7, 1))]
+    unit = uuid.UUID(int=4)
+    held = [*HELD, OwnerPeriodInput(unit, DORA, START, None)]
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    unrelated = late(DORA, '10.00', date(2026, 7, 2), out=True)
+    before = credits_of(payments, soll=soll, held=held)
+    after = credits_of([*payments, unrelated], soll=soll, held=held)
+    assert all(after[p.payment_id] == before[p.payment_id] for p in payments)
+
+
+def test_an_unnamed_refund_takes_the_next_receipt_even_if_a_later_overpayment_could_cover_it():
+    soll = levy_rows(BERND, U2, months=(6,), amount='100.00') + levy_rows(BERND, U3, months=(6,), amount='100.00')
+    refund = late(BERND, '20.00', date(2026, 7, 1), out=True)
+    repayment = pay(BERND, 'SONDERZAHLUNG', '10.00', date(2026, 7, 2), unit=U2)
+    later = late(BERND, '300.00', date(2026, 7, 3))
+    credits = credits_of([refund, repayment, later], soll=soll)
+    assert credits[repayment.payment_id] == (UnitCredit(U2, Decimal('10.00')),)
+    assert shares(credits, later) == {U2: '150.00', U3: '150.00'}

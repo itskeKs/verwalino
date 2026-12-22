@@ -577,8 +577,10 @@ async def test_whatever_refusal_the_ledger_gives_an_unscoped_owner_draft_is_told
 
 # --- an owner without an accounting scope: payments without a year (#1065, review round 1) -----------------------------
 #
-# Refunds without a year have their own dated items. Receipts pay eligible unit claims first.
-# Only a surplus is available to offset an unassigned refund in the dunning account.
+# A payment may carry no year (`PaymentCreate` allows it). The draft reads such a payment only when its value date lies
+# in the draft's own period, and the unscoped payments of one type and month (a refund without a year is the item
+# "Hausgeldvorschuss" with no month) fall into one position. The Soll of such an item does not exist: it is made by its
+# payments alone. Issuing the draft reads the account through the same selection with the period the draft was made for.
 
 def owner_payment(w, direction, amount, value_date, *, year, month):
     """A booked payment on the Hausgeld of the seller on the account of the property, with or without a year."""
@@ -643,10 +645,14 @@ AFTER_THE_DRAFT = [
     pytest.param(('IN', '100.00', '2026-04-15', 2026, 3), (f'{HAUSGELD} 03/2026', '400,00', '300,00'), True, id='march-paid-in-april'),
     pytest.param(('OUT', '30.00', '2026-03-10', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '80,00'), True,
                  id='refund-on-the-day-of-the-refund'),
-    # The receipt goes to January first. Neither March nor its separate refund changes.
-    pytest.param(('IN', '50.00', '2026-03-12', None, None), None, False, id='receipt-after-refund'),
-    pytest.param(('IN', '50.00', '2026-03-05', None, None), None, False, id='receipt-before-refund'),
-    pytest.param(('IN', '20.00', '2026-03-12', None, None), None, False, id='smaller-receipt-after-refund'),
+    # Paid back after the draft: the refund's item is still listed and owes what it owes now, so the refusal names the amount
+    # (and not "no unique position"); 20.00 paid back leave 30.00, valued before the refund the same.
+    pytest.param(('IN', '50.00', '2026-03-12', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '0,00'), True,
+                 id='refund-paid-back-in-full'),
+    pytest.param(('IN', '50.00', '2026-03-05', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '0,00'), True,
+                 id='refund-paid-back-before-it-was-booked'),
+    pytest.param(('IN', '20.00', '2026-03-12', None, None), (f'{HAUSGELD} (fällig am 10.03.2026)', '50,00', '30,00'), True,
+                 id='refund-paid-back-in-part'),
     pytest.param(('OUT', '30.00', '2026-03-25', None, None), None, True, id='refund-inside-the-period'),
     pytest.param(('OUT', '30.00', '2026-06-10', None, None), None, False, id='refund-after-the-period'),
     # The period is inclusive of both ends: a refund without a year valued on its last day (31 March) is read, one valued
@@ -873,14 +879,14 @@ async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key
 
 
 @pytest.mark.parametrize('owner_scopes', [2026], indirect=True)
-@pytest.mark.parametrize('amount,scope,payer,january_open', [
-    ('50.00', 'scope', 'profile', '50.00'),
-    ('20.00', 'scope', 'profile', '80.00'),
-    ('50.00', 'second_scope', 'profile', '100.00'),
-    ('50.00', 'scope', 'other_owner', '100.00'),
+@pytest.mark.parametrize('amount,scope,payer,expected', [
+    ('50.00', 'scope', 'profile', '0.00'),
+    ('20.00', 'scope', 'profile', '30.00'),
+    ('50.00', 'second_scope', 'profile', '50.00'),
+    ('50.00', 'scope', 'other_owner', '50.00'),
 ])
 async def test_a_plan_notice_and_monitor_count_repayment_after_its_year_within_the_same_scope_and_debtors(
-        owner_scopes, amount, scope, payer, january_open):
+        owner_scopes, amount, scope, payer, expected):
     ids = owner_scopes
     if payer == 'other_owner':
         await mutate(text("UPDATE ownership_history SET valid_to='2027-01-01' WHERE unit_id=:unit AND owner_profile_id=:profile"), ids)
@@ -900,26 +906,19 @@ async def test_a_plan_notice_and_monitor_count_repayment_after_its_year_within_t
         assert await count() == baseline + 1
         await book(ids, [{**pay(amount, into=scope, owner=payer), 'year': None, 'month': None, 'value_date': date(2027, 1, 5)}], {})
         fresh = await prepare(api, ids, period=period, reference=reference)
-        # The oldest instalment takes the receipt. The yearless refund stays open in full.
-        january = Decimal(january_open)
-        assert fresh['principal_amount'] == str(Decimal('1150.00') + january)
-        assert await count() == baseline + 1
-        assert [(row['due_date'], row['open_amount']) for row in fresh['included_items'] if row['period_year'] is None] == [
-            ('2026-12-20', '50.00')]
-        assert next(row['open_amount'] for row in fresh['included_items'] if row['period_month'] == 1) == str(january)
-        if january_open == '100.00':
+        assert (fresh['principal_amount'], await count() - baseline) == (str(Decimal('1200.00') + Decimal(expected)), int(expected != '0.00'))
+        assert [(row['due_date'], row['open_amount']) for row in fresh['included_items'] if row['period_year'] is None] == (
+            [] if expected == '0.00' else [('2026-12-20', expected)])
+        assert await count() == baseline + (expected != '0.00')
+        if expected == '50.00':
             assert (await issue(api, draft))['principal_amount'] == '1250.00'
             fresh = await prepare(api, ids, period=period, reference=reference)
         else:
-            assert await refusal_of(api, draft, MOVED) == moved_sentence(
-                f'{HAUSGELD} 01/2026', '100,00', str(january).replace('.', ','))
+            assert await refusal_of(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} (fällig am 20.12.2026)', '50,00', expected.replace('.', ','))
         assert (await issue(api, fresh))['principal_amount'] == fresh['principal_amount']
 
 async def test_a_yearless_owner_refund_repaid_after_the_reference_date_refuses_a_stale_draft(unscoped):
     w = unscoped
-    # Only a surplus can repay the refund, so cover all earlier instalments first.
-    for month in range(1, 13):
-        owner_payment(w, 'IN', '400.00', f'2026-{month:02d}-10', year=2026, month=month)
     refund_without_a_year(w, '50.00', '2026-12-20')
     body = dict(unit_id=w['unit'], economic_plan_id=None, period_start='2026-12-01',
                 period_end='2026-12-31', reference_date='2027-01-10')

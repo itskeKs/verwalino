@@ -338,9 +338,13 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
   30,00 € each (the weight is what he owes, not what he paid). A late Sonderzahlung with no levy due in its month uses
   the payer's remaining levy amounts as weights. If there are no weights, the split follows the units’ MEA. Name the unit when a transfer meant a different split.
 - Fill both „Periode Jahr“ and „Periode Monat“ to keep a payment in that month. Leave either blank and each
-  unit's share of a Hausgeld or Sonderzahlung receipt pays the oldest open claim the payer owes on that unit.
-  Only claims due by the value date count. Hausgeld comes before a levy due on the same day. Payments naming
-  a month count first, even if booked later. Each paid amount appears in the month of the claim it settled.
+  unit's share first repays open refunds without a year of the same payment type for the same debtor group
+  and accounting scope. This works even if the receipt predates the refund or falls in another year.
+- For example, Hausgeld of 400,00 € is due on 6 March. You refund 50,00 € on 10 March and receive 50,00 €
+  without a period on 18 March. The refund is settled and the full 400,00 € of Hausgeld stays open.
+- Only the rest pays the oldest open instalment or levy the payer owes on that unit. Only claims due by
+  the value date count. Hausgeld comes before a levy due on the same day. Payments naming a month count
+  first, even if booked later. Each instalment or levy shows the amount paid in the month it was due.
 - For two open levies of 200,00 € each, 400,00 € settles both. With 150,00 € the older levy still shows
   50,00 € open. With 500,00 € the remaining 100,00 € appears separately as „Offen“ −100,00 €.
   A seller's receipt cannot settle a claim owed only by the buyer.

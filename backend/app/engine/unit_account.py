@@ -17,8 +17,9 @@ No database, no clock, no float: explicit inputs and outputs, `Decimal` money, l
 from __future__ import annotations
 
 import uuid
-from collections import OrderedDict
-from collections.abc import Collection, Mapping, Sequence
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Callable, Collection, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -170,6 +171,7 @@ class _AllocationWalk:
     """Each debtor has an ordered queue of the same shared open claims."""
 
     def __init__(self, account: UnitAccount, alternatives: Sequence[UnitAccount]):
+        self.deferred_ambiguity = False
         self._by_payer: dict[uuid.UUID, OrderedDict[_OpenClaim, None]] = {}
         entries = [(entry, False) for entry in account.items]
         entries += [(entry, True) for alternative in alternatives for entry in alternative.items]
@@ -184,7 +186,8 @@ class _AllocationWalk:
                 for debtor in entry.debtors:
                     self._by_payer.setdefault(debtor, OrderedDict())[claim] = None
 
-    def allocate(self, payment: OwnerPayment, share: UnitCredit, *, consume: bool) -> list[UnitCredit]:
+    def allocate(self, payment: OwnerPayment, share: UnitCredit, *, consume: bool,
+                 refuse_ambiguous: bool = True) -> list[UnitCredit]:
         remaining = share.amount
         result = []
         settled = []
@@ -193,9 +196,10 @@ class _AllocationWalk:
             if not remaining or item.due_date > payment.value_date:
                 break
             if claim.ambiguous:
-                if consume:
+                if consume and refuse_ambiguous:
                     raise HausgeldPlanAmbiguous()
-                # A reversed original and its mirror have no live claim to settle.
+                if consume:
+                    self.deferred_ambiguity = True
                 break
             amount = min(remaining, claim.remaining)
             result.append(UnitCredit(share.unit_id, amount,
@@ -268,8 +272,9 @@ def credit_to_units(
     the value date. The signed shares are rounded once by largest remainder.
 
     All pinned payments count first. A period-less Hausgeld or Sonderzahlung
-    receipt settles the oldest eligible open claims of each credited unit due by
-    its value date, with Hausgeld first on equal dates. Any surplus stays a
+    receipt first repays yearless refunds of its type and debtor group on its
+    credited unit. The rest settles eligible claims due by its value date,
+    oldest first, with Hausgeld first on equal dates. Any surplus stays a
     credit. No surplus is transferred between units, claims or debtor groups.
     Reversed originals are calculated for their Storno's mirror but neither
     changes the balances. Competing Hausgeld claims are matched against pinned
@@ -303,6 +308,7 @@ def credit_to_units(
                 levy_claims.setdefault((unit, charge.period_year, charge.period_month), []).append(charge)
     levy_weights = {key: _OpenLevyWeight(dues) for key, dues in own_levies.items()}
     walks: dict[uuid.UUID, _AllocationWalk] = {}
+    pinned_accounts: dict[uuid.UUID, tuple[UnitAccount, list[UnitAccount]]] = {}
 
     def soll_in_month(p: OwnerPayment, kind: str, year: int, month: int) -> dict[uuid.UUID, Decimal]:
         return {unit: amount for unit, amount in month_weights.get((p.payer, kind, year, month), {}).items() if amount > ZERO}
@@ -354,22 +360,43 @@ def credit_to_units(
         weights = weights or by_mea(p)
         return _by_weight(p.signed_amount, weights) if weights else ()
 
-    def allocate(p: OwnerPayment, share: UnitCredit) -> list[UnitCredit]:
-        unit = share.unit_id
-        if unit not in walks:
+    def pinned_account(unit: uuid.UUID, day: date) -> tuple[UnitAccount, list[UnitAccount]]:
+        if unit not in pinned_accounts:
             def read(charges):
                 return unit_account(charges, pinned_history.get(unit, ()), held_by_unit.get(unit, ()),
-                                    as_of=p.value_date, period=(p.value_date, p.value_date))
+                                    as_of=day, period=(day, day))
 
             account = read(claims_by_unit.get(unit, ()))
             alternatives = [read(charges) for charges in (ambiguous_claims or {}).get(unit, ())]
-            walks[unit] = _AllocationWalk(account, alternatives)
-        return walks[unit].allocate(p, share, consume=p.payment_id not in reversed_ids)
+            pinned_accounts[unit] = account, alternatives
+        return pinned_accounts[unit]
 
-    def place(p: OwnerPayment, *, pinned: bool) -> None:
-        placed = split(p)
+    def allocate(p: OwnerPayment, share: UnitCredit, *, provisional: bool = False,
+                 budget: _RefundBudget | None = None) -> list[UnitCredit]:
+        unit = share.unit_id
+        if unit not in walks:
+            walks[unit] = _AllocationWalk(*pinned_account(unit, p.value_date))
+        reserved = budget.reserve(p.value_date, share.amount) if budget else ZERO
+        remainder = replace(share, amount=share.amount - reserved)
+        result = walks[unit].allocate(p, remainder, consume=p.payment_id not in reversed_ids,
+                                      refuse_ambiguous=not provisional)
+        if reserved:
+            if result and result[-1].claim is None:
+                result[-1] = replace(result[-1], amount=result[-1].amount + reserved)
+            else:
+                result.append(UnitCredit(unit, reserved))
+        if budget and result and result[-1].claim is None:
+            budget.repay(result[-1].amount)
+        return result
+
+    def place(p: OwnerPayment, *, pinned: bool, placed: tuple[UnitCredit, ...] | None = None,
+              provisional: bool = False, budgets: Mapping[RefundKey, _RefundBudget] | None = None) -> None:
+        if placed is None:
+            placed = split(p)
         if needs_allocation(p):
-            placed = tuple(credit for share in placed for credit in allocate(p, share))
+            placed = tuple(credit for share in placed for credit in allocate(
+                p, share, provisional=provisional,
+                budget=budgets[_refund_key(p, share, held_by_unit)] if budgets is not None and p.payment_id not in reversed_ids else None))
         credits[p.payment_id] = placed
         if p.payment_id in reversed_ids:
             return
@@ -389,8 +416,52 @@ def credit_to_units(
             place(p, pinned=True)
     for weight in levy_weights.values():
         weight.reset()
-    for p in originals:
-        if p.period_year is None or p.period_month is None:
+    floating = [p for p in originals if p.period_year is None or p.period_month is None]
+    refunds = [p for p in floating if p.period_year is None and p.direction == "OUT" and p.payment_type in CLAIM_TYPES
+               and p.payment_id not in reversed_ids]
+    if refunds:
+        # A receipt may repay a later refund, so identify the refunds and known
+        # future receipts before allocating. Only a refund needing open-levy
+        # weights needs a provisional walk to determine its unit shares.
+        refund_types = {p.payment_type for p in refunds}
+        refund_ids = {p.payment_id for p in refunds}
+        relevant = [p for p in floating if p.payment_id in refund_ids or (
+            needs_allocation(p) and p.payment_type in refund_types and p.payment_id not in reversed_ids)]
+
+        def dynamic(p: OwnerPayment) -> bool:
+            return p.unit_id is None and p.payment_type == PT_SONDERZAHLUNG and not soll_in_month(
+                p, KIND_LEVY, p.value_date.year, p.value_date.month)
+
+        shares = {p.payment_id: split(p) for p in relevant if not dynamic(p)}
+        fixed = [p for p in refunds if p.payment_id in shares]
+        late_refunds = len(fixed) != len(refunds)
+        budgets = _refund_budgets(relevant, shares, fixed, held_by_unit, pinned_account,
+                                  pinned_history if late_refunds else ())
+        if late_refunds:
+            # An unnamed late refund is split by what was still open at its
+            # value date. Apply known repayments before measuring those weights.
+            # Only an uncovered refund can require reaching back into a claim.
+            pinned_weights = deepcopy(levy_weights)
+            affected = set()
+        for p in floating:
+            if p.payment_id in refund_ids and p.payment_id not in shares:
+                shares[p.payment_id] = split(p)
+                for share in shares[p.payment_id]:
+                    key = _refund_key(p, share, held_by_unit)
+                    affected.add(key)
+                    budgets[key].remaining -= share.amount
+            place(p, pinned=False, placed=shares.get(p.payment_id), provisional=late_refunds, budgets=budgets)
+        if late_refunds and (any(budgets[key].remaining > ZERO for key in affected)
+                             or any(walk.deferred_ambiguity for walk in walks.values())):
+            # Keep the refund's unit split. Use actual receipt weights on the
+            # replay, never a forecast of how a later receipt will split.
+            walks.clear()
+            levy_weights = pinned_weights
+            budgets = _refund_budgets(relevant, shares, refunds, held_by_unit, pinned_account)
+            for p in floating:
+                place(p, pinned=False, placed=shares.get(p.payment_id), budgets=budgets)
+    else:
+        for p in floating:
             place(p, pinned=False)
     for p in ordered:
         if p.reverses_id is None:
@@ -401,6 +472,74 @@ def credit_to_units(
         credits[p.payment_id] = tuple(UnitCredit(credit.unit_id, -credit.amount, credit.claim, credit.claim_due_date)
                                       for credit in original)
     return {p.payment_id: credits[p.payment_id] for p in payments}
+
+
+RefundKey = tuple[uuid.UUID, frozenset[uuid.UUID], str]
+
+
+def _refund_key(p: OwnerPayment, share: UnitCredit,
+                held_by_unit: Mapping[uuid.UUID, Sequence[OwnerPeriodInput]]) -> RefundKey:
+    return share.unit_id, _group_of_payer(held_by_unit.get(share.unit_id, ()), p.payer, p.value_date), p.payment_type
+
+
+class _RefundBudget:
+    """Outstanding yearless refunds and the later money known to be available."""
+
+    def __init__(self, refunds: Sequence[tuple[date, Decimal]] = (), receipts: Sequence[tuple[date, Decimal]] = ()):
+        self._refunds = deque(refunds)
+        self._receipts = deque(receipts)
+        self.remaining = sum((amount for _, amount in refunds), ZERO)
+        self._future = self.remaining
+        self._later = sum((amount for _, amount in receipts), ZERO)
+
+    def repay(self, amount: Decimal) -> None:
+        self.remaining -= amount
+
+    def reserve(self, day: date, amount: Decimal) -> Decimal:
+        while self._refunds and self._refunds[0][0] <= day:
+            self._future -= self._refunds.popleft()[1]
+        # Reserve outstanding refunds through today. A future refund also
+        # needs earlier money to the extent later receipts cannot cover it.
+        if self._refunds:
+            due = self._refunds[0][0]
+            while self._receipts and self._receipts[0][0] < due:
+                self._later -= self._receipts.popleft()[1]
+            return min(amount, max(ZERO, self.remaining - min(self._future, self._later)))
+        return min(amount, max(ZERO, self.remaining - self._future))
+
+
+def _refund_budgets(
+    payments: Sequence[OwnerPayment], shares: Mapping[uuid.UUID, tuple[UnitCredit, ...]],
+    refunds: Sequence[OwnerPayment],
+    held_by_unit: Mapping[uuid.UUID, Sequence[OwnerPeriodInput]],
+    pinned_account: Callable[[uuid.UUID, date], tuple[UnitAccount, list[UnitAccount]]],
+    pinned_units: Collection[uuid.UUID] = (),
+) -> dict[RefundKey, _RefundBudget]:
+    """Match advance information by unit, exact debtor group and booked type."""
+    due = {}
+    for p in refunds:
+        for share in shares[p.payment_id]:
+            due.setdefault(_refund_key(p, share, held_by_unit), []).append((p.value_date, -share.amount))
+
+    receipts = {}
+    for p in payments:
+        if needs_allocation(p):
+            for share in shares.get(p.payment_id, ()):
+                bucket = _refund_key(p, share, held_by_unit)
+                if bucket in due:
+                    receipts.setdefault(bucket, []).append((p.value_date, share.amount))
+    budgets = defaultdict(_RefundBudget)
+    for bucket, claims in due.items():
+        budgets[bucket] = _RefundBudget(claims, receipts.get(bucket, ()))
+
+    # Known assigned excess is also money for a refund (#1439).
+    for unit in {unit for unit, _, _ in due}.union(pinned_units):
+        account, _ = pinned_account(unit, payments[0].value_date)
+        for entry in account.items:
+            if entry.item.soll and entry.item.open_amount < ZERO:
+                bucket = unit, entry.debtors, entry.item.payment_type
+                budgets[bucket].repay(-entry.item.open_amount)
+    return budgets
 
 
 def unit_expected_charges(
