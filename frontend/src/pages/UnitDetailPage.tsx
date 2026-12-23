@@ -489,7 +489,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                       onEnded={(ended, nextDay) => {
                         setOwnerships(previous => previous.map(row => row.id === ended.id ? ended : row));
                         setLeaseStatus(null);
-                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
+                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${formatDate(nextDay)} bewusst auswählen und speichern.`);
                         setOwnerFormError(null);
                         setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
                         setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
