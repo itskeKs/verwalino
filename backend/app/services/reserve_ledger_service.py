@@ -785,12 +785,13 @@ class ReserveLedgerService:
         return entry
 
     async def take_back_refusal(self, original, amount):
-        """The refusal of a counter-entry of `amount` for an Entnahme- or Sonstige Korrektur, None where it keeps the funding in bounds.
+        """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
-        The net funding of the cost chain (`reserve_funded_amount`, which counts the entries of every run) does not fall below
-        0,00 EUR, so that a positive Sonstige Korrektur that relies on an Entnahmekorrektur or a negative one is taken back
-        first, and does not rise above the gross amount the entry was checked against (`take_back_gross_limit`: the larger of the
-        item it names and the item that counts now). `guard_reserve_ledger()` decides the same with the same codes.
+        Only undoing a positive adjustment raises funding. The ceiling is the largest of
+        the countable gross now, the highest historical funding capped at each step by
+        withdrawals, negative corrections and payouts then present that still stand,
+        and the funding of the settled books (no row a draft still holds) while it stays
+        within the larger of the countable gross and the gross of the named item.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -798,11 +799,12 @@ class ReserveLedgerService:
             return {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS',
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
-        gross = await self.repo.take_back_gross_limit(original.cost_entry_id) if delta > ZERO else None
-        if gross is not None and funded + delta > gross:
-            return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
-                'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(gross - funded)} '
-                    'als Rücklagenentnahme zuordnen.'}
+        if delta > ZERO:
+            ceiling = await self.repo.take_back_ceiling(original.cost_entry_id)
+            if funded + delta > ceiling:
+                return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+                    'message': f'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um {_euro(delta)} '
+                        f'erhöhen; zulässig sind noch höchstens {_euro(ceiling - funded)}.'}
         return None
 
     async def invalidate_computation(self, run):
