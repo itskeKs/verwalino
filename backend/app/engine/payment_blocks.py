@@ -10,7 +10,7 @@ from uuid import UUID
 from app.engine.mietkonto import ExpectedCharge
 from app.engine.rounding import distribute_amount
 from app.engine.types import OwnerPeriodInput
-from app.engine.unit_account import Block, CreditKey, UnitCredit, block_of, credit_input, settle_unit
+from app.engine.unit_account import Block, CreditKey, UnitCredit, block_of, credit_input, settlement_parts
 
 
 class UnitOwnersUnknown(ValueError):
@@ -34,7 +34,7 @@ class BlockFacts:
     in_full: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RecordPart:
     unit_id: UUID
     amount: Decimal
@@ -101,8 +101,15 @@ def record_parts(payments: Mapping[UUID, _Payment], credits: Mapping[UUID, Seque
             else:
                 active[share.unit_id].append(c)
     for unit, inputs in active.items():
-        for c in settle_unit(inputs, claims.get(unit, ()), holdings[unit], as_of=end):
+        unchanged, receipts, entries = settlement_parts(inputs, claims.get(unit, ()), holdings[unit], as_of=end)
+        for c in unchanged:
             append(unit, c)
+        for (pid, target), changes in entries.items():
+            key = (*(target.claim or (None, None)), target.kind)
+            payer = receipts[pid].owner_profile_id
+            for when, amount in changes:
+                if amount:
+                    parts[pid].append(RecordPart(unit, amount, key, target.due, target.group_day, payer, when))
     for pid, p in payments.items():
         if p.reverses_id is not None:
             parts[pid] = [replace(s, amount=-s.amount) for s in parts[p.reverses_id]]

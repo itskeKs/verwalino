@@ -525,7 +525,12 @@ def test_block_split_and_pinned_rows():
     assert w.lines[-1]["amount"] == "96.00"
 
 
-def test_older_database_ledger_keeps_its_original_projection():
+@pytest.mark.asyncio
+async def test_older_database_ledger_keeps_its_original_projection(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from app.repositories import weg_payment_year_repo as repo
     import re
     from app.repositories.weg_payment_year_repo import _ledger_rows_sql, ledger_facts
     # The projection at 44a253ad included the correction but omitted its movement.
@@ -541,7 +546,16 @@ def test_older_database_ledger_keeps_its_original_projection():
     rows.append(dict(common, payment_id=str(p), amount='50.00'))
     keys = re.findall(r"'([a-z_]+)', e->>", old)
     projection = [{key: row.get(key) for key in keys} for row in rows]
-    facts = ledger_facts(projection, _START, _END, blocked=False)
+    row = SimpleNamespace(id=p, chain=p, period_start=_START, period_end=_END,
+                          finalized_at=None, inputs=None, scope_id=None, engine_version="m4.19.0",
+                          ledger_rows=json.dumps(projection))
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(all=lambda: [row])
+    reader = Mock(wraps=ledger_facts)
+    monkeypatch.setattr(repo, "ledger_facts", reader)
+    statement, = await repo.WegPaymentYearRepository(session, p).statements(p, None, None)
+    reader.assert_called_once_with(projection, _START, _END, blocked=False)
+    facts = statement.ledger
     assert vars(facts) == vars(Ledger(lam={p: D('50')}, late=((_OWNER, date(2026, 12, 31), D('5')),),
                                      late_listed=frozenset({p}), cash={p: D('50')}))
 

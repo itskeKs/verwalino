@@ -861,8 +861,6 @@ class WegSettlementService:
         These payments affect only account_balance/payment_amount; the Spitze
         remains the unit's costs plus planned reserve Soll minus its plan advance (#899).
         """
-        from app.services.payment_service import PaymentService
-
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
             raise HTTPException(404, "Economic plan not found")
@@ -882,8 +880,9 @@ class WegSettlementService:
             uuid.UUID(owner_id) for owner_id in owner_ids)
         if record is None:
             # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
-            service = PaymentService(self._session, self._org_id, self._user_id)
-            lam, blocks = await ReserveLedgerService(self._session, self._org_id, self._user_id).record_amounts(
+            reserves = ReserveLedgerService(self._session, self._org_id, self._user_id)
+            service = reserves.record_service()
+            lam, blocks = await reserves.record_amounts(
                 service, subject, scope_id, plan)
             shares = await service.owner_plan_charge_totals(plan, start, end)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
@@ -956,8 +955,7 @@ class WegSettlementService:
         expected_owners = await coverage.owner_ids(run)
         # The Soll follows dated ownership: the Hausgeld ledger's month rule
         # (owner_plan_charge_totals) decides who owes which plan month (#402).
-        from app.services.payment_service import PaymentService
-        pay_svc = PaymentService(self._session, self._org_id, self._user_id)
+        pay_svc = reserves.record_service()
         shares = await pay_svc.owner_plan_charge_totals(plan, run.period_start, run.period_end)
         plan_advances = [
             OwnerAdvanceInput(owner_profile_id=owner_id, plan_advance_total=amount)
@@ -1279,8 +1277,7 @@ class WegSettlementService:
             plans = [p for p in plans if p.id == run.economic_plan_id]
         plan_advances: tuple[OwnerAdvanceInput, ...] = ()
         if len(plans) == 1:
-            from app.services.payment_service import PaymentService
-            shares = await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charge_totals(
+            shares = await reserves.record_service().owner_plan_charge_totals(
                 plans[0], run.period_start, run.period_end)
             plan_advances = tuple(
                 OwnerAdvanceInput(owner_profile_id=owner_id, plan_advance_total=amount)

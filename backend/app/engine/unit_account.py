@@ -25,6 +25,7 @@ from heapq import heappop, heappush
 from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import NamedTuple
 
 from app.engine.dunning import dunning_account, select_dunning_period
 from app.engine.fristen import FederalState, owner_installment_due_date
@@ -652,8 +653,7 @@ def _take_money(queues, debtors, kind, needed):
         advance(payer)
 
 
-@dataclass(frozen=True)
-class _Target:
+class _Target(NamedTuple):
     """One claim, one refund or the share's unused credit."""
     kind: str
     claim: LevyClaim | None = None
@@ -663,8 +663,8 @@ class _Target:
     refund: uuid.UUID | None = None
 
 
-def _placement(account, shares, refunds, unit):
-    """Walk twice with the same pinned balances, reserving repayments between walks."""
+def _placements(account, shares, unit):
+    """Keep refund queues and repayments until a booked OUT changes the pinned basis."""
     surplus = defaultdict(Decimal)
     for entry in account.items:
         item = entry.item
@@ -678,6 +678,17 @@ def _placement(account, shares, refunds, unit):
     free, used = defaultdict(deque), defaultdict(deque)
     local_free, local_used = defaultdict(lambda: defaultdict(deque)), defaultdict(lambda: defaultdict(deque))
     walk = _AllocationWalk(account, ())
+    reserved = defaultdict(lambda: defaultdict(Decimal))
+    # Compile the same ordered, shared claims once. Each snapshot consumes
+    # a private vector of balances. A refund may shift every later receipt.
+    by_payer = {}
+    targets, balances = {}, {}
+    for payer, queue in walk._by_payer.items():
+        by_payer[payer] = list(queue)
+        for claim in queue:
+            item = claim.item
+            targets[claim] = _Target(item.payment_type, (item.period_year, item.period_month), item.due_date)
+            balances[claim] = claim.remaining
     for c in shares:
         parts = allocate(walk, c, c.amount)
         left = parts[-1].amount if parts and not parts[-1].claim else ZERO
@@ -688,28 +699,53 @@ def _placement(account, shares, refunds, unit):
                 local[c.group][key].append(lot)
                 pool[key].append(lot)
 
-    placement = {c.payment_id: defaultdict(Decimal) for c in shares}
-    for refund in refunds:
-        group, kind = refund.group, refund.payment_type
-        assigned = min(surplus[group, kind], refund.amount)
-        surplus[group, kind] -= assigned
-        needed = refund.amount - assigned
-        target = _Target(kind, group=group, group_day=refund.group_day, refund=refund.payment_id)
-        for queues in (local_free[group], free, local_used[group], used):
-            if not needed:
-                break
-            for c, amount in _take_money(queues, group, kind, needed):
-                placement[c.payment_id][target] += amount
-                needed -= amount
+    rest = {c.payment_id: _Target(c.booked_type, group=c.group, group_day=c.group_day) for c in shares}
 
-    walk = _AllocationWalk(account, ())
-    for c in shares:
-        targets = placement[c.payment_id]
-        for part in allocate(walk, c, c.amount - sum(targets.values(), ZERO)):
-            target = (_Target(part.claim_type, part.claim, part.claim_due_date) if part.claim
-                      else _Target(c.booked_type, group=c.group, group_day=c.group_day))
-            targets[target] += part.amount
-    return placement
+    def advance(refunds, until):
+        for refund in refunds:
+            group, kind = refund.group, refund.payment_type
+            assigned = min(surplus[group, kind], refund.amount)
+            surplus[group, kind] -= assigned
+            needed = refund.amount - assigned
+            target = _Target(kind, group=group, group_day=refund.group_day, refund=refund.payment_id)
+            for queues in (local_free[group], free, local_used[group], used):
+                if not needed:
+                    break
+                for c, amount in _take_money(queues, group, kind, needed):
+                    reserved[c.payment_id][target] += amount
+                    needed -= amount
+
+        remaining = balances.copy()
+        queues = {payer: deque(queue) for payer, queue in by_payer.items()}
+        placement = {}
+        # Later shares can repay refunds today, but their own claim
+        # placements are first read after the next event on their value day.
+        for c in shares:
+            if until is not None and c.value_date >= until:
+                break
+            pid = c.payment_id
+            parts = dict(reserved[pid]) if pid in reserved else {}
+            placement[pid] = parts
+            left = c.amount - sum(parts.values(), ZERO) if parts else c.amount
+            queue = queues.get(c.owner_profile_id)
+            while left and queue:
+                claim = queue[0]
+                target = targets[claim]
+                if target.due > c.value_date:
+                    break
+                available = remaining[claim]
+                if available:
+                    amount = min(left, available)
+                    parts[target] = parts.get(target, ZERO) + amount
+                    left -= amount
+                    remaining[claim] -= amount
+                if not remaining[claim]:
+                    queue.popleft()
+            if left:
+                parts[rest[pid]] = left
+        return placement
+
+    return advance
 
 
 def _dated_parts(shares, states, refund_days):
@@ -732,7 +768,7 @@ def _dated_parts(shares, states, refund_days):
         for c in shares:
             pid = c.payment_id
             if c.value_date >= day:
-                continue
+                break
             before, after = previous[pid], current[pid]
             for target in before.keys() | after.keys():
                 delta = after.get(target, ZERO) - before.get(target, ZERO)
@@ -742,10 +778,13 @@ def _dated_parts(shares, states, refund_days):
                         budget[target.group, target.kind] += delta
         # Apply departures in walk order, repayments before leftover credit.
         moves.sort(key=lambda m: (m[0].rank or 0, m[1].refund is None, m[1].refund))
+        claim_day = None
         for c, target, delta in moves:
             history = entries[c.payment_id, target]
             if target.claim:
-                history.append((day + timedelta(days=refund_phase), delta))
+                if claim_day is None:
+                    claim_day = day + timedelta(days=refund_phase)
+                history.append((claim_day, delta))
             elif delta > ZERO:
                 history.append((day, delta))
             else:
@@ -771,15 +810,19 @@ def _dated_parts(shares, states, refund_days):
     return entries
 
 
-def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
-                holdings: Sequence[OwnerPeriodInput], *, as_of: date) -> Sequence[PaymentInput]:
-    """Settle once against the full unit basis, independently of the reader's visible charges."""
+def settlement_parts(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
+                     holdings: Sequence[OwnerPeriodInput], *, as_of: date):
+    """Return unchanged credits and dated reallocations for either reader.
+
+    Keep the signed deltas grouped by receipt and target so the block reader
+    can emit record parts directly without copying a payment per delta.
+    """
     refunds = [c for c in credits if c.direction == "OUT" and c.period_year is None
                and c.payment_type in CLAIM_TYPES and c.value_date <= as_of]
     pinned = [c for c in credits if c.period_year is not None and c.period_month is not None and not c.floating]
     points = {(c.value_date, False) for c in pinned if c.direction == "OUT"} | {(r.value_date, True) for r in refunds}
-    if not points or not holdings:
-        return credits
+    if not points or not holdings or not any(c.floating for c in credits):
+        return credits, {}, {}
 
     def grouped(c):
         day = _day_of_payer(holdings, c.owner_profile_id, c.value_date)
@@ -800,14 +843,62 @@ def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedC
     refund_days = {((r.group, r.payment_type), r.value_date) for r in refunds}
 
     def states():
-        for day, phase in [(date.min, False), *sorted(points)]:
-            active = [r for r in refunds if (r.value_date, True) <= (day, phase)]
-            assigned = [c for c in pinned if c.direction == "IN" or c.value_date <= day]
-            account = unit_account(claims, assigned, holdings, as_of=as_of, period=(as_of, as_of))
-            yield day, phase, _placement(account, shares, active, holdings[0].unit_id)
+        def key(row):
+            return row.period_year, row.period_month, row.payment_type
+
+        def read(charges, payments):
+            return unit_account(charges, payments, holdings, as_of=as_of, period=(as_of, as_of))
+
+        incoming = [c for c in pinned if c.direction == "IN"]
+        account = read(claims, incoming)
+        advance = _placements(account, shares, holdings[0].unit_id)
+        events = sorted(points)
+        yield date.min, False, advance((), events[0][0])
+
+        charges, assigned, items = defaultdict(list), defaultdict(list), defaultdict(list)
+        outgoing, repayments = defaultdict(list), defaultdict(list)
+        for r in refunds:
+            repayments[r.value_date].append(r)
+        for c in pinned:
+            if c.direction == "OUT":
+                outgoing[c.value_date].append(c)
+        if outgoing:
+            for charge in claims:
+                charges[key(charge)].append(charge)
+            for c in incoming:
+                assigned[key(c)].append(c)
+            for entry in account.items:
+                items[key(entry.item)].append(entry)
+        active = []
+        for index, (day, phase) in enumerate(events):
+            until = events[index + 1][0] if index + 1 < len(events) else None
+            if phase:
+                active.extend(repayments[day])
+                yield day, phase, advance(repayments[day], until)
+            else:
+                # The account matches independently per month/type. Reprice
+                # only changed keys, preserving all debtor groups within each.
+                for c in outgoing[day]:
+                    assigned[key(c)].append(c)
+                for k in {key(c) for c in outgoing[day]}:
+                    items[k] = read(charges[k], assigned[k]).items
+                # Only items feed placement. Reopen earlier repayments because
+                # changed surplus can release lots reserved for those refunds.
+                account = replace(account, items=tuple(e for group in items.values() for e in group))
+                advance = _placements(account, shares, holdings[0].unit_id)
+                yield day, phase, advance(active, until)
 
     entries = _dated_parts(shares, states(), refund_days)
-    result = [c for c in credits if not c.floating]
+    return [c for c in credits if not c.floating], by_id, entries
+
+
+def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
+                holdings: Sequence[OwnerPeriodInput], *, as_of: date) -> Sequence[PaymentInput]:
+    """Settle once against the full unit basis, independently of the reader's visible charges."""
+    unchanged, by_id, entries = settlement_parts(credits, claims, holdings, as_of=as_of)
+    if not entries:
+        return unchanged
+    result = list(unchanged)
     for (pid, target), history in entries.items():
         year, month = target.claim or (None, None)
         for when, amount in history:

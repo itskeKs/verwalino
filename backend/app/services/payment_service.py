@@ -331,6 +331,8 @@ class PaymentService:
         self._plan_lines = EconomicPlanLineRepository(session, org_id)
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
+        self._record_inputs = {}
+        self._record_totals = {}
         self._record_plans = None
         self._record_covering_plans = {}
         self._credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None], PropertyCredits] = {}
@@ -1024,6 +1026,9 @@ class PaymentService:
         instalments. A history the ledger refuses raises its 422 here exactly
         as in the owner account.
         """
+        key = (plan.id, period_start, period_end) if self._record_plans is not None else None
+        if key in self._record_totals:
+            return self._record_totals[key]
         advance_lines, history, prop = await self._owner_plan_inputs(plan)
         start, end = max(period_start, plan.period_start), min(period_end, plan.period_end)
         totals: dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]] = {}
@@ -1039,6 +1044,8 @@ class PaymentService:
                                    if ln.owner_profile_id == owner_id), Decimal('0.00'))
                 totals[(unit_id, owner_id)] = (line_amount,
                     sum((c.amount for c in charges), Decimal('0.00')))
+        if key is not None:
+            self._record_totals[key] = totals
         return totals
 
     async def hausgeld_drafts(self, plan: EconomicPlan) -> list[HausgeldDraft]:
@@ -1258,8 +1265,11 @@ class PaymentService:
 
         if not at_least(ENGINE_VERSION, BLOCKS_FROM):
             return None
-        self._record_plans = {}
-        self._record_covering_plans = {}
+        key = (property_id, sphere.id if sphere else None, plan.id if plan else None, start, end)
+        if key in self._record_inputs:
+            return self._record_inputs[key]
+        if self._record_plans is None:
+            self._record_plans = {}
         units = frozenset((await self._session.scalars(text(
             'SELECT id FROM unit WHERE organization_id=:org AND property_id=:property '
             'AND unit_in_financial_context(:org,id)'), {'org': self._org_id, 'property': property_id})).all())
@@ -1307,7 +1317,9 @@ class PaymentService:
                 charges = self._unit_charges_of(source, lines, prop, unit, source.period_start, source.period_end)
                 claims.setdefault(unit, []).extend(c for c in charges if (c.period_year, c.period_month) in months)
         parts = record_parts(basis.payments, basis.credits, claims, basis.history, end=end)
-        return BlockInputs(basis.history, parts, claims, soll, (), {}, units, start, end)
+        result = BlockInputs(basis.history, parts, claims, soll, (), {}, units, start, end)
+        self._record_inputs[key] = result
+        return result
 
     async def _current_plans(self, property_id):
         if property_id in self._record_covering_plans:

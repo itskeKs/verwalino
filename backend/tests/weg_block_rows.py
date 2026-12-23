@@ -192,6 +192,7 @@ class Blocks(World):
         # The block credit can change that ratio by design (B4b/G2), and
         # deliberately unknown inputs (B26) have no monetary basis.
         pooled = {}
+        all_have_basis = True
         for row in rows:
             if row.payment_type != HAUSGELD or row.reverses_id is not None:
                 continue
@@ -199,6 +200,9 @@ class Blocks(World):
                      {u for u in self.annual if row.owner_profile_id in ua.holders_on(
                          [h for h in self.history if h.unit_id == u], row.value_date)})
             advance = sum(self.annual[u] for u in units)
+            # A former owner without a named unit can have block cash but no pooled basis.
+            if not units:
+                all_have_basis = False
             if advance:
                 signed = row.amount if row.direction == "IN" else -row.amount
                 pooled[row.id] = money(signed * sum(self.reserve[u] for u in units) / advance)
@@ -217,7 +221,7 @@ class Blocks(World):
             assert old_cash.keys() <= new_cash.keys()
             # With equal unit ratios the old and new ledger cash totals match;
             # otherwise the per-unit split legitimately changes lambda (B4b/G2).
-            if len({self.reserve[u] / self.annual[u] for u in self.annual}) == 1:
+            if all_have_basis and len({self.reserve[u] / self.annual[u] for u in self.annual}) == 1:
                 assert old_cash == new_cash
                 assert sum(old_cash.values(), D(0)) == sum(new_cash.values(), D(0))
         for line in self.lines:

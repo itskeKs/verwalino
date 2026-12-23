@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.rbac import ScopeCapability
 from app.engine.fristen import owner_installment_due_date
 from app.engine.payment_blocks import Planned
-from app.engine.payment_placement import PLACED_FROM, RecordRefusal, engine_version
+from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal, at_least, engine_version
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
     SPLIT_RESERVE, Booked, money, planned_reserve_per_owner,
@@ -133,6 +133,7 @@ class SourceCorrectionDraft(NamedTuple):
 class ReserveLedgerService:
     def __init__(self, session, org_id, user_id):
         self.session, self.org_id, self.user_id = session, org_id, user_id
+        self._payments = None
         self.repo = ReserveLedgerRepository(session, org_id)
         self.scope = FinancialScopeService(session, org_id, user_id)
 
@@ -423,6 +424,17 @@ class ReserveLedgerService:
                         cash_plan.period_end, *hausgeld_paid_month(payment.period_year, payment.period_month, payment.value_date))
         return lam, replace(blocks, reserve_parts=exact)
 
+    def record_service(self):
+        """Share plan and block reads only for this request's block ledger."""
+        from app.services.payment_service import PaymentService
+        from app.services.weg_settlement_service import ENGINE_VERSION
+
+        if not at_least(ENGINE_VERSION, BLOCKS_FROM):
+            return PaymentService(self.session, self.org_id, self.user_id)
+        if self._payments is None:
+            self._payments = PaymentService(self.session, self.org_id, self.user_id)
+        return self._payments
+
     async def record_amounts(self, service, run, scope_id, plan, *, rows=None, payments=None, assignments=None, history=None):
         """Use the same block facts for a ledger and a standalone read of the statement's payments."""
         sphere = SimpleNamespace(id=scope_id) if scope_id is not None else None
@@ -446,10 +458,10 @@ class ReserveLedgerService:
         for an asset report of a period without WEG statement the one a statement of its period would freeze."""
         from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
         from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
-        from app.services.payment_service import PaymentService, dated_plan_soll
+        from app.services.payment_service import dated_plan_soll
         from app.services.weg_settlement_service import ENGINE_VERSION
 
-        service = PaymentService(self.session, self.org_id, self.user_id)
+        service = self.record_service()
         lam, blocks = await self.record_amounts(service, run, scope_id, plan, rows=rows, payments=payments,
                                                 assignments=assignments, history=history)
         planned = {uuid.UUID(owner): amount for owner, amount in planned_reserve_per_owner(rows).items()}
