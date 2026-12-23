@@ -192,8 +192,8 @@ async def test_block_statement(client_a_admin, monkeypatch, clock, case):
         read = WegPaymentYearRepository.statements
         loaded = {}
 
-        async def statements(repo, property_id, scope_id, mandate_id):
-            found = await read(repo, property_id, scope_id, mandate_id)
+        async def statements(repo, property_id, scope_id, mandate_id, **kwargs):
+            found = await read(repo, property_id, scope_id, mandate_id, **kwargs)
             loaded.update((str(statement.id), statement) for statement in found)
             return found
 

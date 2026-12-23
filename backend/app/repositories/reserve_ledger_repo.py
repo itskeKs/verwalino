@@ -24,10 +24,6 @@ from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid
 class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
     model = ReserveLedgerEntry
 
-    def __init__(self, session, org_id):
-        super().__init__(session, org_id)
-        self._cells = {}
-
     async def display_entries(self, entries):
         """Enrich this read without changing retained ledger snapshots or amounts.
 
@@ -281,11 +277,8 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             ReserveLedgerEntry.component == 'FUNDING'))
 
     async def plan_cells(self, plan):
-        # A finalized plan is immutable. Its schedule and cash shares use the same cells in this request.
-        if plan.id not in self._cells:
-            self._cells[plan.id] = await self._session.scalar(text('SELECT reserve_plan_cells(CAST(:payload AS jsonb),:total,:starts)'),
-                {'payload': json.dumps(plan.snapshot_payload), 'total': plan.reserve_contribution_total, 'starts': plan.period_start})
-        return self._cells[plan.id]
+        return await self._session.scalar(text('SELECT reserve_plan_cells(CAST(:payload AS jsonb),:total,:starts)'),
+            {'payload': json.dumps(plan.snapshot_payload), 'total': plan.reserve_contribution_total, 'starts': plan.period_start})
 
     async def plan_rows(self, plan):
         cells = await self.plan_cells(plan)

@@ -75,13 +75,25 @@ def _entries(rows) -> tuple[RecordEntry, ...]:
 LEDGER_ROWS_SQL = (
     "(SELECT jsonb_agg(jsonb_build_object('kind', e->>'kind', 'component', e->>'component', 'date', e->>'date', "
     "'amount', e->>'amount', 'payment_id', e->>'payment_id', 'owner_profile_id', e->>'owner_profile_id', "
-    "'unit_id', e->>'unit_id', 'since', e->>'since', 'movement_id', e->>'movement_id', "
     "'correction', e->>'correction')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries') "
     "= 'array' THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]'::jsonb END) e "
     "WHERE e->>'kind' IN ('PLANNED', 'CONTRIBUTION', 'LATE_CASH'))")
 
 
-def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.00"), closing: Decimal = Decimal("0.00")) -> Ledger:
+# Only the block reader needs the movement and block keys of correction rows.
+BLOCK_LEDGER_ROWS_SQL = LEDGER_ROWS_SQL.replace(
+    "'correction', e->>'correction'",
+    "'unit_id', e->>'unit_id', 'since', e->>'since', 'movement_id', e->>'movement_id', "
+    "'row_period_end', e->>'row_period_end', 'correction', e->>'correction'",
+)
+
+
+def _ledger_rows_sql(engine: str | None) -> str:
+    return BLOCK_LEDGER_ROWS_SQL if at_least(engine, BLOCKS_FROM) else LEDGER_ROWS_SQL
+
+
+def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.00"), closing: Decimal = Decimal("0.00"),
+                 blocked: bool = True) -> Ledger:
     """What the ledger rows of a statement of [start, end] say of the parts and of the ledger of the record: `Ledger`.
 
     The cash row of a payment (`CONTRIBUTION`, or the late `LATE_CASH` row of a Hausgeld payment or a share) is its reserve cash;
@@ -116,7 +128,7 @@ def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.
                 lam[payment] = lam.get(payment, Decimal("0.00")) + amount
                 if kind == "LATE_CASH":
                     listed.add(payment)
-        elif row.get("correction") in (PINNED, COUNTER, KEPT) and owner is not None and row.get("movement_id"):
+        elif blocked and row.get("correction") in (PINNED, COUNTER, KEPT) and owner is not None and row.get("movement_id"):
             movement, day = uuid.UUID(row["movement_id"]), date.fromisoformat(row["date"])
             if row["correction"] == PINNED:
                 if row.get("unit_id"):
@@ -127,9 +139,10 @@ def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.
                 countered.add((owner, day, movement, date.fromisoformat(row["row_period_end"])))
             else:
                 kept.append((owner, day, movement, -amount))
-        elif row.get("correction") == "SPLIT_RESERVE" and row.get("since"):
+        elif blocked and row.get("correction") == "SPLIT_RESERVE" and row.get("since"):
             block = _block(row)
-            block_split[block] = block_split.get(block, Decimal(0)) - amount
+            if start <= date.fromisoformat(row["date"]) <= end:
+                block_split[block] = block_split.get(block, Decimal(0)) - amount
         elif row.get("correction") == "SPLIT_RESERVE" and owner is not None:
             day = date.fromisoformat(row["date"])
             if start <= day <= end:
@@ -223,7 +236,7 @@ class WegPaymentYearRepository:
             "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
             "AND p.status='booked' AND p.payment_type = ANY(:types)"),
             {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
-        statements = await self.statements(property_id, scope_id, mandate_id)
+        statements = await self.statements(property_id, scope_id, mandate_id, engine=engine)
         chain = None if run_id is None else await self._session.scalar(
             text(f"SELECT {chain_root_sql(':run', ':org')}"), {"run": run_id, "org": self._org_id})
         reserve_cash = reserve_cash_of(rows, statements, lam or {})
@@ -284,7 +297,7 @@ class WegPaymentYearRepository:
             {"org": self._org_id, "ids": run_ids})).all()}
 
     async def statements(
-        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None,
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None, *, engine: str = "m4.19.0",
     ) -> list[Statement]:
         """Every finalized WEG statement of the reserve of a statement, each member of each chain (#1118).
 
@@ -307,6 +320,7 @@ class WegPaymentYearRepository:
             if not own:
                 await self._session.execute(text("SELECT reserve_history_access(:org,:property,:end)"),
                                             {"org": self._org_id, "property": property_id, "end": date.max})
+            ledger_sql = _ledger_rows_sql(engine)
             found = (await self._session.execute(text(
                 "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
                 "CAST(jsonb_build_object('payment_record', r.snapshot_payload->'inputs'->'payment_record', "
@@ -315,7 +329,7 @@ class WegPaymentYearRepository:
                 "'plan_advances', r.snapshot_payload->'inputs'->'plan_advances', "
                 "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
                 "'payment_transition', r.snapshot_payload->'inputs'->'payment_transition') AS text) AS inputs, "
-                f"CAST({LEDGER_ROWS_SQL} AS text) AS ledger_rows, "
+                f"CAST({ledger_sql} AS text) AS ledger_rows, "
                 f"{chain_root_sql('r.id', 'r.organization_id')} AS chain, {scope_sql('r')} AS scope_id, "
                 "(SELECT a.whole_property FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
                 f"{scope_sql('r')}) AS whole_property, "
@@ -368,7 +382,8 @@ class WegPaymentYearRepository:
                 entries=_entries(record) if record is not None else None,
                 transition=(date.fromisoformat(transition["start"]), date.fromisoformat(transition["end"])) if transition else None,
                 unit_owners=owners,
-                ledger=ledger_facts(json.loads(row.ledger_rows) if row.ledger_rows else None, row.period_start, row.period_end))
+                ledger=ledger_facts(json.loads(row.ledger_rows) if row.ledger_rows else None, row.period_start, row.period_end,
+                                    blocked=at_least(row.engine_version, BLOCKS_FROM)))
             statements.append(statement)
         return statements
 

@@ -523,3 +523,45 @@ def test_block_split_and_pinned_rows():
     y = w.fin(2027)
     assert y.ledger.block_pinned == {(y.entries[0].movement_id, BC): -96}
     assert w.lines[-1]["amount"] == "96.00"
+
+
+def test_older_database_ledger_keeps_its_original_projection():
+    import re
+    from app.repositories.weg_payment_year_repo import _ledger_rows_sql, ledger_facts
+    # The projection at 44a253ad included the correction but omitted its movement.
+    # Thus only cash, planned and split rows reached their respective readers.
+    old = _ledger_rows_sql("m4.19.0")
+    assert all(f"'{key}'" not in old for key in ('movement_id', 'unit_id', 'since', 'row_period_end'))
+    p = _uuid.UUID(int=1)
+    common = dict(kind='LATE_CASH', component='CONTRIBUTION', owner_profile_id=str(_OWNER),
+                  date='2026-12-31', payment_id=None)
+    rows = [dict(common, correction=kind, amount='-10.00', movement_id=str(p))
+            for kind in ('PINNED', 'COUNTER', 'KEPT')]
+    rows.append(dict(common, correction='SPLIT_RESERVE', amount='-5.00'))
+    rows.append(dict(common, payment_id=str(p), amount='50.00'))
+    keys = re.findall(r"'([a-z_]+)', e->>", old)
+    projection = [{key: row.get(key) for key in keys} for row in rows]
+    facts = ledger_facts(projection, _START, _END, blocked=False)
+    assert vars(facts) == vars(Ledger(lam={p: D('50')}, late=((_OWNER, date(2026, 12, 31), D('5')),),
+                                     late_listed=frozenset({p}), cash={p: D('50')}))
+
+
+def test_block_database_ledger_reads_counter_period_and_movement():
+    from app.repositories.weg_payment_year_repo import _ledger_rows_sql, ledger_facts
+    assert "'row_period_end'" in _ledger_rows_sql("m4.20.0")
+    p = _uuid.UUID(int=1)
+    row = dict(kind='LATE_CASH', component='CONTRIBUTION', owner_profile_id=str(_OWNER),
+               date='2026-12-31', correction='COUNTER', amount='10.00', movement_id=str(p), row_period_end='2027-12-31')
+    facts = ledger_facts([row], _START, _END, blocked=True)
+    assert facts.countered == frozenset({(_OWNER, date(2026, 12, 31), p, _END)})
+
+
+def test_block_split_read_uses_the_statement_period():
+    from app.repositories.weg_payment_year_repo import ledger_facts
+    from tests.weg_block_rows import BC
+    row = dict(kind='LATE_CASH', component='CONTRIBUTION', correction='SPLIT_RESERVE',
+               unit_id=str(BC.unit_id), since=BC.since.isoformat(), amount='-10.00')
+    assert ledger_facts([dict(row, date=str(_END))], _START, _END).block_split == {BC: D(10)}
+    # §3.7 always dates block splits the statement's end; an earlier date is
+    # not a block split of the statement being read.
+    assert ledger_facts([dict(row, date='2026-12-31')], _START, _END).block_split == {}
