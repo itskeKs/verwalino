@@ -1,17 +1,6 @@
 .today { --work-row-grid: minmax(85px, .65fr) minmax(0, 1.45fr) minmax(0, 1.65fr) minmax(0, 1fr) 44px; }
 .today .today-muted { color: hsl(var(--muted-foreground)); }
 .today .today-overdue { color: hsl(var(--destructive)); }
-.today .btn { border-radius: 0; }
-.today :is(.btn, .today-back) { min-height: 44px; }
-.today .btn--primary { background: hsl(var(--primary)); color: white; }
-.today .btn--primary:hover { background: hsl(var(--primary-hover)); }
-.today .btn:disabled { opacity: .6; }
-.today .link { color: hsl(var(--primary)); }
-.today button:not(:where(.ui-select-trigger)):focus-visible { outline-color: currentColor; outline-offset: -3px; }
-/* Filled buttons and buttons without a box keep the outer ring: inside a filled button it reads as a
-   smaller button, and without a box it would cross the text or icon. */
-.today :is(.btn--primary, .link-button, .today-back, .dialog-close):focus-visible { outline-color: hsl(var(--ring)); outline-offset: 3px; }
-
 .today-context {
   display: flex;
   align-items: center;

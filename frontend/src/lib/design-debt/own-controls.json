@@ -29,6 +29,30 @@
       "selector": ".settlement-journey input:is([type=\"checkbox\"], [type=\"radio\"])",
       "check": "control:height",
       "reason": "Preserve native choice targets until F2."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".today .ui-date button.ui-date-icon:not(:disabled):is(:hover, :active)",
+      "check": "today",
+      "reason": "Only token renames are permitted in the shared date field during F1."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".today .ui-date[data-open=\"true\"] button.ui-date-icon",
+      "check": "today",
+      "reason": "Only token renames are permitted in the shared date field during F1."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active)",
+      "check": "today",
+      "reason": "Only token renames are permitted in the shared date field during F1."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".today .ui-date-calendar button.ui-date-nav",
+      "check": "today",
+      "reason": "Only token renames are permitted in the shared date field during F1."
     }
   ]
 }

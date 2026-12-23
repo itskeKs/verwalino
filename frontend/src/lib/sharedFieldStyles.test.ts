@@ -18,6 +18,7 @@ const exceptions: Record<string, string> = {
   '../components/ui/date-field.css | .ui-date[data-open="true"] .ui-date-entry > input': 'Open date border.',
   '../components/ui/date-field.css | .ui-date[data-open] input[aria-invalid="true"]': 'Date and time validation border.',
   '../components/ui/date-field.css | .ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger': 'Compact month and year controls.',
+  '../index.css | label:where(:not(.select-caption-row)):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date))': 'Stack the caption above its control.',
   '../index.css | input[type="checkbox"]': 'Native checkbox accent.',
   '../index.css | input[type="radio"]': 'Native radio accent.',
   '../index.css | .theme-option:has(input:checked)': 'The card containing the chosen radio.',
@@ -37,8 +38,6 @@ const exceptions: Record<string, string> = {
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled)': 'Open surface and border.',
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:not(:disabled)': 'Custom validity border.',
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': 'Programmatic invalid focus ring.',
-  '../components/ui/select.css | .today .ui-select > button.ui-select-trigger:not(:disabled):hover': 'Today hover surface.',
-  '../components/ui/select.css | .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled)': 'Today open surface.',
 };
 
 function unsharedField(path: string, selector: string) {

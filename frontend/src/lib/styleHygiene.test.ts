@@ -174,11 +174,11 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Draw inside scrollable navigation links to avoid clipping.',
     declarations: { 'outline-offset': '-3px' },
   },
-  '../pages/DashboardPage.css | .today button:not(:where(.ui-select-trigger)):focus-visible': {
+  '../index.css | :where(.btn, button:not(:where(.ui-select-trigger)), .app-topbar a):focus-visible': {
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
-  '../pages/DashboardPage.css | .today :is(.btn--primary, .link-button, .today-back, .dialog-close):focus-visible': {
+  '../index.css | :is(.btn--primary, .btn--danger, .link, .link-button, .today-back, .dialog-close):focus-visible': {
     reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
@@ -381,6 +381,7 @@ it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'
 // Exact rules of the shared layouts. Keeping this list selector-specific also
 // catches new local rules added under an otherwise familiar form container.
 const sharedWrapperRules = new Set([
+  'label:where(:not(.select-caption-row)):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date))',
   // This grid spaces the two fields. Each child label owns its caption spacing.
   '.declaration-document-main',
   '.form-grid', '.form-grid.select-caption-grid :is(label, .search-choice)',
@@ -556,8 +557,9 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled') {
-          rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
+        if (path === '../index.css' && rule.selectors.includes('textarea:disabled')) {
+          rule.walkDecls(declaration => { disabled[declaration.prop] = declaration.value; });
+          return;
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {
           if (dividerToken.test(declaration.value)) failures.push(`${path} | ${rule.selector}`);
@@ -565,7 +567,7 @@ describe('accessible control styling', () => {
       });
     }
     expect(failures).toEqual([]);
-    expect(disabled).toEqual({ opacity: '.5', cursor: 'not-allowed' });
+    expect(disabled).toEqual({ opacity: '1', cursor: 'not-allowed', background: 'hsl(var(--muted))', color: 'hsl(var(--muted-foreground))', 'border-color': 'hsl(var(--ui-border))' });
   });
 
   it('keeps component fields and focus on the shared styling', () => {
@@ -608,6 +610,7 @@ describe('accessible control styling', () => {
     }
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
+        if (path === '../index.css' && rule.selectors.includes('textarea:disabled')) return;
         if (!selectorClasses(rule.selector).some(name => fieldClasses.has(name))) return;
         rule.walkDecls(/^border(?:-|$)/, declaration => {
           if (dividerToken.test(declaration.value)) failures.add(`${path} | ${rule.selector}`);
