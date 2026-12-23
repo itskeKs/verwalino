@@ -184,7 +184,8 @@
 .theme-save-row p { font-size: .85rem; color: hsl(var(--muted-foreground)); }
 .property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: 25px; }
 .list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
-.list-search label { display: grid; gap: 7px; flex: 1; min-width: min(100%,200px); font-size: 14px; font-weight: 500; }
+.list-search label { flex: 1; min-width: min(100%,200px); }
+.list-back-link { display: inline-flex; align-items: center; min-height: 44px; }
 .list-search :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .list-search .ui-select { width: 100%; }
 .property-page-header h1 { margin: 0; }
 .property-actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
@@ -580,7 +581,7 @@ label.select-caption-stack, label.select-caption-row,
   min-width: 0;
 }
 .property-selector, .form-grid .property-selector { gap: 8px; }
-.property-selector > label, .form-grid .property-selector > label { display: grid; gap: 8px; }
+.property-selector > label, .form-grid .property-selector > label { display: grid; gap: 6px; }
 .form-full-width {
   grid-column: 1 / -1;
 }
