@@ -2239,8 +2239,8 @@ imports and on a design token nothing reads.
   inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
   align right on desktop, then align to the start when stacked. The row tint covers the
   full row on hover, focus within and press. Cells retain 12 px of horizontal padding.
-  Key-value `.info-table` rows stack their two cells. The people and unit lists, reminder
-  breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
+  Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
+  reminder breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
   `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** Keep tones with the domain. Use `lib/domainLabels.ts` for shared display
   names and `formatDecimal` for quantities with German separators and the original precision.

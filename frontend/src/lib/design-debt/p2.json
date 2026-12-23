@@ -57,10 +57,8 @@
       "aliases": 7
     },
     "pages/DunningNoticesPage.tsx": {
-      "tables": 1,
-      "fonts": 3,
       "colours": 2,
-      "aliases": 5
+      "aliases": 2
     },
     "pages/MietkontoPage.tsx": {
       "tables": 3,
