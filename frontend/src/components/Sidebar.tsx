@@ -1,38 +1,35 @@
 /**
- * Grouped navigation shared by Klar, Warm and the accessible mobile menu.
+ * Grouped navigation shared by the desktop bar and mobile drawer.
  * Admin-only links appear only for OWNER_ADMIN.
  */
 
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { House, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
-import { useDesignTheme } from "../design/useDesignTheme";
 import { GROUPS, PRIMARY_PATHS, type NavItem } from "./navigation";
 
 interface Props {
   onClose: () => void;
   closeControl?: ReactNode;
-  today?: boolean;
 }
 
-export function Sidebar({ onClose, closeControl, today = false }: Props) {
+export function Sidebar({ onClose, closeControl }: Props) {
   const { session } = useAuth();
   const isAdmin = session?.role === "OWNER_ADMIN";
   return (
     <aside className="app-sidebar">
       <div className="app-brand">
-        <span><House aria-hidden="true" /></span>verwalino
+        Verwalino
         {closeControl}
       </div>
-      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} today={today} onClose={onClose} />
+      <NavigationLinks isAdmin={isAdmin} mobile={!!closeControl} onClose={onClose} />
     </aside>
   );
 }
 
-function NavigationLinks({ isAdmin, mobile, today, onClose }: { isAdmin: boolean; mobile: boolean; today: boolean; onClose: () => void }) {
+function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobile: boolean; onClose: () => void }) {
   const { pathname } = useLocation();
-  const { theme } = useDesignTheme();
   const groups = GROUPS.filter(group => !group.adminOnly || isAdmin);
   const allItems = groups.flatMap(group => group.items);
   const primary = PRIMARY_PATHS.flatMap(path => allItems.filter(item => item.to === path));
@@ -51,10 +48,10 @@ function NavigationLinks({ isAdmin, mobile, today, onClose }: { isAdmin: boolean
   return (
     <nav className="app-navigation" aria-label="Hauptnavigation">
       <div className="primary-navigation">{primary.map(link)}</div>
-      <details className="navigation-more" key={pathname} open={!today && (mobile || theme === "klar") && !!activeGroup}
+      <details className="navigation-more" key={pathname} open={mobile && !!activeGroup}
         onKeyDown={event => {
           const disclosure = event.currentTarget;
-          if (today && !mobile && event.key === "Escape" && disclosure.open) {
+          if (!mobile && event.key === "Escape" && disclosure.open) {
             event.preventDefault();
             disclosure.open = false;
             disclosure.querySelector("summary")?.focus();

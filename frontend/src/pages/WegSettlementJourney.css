@@ -30,7 +30,7 @@
 @media (max-width: 1023px) {
   .weg-review[data-selected="true"] .weg-unit-list { display: none; }
 }
-@media (max-width: 767px) {
+@media (max-width: 899.98px) {
   .weg-settlement-journey .data-table td[data-label] { white-space: normal; }
   .weg-settlement-journey .data-table .whitespace-nowrap { white-space: nowrap; }
 }
@@ -38,7 +38,7 @@
 .weg-overview dd { min-width: 0; margin: 0; overflow-wrap: break-word; }
 .weg-overview dd a { display: inline-block; }
 .weg-unit-list h2 { overflow-wrap: normal; font-size: 1.05rem; }
-@media (max-width: 767px) {
+@media (max-width: 899.98px) {
   .weg-overview { grid-template-columns: minmax(0, 1fr); }
   .weg-overview dd + dt { margin-top: 6px; }
 }
@@ -48,7 +48,7 @@
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
 .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
 .today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
-@media (max-width: 767px) {
+@media (max-width: 899.98px) {
   .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin-block: .75rem; }
   .weg-settlement-journey .weg-owner-balance dt { min-width: 0; }
   .weg-settlement-journey .weg-paid-owner :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }

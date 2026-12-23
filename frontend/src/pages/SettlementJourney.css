@@ -36,7 +36,7 @@
 @media (max-width: 1023px) {
   .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 767px) {
+@media (max-width: 899.98px) {
   .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .settlement-context dd + dt { margin-top: 8px; }
   .settlement-journey :is(.data-table, .info-table), .settlement-journey :is(.data-table, .info-table) :is(tbody, tr, td) { display: block; width: 100%; }
