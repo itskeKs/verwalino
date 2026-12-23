@@ -54,13 +54,13 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 it("loads only after activation, preserves tenant/vacancy slices and sends only exact manual overrides independently of generic consumption", async () => {
   show(); await screen.findByRole("button", { name: "Berechnen" }); expect(api.getHeatingConsumption).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
-  change("HEIZUNG_ZENTRAL Heizung", "123.45");
+  change("Heizung", "123.45");
   await activate();
   expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "AREA");
   expect(screen.getByText("Leerstand")).toBeVisible();
   change("Heizverbrauch 1 01.01.2025–30.06.2025", "0");
   change("Grundmenge 1 01.07.2025–31.12.2025", "9007199254740993,01");
-  expect(screen.queryByLabelText("HEIZUNG_ZENTRAL Heizung")).toBeNull();
+  expect(screen.queryByLabelText("Heizung")).toBeNull();
   change("Verbrauch (1)", "7,25");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", {

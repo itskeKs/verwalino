@@ -1,3 +1,4 @@
+import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
@@ -525,7 +526,7 @@ export function DunningNoticeDetailPage() {
           </>}
         <p>Stichtag: <span>{formatDate(notice.interest_snapshot.reference_date)}</span></p>
         <p className="muted">Gespeicherte Werte dieser Mahnung; keine Neuberechnung mit heutigen Zinssätzen.</p>
-        <div style={{ overflowX: "auto" }}><table className="data-table">
+        <DataTable>
           <thead><tr><th>Hauptforderung</th><th>Zinsen</th><th>Typ</th><th>Periode</th><th>Fälligkeit</th><th>Tage</th></tr></thead>
           <tbody>{notice.interest_snapshot.items.map((item, index) => <tr key={index}>
             <td className="whitespace-nowrap">
@@ -537,10 +538,10 @@ export function DunningNoticeDetailPage() {
             <td>{item.period_year === null ? "—" : `${item.period_year}${item.period_month === null ? "" : `/${String(item.period_month).padStart(2, "0")}`}`}</td>
             <td>{formatDate(item.due_date)}</td><td>{item.days}</td>
           </tr>)}</tbody>
-        </table></div>
+        </DataTable>
         {notice.interest_snapshot.premium && <div className="mt-4">
           <h3>Zinsabschnitte</h3>
-          <div className="overflow-x-auto"><table className="data-table">
+          <DataTable>
             <thead><tr><th>Zinszeitraum</th><th>Zinsen</th><th>Hauptforderung</th><th>Jahreszinssatz</th><th>Basiszinssatz</th><th>Tage</th><th>Typ</th></tr></thead>
             <tbody>{notice.interest_snapshot.items.flatMap((item, index) => item.segments?.map(segment =>
               <tr key={`${index}-${segment.start}`}>
@@ -552,7 +553,7 @@ export function DunningNoticeDetailPage() {
                 <td>{segment.days}</td>
                 <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
               </tr>) ?? [])}</tbody>
-          </table></div>
+          </DataTable>
         </div>}
       </section>}
 
@@ -560,8 +561,7 @@ export function DunningNoticeDetailPage() {
       {includedItems.length > 0 && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Rückstandsaufstellung</h2>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <DataTable>
               <thead>
                 <tr>
                   <th style={{ textAlign: "right" }}>Offen</th>
@@ -617,8 +617,7 @@ export function DunningNoticeDetailPage() {
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
         </div>
       )}
 

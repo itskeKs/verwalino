@@ -278,8 +278,11 @@ export function listMandates(): Promise<Mandate[]> {
 
 // --- Properties ---
 
-export function listProperties(): Promise<Property[]> {
-  return api.get<Property[]>("/api/properties");
+const propertyOrder = new Intl.Collator("de", { numeric: true });
+
+export async function listProperties(): Promise<Property[]> {
+  const properties = await api.get<Property[]>("/api/properties");
+  return [...properties].sort((a, b) => propertyOrder.compare(a.name, b.name));
 }
 
 export function getProperty(id: string): Promise<Property> {

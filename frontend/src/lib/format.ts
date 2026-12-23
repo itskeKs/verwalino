@@ -122,3 +122,10 @@ export function shown(value: string | null | undefined, format: (value: string) 
     return value;
   }
 }
+
+/** Preserve the API scale and every digit, even beyond Number precision. */
+export function formatDecimal(value: string | null | undefined): string {
+  if (!value) return "—";
+  const [whole, fraction] = value.split(".");
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (fraction ? "," + fraction : "");
+}

@@ -377,3 +377,9 @@ async def ledger_row(browser, period, kind, expected):
     await expect(cells.nth(0).get_by_text(period, exact=True)).to_be_visible()
     for index, value in enumerate([kind, *[euro(value) for value in expected]], start=1):
         await expect(cells.nth(index)).to_have_text(value)
+
+
+async def confirm_in_app(page, action: str, *, accept: bool = True):
+    dialog = page.get_by_role("dialog")
+    await dialog.get_by_role("button", name=action if accept else "Abbrechen", exact=True).click()
+    await expect(dialog).to_be_hidden()

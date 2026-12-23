@@ -6,5 +6,64 @@
       "check": "width",
       "reason": "Keep the wordmark clear of phone actions."
     }
-  ]
+  ],
+  "sites": {
+    "components/DsgvoPanel.tsx": {
+      "tables": 2,
+      "confirms": 1,
+      "fonts": 2,
+      "colours": 4,
+      "aliases": 4
+    },
+    "components/MasterDataEditor.tsx": {
+      "confirms": 2
+    },
+    "components/MasterImport.tsx": {
+      "tables": 1
+    },
+    "components/MeterPanel.tsx": {
+      "tables": 2
+    },
+    "components/OwnerUnitsCard.tsx": {
+      "tables": 1
+    },
+    "components/declarations/ApprovalSummary.tsx": {
+      "dialogs": 1
+    },
+    "components/declarations/DeclarationImportProgress.tsx": {
+      "palette": 1
+    },
+    "pages/DepositsPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "aliases": 1
+    },
+    "pages/MandateDetailPage.tsx": {
+      "tables": 2,
+      "confirms": 1
+    },
+    "pages/MandatePage.tsx": {
+      "tables": 1
+    },
+    "pages/PersonDetailPage.tsx": {
+      "tables": 3
+    },
+    "pages/PersonsPage.tsx": {
+      "colours": 2,
+      "aliases": 2
+    },
+    "pages/PropertiesPage.tsx": {
+      "tables": 1,
+      "months": 1
+    },
+    "pages/PropertyDetailPage.tsx": {
+      "tables": 1
+    },
+    "pages/PropertyKnowledgePage.tsx": {
+      "dialogs": 1
+    },
+    "pages/UnitDetailPage.tsx": {
+      "tables": 4
+    }
+  }
 }

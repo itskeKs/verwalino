@@ -1,3 +1,4 @@
+import { documentLabels } from "../lib/domainLabels";
 import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
 /**
  * Invoice documents list page -- upload, list, link to detail/review.
@@ -152,7 +153,7 @@ export function InvoiceDocumentsPage() {
                           : "badge--superseded"
                       }`}
                     >
-                      {doc.status}<br /><InvoiceProcessingStatus document={doc} />
+                      {documentLabels[doc.status] ?? "Unbekannt"}<br /><InvoiceProcessingStatus document={doc} />
                     </span>
                     {doc.released_at && (
                       <span

@@ -6,5 +6,89 @@
       "check": "stack",
       "reason": "Allow labelled cells in the owner statement to wrap until shared stacking."
     }
-  ]
+  ],
+  "sites": {
+    "components/HausgeldBooking.tsx": {
+      "tables": 1,
+      "confirms": 1
+    },
+    "components/PreviousPlan.tsx": {
+      "tables": 1,
+      "dialogs": 1
+    },
+    "components/ReserveLedgerPanel.tsx": {
+      "tables": 1,
+      "fonts": 2,
+      "aliases": 2
+    },
+    "components/WegDraftDelete.tsx": {
+      "confirms": 1
+    },
+    "pages/AssetReportDetailPage.tsx": {
+      "tables": 2,
+      "confirms": 1,
+      "fonts": 1,
+      "colours": 7,
+      "aliases": 5
+    },
+    "pages/AssetReportsPage.tsx": {
+      "tables": 1
+    },
+    "pages/EconomicPlanDetailPage.tsx": {
+      "tables": 4,
+      "confirms": 2,
+      "fonts": 5,
+      "colours": 5,
+      "aliases": 6
+    },
+    "pages/EconomicPlansPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "aliases": 1
+    },
+    "pages/MeetingDetailPage.tsx": {
+      "tables": 1,
+      "confirms": 4,
+      "fonts": 2,
+      "colours": 21,
+      "aliases": 10
+    },
+    "pages/MeetingsPage.tsx": {
+      "tables": 1
+    },
+    "pages/ResolutionRegisterPage.tsx": {
+      "tables": 1,
+      "fonts": 2,
+      "colours": 6,
+      "aliases": 2
+    },
+    "pages/SpecialLeviesPage.tsx": {
+      "tables": 1
+    },
+    "pages/WegSettlementDetailPage.tsx": {
+      "tables": 1,
+      "confirms": 1,
+      "fonts": 2,
+      "colours": 4,
+      "aliases": 3
+    },
+    "pages/WegSettlementsPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "aliases": 1
+    }
+  },
+  "tableRules": {
+    "index.css": [
+      ".reserve-ledger-table",
+      ":where(.reserve-ledger-table th:first-child)",
+      ":where(.reserve-ledger-table th:last-child)",
+      ":where(.reserve-ledger-table td)",
+      ":where(.reserve-ledger-table th:first-child)",
+      ":where(.reserve-ledger-table th:last-child)",
+      ":where(.reserve-ledger-table th),\n  :where(.reserve-ledger-table td)",
+      ".settlement-detail .weg-statement-table",
+      ":where(.settlement-detail .weg-statement-table th),\n  :where(.settlement-detail .weg-statement-table td)"
+    ]
+  }
 }

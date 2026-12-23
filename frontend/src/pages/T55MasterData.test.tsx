@@ -165,7 +165,7 @@ it("property details display stored building data rather than a unit-derived sum
   expect(await screen.findByText("Baujahr")).toBeVisible();
   expect(screen.getByText("1901")).toBeVisible();
   expect(screen.getByText("Gesamtfläche (m²)")).toBeVisible();
-  expect(screen.getByText("123.45")).toBeVisible();
+  expect(screen.getByText("123,45")).toBeVisible();
 });
 
 it.each([403, 409])("vendor and mandate editors preserve server error %s and allow retry", async failure => {

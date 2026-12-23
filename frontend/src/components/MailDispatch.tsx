@@ -1,3 +1,5 @@
+import { useConfirm } from "./ui/useConfirm";
+import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -40,6 +42,7 @@ export function MailDispatch(props: Props) {
 }
 
 function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boolean }) {
+  const confirm = useConfirm();
   const selectId = useId();
   const [data, setData] = useState<MailDispatchHistory | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,7 +92,12 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     if (busy.current || disabled || !canSend || !recipient) return;
     busy.current = true;
     try {
-      if (!window.confirm(`E-Mail für ${recipient.name} an ${recipient.email} versenden? Der Versuch wird lokal protokolliert. SMTP-Annahme ist kein Zustellnachweis; Zugang und Fristen gesondert prüfen.`)) return;
+      const accepted = await confirm({
+        title: "E-Mail versenden?",
+        description: `Die E-Mail für ${recipient.name} geht an ${recipient.email} und der Versuch wird lokal protokolliert. Die SMTP-Annahme ist kein Zustellnachweis. Bitte prüfen Sie Zugang und Fristen gesondert.`,
+        action: "E-Mail versenden",
+      });
+      if (!accepted || !mounted.current) return;
       const request = pending ?? { personId: recipient.person_id, requestId: crypto.randomUUID() };
       setPending(request);
       setSending(true);
@@ -138,15 +146,15 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
         {sending ? "Versand läuft…" : pending ? "Denselben Versandversuch wiederholen" : "E-Mail-Versand bestätigen"}
       </button>
     </div>}
-    <h3>Versandhistorie</h3>
+    <h3 className="mt-4">Versandhistorie</h3>
     {data && !data.attempts.length && <p>Noch keine Versandversuche.</p>}
-    {!!data?.attempts.length && <div className="overflow-x-auto"><table className="data-table">
+    {!!data?.attempts.length && <DataTable>
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>
         <td data-label="Person">{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? (kind === "settlement" ? "—" : attempt.person_id)}</td>
         <td data-label="E-Mail">{attempt.email}</td><td data-label="Status">{labels[attempt.status]}</td><td data-label="Vorbereitet am">{formatDateTime(attempt.created_at)}</td><td data-label="Abgeschlossen am">{attempt.completed_at ? formatDateTime(attempt.completed_at) : "—"}</td>
         <td data-label="Versand-PDF"><a className="link" href={`/api/mail/${kind}/${encodeURIComponent(documentId)}/${encodeURIComponent(attempt.id)}/pdf`} target="_blank" rel="noopener">Versand-PDF öffnen</a></td>
       </tr>)}</tbody>
-    </table></div>}
+    </DataTable>}
   </section>;
 }

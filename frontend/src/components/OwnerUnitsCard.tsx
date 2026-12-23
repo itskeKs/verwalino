@@ -1,3 +1,4 @@
+import { formatDecimal } from "../lib/format";
 import { Select } from "./ui/select";
 /**
  * "Eigentümer von Einheiten" on the person page: the units a person owns and the way to assign one more.
@@ -82,7 +83,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                     </td>
                     <td>{formatDate(row.valid_from)}</td>
                     <td>{row.valid_to ? formatDate(row.valid_to) : "offen"}</td>
-                    <td>{row.mea_share ?? "—"}</td>
+                    <td>{formatDecimal(row.mea_share)}</td>
                   </tr>
                 );
               })}

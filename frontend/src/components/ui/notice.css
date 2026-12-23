@@ -1,0 +1,13 @@
+.ui-notice {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+  border-inline-start: 4px solid currentColor;
+  overflow-wrap: anywhere;
+  color: hsl(var(--primary));
+  background: hsl(var(--accent));
+}
+.ui-notice[data-tone="success"] { color: hsl(var(--success-foreground)); background: hsl(var(--success)); }
+.ui-notice[data-tone="warning"] { color: hsl(var(--warning-foreground)); background: hsl(var(--warning)); }
+.ui-notice[data-tone="error"] { color: hsl(var(--destructive)); background: hsl(var(--destructive) / 0.08); }

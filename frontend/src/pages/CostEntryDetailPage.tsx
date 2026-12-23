@@ -1,3 +1,4 @@
+import { documentLabels, categoryLabel, distributionLabel, apportionabilityLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -11,7 +12,7 @@ import { Select } from "../components/ui/select";
 
 import { ListBackLink } from "../components/ListBackLink";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader, type AmountRefusal } from "../lib/germanAmount";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
@@ -35,7 +36,6 @@ import { ApiError } from "../api/client";
 import { SourceBadge } from "../components/SourceBadge";
 import {
   DISTRIBUTION_KEY_LABELS,
-  APPORTIONABILITY_LABELS,
   fromDbDistributionKey,
   toDbDistributionKey,
   fromDbApportionability,
@@ -176,7 +176,7 @@ export function CostEntryDetailPage() {
 
   function getCategoryLabel(id: string): string {
     const cat = categories.find((c) => c.id === id);
-    return cat ? `${cat.code} ${cat.label}` : id.slice(0, 8);
+    return categoryLabel(cat);
   }
 
   function getPropertyName(id: string): string {
@@ -439,7 +439,7 @@ export function CostEntryDetailPage() {
                 {entry.vat_rate && (
                   <tr>
                     <td>USt-Satz</td>
-                    <td>{entry.vat_rate}%</td>
+                    <td>{formatDecimal(entry.vat_rate)} %</td>
                   </tr>
                 )}
                 {entry.document_number && (
@@ -450,15 +450,15 @@ export function CostEntryDetailPage() {
                 )}
                 <tr>
                   <td>Verteilerschl. Eigentümer</td>
-                  <td>{entry.owner_distribution_key ?? "—"}</td>
+                  <td>{distributionLabel(entry.owner_distribution_key)}</td>
                 </tr>
                 <tr>
                   <td>Verteilerschl. Mieter</td>
-                  <td>{entry.tenant_distribution_key ?? "—"}</td>
+                  <td>{distributionLabel(entry.tenant_distribution_key)}</td>
                 </tr>
                 <tr>
                   <td>Umlagefähigkeit</td>
-                  <td>{APPORTIONABILITY_LABELS[fromDbApportionability(entry.tenant_apportionable)] ?? entry.tenant_apportionable}</td>
+                  <td>{apportionabilityLabel(entry.tenant_apportionable)}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
                   <tr>
@@ -546,7 +546,7 @@ export function CostEntryDetailPage() {
                 <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
               </Select>
@@ -759,7 +759,7 @@ export function CostEntryDetailPage() {
                 <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
               </Select>
@@ -972,7 +972,7 @@ export function CostEntryDetailPage() {
                     <span
                       className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
                     >
-                      {doc.status}
+                      {documentLabels[doc.status] ?? "Unbekannt"}
                     </span>
                   </td>
                   <td data-label="SHA-256">

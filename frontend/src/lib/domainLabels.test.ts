@@ -1,0 +1,17 @@
+import { expect, it } from "vitest";
+import { formatDecimal } from "./format";
+import { categoryLabel, apportionabilityLabel, distributionLabel, documentLabels, usageLabels, managementLabels, originLabels, runLabels } from "./domainLabels";
+
+it("formats quantities exactly with German separators", () => {
+  expect(formatDecimal("12345678901234567.000001")).toBe("12.345.678.901.234.567,000001");
+  expect(formatDecimal("60.00")).toBe("60,00");
+  expect(formatDecimal(null)).toBe("—");
+});
+
+it("reads business labels instead of wire values", () => {
+  expect(categoryLabel({ label: "Gebäudeversicherung" })).toBe("Gebäudeversicherung");
+  expect(apportionabilityLabel("UMLAGEFAEHIG")).toBe("Voll umlagefähig");
+  expect([distributionLabel("WOHNFLAECHE"), documentLabels.active, usageLabels.WOHNUNG,
+    managementLabels.MIET, originLabels.MANUAL, runLabels.BK_MIETER])
+    .toEqual(["Fläche", "Aktiv", "Wohnung", "Mietobjekt", "Manuell", "Betriebskostenabrechnung"]);
+});

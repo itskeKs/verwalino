@@ -12,5 +12,28 @@
       "check": "width",
       "reason": "Fit public headings on narrow phones."
     }
-  ]
+  ],
+  "sites": {
+    "components/AccessDispositionPanel.tsx": {
+      "palette": 1
+    },
+    "components/ScopePaymentReconciliation.tsx": {
+      "tables": 1
+    },
+    "components/Topbar.tsx": {
+      "palette": 1
+    },
+    "pages/AccountingScopesPage.tsx": {
+      "tables": 2
+    },
+    "pages/PersonDataDomainsPage.tsx": {
+      "tables": 1
+    },
+    "pages/PropertyDataDomainsPage.tsx": {
+      "tables": 1
+    },
+    "pages/UsersPage.tsx": {
+      "tables": 2
+    }
+  }
 }

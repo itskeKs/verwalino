@@ -42,5 +42,55 @@
       "check": "stack",
       "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
     }
-  ]
+  ],
+  "sites": {
+    "components/DatevExport.tsx": {
+      "tables": 1
+    },
+    "components/HeatingInputs.tsx": {
+      "tables": 1
+    },
+    "components/SettlementCorrectionGroup.tsx": {
+      "tables": 1
+    },
+    "components/today/HausgeldSummary.tsx": {
+      "tables": 1
+    },
+    "pages/FristenmonitorPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "palette": 1
+    },
+    "pages/LettersPage.tsx": {
+      "tables": 1,
+      "fonts": 1
+    },
+    "pages/ReportsPage.tsx": {
+      "tables": 4
+    },
+    "pages/SettlementDetailPage.tsx": {
+      "tables": 4,
+      "confirms": 4,
+      "fonts": 11,
+      "colours": 15,
+      "aliases": 15
+    },
+    "pages/SettlementsPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "aliases": 1
+    }
+  },
+  "tableRules": {
+    "pages/DashboardPage.css": [
+      ".today-amounts"
+    ],
+    "index.css": [
+      ".settlement-detail .info-table",
+      ":where(.settlement-detail .info-table td:first-child)",
+      ".settlement-detail .data-table",
+      ":where(.settlement-detail .data-table td)",
+      ".paged-list .paged-table"
+    ]
+  }
 }

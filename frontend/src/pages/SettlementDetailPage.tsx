@@ -1,3 +1,4 @@
+import { originLabels, runLabels, categoryLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
@@ -500,7 +501,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
   function getCategoryLabel(code: string | null): string {
     if (!code) return "—";
     const cat = categories.find((c) => c.code === code);
-    return cat ? `${cat.code} ${cat.label}` : code;
+    return categoryLabel(cat);
   }
 
   function costLabels(id: string) {
@@ -511,7 +512,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
     const version = entry.counted_entry_id && entry.counted_entry_id !== id ? " (bisher)"
       : costEntries.some(other => other.id !== id && other.counted_entry_id === id) ? " (korrigiert)" : "";
     const joint = name + version;
-    return { joint, structured: cat && !version ? `${cat.code} ${name}` : joint };
+    return { joint, structured: joint };
   }
 
   /** The external and manual amounts that were entered, as decimals; `amounts.refusal` names the first one that is no amount. */
@@ -1124,7 +1125,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           <tbody>
             <tr>
               <td>Abrechnungstyp</td>
-              <td>{run.run_type}</td>
+              <td>{runLabels[run.run_type]}</td>
             </tr>
             <tr>
               <td>{advanceSummaryLabel}</td>
@@ -1139,7 +1140,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                     marginLeft: "0.5rem",
                   }}
                 >
-                  ({run.advance_payments_source})
+                  ({originLabels[run.advance_payments_source]})
                 </span>
                 {isDraft && canWrite && !editingAdvance && (
                   <div className="actions">
@@ -1163,7 +1164,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             </tr>
             {!singleAdvanceBlock && <tr><td>Heizkosten-Vorauszahlungen</td><td>
               <span className="settlement-money" style={{ fontFamily: "var(--mono)" }}>{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "—"}</span>
-              <span style={{ marginLeft: "0.5rem" }}>({run.heating_advance_payments_source})</span>
+              <span style={{ marginLeft: "0.5rem" }}>({originLabels[run.heating_advance_payments_source]})</span>
             </td></tr>}
             {run.total_cost != null && (
               <tr>

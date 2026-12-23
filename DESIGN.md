@@ -1348,13 +1348,13 @@ at the form and keeps „Entwurf öffnen“ available. A successful booking show
 to the „Gebucht“ result, including when the draft was opened directly. On „Umsätze“, the
 assignment result links to each affected payment by type and amount, including split lines.
 
-The result uses `role="status"` and the amber „Hinweis“ badge with one of two messages.
+The result uses `role="status"` and a warning Notice headed „Hinweis“ with one of two messages.
 `DEPOSIT_ACCOUNT_TYPE_MISMATCH` reads „Kautionszahlungen gehören auf ein Kautionskonto.“
 `RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
 On the expected account, the action follows its usual success flow.
 
-The captures use a synthetic lease with a 1,500.00 EUR deposit and a current account on the shared
-test database. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
+The booking result shows the shared Notice with a simulated booking response on the test database.
+The historical payment form and bank assignment captures predate the shared Notice. They use a synthetic lease with a 1,500.00 EUR deposit and a current account. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
 
 | Screen | 1280 px | 360 px |
 | --- | --- | --- |
@@ -2138,7 +2138,7 @@ and 12345.67 EUR each for Grundsteuer and the reserve contribution:
 ## Components
 
 New screens use the kit components and tokens. Reuse global classes only for what has no kit
-counterpart yet (tables, key-value tables, form grid, error and empty text). Do not add new global
+counterpart yet (key-value tables and form grids). Do not add new global
 classes or inline `style={{}}` for new domain screens; the existing inline styles
 (about 470) are known debt. The shared design layouts above are owned global classes.
 
@@ -2150,6 +2150,11 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `badge.tsx` | `Badge`, `BadgeTone` | default, primary, info, success, warning, destructive, outline | Short labels |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | Shared panel | Title 1.35 rem at 600 |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogPortal`, `DialogOverlay` | Modal | Focused tasks |
+| `table.tsx` | `DataTable` | Header labels or cell overrides | Lists and histories |
+| `confirm-dialog.tsx`, `useConfirm.ts` | `ConfirmProvider`, `useConfirm` | Primary or destructive | Confirm a single action |
+| `notice.tsx` | `Notice` | info, success, warning, error | Explanations and outcomes |
+| `list-state.tsx` | `ListState` | Loading, error, empty | A paged list with retry |
+| `month-select.tsx` | `MonthSelect` | Januar through Dezember | Named months with values 1–12 |
 | `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection |
 | `input.tsx`, `label.tsx` | `Input`, `inputClassName`, `Label` | Shared field and caption | Associate by id or wrap the control |
 
@@ -2177,7 +2182,7 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading |
 | `.link`, `.link-button` | text link; button that looks like a link |
 | `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
-| `.paged-list`, `.paged-list .paged-table` | list page wrapper; horizontally scrollable table wrapper only inside `.paged-list` |
+| `.paged-list`, `.paged-list .paged-table` | List page and legacy scrolling wrapper. A direct `.table-wrap` child disables scrolling. |
 
 Legacy modifiers use two hyphens (`btn--primary`, `badge--warning`); `btn-primary` is a typo. A class in a
 `className` literal must be defined in `index.css`, `PublicAuthLayout.css` or by Tailwind: a class nobody
@@ -2226,20 +2231,24 @@ imports and on a design token nothing reads.
   [April contract](docs/assets/design/dated-rent-documents/ended-contract-pdf.png) and
   [February circular](docs/assets/design/dated-rent-documents/ended-letter-pdf.png).
 
-- **Tables.** Legacy: `<div class="card paged-table"><table class="data-table">`. Kit:
-  `Card > CardContent p-0 > div.overflow-x-auto > table.data-table` (`MandatePage.tsx`). First column is
-  the `.link` to the detail page, last column holds row actions as `btn btn--small` ("Bearbeiten",
-  "Öffnen"), numeric columns `tabular-nums`. Cursor paging through `hooks/usePagedList.ts` and
-  `MoreResults` in `ListSearch.tsx`. Export previews (`DatevExport`, `SepaExport`, `ReportsPage`) use
-  unclassed tables inside `overflow-x-auto`.
-- **Status badges.** One label-and-tone map per domain next to the page, never the raw enum:
+- **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows.
+  Below 900 px `ui/table.css` stacks each row and places its heading 6 px above the value.
+  Blank headings leave actions unlabelled. A cell can override the heading with `data-label`
+  or suppress it with an empty label. Spans advance the column index. New rows inherit labels.
+  Key-value `.info-table` rows stack their two cells. The people and unit lists, reminder
+  breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
+  `lib/design-debt/p*.json` files until their screen groups switch.
+- **Status badges.** Keep tones with the domain. Use `lib/domainLabels.ts` for shared display
+  names and `formatDecimal` for quantities with German separators and the original precision.
+  The full property list uses German numeric collation. The paged property and accounting
+  scope selectors retain server ordering across pages pending a backend change.
   Heute groups records under “Überfällig” and “Fällig”. A positive overdue-open-item count
   appears under “Überfällig” and uses the destructive “Überfällig” badge in the Fristenmonitor.
   Mandate types in `MandatePage.tsx`
   (WEG primary, MIET success, SEV warning); `components/SourceBadge.tsx` (E-Rechnung primary, PDF-Import
   info, Manuell default, unknown outline); legacy maps `STATUS_CSS` in `CostEntriesPage.tsx` and
   `SettlementsPage.tsx`. `InvoiceProcessingStatus.tsx` and the rule pill in `knowledge/RuleCard.tsx` are
-  plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
+  plain `role="status"` text/pills, not `Badge`. Property badges read „Mietobjekt“, „WEG“, „SEV“ or „Mischobjekt“.
 - **Heute metrics.** The date and heading sit next to a four-column metric strip, which wraps to
   two columns on phones. A positive “Überfällige Posten” count adds one overdue entry to “Fristen
   überfällig”. “Überfällige Posten” displays the underlying count. A successful
@@ -2253,6 +2262,9 @@ imports and on a design token nothing reads.
   | Rental scope „Gartenhof Miete 2026“ (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-360.png) |
   | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
   | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
+- **Notices.** A square `Notice` has a 4 px leading bar and an icon beside the message.
+  Information and warnings use `note`, success uses `status`, errors use `alert`.
+  Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
@@ -2267,8 +2279,10 @@ imports and on a design token nothing reads.
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
-  and focus restoration), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
-  New code uses `ui/dialog.tsx`.
+  and focus restoration), and legacy browser confirmations recorded by group.
+  For a single decision, await `useConfirm()` from the shell provider. Name the consequence
+  and action („E-Mail versenden“). Destructive actions use the danger button. Focus starts on
+  „Abbrechen“. Escape, closing and outside clicks also resolve to false.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
@@ -2287,6 +2301,21 @@ imports and on a design token nothing reads.
   strings: no floats.
 
 ## States
+
+`ListSearch` accepts a `ListState` for the submitted query. On „Personen“ it shows
+„Wird geladen …“, a German error with „Erneut laden“, or the empty sentence, one at a time.
+An empty list reads „Keine Personen vorhanden.“ and a search miss reads „Keine Personen für
+diese Suche gefunden.“ An optional action follows the empty sentence. Retrying preserves
+the search. The older page-specific states below remain during conversion.
+
+The following examples use synthetic data. The notice gallery shows all four tones together.
+
+| Shared state | Desktop | Phone |
+| --- | --- | --- |
+| Dispatch history | [1280 px](docs/assets/design/building-blocks/history-1280.png) | [360 px](docs/assets/design/building-blocks/history-360.png) |
+| Dispatch confirmation | [1280 px](docs/assets/design/building-blocks/confirm-1280.png) | [360 px](docs/assets/design/building-blocks/confirm-360.png) |
+| Notice tones | [1280 px](docs/assets/design/building-blocks/notices-1280.png) | [360 px](docs/assets/design/building-blocks/notices-360.png) |
+| People search offline | [1280 px](docs/assets/design/building-blocks/error-1280.png) | [360 px](docs/assets/design/building-blocks/error-360.png) |
 
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.

@@ -891,8 +891,8 @@ describe("T31 meter consumption prefill", () => {
     fireEvent.change(screen.getByLabelText('Heizkosten-Vorauszahlung (EUR)'), { target: { value: '1000,00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
     await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('run-1', { heating_advance_payments_total: '1000.00' }));
-    expect(screen.getByText('Vorauszahlungen', { exact: true }).closest('tr')).toHaveTextContent('(DERIVED)');
-    expect(screen.getByText('Heizkosten-Vorauszahlungen').closest('tr')).toHaveTextContent('(MANUAL)');
+    expect(screen.getByText('Vorauszahlungen', { exact: true }).closest('tr')).toHaveTextContent('(Aus Zahlungen ermittelt)');
+    expect(screen.getByText('Heizkosten-Vorauszahlungen').closest('tr')).toHaveTextContent('(Manuell)');
   });
 
   it('keeps an unchanged unknown operating total when entering heating advances', async () => {

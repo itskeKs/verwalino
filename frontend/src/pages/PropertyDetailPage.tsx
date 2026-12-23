@@ -1,3 +1,6 @@
+import { managementLabels, usageLabels } from "../lib/domainLabels";
+import { formatDecimal } from "../lib/format";
+import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
 /**
  * Property detail page -- shows property info and its units.
@@ -21,12 +24,7 @@ import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 
-const USAGE_TYPES: { value: UsageType; label: string }[] = [
-  { value: "WOHNUNG", label: "Wohnung" },
-  { value: "GEWERBE", label: "Gewerbe" },
-  { value: "STELLPLATZ", label: "Stellplatz" },
-  { value: "SONSTIGE", label: "Sonstige" },
-];
+const USAGE_TYPES = Object.entries(usageLabels).map(([value, label]) => ({ value, label }));
 
 interface UnitFormData {
   number: string;
@@ -262,11 +260,11 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <h2>Objektdaten</h2>
         <table className="info-table">
           <tbody>
-            <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{property.management_type}</span></td></tr>
+            <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabels[property.management_type]}</span></td></tr>
             <tr><td>Straße</td><td>{property.street || "—"}</td></tr>
             <tr><td>PLZ / Stadt</td><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
             <tr><td>Baujahr</td><td>{property.construction_year ?? "—"}</td></tr>
-            <tr><td>Gesamtfläche (m²)</td><td>{property.total_area ?? "—"}</td></tr>
+            <tr><td>Gesamtfläche (m²)</td><td>{formatDecimal(property.total_area)}</td></tr>
             <tr><td>Beginn des Abrechnungszeitraums</td><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
           </tbody>
         </table>
@@ -434,8 +432,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       {units.length === 0 ? (
         <p className="empty-hint">Keine Einheiten vorhanden.</p>
       ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table pinned-actions">
+        <div className="card">
+          <DataTable>
             <thead>
               <tr>
                 <th>Nr.</th>
@@ -457,9 +455,9 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                     </Link>
                   </td>
                   <td>{u.location || "—"}</td>
-                  <td>{u.usage_type}</td>
-                  <td>{u.area ?? "—"}</td>
-                  <td>{u.heated_area ?? "—"}</td>
+                  <td>{usageLabels[u.usage_type]}</td>
+                  <td>{formatDecimal(u.area)}</td>
+                  <td>{formatDecimal(u.heated_area)}</td>
                   <td>{u.building_part || "—"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="actions">
@@ -469,7 +467,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

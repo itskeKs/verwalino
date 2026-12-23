@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 
 export interface Page<T> { items: T[]; next_cursor: string | null }
 
@@ -66,7 +66,7 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
       } catch (e) {
         if (!controller.signal.aborted) {
           if (e instanceof ApiError && [401, 403, 404].includes(e.status)) { setAccessDenied(true); setItems([]); setNextCursor(null); }
-          setError(String(e));
+          setError(errorMessage(e));
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -93,7 +93,7 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
     } catch (e) {
       if (!controller.signal.aborted) {
         if (keepOnReload && e instanceof ApiError && [401, 403, 404].includes(e.status)) { setAccessDenied(true); setItems([]); setNextCursor(null); }
-        setError(String(e));
+        setError(errorMessage(e));
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);

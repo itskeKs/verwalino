@@ -1,3 +1,4 @@
+import { usageLabels } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -45,7 +46,7 @@ import type {
   LeaseRentChange,
 } from "../api/types";
 import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { formatLegalMea } from "../lib/mea";
 import { rentAmount } from "../lib/rentAmount";
 import { amountInputValue } from "../lib/germanAmount";
@@ -368,10 +369,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <tbody>
             <tr><td>Nummer</td><td>{unit.number}</td></tr>
             <tr><td>Lage</td><td>{unit.location || "—"}</td></tr>
-            <tr><td>Nutzungsart</td><td>{unit.usage_type}</td></tr>
+            <tr><td>Nutzungsart</td><td>{usageLabels[unit.usage_type]}</td></tr>
             <tr><td>Gebäudeteil</td><td>{unit.building_part || "—"}</td></tr>
-            <tr><td>Fläche</td><td>{unit.area ? `${unit.area} m²` : "—"}</td></tr>
-            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${unit.heated_area} m²` : "—"}</td></tr>
+            <tr><td>Fläche</td><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
+            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
             <tr><td>MEA</td><td>{formatLegalMea(unit.mea, property)}</td></tr>
           </tbody>
         </table>
@@ -482,7 +483,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                   </td>
                   <td data-label="Von">{formatDate(o.valid_from)}</td>
                   <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
-                  <td data-label="MEA-Anteil">{o.mea_share ?? "—"}</td>
+                  <td data-label="MEA-Anteil">{formatDecimal(o.mea_share)}</td>
                   {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <div className="actions">
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
@@ -767,7 +768,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
       <DialogContent>
         <DialogTitle>Eigentum beenden</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatDecimal(ownership.mea_share)}.
           Der letzte Eigentumstag gilt einschließlich. Eigentümer, Beginn und MEA bleiben unverändert.
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
@@ -836,7 +837,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
       <DialogContent>
         <DialogTitle>Eintrag korrigieren</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatDecimal(ownership.mea_share)}.
           Der korrigierte Eintrag ersetzt diesen. Dieser bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.
           Finalisierte Abrechnungen und Wirtschaftspläne werden nicht neu berechnet. Besteht für den Zeitraum ein finalisierter
           Wirtschaftsplan, kann das Hausgeld-Soll danach abgelehnt werden, bis Sie unter „Wirtschaftspläne“ mit „Korrektur erstellen“

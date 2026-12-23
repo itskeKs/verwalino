@@ -30,5 +30,64 @@
       "check": "stack",
       "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
     }
-  ]
+  ],
+  "sites": {
+    "components/DunningBatch.tsx": {
+      "tables": 1,
+      "dialogs": 1
+    },
+    "components/SepaExport.tsx": {
+      "tables": 1
+    },
+    "pages/BankAccountsPage.tsx": {
+      "tables": 1,
+      "fonts": 1,
+      "aliases": 1
+    },
+    "pages/BankTransactionsPage.tsx": {
+      "tables": 2,
+      "months": 1
+    },
+    "pages/DunningNoticeDetailPage.tsx": {
+      "tables": 2,
+      "confirms": 2,
+      "fonts": 7,
+      "colours": 7,
+      "aliases": 7
+    },
+    "pages/DunningNoticesPage.tsx": {
+      "tables": 1,
+      "fonts": 3,
+      "colours": 2,
+      "aliases": 5
+    },
+    "pages/MietkontoPage.tsx": {
+      "tables": 3,
+      "fonts": 9,
+      "colours": 4,
+      "palette": 1,
+      "aliases": 9
+    },
+    "pages/OpenItemsPage.tsx": {
+      "tables": 1,
+      "fonts": 4,
+      "colours": 3,
+      "aliases": 5
+    },
+    "pages/PaymentDetailPage.tsx": {
+      "tables": 1,
+      "confirms": 3,
+      "months": 1,
+      "fonts": 1,
+      "colours": 11,
+      "aliases": 1
+    },
+    "pages/PaymentsPage.tsx": {
+      "tables": 1,
+      "months": 1,
+      "fonts": 1,
+      "colours": 2,
+      "aliases": 1
+    }
+  }
 }
