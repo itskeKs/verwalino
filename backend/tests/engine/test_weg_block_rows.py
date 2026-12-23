@@ -474,6 +474,28 @@ def test_b26_paid_only_take_back_of_guard_row_l01():
     ]
 
 
+def test_planned_rows_outside_the_period_or_scope_have_no_block():
+    from app.services.reserve_ledger_service import _planned_for_blocks
+    from types import SimpleNamespace
+    w = Blocks()
+    w.pay(50)
+    inputs = w.inputs(2026)
+    plan = SimpleNamespace(period_start=date(2026, 1, 1), period_end=date(2027, 1, 1), monthly_due_day=5)
+    rows = [dict(unit_id=str(U2), date="2026-01-01", amount="10.00"),
+            dict(unit_id=str(U2), date="2027-01-01", amount="10.00"),
+            dict(unit_id=str(ua.uuid.UUID(int=42)), date="2026-01-01", amount="10.00")]
+    result = _planned_for_blocks(rows, inputs, plan, None)
+    assert [(p.unit_id, p.day, p.due, p.amount) for p in result] == [(U2, date(2026, 1, 1), date(2026, 1, 5), D(10))]
+    w.inputs = lambda year: replace(inputs, planned=result, soll={})
+    assert w.fin().blocks[BC].planned_reserve == 10
+    from app.engine.payment_blocks import Planned
+    invalid = Planned(U2, date(2027, 1, 1), D(10))
+    w.inputs = lambda year: replace(inputs, planned=(invalid,))
+    with pytest.raises(UnitOwnersUnknown) as exc:
+        w.fin()
+    assert (exc.value.unit_id, exc.value.day) == (invalid.unit_id, invalid.day)
+
+
 def test_remainder_with_only_older_holders_names_the_older_statement():
     from app.engine.payment_blocks import RecordPart
     from app.engine.payment_record import RecordEntry, _block_entries

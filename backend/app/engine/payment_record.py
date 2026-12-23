@@ -69,7 +69,7 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 
-from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, block_of_month, spread
+from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, UnitOwnersUnknown, block_of_month, spread
 from app.engine.unit_account import Block, _held_around, block_of, claim_days, credit_block
 from app.engine.payment_placement import (
     BLOCKS_FROM, at_least, R6, REMAINDER, RecordRefusal,
@@ -909,8 +909,18 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
             b = block_of_month(history[u], u, charge)
             months[u, charge.period_year, charge.period_month] = b
             soll[b] += charge.amount
-    for u, day, amount in inputs.planned:
-        planned[months[u, day.year, day.month]] += amount
+    for row in inputs.planned:
+        u, day, amount = row.unit_id, row.day, row.amount
+        month = day.year, day.month
+        if u not in inputs.scope_units or not (inputs.start.year, inputs.start.month) <= month <= (inputs.end.year, inputs.end.month):
+            raise UnitOwnersUnknown(u, day)
+        b = months.get((u, *month))
+        if b is None:
+            due = row.due or day
+            b = block_of(history[u], u, due)
+            if b is None:
+                raise UnitOwnersUnknown(u, due)
+        planned[b] += amount
 
     others = placement.others()
     older_statements = [x for x in others if not x.blocked]

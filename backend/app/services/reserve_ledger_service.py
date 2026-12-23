@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
+from app.engine.fristen import owner_installment_due_date
 from app.engine.payment_blocks import Planned
 from app.engine.payment_placement import PLACED_FROM, RecordRefusal, engine_version
 from app.engine.payment_refusals import refusal_detail
@@ -42,6 +43,24 @@ CORRECTION_KIND_INVALID = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Sie kön
 # names them (#1178); `tests/test_correction_draft_ledger_message.py` pins the words here, in that sentence and in the panel.
 TAKE_BACK_LABEL = 'Korrektur zurücknehmen'
 REDUCE_LABEL = 'Korrektur ändern / löschen'
+
+
+def _planned_for_blocks(rows, blocks, plan, federal_state):
+    """Keep the plan's instalments in this statement's months and scope.
+
+    The planned cell's display date may precede the Hausgeld due date. Even a
+    cell of a zero-Soll unit belongs with the owners on that same due date.
+    """
+    planned = []
+    for row in rows:
+        unit, day = uuid.UUID(row['unit_id']), date.fromisoformat(row['date'])
+        month = day.year, day.month
+        if unit not in blocks.scope_units or not (blocks.start.year, blocks.start.month) <= month <= (blocks.end.year, blocks.end.month):
+            continue
+        due = owner_installment_due_date(*month, plan.monthly_due_day, plan_start=plan.period_start,
+                                         plan_end=plan.period_end, federal_state=federal_state)
+        planned.append(Planned(unit, day, Decimal(row['amount']), due))
+    return tuple(planned)
 
 
 class CorrectionEntries(NamedTuple):
@@ -411,14 +430,15 @@ class ReserveLedgerService:
         if rows is None:
             if blocks is None:
                 return None, None
-            rows = await self.repo.plan_rows(plan)
+            rows = await self.repo.plan_rows(plan) if plan else []
             _, compatible, _ = await self._history(run)
             history = [r for r, _ in compatible if r.period_end < run.period_start]
             payments = await self.repo.payments(run, min((r.period_start for r in history), default=run.period_start))
             assignments = {e.payment_id: e for e in await self.repo.entries(run) if e.component == 'CONTRIBUTION' and e.payment_id}
         if blocks is None:
             return await self._draft_lam(run, plan, payments, assignments, history), None
-        planned = tuple(Planned(uuid.UUID(r['unit_id']), date.fromisoformat(r['date']), Decimal(r['amount'])) for r in rows)
+        prop = (await service._owner_plan_inputs(plan))[2] if plan else None
+        planned = _planned_for_blocks(rows, blocks, plan, prop.federal_state if prop else None)
         return await self._draft_lam(run, plan, payments, assignments, history, replace(blocks, planned=planned))
 
     async def _record(self, run, scope_id, plan, rows, payments, assignments, history):

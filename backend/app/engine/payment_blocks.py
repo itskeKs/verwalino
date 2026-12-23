@@ -48,6 +48,7 @@ class Planned(NamedTuple):
     unit_id: UUID
     day: date
     amount: Decimal
+    due: date | None = None
 
 
 @dataclass(frozen=True)

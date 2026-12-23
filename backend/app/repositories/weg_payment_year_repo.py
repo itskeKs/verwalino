@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.engine.payment_placement import (
     BLOCKS_FROM, BY_VALUE_DATE_FROM, PLACED_FROM, Ledger, RecordRefusal, Statement, at_least, engine_version,
 )
-from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown
+from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, UnitOwnersUnknown
 from app.engine.unit_account import Block
 from app.engine.payment_record import PaymentRecord, RecordEntry, build_payment_record
 from app.engine.payment_refusals import refusal_detail
@@ -256,6 +256,12 @@ class WegPaymentYearRepository:
             raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
                 f"Die Zahlung vom {payment.value_date:%d.%m.%Y} über {amount} € von {name or 'unbekannt'} lässt sich keiner "
                 "Einheit dieser Abrechnung zuordnen. Bitte stornieren Sie die Zahlung und buchen Sie sie mit ihrer Einheit neu."}) from None
+        except UnitOwnersUnknown as error:
+            number = await self._session.scalar(text(
+                "SELECT number FROM unit WHERE organization_id=:org AND id=:unit"),
+                {"org": self._org_id, "unit": error.unit_id})
+            raise HTTPException(422, {"code": "weg_unit_owners_unknown", "message":
+                f"Für Einheit {number} sind die Eigentümer am {error.day:%d.%m.%Y} nicht bekannt."}) from None
         except RecordRefusal as refusal:
             draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
             raise HTTPException(422, refusal_detail(refusal, draft, refused_type)) from None
