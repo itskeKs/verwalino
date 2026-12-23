@@ -280,3 +280,8 @@ Feature: Organization isolation
     Given a hosted signup's legal document assent belongs to Verwaltung Alpha
     When a clerk of Verwaltung Alpha asks for the legal document assents
     Then the clerk is refused and the administrator still sees the assents
+
+  Scenario: Another organization cannot preview or finalize linked tenant corrections
+    Given two tenant correction drafts belong to Verwaltung Alpha
+    When Verwaltung Beta tries to preview and finalize the group of corrections
+    Then the corrections look missing and both Alpha drafts are unchanged

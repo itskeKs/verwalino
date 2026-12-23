@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Mietkonto page -- Soll/Ist/Saldo + offene Posten per lease or unit.
@@ -251,7 +252,11 @@ export function MietkontoPage() {
       {/* Selection form */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Kontoauszug abrufen</h2>
-        <fieldset disabled={querying} className="select-caption-grid form-grid [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={() => { setResult(null); setError(null); }}>
+        <fieldset disabled={querying} className="select-caption-grid form-grid [&>*]:min-w-0 [&_input]:min-w-0 [&_.ui-select]:min-w-0" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} onChangeCapture={event => {
+          if ((event.target as Element).closest(".ui-date-calendar")) return;
+          setResult(null);
+          setError(null);
+        }}>
           <label>
             Ansicht
             <Select
@@ -339,8 +344,7 @@ export function MietkontoPage() {
           {!result && noPlanNote}
           <label>
             Zeitraum von *
-            <input
-              type="date"
+            <DateField
               required
               value={periodStart}
               onChange={(e) => setPeriodStart(e.target.value)}
@@ -348,8 +352,7 @@ export function MietkontoPage() {
           </label>
           <label>
             Zeitraum bis *
-            <input
-              type="date"
+            <DateField
               required
               value={periodEnd}
               onChange={(e) => setPeriodEnd(e.target.value)}
@@ -358,7 +361,7 @@ export function MietkontoPage() {
 
           <label>
             Fällig am *
-            <input type="date" required value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+            <DateField required value={asOf} onChange={(e) => setAsOf(e.target.value)} />
           </label>
 
           <div className="form-actions">

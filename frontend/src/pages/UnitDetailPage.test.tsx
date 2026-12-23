@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -604,7 +605,7 @@ it.each([["2026-01-01", "2026-01-02"], ["2026-02-28", "2026-03-01"], ["2026-12-3
 it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PATCH failure %s and retries", async status => {
   ownershipSetup(); failure = status; show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
   expect(await within(screen.getByRole("dialog")).findByRole("alert")).toBeVisible();
-  expect(screen.getByLabelText("Letzter Eigentumstag", { exact: true })).toHaveValue("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
+  expect(dateValue(screen.getByLabelText("Letzter Eigentumstag", { exact: true }))).toBe("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
   failure = null; endOwnership(); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()).toHaveLength(2);
   expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");

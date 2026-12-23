@@ -4,8 +4,8 @@ Feature: Dunning level and fee of an owner's Hausgeld across WEGs
   and the payments of its own WEG. An owner with a unit in two WEGs gets a reminder for the first
   notice of the unit in the second WEG, whatever was demanded or paid for the unit in the first.
   The fee of a notice for a unit is the one that the owners of its WEG resolved for its level, with
-  the date of the resolution; a WEG that holds none charges 0.00, whatever the organization
-  charges tenants.
+  the date of the resolution. A WEG that holds no fee in force on the reference date charges
+  0.00, whatever the organization charges tenants. A resolution dated in the future cannot be held.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
@@ -29,6 +29,23 @@ Feature: Dunning level and fee of an owner's Hausgeld across WEGs
     When the manager creates a notice for Anna's unit in Gartenstraße 5 for the Hausgeld of March 2026 as of 25 March 2026
     Then the notice is a level 2 dunning with 5.00 fee and 405.00 total
     And the notice names the fee resolution of 12 March 2026
+
+  Scenario: A notice before the resolution date charges no held fee
+    Given the owners of Gartenstraße 5 resolved a fee of 5.00 euros for level 1 on 1 December 2026
+    When the manager creates a notice for Anna's unit in Gartenstraße 5 for the Hausgeld of March 2026 as of 16 June 2026
+    Then the notice is a level 1 reminder with 0.00 fee and 400.00 total
+    And the notice names no fee resolution
+
+  Scenario: A notice after the resolution date charges the held fee
+    Given the owners of Gartenstraße 5 resolved a fee of 5.00 euros for level 1 on 1 December 2026
+    When the manager creates a notice for Anna's unit in Gartenstraße 5 for the Hausgeld of March 2026 as of 5 December 2026
+    Then the notice is a level 1 reminder with 5.00 fee and 405.00 total
+    And the notice names the fee resolution of 1 December 2026
+
+  Scenario: A fee cannot be held with a resolution date in the future
+    When the administrator holds a fee of 5.00 euros for level 1 of Gartenstraße 5 resolved on 1 January 2099
+    Then the held fee is refused with "Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen."
+    And Gartenstraße 5 holds no reminder fee
 
   Scenario: The fee of one WEG is not charged in the other WEG
     Given the owners of Gartenstraße 5 resolved a fee of 5.00 euros for level 2 on 12 March 2026

@@ -17,6 +17,7 @@ const nativeDialogs = {
   "../components/declarations/ApprovalSummary.tsx": "Declaration review restores its own focus and has tests.",
 };
 const inlineDialogs = {
+  "../components/ui/date-field.tsx": "Anchored calendar dialog manages its own grid focus, Tab cycle and restoration.",
   "../components/PreviousPlan.tsx": "The inline confirmation needs a page-specific target (#1472).",
   "../components/DunningBatch.tsx": "The inline confirmation needs a page-specific target (#1472).",
 };

@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 /**
  * "Hausgeld buchen" on a finalized economic plan: one row per month of one unit (#1126), built by the server from the
@@ -271,7 +272,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
                                     aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "0.9rem" }}
                                     onChange={e => update(key, { amount: e.target.value })} />
-                                  <input type="date" aria-label={`Wertstellung ${label}`} value={entry.value_date}
+                                  <DateField aria-label={`Wertstellung ${label}`} value={entry.value_date}
                                     aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "9.25rem", fontSize: "0.9rem" }}
                                     onChange={e => update(key, { value_date: e.target.value })} />
                                 </div>

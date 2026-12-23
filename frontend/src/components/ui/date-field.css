@@ -1,0 +1,157 @@
+.ui-date {
+  position: relative;
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+  vertical-align: middle;
+  --date-icon-hit-width: var(--date-icon-width);
+}
+
+.ui-date-time { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+
+.ui-date-entry {
+  position: relative;
+  /* Keep the input in normal flow so its display matches the caller's styling. */
+  display: block;
+  min-width: 0;
+}
+
+.ui-date-entry > input { width: 100%; vertical-align: top; }
+
+.ui-date > .ui-date-carrier {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+}
+
+.ui-date button.ui-date-icon {
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  min-height: 0;
+  min-width: 0;
+  height: auto;
+  width: var(--date-icon-hit-width);
+  font-size: var(--date-icon-font);
+  padding: 0 var(--date-icon-padding) 0 0;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  margin: 0;
+  border-radius: 0 var(--date-icon-radius) var(--date-icon-radius) 0;
+  color: hsl(var(--muted-foreground));
+  background-color: transparent;
+}
+
+.ui-date button.ui-date-icon:not(:disabled):is(:hover, :active),
+.ui-date[data-open="true"] button.ui-date-icon {
+  background-color: hsl(var(--accent));
+}
+.today .ui-date button.ui-date-icon:not(:disabled):is(:hover, :active),
+.today .ui-date[data-open="true"] button.ui-date-icon { background-color: var(--today-selection); }
+.ui-date[data-open="true"] .ui-date-icon { color: hsl(var(--ring)); }
+.ui-date button.ui-date-icon:disabled { opacity: .5; cursor: not-allowed; }
+.ui-date[data-open="true"] .ui-date-entry > input { border-color: hsl(var(--ring)); transition-property: box-shadow; }
+.ui-date[data-open] input[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
+.ui-date-error { grid-column: 1 / -1; width: 0; min-width: 100%; }
+
+.ui-date-calendar {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 8px;
+  z-index: 60;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid hsl(var(--ui-input));
+  border-radius: calc(var(--radius) - 4px);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font: inherit;
+  box-shadow: 0 6px 12px hsl(var(--foreground) / .16);
+  pointer-events: auto;
+}
+
+.ui-date-header {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1.58fr) minmax(0, 1fr) 36px;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ui-date-header > .ui-select { grid-template-columns: minmax(0, 1fr); }
+.ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger { padding-inline: 5px; gap: 4px; }
+
+.ui-date-calendar button.ui-date-nav {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: hsl(var(--accent)); }
+.today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: var(--today-selection); }
+.ui-date-calendar button.ui-date-nav:disabled { opacity: .5; cursor: not-allowed; }
+.today .ui-date-calendar button.ui-date-nav { border-radius: 0; }
+
+.ui-date-calendar table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.ui-date-calendar table th {
+  font-size: .75rem;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  text-align: center;
+  padding: 8px 0 4px;
+  border: 0;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.ui-date-calendar table tbody tr:hover { background: transparent; }
+.ui-date-calendar table td {
+  height: 40px;
+  padding: 0;
+  text-align: center;
+  border: 0;
+}
+.ui-date-day { cursor: pointer; }
+.ui-date-day:not([aria-disabled="true"]):is(:hover, :active) { background: hsl(var(--accent)); }
+.today .ui-date-day:not([aria-disabled="true"]):is(:hover, :active) { background: var(--today-selection); }
+.ui-date-day[aria-current="date"] { box-shadow: inset 0 0 0 1px hsl(var(--foreground)); }
+.ui-date-day[aria-selected="true"],
+.ui-date-day[aria-selected="true"]:is(:hover, :active),
+.today .ui-date-day[aria-selected="true"]:is(:hover, :active) {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-weight: 600;
+}
+.ui-date-day[aria-selected="true"][aria-current="date"] { box-shadow: inset 0 0 0 1px hsl(var(--primary-foreground)); }
+.ui-date-day[aria-disabled="true"] { color: hsl(var(--muted-foreground)); cursor: not-allowed; }
+.ui-date-day:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: -3px; }
+.ui-date-day[aria-selected="true"]:focus-visible { outline-color: hsl(var(--primary-foreground)); }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .ui-date { --date-icon-hit-width: max(44px, var(--date-icon-width)); }
+}
+
+@media (pointer: coarse) {
+  .ui-date-calendar table td { height: 44px; }
+  .ui-date-header { grid-template-columns: 44px minmax(0, 1.58fr) minmax(0, 1fr) 44px; }
+  .ui-date-calendar button.ui-date-nav { min-height: 44px; }
+}
+
+/* Pressed is hover plus a darker tone, so the two states differ on every control. */
+.ui-date button.ui-date-icon:not(:disabled):active,
+.ui-date-calendar button:not(:disabled):active,
+.ui-date-day:not([aria-disabled="true"]):active { filter: brightness(.9); }

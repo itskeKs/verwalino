@@ -20,6 +20,8 @@ import { ApiError } from "../api/client";
 vi.mock("../api/endpoints", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api/endpoints")>(),
   getSettlement: vi.fn(),
+  listSettlements: vi.fn().mockResolvedValue([]),
+  previewSettlementCorrectionGroup: vi.fn(), finalizeSettlementCorrectionGroup: vi.fn(),
   getConsumptionSuggestions: vi.fn().mockResolvedValue([{ unit_id: "unit-1", unit_label: "1", consumption: null, meter_id: null, start_reading: null, end_reading: null, reason: "Handeingabe erforderlich." }]),
   listProperties: vi.fn().mockResolvedValue([]),
   listLeases: vi.fn().mockResolvedValue([]),
@@ -1264,4 +1266,81 @@ it("labels the cost and summary tables, closes open evidence on recalculation an
   expect(await within(preview).findByText("Vorschau neu")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Kostenposition und Beleg" })).toBeNull();
   expect(within(preview).getByRole("heading", { name: "Kostenaufstellung" })).toHaveFocus();
+});
+
+it.each([
+  ["correction", "CLERK", true],
+  ["consumption-blocked", "CLERK", true],
+  ["first", "CLERK", false],
+  ["finalized", "CLERK", false],
+  ["correction", "READER", false],
+  ["alone", "OWNER_ADMIN", false],
+  ["WEG", "OWNER_ADMIN", false],
+] as const)("offers joint finalization on a %s statement for %s only when eligible", async (kind, role, visible) => {
+  const run: SettlementRun = { ...finalized, status: kind === "finalized" ? "finalized" : "draft",
+    run_type: kind === "WEG" ? "WEG" : "BK_MIETER" };
+  vi.mocked(api.getSettlement).mockResolvedValue(run);
+  const cost = createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG" });
+  const extras = { manual_amounts: [{ cost_entry_id: cost.id, unit_id: run.unit_id!, amount: "80.00" }],
+    external_amounts: [], unit_metrics: [] };
+  const costs = [cost];
+  if (kind === "consumption-blocked") {
+    costs.push(createCostEntry({ id: "metered", tenant_distribution_key: "VERBRAUCH" }));
+    vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(403, "Zählerbasis gesperrt"));
+  }
+  vi.mocked(api.listCostEntries).mockResolvedValue(costs);
+  vi.mocked(api.listSettlements).mockResolvedValue([
+    run, { ...finalized, id: "original", extra_inputs: extras, superseded_by_id: kind === "first" ? null : run.id },
+    { ...run, id: "second", period_start: kind === "alone" ? "2027-01-01" : run.period_start },
+    { ...finalized, id: "previous", extra_inputs: kind === "alone" ? undefined : extras, superseded_by_id: "second" },
+  ]);
+  showProposal(role);
+  await screen.findByLabelText("Abrechnungskontext");
+  const button = { name: "Korrekturen gemeinsam finalisieren" };
+  if (visible) {
+    const group = await screen.findByRole("button", button);
+    expect(group).toBeVisible();
+    if (kind === "consumption-blocked") {
+      expect(group).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Finalisieren" })).toBeDisabled();
+    }
+  } else expect(screen.queryByRole("button", button)).toBeNull();
+});
+
+it("describes a pending correction without claiming replacement", async () => {
+  vi.mocked(api.getSettlement).mockResolvedValueOnce({ ...finalized, superseded_by_id: "next" })
+    .mockResolvedValueOnce({ ...finalized, id: "next", status: "draft" });
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  expect(await screen.findByText(/vorbereitet\./)).toBeVisible();
+  expect(screen.queryByText(/wurde ersetzt/)).toBeNull();
+});
+
+it("distinguishes cost versions and clears a previous refusal after joint success", async () => {
+  const old = createCostEntry({ id: "old", tenant_distribution_key: "MANUELLER_BETRAG", counted_entry_id: "new", superseded_by_id: "new" });
+  const cost = { ...old, id: "new", superseded_by_id: null };
+  const extra_inputs = { manual_amounts: [{ cost_entry_id: "new", unit_id: "unit-1", amount: "80.00" }], external_amounts: [], unit_metrics: [] };
+  const run = { ...finalized, period_start: old.service_period_from, period_end: old.service_period_to, status: "draft" as const, extra_inputs };
+  vi.mocked(api.getSettlement).mockResolvedValueOnce(run).mockResolvedValue(finalized);
+  vi.mocked(api.listCostEntries).mockResolvedValue([old, cost]);
+  vi.mocked(api.listCostCategories).mockResolvedValue([{ id: "category-1", code: "GARTENPFLEGE", label: "Gartenpflege" } as Awaited<ReturnType<typeof api.listCostCategories>>[number]]);
+  vi.mocked(api.listSettlements).mockResolvedValue([run, { ...run, id: "second" },
+    ...[run.id, "second"].map(id => ({ ...finalized, id: "old-" + id, superseded_by_id: id, extra_inputs }))]);
+  vi.mocked(api.computeSettlement).mockRejectedValueOnce(new ApiError(422, "Früherer Fehler", "manual_amount_differs_across_statements"));
+  const members = [run.id, "second"].map(run_id => ({ run_id, total_cost: "40.00", balance: "40.00" }));
+  vi.mocked(api.previewSettlementCorrectionGroup).mockResolvedValue({ members, preview_digest: "digest" });
+  vi.mocked(api.finalizeSettlementCorrectionGroup).mockResolvedValue({ members });
+  showProposal();
+  fireEvent.click(await screen.findByText("Strukturierte Eingaben anzeigen"));
+  expect(await screen.findByLabelText("Gartenpflege (bisher)")).toBeVisible();
+  expect(screen.getByLabelText("Gartenpflege (korrigiert)")).toBeVisible();
+  fireEvent.click(screen.getByText("Berechnen"));
+  await screen.findByText(/Früherer Fehler/);
+  fireEvent.click(await screen.findByText("Korrekturen gemeinsam finalisieren"));
+  expect(screen.getAllByLabelText("Manueller Betrag · Gartenpflege (korrigiert)")[0]).toHaveAttribute("placeholder", "0,00");
+  fireEvent.click(screen.getByText("Gemeinsam prüfen"));
+  await waitFor(() => expect(screen.getByText("Gemeinsam finalisieren")).toBeEnabled());
+  fireEvent.click(screen.getByText("Gemeinsam finalisieren"));
+  await screen.findByText("2 Korrekturen finalisiert.");
+  expect(screen.queryByText(/Früherer Fehler/)).toBeNull();
 });

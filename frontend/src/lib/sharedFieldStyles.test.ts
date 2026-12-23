@@ -13,6 +13,11 @@ const field = /(?:^|[\s,(>+~])(?:input|\.ui-select-trigger|\.ui-select-carrier)(
 // Native-only control types, ancestor queries and the
 // implementation of the custom select itself are deliberate exceptions.
 const exceptions: Record<string, string> = {
+  '../components/ui/date-field.css | .ui-date-entry > :is(input, .ui-date-icon)': 'Overlay the opener on the date textbox.',
+  '../components/ui/date-field.css | .ui-date-entry > input': 'Fill the date entry track.',
+  '../components/ui/date-field.css | .ui-date[data-open="true"] .ui-date-entry > input': 'Open date border.',
+  '../components/ui/date-field.css | .ui-date[data-open] input[aria-invalid="true"]': 'Date and time validation border.',
+  '../components/ui/date-field.css | .ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger': 'Compact month and year controls.',
   '../index.css | input[type="checkbox"]': 'Native checkbox accent.',
   '../index.css | input[type="radio"]': 'Native radio accent.',
   '../index.css | .theme-option:has(input:checked)': 'The card containing the chosen radio.',

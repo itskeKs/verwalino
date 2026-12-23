@@ -983,6 +983,50 @@ Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
 here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
 {Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
 
+While a correction is in draft, the original says „Für diese Abrechnung wird eine
+Korrekturabrechnung vorbereitet.“ The first writable correction links to the other finalized
+statement when saved manual amounts identify the same flat and cost for a different lease
+in the same mandate. The muted hint takes its own full row below the actions, separated by
+the standard 0.5rem gap. Its link wraps within the sentence, keeping the final period on
+the last line. A conflicting manual amount names the amount already entered for this unit
+and service period. For the same cost version, use that amount. When the other finalized
+statement uses an earlier version, correct both via „Korrekturen gemeinsam finalisieren“.
+A missing manual allocation prompts for the amounts of the relevant units.
+
+For a writable tenant correction with another correction connected by saved direct cost
+inputs in the same property and mandate,
+„Korrekturen gemeinsam finalisieren“ opens a scrollable dialog with a 16 px minimum viewport
+inset. It says „Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die
+bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die
+zuletzt gespeicherte Berechnung der jeweiligen Korrektur.“ The GoBD notice above follows.
+The current tenant, unit and period come first, with up to nine other connected drafts.
+A notice reports a larger connected set. The server checks actual accounting-scope membership.
+Other rows offer „Entfernen“ and then „Rückgängig“, preserving edits and requiring a new preview.
+Direct costs use „Manueller Betrag“ or „Externe Abrechnung“ and the cost name once.
+Structured inputs distinguish „(bisher)“ and „(korrigiert)“. Joint inputs use „0,00“ as the
+format hint. The title and 44 px close control share a center line. Paragraphs, tenant labels,
+equal-width fields and comparison text start at the same left edge. Separators sit below
+each tenant. A removed statement and „Rückgängig“ share a vertical center line on desktop.
+At 360 px both removal and undo stack below their content, and all three comparison cells
+share one left edge. The „Neu“ column including
+its heading and secondary button and close hovers use the green-grey panel tint. Pressed
+buttons darken and disabled buttons retain their resting colors inside the dialog only.
+Billable direct amounts are required, including an explicit zero. External charges show their saved dates
+or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
+„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
+Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
+The group action follows the same consumption and heating readiness as „Finalisieren“.
+During a request the inputs and actions are disabled. A missing-amount refusal marks each
+blank field with its own message. Other refusals appear once above the members. The dialog uses German text selected by HTTP status and refusal code.
+For an unknown or missing code it shows „Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.“
+The dialog marks the rejected amount input when the response identifies it. Success clears earlier single-run errors and shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
+link per member.
+
+| Joint correction | 1280 px | 360 px |
+| --- | --- | --- |
+| Before, correction draft of the first tenant with its hint line and „Korrekturen gemeinsam finalisieren“ beside „Finalisieren“ (on its own line at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/before-1280.png) | [360 px](docs/assets/design/settlement-correction-group/before-360.png) |
+| Joint comparison after „Gemeinsam prüfen“: 49,59 € and 50,41 € become 39,67 € and 40,33 € (dialog scrolled to the comparison at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
+
 Readers can review saved results and evidence. Creation, editing, calculation,
 preview, finalization and correction controls are hidden for them. A missing
 prerequisite can disable an available action. For an unassigned account or
@@ -1317,6 +1361,60 @@ einem Eigentümer.”
 |---|---|---|
 | Before (generic error) | [Desktop](docs/assets/design/payment-counterparty/before-1280.png) | [Phone](docs/assets/design/payment-counterparty/before-360.png) |
 | After (rent counterparty error) | [Desktop](docs/assets/design/payment-counterparty/after-1280.png) | [Phone](docs/assets/design/payment-counterparty/after-360.png) |
+
+### Shared date field (#1476)
+
+Use `DateField` for a calendar date and `DateTimeField` for a local date and
+time. The first placements are Tasks, Mietkonto, meeting creation, ending
+ownership, Hausgeld booking and Teamrechte. Other native fields remain on
+the counted migration lists. The labelled textbox receives the focus ref.
+Use the same opt-in stacked captions as the shared select, with an 8 px gap.
+Inline captions keep their fields in the text flow, and stacked captions and
+block-styled fields keep their block layout. Pass `inputClassName` in kit dialogs.
+The calendar icon sits at the text inset and fills the end of the field, with a
+hit width of at least 44 px on narrow screens and coarse pointers. Read-only fields omit it.
+
+Type or paste a German date with dots or commas, four, six or eight digits,
+or an ISO date. Missing years use the current Berlin year. Two-digit years
+span 79 years back through 20 years ahead. Valid dates with four-digit years
+and clears update the hidden native carrier immediately. Blur, Enter and
+opening the calendar commit shorter forms and normalize the display.
+Invalid text stays editable. The carrier owns form submission, constraints
+and change events. A separate numeric text field accepts local time as
+`14:05`, `14.05`, `1405`, `9:05` or `14`. Both parts are needed once entry starts.
+
+The field has one Tab stop. Tap the text for numeric entry or use the icon
+or Alt+↓ for „Datum wählen“. The calendar uses the shared popup surface,
+8 px gap and viewport margins. It flips above or shifts over the field
+when necessary. The six Monday-first rows use 40 px cells (44 px on coarse
+pointers), empty adjacent-month cells, muted disabled dates, an inset line
+for today and primary fill for the selection. Hover fills the cell; pressed darkens the
+hover tone on days, arrows, month, year and the calendar icon. The
+3 px keyboard outline sits inside it and uses the selected ink on primary.
+The calendar is 298 px wide, or 326 px on coarse pointers. Its height is limited
+to the viewport minus the 8 px margins. On short screens it scrolls internally
+and reveals the keyboard-focused day or header control without scrolling the page.
+
+Arrow keys move a day or week, Home and End go to Monday and Sunday,
+Page Up and Page Down move a month (Shift for a year). Navigation stops
+at the bounds. Tab cycles through the header controls and grid. Enter or
+Space chooses the day. Escape returns to the field without changing the
+date and leaves the parent dialog open.
+
+Captures of the running product with synthetic data in Chromium, the
+browser clock set to 22 March 2027. The phone viewport uses touch emulation.
+
+| State | Desktop | Phone |
+|---|---|---|
+| Closed, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/closed-1280.png) | [360](docs/assets/design/date-field/closed-360.png) |
+| Keyboard focus, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/focus-1280.png) | [360](docs/assets/design/date-field/focus-360.png) |
+| „Bereich anlegen“, „Gültig bis“: chosen date, today, hover, keyboard focus and dates before „Gültig ab“ disabled | [1280](docs/assets/design/date-field/open-1280.png) | [360](docs/assets/design/date-field/open-360.png) |
+| Invalid entry, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/invalid-1280.png) | [360](docs/assets/design/date-field/invalid-360.png) |
+| Required on submit, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/required-1280.png) | [360](docs/assets/design/date-field/required-360.png) |
+| Task dialog „Aufgabe anlegen“ | [1280](docs/assets/design/date-field/task-1280.png) | [360](docs/assets/design/date-field/task-360.png) |
+| „Hausgeld buchen“ table, value date of one month | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
+| Mietkonto in the green look | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
+| „Teamfreigabe erteilen“, date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
 
 ### Payment account type warning (#1347)
 
@@ -1884,8 +1982,11 @@ Eigentümerbeschlusses angeben.“; a negative or three-decimal amount is refuse
 Stufe 2: Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.“ (the API
 answers the same case with „Mahngebühr Stufe 2: Bitte einen Betrag ab 0,00 € mit höchstens zwei
 Nachkommastellen eingeben.“), and a held fee cannot be emptied, only changed: „Stufe 2: Eine hinterlegte
-Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ Errors are `role="alert"` and keep
-what was typed. The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
+Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ For a future resolution date, the server
+returns a message naming the field (#1191), for example
+„Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.“
+The card shows this and other errors in its `role="alert"` line and keeps what was typed.
+The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
 on the notice page and in the PDF; every other notice keeps „Mahngebühr“ (page) and „Mahngebühr (Stufe n)“
 (PDF).
 
@@ -2121,7 +2222,8 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `badge.tsx` | `Badge`, `BadgeTone` | tone `default`, `primary`, `success`, `warning`, `destructive`, `info`, `outline` | A short status or type label. `primary` = category/type (WEG), `success` = done/confirmed, `warning` = needs attention/due, `destructive` = overdue/rejected, `info` = neutral note, `default` = neutral, `outline` = unmapped raw value. Legacy twin: `.badge` + modifier. |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | none; compose | Every panel. A table card uses `CardContent className="p-0"` with edge cells `pl-5`/`pr-5`. Legacy twin: `.card` with an `h2`. |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (+ `DialogPortal`, `DialogOverlay`) | none | Short focused tasks and confirmations on Radix: focus trap, Esc, built-in close "Schließen". Max width 32 rem, full width on phones. |
-| `input.tsx` | `Input` (forwardRef) | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
+| `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection. |
+| `input.tsx` | `Input` (forwardRef), `inputClassName` | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
 | `label.tsx` | `Label` (forwardRef) | none; `text-sm font-medium` | `Label htmlFor` + `Input id` in a `grid gap-2`. |
 
 Kit adoption today, counted as non-test files with runtime imports (excluding type-only
@@ -2232,7 +2334,8 @@ imports and on a design token nothing reads.
   click are blocked while the request runs), `AttachmentsPanel.tsx` (archive with reason), `Topbar.tsx`
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
-  `DunningBatch.tsx`), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
+  `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
+  and focus restoration), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
   New code uses `ui/dialog.tsx`.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
@@ -2245,8 +2348,8 @@ imports and on a design token nothing reads.
   outcomes in `role="status"` lines. `DeclarationImportPage.tsx` shows the form for a draft only; a started
   import has its own status page without a progress bar (see "Declaration import: status page of a
   started import").
-- **Money and date fields.** Date: `<input type="date">` (63 uses), value ISO `YYYY-MM-DD`, the browser
-  shows its locale format. Money: `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
+- **Money and date fields.** Use the [shared date field](#shared-date-field-1476) for German display and ISO values.
+  Use `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
   user types `1234,56`, `1.234,56` or `1234.56` and `parseGermanAmount` in `lib/germanAmount.ts` turns it into
   the decimal string `1234.56` (see "German amounts in the money forms"). The API carries money as decimal
   strings: no floats.
@@ -2303,6 +2406,18 @@ Hide write actions for `READ_ONLY`. Admin-only pages say "Zugriff nur für Inhab
 admin-only nav group.
 
 ## Copy and formats
+
+### Date field feedback
+
+Link the alert under the field with `aria-describedby`. Show the required
+message on refused submission and format or range errors on commit. Insert
+the actual bounds in the two range messages.
+
+- „Bitte geben Sie ein Datum ein.“
+- „Bitte geben Sie ein gültiges Datum im Format TT.MM.JJJJ ein.“
+- „Bitte geben Sie ein Datum ab dem 15.01.2026 ein.“
+- „Bitte geben Sie ein Datum bis zum 31.12.2026 ein.“
+- „Bitte geben Sie eine Uhrzeit im Format HH:MM ein.“
 
 ### Tone and wording
 
@@ -2461,6 +2576,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
+| Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms
@@ -2683,8 +2799,8 @@ N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt 
 Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
 dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
 plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
-A payment that is more than a unit's claim is a credit row (green, no arrears label) that is not set off against
-another claim.
+A receipt missing either period field first covers eligible claims in due-date order. Only the remainder
+appears separately as a credit row (green, negative “Offen”, no arrears label). A named month stays fixed.
 Synthetic WEG „Gartenstraße 5“ (unit 2 of Bernd Brandt and Carla Brandt, 50 : 50, 40,00 EUR a month; unit 3 of Bernd
 Brandt, 20,00 EUR a month; plan 2026, due day 1), the Hausgeld of January paid by Bernd and Carla, 01.01.–31.03.2026; before = the account of the owner
 Bernd Brandt, after = the account of unit 2 (#1125):
@@ -4985,19 +5101,16 @@ unit's account still has open for the month: the unit's whole monthly amount (`4
 each owner), or the rest where payments already credited part of it (`20,00`). A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
 are not the booked ones) and is never sent. A month that is held by a Hausgeld payment that is still a draft (a draft holds a
-unit's month only where its payer owes that month for that unit, whether it names the unit or none: booked, it then counts for
-that month in the unit's account; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
+unit's month only where its payer owes that month for that unit, whether it names the unit or none; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
 when Carla is the payer; a draft of a payer who does not owe the month, such as a former owner's standing order that names the
 unit, holds nothing and the month stays bookable) shows the badge “Entwurf” (`badge--draft`; with
 “gebucht” side by side when both are true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ mit Monat buchen oder
-verwerfen” (one sentence, the same whether or not the draft names a month: a draft without a month booked as it is settles
-no month, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
+verwerfen” (one sentence, the same whether or not the draft names a month: an earlier claim can take the receipt first, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
 alone settles the month; at 360 px it wraps inside its cell); “Alle offenen Monate auswählen” skips it, and the server
 refuses it (409, `HAUSGELD_MONTH_DRAFT`) if it is sent anyway, shown as the alert of the form: “Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.”
 A draft that names no month (“Periode Jahr” and “Periode Monat” not both filled in) holds the month of its value date where its payer owes it, but
-booked as it is it settles no month: it is a position of its own in the unit's account and the month would be offered again at
-its full amount. The row of the month says “mit Monat” for that reason, and the refusal for such a draft does not send the user to book it; it says so and names what the
-page of the payment offers (“Bearbeiten” with “Monat” and “Jahr”, then “Buchen”; or discarding the draft): “Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
+booking it without a period repays open refunds first and then pays the oldest eligible claim. The refusal explains how to assign a month or discard the draft.
+“Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung gleicht die Zahlung zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
 A month whose due date falls in a gap of the ownership history
 shows the muted text “Eigentümer unbekannt” in place of the inputs, a disabled checkbox and no amount (it is
 not offered as 0,00); nobody can pay it, and “Alle offenen Monate auswählen” skips it. An amount of zero or less, more than two decimals or a
