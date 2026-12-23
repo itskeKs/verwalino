@@ -435,3 +435,13 @@ def test_n9_early_receipt_leaves_a_separate_credit():
     items = ledger(331, MARCH, [row(304, 400), row(320, -50)], display=True)
     check(items, {306: 400})
     credit(items, 350)
+
+
+def test_another_units_surplus_cannot_extend_refund_cover():
+    # Bernd owns both units. U3 still holds 500 extra after U2 loses its 500.
+    claims = {U2: [charge(303)], U3: [charge(303)]}
+    payments = [row(301, 900, month=3), row(310, -500), row(910, -500, month=3),
+                row(301, 900, month=3, unit=U3)]
+    items = ledger(1001, claims, payments, held=HELD)
+    check(items, {310: 500})
+    changes(items, 310, [(310, 500), (910, -500)])

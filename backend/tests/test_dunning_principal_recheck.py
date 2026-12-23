@@ -751,6 +751,19 @@ async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(ren
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
 
 
+async def test_another_leases_surplus_cannot_cover_a_refund_of_the_same_tenant(two_scopes):
+    ids = two_scopes
+    # The other lease pays 10,000 against 700 rent. February still owes 500 rent,
+    # 100 advance and the 50 refund, whichever account received that surplus.
+    await add_payments(ids, {'amount': '10000.00', 'lease': ids['excluded_lease'], 'month': 2,
+                             'value_date': date(2025, 2, 1)},
+                       {'amount': '50.00', 'direction': 'OUT', 'year': None, 'month': None,
+                        'value_date': date(2025, 2, 10)})
+    async with client(ids) as api:
+        draft = await prepare(api, ids, period=FEBRUARY)
+        assert draft['principal_amount'] == '650.00'
+
+
 async def test_a_scoped_tenant_refund_is_repaid_in_another_scope_after_its_period(two_scopes):
     ids = two_scopes
     # 2025 rent and advances hold 6200.00 open before the refund. January's 2026 rent is fully paid.
