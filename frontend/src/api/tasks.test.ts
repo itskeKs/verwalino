@@ -29,7 +29,7 @@ it.each([403, 404, 409, 422])("preserves ApiError %s", async status => {
   await expect(listTasks()).rejects.toBeInstanceOf(ApiError);
   await expect(updateTask("t", { completed: true })).rejects.toMatchObject({ status });
 });
-it("preserves network errors", async () => { fetchMock.mockRejectedValue(new TypeError("offline")); await expect(listTasks()).rejects.toThrow("offline"); });
+it("reports network failures with status zero", async () => { fetchMock.mockRejectedValue(new TypeError("offline")); await expect(listTasks()).rejects.toMatchObject({ status: 0, message: expect.stringContaining("Der Server ist nicht erreichbar.") }); });
 
 it("reads active assignees through the existing cursor-paginated organization directory", async () => {
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ items: [{ id: "a", display_name: "Anna", email: "anna@example.test", is_active: true }], next_cursor: "cursor&next" })))

@@ -174,7 +174,7 @@ it("confirms the second-factor reset in a dialog with real buttons and reports t
   const cancel = within(dialog).getByRole("button", { name: "Abbrechen" });
   // Both actions sit in the kit dialog footer (a flex row), not as bare text run together.
   expect(confirm.parentElement).toBe(cancel.parentElement);
-  expect(confirm.parentElement).toHaveClass("flex");
+  expect(confirm.parentElement).toHaveClass("actions", "dialog-footer");
   expect(cancel.parentElement?.tagName).toBe("DIV");
   await userEvent.click(cancel);
   expect(api.post).not.toHaveBeenCalled();

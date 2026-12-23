@@ -96,17 +96,20 @@ async function request<T>(
   options: RequestInit = {},
   responseType: "json" | "blob" | "download" = "json",
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  }).catch((error: unknown) => {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    });
+  } catch (error) {
     if (options.signal?.aborted || (typeof error === "object" && error !== null && "name" in error && error.name === "AbortError")) throw error;
     throw new ApiError(0, "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
-  });
+  }
 
   if (!res.ok) throw await responseError(res);
 

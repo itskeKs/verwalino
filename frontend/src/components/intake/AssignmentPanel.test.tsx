@@ -55,7 +55,9 @@ it('retains a stale draft until explicit adoption and never chooses a scope auto
   page(); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Zuordnung vorschlagen' })); await screen.findByText(/Bearbeitungsstand hat sich geändert/);
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('Original manuell gesichtet');
   expect(screen.getByRole('button', { name: 'Zuordnung vorschlagen' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' }));
+  const adopt = screen.getByRole('button', { name: 'Aktuelle Grundlage übernehmen' });
+  await waitFor(() => expect(adopt).toBeEnabled());
+  fireEvent.click(adopt);
   expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('');
 });
 

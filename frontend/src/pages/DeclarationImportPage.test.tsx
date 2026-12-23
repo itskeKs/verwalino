@@ -177,7 +177,7 @@ describe("declaration import API contract", () => {
 
     expect(onUpdate).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(error);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 0, message: expect.stringContaining("Der Server ist nicht erreichbar.") }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

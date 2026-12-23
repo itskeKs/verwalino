@@ -309,7 +309,7 @@ describe("T40 filtered list CSV", () => {
 
   it("does not export after a failed list or lookup and offers list retry", async () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
-    await screen.findByText(/Liste fehlgeschlagen/); expect(csv()).toBeDisabled();
+    await screen.findByText(/Der Server ist nicht erreichbar/); expect(csv()).toBeDisabled();
     expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Liste erneut laden" })).toBeEnabled();
     expect(exportCalls()).toHaveLength(0);
@@ -369,7 +369,7 @@ describe("T40 filtered list CSV", () => {
     const defaultFetch = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementationOnce(async () => { throw new Error("Aktuelle Liste fehlgeschlagen"); });
     chooseOption(screen.getByRole("combobox", { name: "Statusfilter" }), "booked");
-    await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
+    await screen.findByText(/Der Server ist nicht erreichbar/);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
     fireEvent.click(screen.getByRole("button", { name: "Liste erneut laden" }));

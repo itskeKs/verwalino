@@ -22,6 +22,6 @@ it("preserves the address and reports a failed request", async () => {
   render(<MemoryRouter><PasswordResetRequestPage /></MemoryRouter>);
   fireEvent.change(screen.getByLabelText("E-Mail"), { target: { value: "erika@example.test" } });
   await userEvent.click(screen.getByRole("button", { name: "Link anfordern" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("nicht verfügbar");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
   expect(screen.getByLabelText("E-Mail")).toHaveValue("erika@example.test");
 });

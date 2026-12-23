@@ -81,7 +81,7 @@ it("preserves request_id on an explicit network retry and locks double submits",
   vi.stubGlobal("fetch", fetch); render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select();
   const button = send(); fireEvent.click(button); fireEvent.click(button); expect(posts).toBe(1);
   await act(async () => reject(new TypeError("Netz getrennt")));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Netz getrennt");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
   await waitFor(() => expect(screen.getByRole("button", { name: "Denselben Versandversuch wiederholen" })).toBeEnabled());
   expect(fetch.mock.calls.filter(([, options]) => !options?.method).length).toBe(2);
   fireEvent.click(screen.getByRole("button", { name: "Denselben Versandversuch wiederholen" }));
