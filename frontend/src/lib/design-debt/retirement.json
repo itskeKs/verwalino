@@ -1,0 +1,92 @@
+{
+  "css": [
+    {
+      "file": "index.css",
+      "selector": ".theme-mini",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-mini-nav",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-mini-nav",
+      "check": "radius",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-mini-title",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-mini-title",
+      "check": "radius",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-mini-columns > div)",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-mini-columns > div)",
+      "check": "radius",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-mini-columns span)",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-mini-columns span)",
+      "check": "radius",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-option--warm .theme-mini",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ".theme-option--warm .theme-mini-nav",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-option--warm .theme-mini-columns > div:last-child)",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    },
+    {
+      "file": "index.css",
+      "selector": ":where(.theme-option--warm .theme-mini-columns span)",
+      "check": "colour",
+      "reason": "Keep the stored design previews intact until retirement."
+    }
+  ],
+  "preview": {
+    "selector": ".theme-option > .theme-mini[aria-hidden=\"true\"]",
+    "checks": [
+      "colour",
+      "radius",
+      "textsize"
+    ],
+    "owner": "R",
+    "reason": "Decorative replicas of the retired palettes remain until the design picker is removed."
+  }
+}

@@ -35,7 +35,7 @@ export function ContextCandidatesPanel({ logicalId, partitionId, extractionId, d
         {item.mappings?.map(mapping => <p className="break-words" key={mapping.id}>Gespeicherter Hinweis · Version {mapping.revision_number} · Leistungszeitraum {formatDate(mapping.valid_from)} bis {mapping.valid_to ? formatDate(mapping.valid_to) : 'unbefristet'}. <a className="underline" href={`/zuordnungen/${mapping.id}`}>Zuordnung prüfen oder widerrufen</a></p>)}
         {item.meter_period_unverified && <p>Die Zählernummer belegt keine Gültigkeit im Leistungszeitraum und keine Zuständigkeit für das gesamte Objekt.</p>}
         {item.exclusions.map(reason => <p key={reason}>{exclusions[reason] ?? 'Weitere Prüfung erforderlich.'}</p>)}
-        <button type="button" className="btn btn--wrap" disabled={disabled || busy || !view.can_prepare || item.exclusions.length > 0} onClick={() => onPick(item)}>Als manuelle Auswahl übernehmen: {item.scope_label}</button>
+        <button type="button" className="btn" disabled={disabled || busy || !view.can_prepare || item.exclusions.length > 0} onClick={() => onPick(item)}>Als manuelle Auswahl übernehmen: {item.scope_label}</button>
       </li>)}</ul>
     </>}
   </section>;

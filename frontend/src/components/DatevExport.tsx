@@ -133,7 +133,9 @@ export function DatevExport({ properties }: { properties: Property[] }) {
       <div className="select-caption-row"><label htmlFor="datev-start">Zeitraum von *</label><DateField id="datev-start" required value={start} onChange={event => { invalidate(true); setStart(event.target.value); }} /></div>
       <div className="select-caption-row"><label htmlFor="datev-end">Zeitraum bis *</label><DateField id="datev-end" required value={end} onChange={event => { invalidate(true); setEnd(event.target.value); }} /></div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="export" value={scopeId} onValidityChange={handleScopeValidity} onChange={value => { invalidate(true); setScopeId(value); }} />}
-      <button type="button" disabled={!validSelection || !!busy} onClick={() => void loadSources()}>{busy === "sources" ? "DATEV-Quellen werden geladen…" : "DATEV-Quellen laden"}</button>
+      <div className="actions">
+        <button type="button" disabled={!validSelection || !!busy} onClick={() => void loadSources()}>{busy === "sources" ? "DATEV-Quellen werden geladen…" : "DATEV-Quellen laden"}</button>
+      </div>
       <div className="select-caption-row"><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
         invalidate(false, true); setChart(event.target.value as "" | DatevConfig["chart"]);
       }}><option value="">Bitte ausdrücklich wählen</option><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></Select></div>
@@ -158,7 +160,9 @@ export function DatevExport({ properties }: { properties: Property[] }) {
         {sources.banks.length === 0 && sources.categories.length === 0 && sources.payment_types.length === 0 && <p>Keine Quellen im gewählten Zeitraum.</p>}
       </fieldset>}
       <div><label><input type="checkbox" checked={reviewed} onChange={event => { invalidate(); setReviewed(event.target.checked); }} /> Ich habe alle Kontenzuordnungen fachlich geprüft, einschließlich Verrechnungskonten zur Vermeidung doppelter Aufwendungen. Die Zuordnung erfolgt nicht automatisch. Ich bestätige Bruttobuchungen auf Konten ohne Steuerautomatik, ohne Umsatzsteueraufteilung und ohne BU-Schlüssel.</label></div>
-      <button type="submit" disabled={!validConfig || !!busy}>{busy === "preview" ? "DATEV-Vorschau wird erstellt…" : "DATEV-Vorschau erstellen"}</button>
+      <div className="actions">
+        <button type="submit" disabled={!validConfig || !!busy}>{busy === "preview" ? "DATEV-Vorschau wird erstellt…" : "DATEV-Vorschau erstellen"}</button>
+      </div>
     </form>
     {error && <p role="alert" className="error-text">{error}</p>}
     {result && <section aria-label="Geprüfter DATEV-Buchungsstapel">

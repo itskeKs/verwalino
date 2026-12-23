@@ -294,7 +294,7 @@ function BankAccounts() {
         !error && <p className="empty-hint">{accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."}</p>
       ) : (
         <div className="card paged-table">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Bezeichnung</th>
@@ -309,30 +309,32 @@ function BankAccounts() {
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
-                  <td>{a.property_name ?? "Objekt nicht verfügbar"}</td>
-                  <td>
+                  <td data-label="Bezeichnung"><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
+                  <td data-label="Objekt">{a.property_name ?? "Objekt nicht verfügbar"}</td>
+                  <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
                       {ACCOUNT_TYPE_LABELS[a.account_type] ?? a.account_type}
                     </span>
                   </td>
-                  <td>{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
-                  <td style={{ fontFamily: "var(--mono)", fontSize: "0.85rem" }}>
+                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
+                  <td data-label="IBAN" style={{ fontFamily: "var(--mono)", fontSize: "14px" }}>
                     {a.iban ? formatIban(a.iban) : "—"}
                   </td>
-                  <td>{a.bank_name ?? "—"}</td>
+                  <td data-label="Bank">{a.bank_name ?? "—"}</td>
                   <td>
-                    <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>
-                    {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"
-                      initial={{ label: a.label, iban: a.iban, bic: a.bic, bank_name: a.bank_name }}
-                      fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "iban", label: "IBAN", maxLength: 34, nullable: true }, { key: "bic", label: "BIC", maxLength: 11, nullable: true }, { key: "bank_name", label: "Bank", maxLength: 255, nullable: true }]}
-                      save={changes => saveAccount(a.id, changes)} onSaved={() => { setSuccess("Bankkonto gespeichert."); reload(); }}
-                      active={a.is_active !== false} endLabel="Bankkonto beenden" setActive={is_active => saveAccount(a.id, { is_active })}
-                      description="Bezeichnung und Bankdaten bearbeiten. Bereits verwendete IBAN/BIC können nicht geändert werden; eine Umbenennung ändert keine SEPA-Daten." />}
+                    <div className="actions">
+                      <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>
+                      {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"
+                        initial={{ label: a.label, iban: a.iban, bic: a.bic, bank_name: a.bank_name }}
+                        fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "iban", label: "IBAN", maxLength: 34, nullable: true }, { key: "bic", label: "BIC", maxLength: 11, nullable: true }, { key: "bank_name", label: "Bank", maxLength: 255, nullable: true }]}
+                        save={changes => saveAccount(a.id, changes)} onSaved={() => { setSuccess("Bankkonto gespeichert."); reload(); }}
+                        active={a.is_active !== false} endLabel="Bankkonto beenden" setActive={is_active => saveAccount(a.id, { is_active })}
+                        description="Bezeichnung und Bankdaten bearbeiten. Bereits verwendete IBAN/BIC können nicht geändert werden; eine Umbenennung ändert keine SEPA-Daten." />}
 
-                    {canAssignScope && !a.accounting_scope_label && <BankAccountScopeAssignment account={a}
-                      onAssigned={() => { setSuccess("Abrechnungskreis zugeordnet."); reload(); }} />}
-                    {canImport && a.is_active !== false && <Link className="btn" to={`/bankkonten/${a.id}/umsaetze?import=1`} state={listReturnState}>Kontoauszug importieren</Link>}
+                      {canAssignScope && !a.accounting_scope_label && <BankAccountScopeAssignment account={a}
+                        onAssigned={() => { setSuccess("Abrechnungskreis zugeordnet."); reload(); }} />}
+                      {canImport && a.is_active !== false && <Link className="btn" to={`/bankkonten/${a.id}/umsaetze?import=1`} state={listReturnState}>Kontoauszug importieren</Link>}
+                    </div>
                   </td>
                 </tr>
               ))}

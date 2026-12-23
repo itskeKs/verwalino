@@ -18,14 +18,16 @@ const exceptions: Record<string, string> = {
   '../components/ui/date-field.css | .ui-date[data-open="true"] .ui-date-entry > input': 'Open date border.',
   '../components/ui/date-field.css | .ui-date[data-open] input[aria-invalid="true"]': 'Date and time validation border.',
   '../components/ui/date-field.css | .ui-date-calendar .ui-date-header > .ui-select > button.ui-select-trigger': 'Compact month and year controls.',
+  '../index.css | :where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))': 'Stack the caption above its control.',
+  '../index.css | :where(.btn, button, .app-topbar a, input:not([type=checkbox],[type=radio],[type=hidden]), textarea):focus-visible': 'Button includes the select trigger. Its hidden carrier never receives keyboard focus.',
   '../index.css | input[type="checkbox"]': 'Native checkbox accent.',
   '../index.css | input[type="radio"]': 'Native radio accent.',
   '../index.css | .theme-option:has(input:checked)': 'The card containing the chosen radio.',
-  '../index.css | .theme-option-caption input': 'Theme radio dimensions.',
-  '../index.css | .declaration-import-section input[type="file"]': 'Native file picker layout.',
-  '../index.css | .declaration-publication-choice input': 'Native publication choice radio.',
-  '../index.css | .scope-setup .form-grid input[type="checkbox"]': 'Native capability checkbox.',
-  '../index.css | .source-admission-review .review-confirmation input': 'Native confirmation checkbox.',
+  '../index.css | :where(.theme-option-caption input)': 'Theme radio dimensions.',
+  '../index.css | :where(.declaration-import-section input[type="file"])': 'Native file picker layout.',
+  '../index.css | :where(.declaration-publication-choice input)': 'Native publication choice radio.',
+  '../index.css | :where(.scope-setup .form-grid input[type="checkbox"])': 'Native capability checkbox.',
+  '../index.css | :where(.source-admission-review .review-confirmation input)': 'Native confirmation checkbox.',
   '../pages/IntakeJourney.css | .intake-journey input:is([type="checkbox"], [type="radio"])': 'Native choice layout.',
   '../pages/SettlementJourney.css | .settlement-journey input:is([type="checkbox"], [type="radio"])': 'Native choice dimensions.',
   '../pages/SettlementJourney.css | .settlement-journey label:has(> input:is([type="checkbox"], [type="radio"]))': 'Native choice label layout.',
@@ -37,8 +39,6 @@ const exceptions: Record<string, string> = {
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled)': 'Open surface and border.',
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:not(:disabled)': 'Custom validity border.',
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': 'Programmatic invalid focus ring.',
-  '../components/ui/select.css | .today .ui-select > button.ui-select-trigger:not(:disabled):hover': 'Today hover surface.',
-  '../components/ui/select.css | .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled)': 'Today open surface.',
 };
 
 function unsharedField(path: string, selector: string) {
@@ -78,14 +78,14 @@ it("gives grouped property searches the same inherited typography as form labels
   postcss.parse(styles["../index.css"]).walkRules('.form-grid :is(label, .search-choice, .property-selector)', rule => {
     rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
   });
-  expect(declarations).toMatchObject({ "font-size": "0.82rem", "font-weight": "500" });
+  expect(declarations).toMatchObject({ "font-size": "1rem", "font-weight": "600" });
 });
 
-it("keeps search label spacing at 8px inside forms as well as standalone", () => {
+it("keeps search label spacing at 6px inside forms as well as standalone", () => {
   const declarations: Record<string, string> = {};
   postcss.parse(styles["../index.css"]).walkRules(rule => {
-    if (!rule.selectors.includes('.form-grid .property-selector > label')) return;
+    if (!rule.selectors.includes(':where(.form-grid .property-selector > label)')) return;
     rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
   });
-  expect(declarations.gap).toBe("8px");
+  expect(declarations.gap).toBe("6px");
 });

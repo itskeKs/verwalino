@@ -595,7 +595,7 @@ export function CostEntriesPage() {
         <p className="empty-hint">Keine Kostenpositionen vorhanden.</p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr>
                 <th>Datum</th>

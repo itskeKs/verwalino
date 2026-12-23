@@ -324,7 +324,7 @@ export function CostEntryDetailPage() {
           Kostenposition{" "}
           <span
             className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[entry.status] ?? entry.status}
           </span>
@@ -491,14 +491,9 @@ export function CostEntryDetailPage() {
           )}
 
           {/* Action buttons */}
-          <div
+          <div className="actions"
             style={{
-              display: "flex",
-              gap: "0.5rem",
-              marginBottom: "1.5rem",
-              flexWrap: "wrap",
-            }}
-          >
+              marginBottom: "1.5rem" }}>
             {editable && (
               <button className="btn btn--primary" onClick={startEdit}>
                 Bearbeiten
@@ -743,7 +738,7 @@ export function CostEntryDetailPage() {
       {correcting && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Korrekturversion erstellen</h2>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
             {entry.status === "rejected" && counted
               ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
@@ -958,7 +953,7 @@ export function CostEntryDetailPage() {
         {documents.length === 0 ? (
           <p className="empty-hint">Keine Belege verknüpft.</p>
         ) : (
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -971,16 +966,16 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "—"}</td>
-                  <td>v{doc.version}</td>
-                  <td>
+                  <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
+                  <td data-label="Version">v{doc.version}</td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
                     >
                       {doc.status}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="SHA-256">
                     <code title={doc.content_sha256}>
                       {doc.content_sha256.slice(0, 12)}…
                     </code>

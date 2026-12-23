@@ -12,7 +12,7 @@ let permissionsStatusFails = false;
 let permissionsInventoryFails = false;
 beforeEach(() => {
   vi.stubGlobal("matchMedia", vi.fn(() => ({
-    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })));
 });
 function CurrentPath() { return <output aria-label="Aktuelle Route">{useLocation().pathname}</output>; }
@@ -121,12 +121,13 @@ describe("declaration route authorization", () => {
 
 
 describe("deposit navigation", () => {
-  it.each(["READ_ONLY", "CLERK"])("opens deposits via its sidebar route for %s", async role => {
+  it.each(["READ_ONLY", "CLERK"])("opens deposits via its navigation route for %s", async role => {
     vi.spyOn(endpoints, "listLeases").mockResolvedValue([]);
     vi.spyOn(endpoints, "listDeposits").mockResolvedValue([]);
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
     await renderRoutes("/kautionen", role);
     expect(await screen.findByRole("heading", { name: "Kautionen" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Kautionen" })).toHaveAttribute("href", "/kautionen");
   });
 });
@@ -153,10 +154,11 @@ describe("governance navigation", () => {
 
 
 describe("report navigation", () => {
-  it.each(["READ_ONLY", "CLERK"])("opens reports and the Berichte sidebar link for %s", async role => {
+  it.each(["READ_ONLY", "CLERK"])("opens reports and the Berichte link for %s", async role => {
     vi.spyOn(endpoints, "listProperties").mockResolvedValue([]);
     await renderRoutes("/berichte", role);
     expect(await screen.findByRole("heading", { name: "Berichte" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Berichte" })).toHaveAttribute("href", "/berichte");
     expect(screen.getByLabelText("Objekt *")).toBeVisible();
   });
@@ -171,6 +173,7 @@ describe("special levy navigation", () => {
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
     await renderRoutes("/sonderumlagen", role);
     expect(await screen.findByRole("heading", { name: "Sonderumlagen" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Sonderumlagen" })).toHaveAttribute("href", "/sonderumlagen");
   });
 });
@@ -185,6 +188,7 @@ describe("task navigation", () => {
     vi.spyOn(endpoints, "listTaskAssignees").mockResolvedValue([]);
     await renderRoutes("/aufgaben", role);
     expect(await screen.findByRole("heading", { name: "Aufgaben" })).toBeVisible();
+    fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     expect(screen.getByRole("link", { name: "Aufgaben" })).toHaveAttribute("href", "/aufgaben");
   });
 });

@@ -143,7 +143,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   }
 
   if (!isWrite) return null;
-  return <section className="card" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
+  return <section className="card grid gap-4" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
     <h2>CSV-Stammdatenimport</h2>
     <p>Objekte (property), Einheiten (unit) und Kontakte (person) neu anlegen. Bestehende Datensätze werden nicht verändert.
       Kontakte werden ausschließlich als Personen angelegt, ohne Profile, Mietverträge oder geerbte Objektfreigaben.</p>
@@ -158,7 +158,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     {fileName && <p>Ausgewählte Datei: {fileName}</p>}
     {session?.role === "OWNER_ADMIN" && <fieldset>
       <legend>Datenfreigabe für neue Objekte</legend>
-      <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+      <label>
         <input type="checkbox" checked={withAudience} disabled={busy === "file"} onChange={event => { invalidate(); setWithAudience(event.target.checked); }} />
         <span>Datenbereich anlegen und mir Lesen, Bearbeiten und Exportieren erlauben</span>
       </label>

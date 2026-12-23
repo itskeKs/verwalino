@@ -41,9 +41,13 @@ export function FinancialCorrectionControls({ run }: { run: WegRun }) {
     {successor ? <Link className="link" to={base + successor}>Korrekturvorgang öffnen</Link> : <>
       <p>Ein neuer Entwurf übernimmt Objekt und Zeitraum. Eingaben, Datengrundlage und Berechnung müssen erneut geprüft werden. Das festgeschriebene Original bleibt erhalten.</p>
       {!unknown && <><label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Neuen Korrekturentwurf für diesen Vorgang anlegen.</label>
-        <button className="btn" disabled={busy || !confirmed} onClick={() => void create()}>Korrekturentwurf anlegen</button></>}
+        <div className="actions">
+          <button className="btn" disabled={busy || !confirmed} onClick={() => void create()}>Korrekturentwurf anlegen</button>
+        </div></>}
     </>}
-    {unknown && <button className="btn" disabled={busy} onClick={() => void recover()}>Ausgang der Korrektur prüfen</button>}
+    {unknown && <div className="actions">
+      <button className="btn" disabled={busy} onClick={() => void recover()}>Ausgang der Korrektur prüfen</button>
+    </div>}
     {busy && <p role="status">Korrektur wird geprüft…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
   </section>;
@@ -85,7 +89,9 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
   }
   return <section className="card min-w-0 space-y-3" aria-label="Korrigierten Wirtschaftsplan auswählen">
     <h2>Wirtschaftsplan prüfen</h2>
-    <button className="btn" disabled={disabled || busy || !!pending} onClick={() => void load()}>Nachfolger des Wirtschaftsplans prüfen</button>
+    <div className="actions">
+      <button className="btn" disabled={disabled || busy || !!pending} onClick={() => void load()}>Nachfolger des Wirtschaftsplans prüfen</button>
+    </div>
     {preview && !preview.successor_id && <p role="status">Der verknüpfte Wirtschaftsplan ist aktuell.</p>}
     {preview?.successor_id && <>
       <p>Festgeschriebener Nachfolger für {preview.plan_year} · {formatDate(preview.period_start)} bis {formatDate(preview.period_end)}</p>
@@ -98,7 +104,9 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
         <button className="btn" disabled={disabled || busy || !!pending || !confirmed || !reason.trim()} onClick={() => void apply()}>Geprüften Wirtschaftsplan übernehmen</button>
       </fieldset>
     </>}
-    {pending && <button className="btn" disabled={disabled || busy} onClick={() => void apply()}>Dieselbe Planauswahl erneut senden</button>}
+    {pending && <div className="actions">
+      <button className="btn" disabled={disabled || busy} onClick={() => void apply()}>Dieselbe Planauswahl erneut senden</button>
+    </div>}
     {busy && <p role="status">Wirtschaftsplan wird geprüft…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
   </section>;

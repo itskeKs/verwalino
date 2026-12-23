@@ -78,7 +78,12 @@ def split_layout(browser_world, tmp_path):
         assert await description.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
         for row in await dialog.get_by_role("group", name="Splitzeile").all():
             for control in await row.locator("input, [role=combobox]").all():
-                assert await control.evaluate("e => getComputedStyle(e.closest('label')).flexDirection === 'column'"), "label does not sit above its field"
+                assert await control.evaluate("""e => {
+                    const caption = document.createRange();
+                    caption.selectNodeContents(e.closest('label').firstChild);
+                    const text = caption.getBoundingClientRect(), box = e.getBoundingClientRect();
+                    return Math.abs(box.top - text.bottom - 6) <= .5 && Math.abs(box.left - text.left) <= .5;
+                }"""), "label does not sit above its field"
                 assert await control.evaluate("e => { const r = e.getBoundingClientRect(), d = e.closest('[role=dialog]').getBoundingClientRect(); return r.left >= d.left && r.right <= d.right; }")
             for label in ("Mietvertrag", "Notiz"):
                 assert await field(row, label).evaluate("e => Math.abs(e.getBoundingClientRect().width - e.closest('fieldset').clientWidth + parseFloat(getComputedStyle(e.closest('fieldset')).paddingLeft) + parseFloat(getComputedStyle(e.closest('fieldset')).paddingRight)) < 3"), f"{label} does not span the row"
@@ -107,7 +112,11 @@ def correct_split(browser_world, tmp_path):
         await expect(submit).to_be_in_viewport()
         await expect(cancel).to_be_in_viewport()
         a, b = await submit.bounding_box(), await cancel.bounding_box()
-        assert abs(a["y"] - b["y"]) < 2 and b["x"] >= a["x"] + a["width"], "actions are not in one bottom row"
+        if page.viewport_size["width"] < 900:
+            assert abs(b["y"] - a["y"] - a["height"] - 8) <= 0.5, (a, b)
+            assert abs(a["x"] - b["x"]) <= 0.5 and abs(a["width"] - b["width"]) <= 0.5, (a, b)
+        else:
+            assert abs(a["y"] - b["y"]) < 2 and b["x"] >= a["x"] + a["width"], "actions are not in one bottom row"
         directory = Path(__file__).resolve().parents[3] / "docs/assets/design/split-dialog" if os.getenv("VERWALINO_CAPTURE_DESIGN") == "1" else tmp_path
         await page.screenshot(path=str(directory / f"after-actions-{page.viewport_size['width']}.png"), animations="disabled")
         await submit.click()

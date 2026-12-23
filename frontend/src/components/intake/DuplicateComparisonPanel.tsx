@@ -97,7 +97,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
         {item.latest_comparison && <p>Letzter Paarvergleich: {verdictLabel(item.latest_comparison, item.logical_document_id)} · Version {item.latest_comparison.revision_number} · {item.latest_comparison.subject_review_id === reviewId && item.latest_comparison.reference_review_id === item.review_id || item.latest_comparison.reference_review_id === reviewId && item.latest_comparison.subject_review_id === item.review_id ? 'gleiche Prüfstände' : 'frühere Prüfstände; erneut prüfen'}</p>}
         <button className="btn" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · {item.document_number}</button>
       </li>)}</ul>
-      <div className="flex flex-wrap gap-2">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
+      <div className="actions">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
         {page.next_cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(page.next_cursor)}>Weitere Kandidaten</button>}</div>
     </>}
     {draft && authorized && pair && <div className="space-y-4 min-w-0">
@@ -114,7 +114,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
         <div className="select-caption-stack"><label htmlFor="duplicate-reason">Begründung des Belegvergleichs</label><textarea id="duplicate-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
         <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Beide Originale und die dargestellten Prüfstände verglichen.</label>
       </fieldset>
-      <div className="flex flex-wrap gap-2"><button className="btn" disabled={blocked || (!submitted && (!canCompare || stale || !draft.verdict || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>{submitted ? 'Denselben Vergleich erneut senden' : 'Belegvergleich speichern'}</button>
+      <div className="actions"><button className="btn" disabled={blocked || (!submitted && (!canCompare || stale || !draft.verdict || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>{submitted ? 'Denselben Vergleich erneut senden' : 'Belegvergleich speichern'}</button>
         {!submitted && <button className="btn" disabled={blocked} onClick={() => { setDraft(null); setPair(null); setConflict(false); setError(null); }}>Vergleichsentwurf schließen</button>}</div>
     </div>}
   </section>;

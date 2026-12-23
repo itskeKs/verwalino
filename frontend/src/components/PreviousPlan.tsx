@@ -177,8 +177,10 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
       </section>}
       {confirming && current && total !== null && <div role="dialog" aria-modal="true" aria-label="Plan aus Vorjahr anlegen" className="card">
         <h3>Plan aus Vorjahr anlegen</h3><p>Entwurf für {planYear} mit {formatMoney(centsFromDecimal(total))} einschließlich Rücklage anlegen? Es erfolgt keine Berechnung oder Bestätigung.</p>
-        <button className="btn btn--primary" disabled={busy} onClick={() => void create()}>Plan aus Vorjahr anlegen</button>
-        <button className="btn" onClick={() => setConfirming(false)}>Abbrechen</button>
+        <div className="actions">
+          <button className="btn btn--primary" disabled={busy} onClick={() => void create()}>Plan aus Vorjahr anlegen</button>
+          <button className="btn" onClick={() => setConfirming(false)}>Abbrechen</button>
+        </div>
       </div>}
       {error && <p role="alert" className="error-text">{error}</p>}
       {uncertain && !creating && <p>Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die <Link to="/wirtschaftsplaene">Planliste prüfen</Link>. Dieser Auftrag wird nicht wiederholt.</p>}

@@ -59,7 +59,9 @@ export function RuntimeBudgetPanel() {
   return <section className="card min-w-0 space-y-4" aria-label="Budget für Wissensauskünfte">
     <h2>Budget für Wissensauskünfte</h2>
     <p>Prüfen Sie die im laufenden System konfigurierte Budgetregel. Die Bestätigung speichert diese Grenze für Wissensauskünfte und einen Prüfvermerk.</p>
-    <button type="button" className="btn" disabled={busy || loading} onClick={() => void reload()}>Budgetregel erneut laden</button>
+    <div className="actions">
+      <button type="button" className="btn" disabled={busy || loading} onClick={() => void reload()}>Budgetregel erneut laden</button>
+    </div>
     {loading && <p role="status">Budgetregel wird geladen…</p>}
     {state && <>
       <dl className="grid gap-2 sm:grid-cols-2">
@@ -71,13 +73,15 @@ export function RuntimeBudgetPanel() {
       {verified && <p>{state.matches_reviewed_policy ? "Die aktuelle Budgetregel ist geprüft." : "Die aktuelle Budgetregel benötigt eine ausdrückliche Prüfung."}</p>}
       {state.review && <p>Letzter Prüfvermerk vom {formatDateTime(state.review.reviewed_at)} · {state.review.reason}</p>}
       {!state.matches_reviewed_policy && <>
-        <label className="block space-y-1">Begründung der Budgetprüfung
+        <label>Begründung der Budgetprüfung
           <textarea className="w-full" value={reason} maxLength={2000} disabled={busy || loading} onChange={event => setReason(event.target.value)} />
         </label>
         <label className="flex items-start gap-2"><input type="checkbox" checked={acknowledged} disabled={busy || loading || !verified} onChange={event => setAcknowledged(event.target.checked)} />
           <span>Ich habe die angezeigte Budgetregel einschließlich Zeitraum und Reservierungsdauer geprüft.</span>
         </label>
-        <button type="button" className="btn" disabled={busy || loading || !verified || !acknowledged || !reason.trim()} onClick={() => void review()}>Budgetregel bestätigen</button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={busy || loading || !verified || !acknowledged || !reason.trim()} onClick={() => void review()}>Budgetregel bestätigen</button>
+        </div>
       </>}
     </>}
     {receipt && <p role="status" className="break-words">Prüfvermerk gespeichert · {formatDateTime(receipt.reviewed_at)} · {receipt.reason}</p>}

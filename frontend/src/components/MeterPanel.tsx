@@ -146,7 +146,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   return <section aria-label="Zähler" style={{ marginBlock: "2rem" }}>
     <h2>Zähler</h2>
     {loading && <p>Zähler werden geladen …</p>}
-    {listError && <div role="alert">{listError} <button type="button" className="btn" onClick={() => {
+    {listError && <div role="alert" className="mb-2">{listError} <button type="button" className="btn" onClick={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }}>Erneut versuchen</button></div>}
     {!loading && !listError && meters.length === 0 && <p>Keine Zähler vorhanden.</p>}
@@ -154,11 +154,13 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
         <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "—"}</td>
-        <td><button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
-          {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}</td>
+        <td><div className="actions">
+          <button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
+            {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}
+        </div></td>
       </tr>)}</tbody>
     </table>}
-    {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
+    {canWrite && <button type="button" className="btn mt-4" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
     {selected && <section aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
       {historyLoading && <p>Ablesungen werden geladen …</p>}
@@ -172,7 +174,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}
       </>}
     </section>}
-    {form && canWrite && <form onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
+    {form && canWrite && <form className="mt-4" onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
       <h3>{form === "reading" ? "Stand erfassen" : form === "create" ? "Zähler anlegen" : "Zähler bearbeiten"}</h3>
       {formError && <p role="alert">{formError}</p>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
@@ -185,7 +187,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
           <label>Zählertyp *<input type="text" required maxLength={50} value={meterForm.type} onChange={event => setMeterForm({ ...meterForm, type: event.target.value })} /></label>
           <label>Standort<input type="text" maxLength={255} value={meterForm.location} onChange={event => setMeterForm({ ...meterForm, location: event.target.value })} /></label>
         </>}
-        <div><button type="submit" className="btn btn--primary">{form === "reading" ? "Stand speichern" : "Zähler speichern"}</button>
+        <div className="actions"><button type="submit" className="btn btn--primary">{form === "reading" ? "Stand speichern" : "Zähler speichern"}</button>
           <button type="button" className="btn" onClick={() => { if (!mutationLock.current) { setForm(null); setFormError(null); } }}>Abbrechen</button></div>
       </fieldset>
     </form>}

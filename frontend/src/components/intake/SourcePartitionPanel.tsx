@@ -117,10 +117,14 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
         </ol>}
         {canInspect && original && <>
           <p>Die Seitenzahlen beziehen sich auf die Reihenfolge im Original. Öffnen Sie die Originaldatei zur Sichtprüfung.</p>
-          <a className="btn" href={intakeApi.content(original)} target="_blank" rel="noreferrer">Original zur Prüfung öffnen</a>
+          <div className="actions">
+            <a className="btn" href={intakeApi.content(original)} target="_blank" rel="noreferrer">Original zur Prüfung öffnen</a>
+          </div>
         </>}
         {!state.can_export && <p>Für das Öffnen des Originals fehlt die Exportberechtigung.</p>}
-        {inspecting && canInspect && <button className="btn" onClick={() => { focusReturn.current = true; setInspecting(false); }}>Zurück zur Aufteilung</button>}
+        {inspecting && canInspect && <div className="actions">
+          <button className="btn" onClick={() => { focusReturn.current = true; setInspecting(false); }}>Zurück zur Aufteilung</button>
+        </div>}
       </section>
       <div className="intake-boundaries space-y-3">
       {state.current ? <div className="space-y-1"><h3>Geprüfte Aufteilung · Version {state.current.revision_number}</h3>
@@ -151,7 +155,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           <label className="flex items-start gap-2"><input type="checkbox" className="shrink-0" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
             <span>Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.</span></label>
         </fieldset>
-        <div className="flex flex-wrap gap-2"><button className="btn btn--primary" disabled={blocked || (!submitted && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>
+        <div className="actions"><button className="btn btn--primary" disabled={blocked || (!submitted && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>
           {submitted ? 'Dieselbe Aufteilung erneut senden' : 'Aufteilung speichern'}</button>
         <button className="btn" disabled={blocked || submitted} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Aufteilung abbrechen</button></div>
       </>}

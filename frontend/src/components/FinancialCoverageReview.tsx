@@ -52,12 +52,14 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
     } catch (err) { setError(formatError ? formatError(err, "Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.") : err instanceof ApiError ? err.message : String(err)); }
     finally { setBusy(false); }
   }
-  return <section className="card" aria-label="Datengrundlage bestätigen">
+  return <section className="card grid gap-4" aria-label="Datengrundlage bestätigen">
     <h2>Datengrundlage bestätigen</h2>
     <p>Fehlende Werte sind unbekannt. Auch 0,00 und leere Listen benötigen eine vollständige Prüfung für den Abrechnungszeitraum.</p>
     <label>Grundlage der Prüfung<textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Zum Beispiel: Kontoauszüge Januar bis Dezember vollständig geprüft" /></label>
-    <div className="min-w-0 space-y-2">
-      <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources()}>Freigegebene Belege auswählen</button>
+    <div className="mt-2 min-w-0 space-y-2">
+      <div className="actions">
+        <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources()}>Freigegebene Belege auswählen</button>
+      </div>
       {loadingSources && <p role="status">Lade Belege dieses Abrechnungskreises…</p>}
       {sourcesLoaded && <fieldset disabled={busy || loadingSources} className="min-w-0 space-y-2"><legend>Geprüfte Belege im Nachweis</legend>
         {sources.length === 0 && <p>Keine freigegebenen Belege für diesen Vorgang verfügbar.</p>}
@@ -66,7 +68,9 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
           <a className="shrink-0 underline" href={`/belege/${source.id}`} target="_blank" rel="noreferrer">Beleg öffnen</a>
         </div>)}
       </fieldset>}
-      {cursor && <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources(cursor)}>Weitere Belege laden</button>}
+      {cursor && <div className="actions">
+        <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources(cursor)}>Weitere Belege laden</button>
+      </div>}
       {selectedSources.length > 0 && <p>{selectedSources.length} Belegnachweise ausgewählt.</p>}
     </div>
     <label><input type="checkbox" checked={complete} onChange={(e) => setConfirmedValues(e.target.checked ? fingerprint : null)} />Alle angezeigten Beträge und Listen sind vollständig geprüft, einschließlich bestätigter Nullbeträge.</label>

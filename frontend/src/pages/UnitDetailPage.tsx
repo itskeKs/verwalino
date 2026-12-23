@@ -355,8 +355,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <Link to={`/objekte/${propertyId}`} state={listReturnState} className="link">&larr; {property.name}</Link>
       </p>
       <h1>Einheit {unit.number}</h1>
-      {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
-      {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className="actions mb-2">
+        {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
+        {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      </div>
 
       {error && <p className="error-text">{error}</p>}
 
@@ -461,7 +463,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <p className="empty-hint" style={{ marginBottom: "2rem" }}>Keine Eigentumshistorie vorhanden.</p>
       ) : (
         <div className="card" style={{ marginBottom: "2rem" }}>
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Eigentümer</th>
@@ -474,14 +476,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <tbody>
               {ownerships.map((o) => (
                 <tr key={o.id} className={o.corrected_at ? "muted" : undefined}>
-                  <td>
+                  <td data-label="Eigentümer">
                     {ownerProfileLabel(o.owner_profile_id)}
                     {o.corrected_at && <div><span className="badge badge--superseded">Korrigiert</span> <small>am {formatDateTime(o.corrected_at)} von {o.corrected_by_name ?? "unbekannt"}</small></div>}
                   </td>
-                  <td>{formatDate(o.valid_from)}</td>
-                  <td>{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
-                  <td>{o.mea_share ?? "—"}</td>
-                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <>
+                  <td data-label="Von">{formatDate(o.valid_from)}</td>
+                  <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
+                  <td data-label="MEA-Anteil">{o.mea_share ?? "—"}</td>
+                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <div className="actions">
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
                       ownerLabel={ownerProfileLabel(o.owner_profile_id)}
@@ -507,7 +509,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                         reload();
                       }}
                     />
-                  </>}</td>}
+                  </div>}</td>}
                 </tr>
               ))}
             </tbody>
@@ -642,7 +644,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
         <><div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Mieter</th>
@@ -658,24 +660,26 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td>{tenantProfileLabel(la.tenant_profile_id)}</td>
-                    <td>{formatDate(la.valid_from)}</td>
-                    <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
-                    <td>{formatMoney(centsFromDecimal(la.base_rent))}</td>
-                    <td>{advanceCell(la)}</td><td>{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
-                    <td>{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td>{canWriteOwnership && <button className="btn" onClick={() => {
-                      setEditingLease(la);
-                      setLeaseFormError(null);
-                      setLeaseForm({
-                        tenant_profile_id: la.tenant_profile_id, valid_from: la.valid_from,
-                        valid_to: la.valid_to ?? "", base_rent: amountInputValue(la.base_rent),
-                        advance_payment: amountInputValue(la.advance_payment), advance_mode: la.advance_mode ?? null,
-                        heating_advance_payment: amountInputValue(la.heating_advance_payment), deposit: amountInputValue(la.deposit), notes: la.notes,
-                      });
-                      setShowLeaseForm(true);
-                    }}>Bearbeiten / beenden</button>}
-                      {canWriteOwnership && <MasterDataDelete entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag ${la.id} · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${formatDate(la.valid_from)} bis ${la.valid_to ? formatDate(la.valid_to) : "offen"}`} remove={deleteLease} onDeleted={reload} />}
+                    <td data-label="Mieter">{tenantProfileLabel(la.tenant_profile_id)}</td>
+                    <td data-label="Von">{formatDate(la.valid_from)}</td>
+                    <td data-label="Bis">{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
+                    <td data-label="Kaltmiete">{formatMoney(centsFromDecimal(la.base_rent))}</td>
+                    <td data-label="Betriebskosten-Vorauszahlung">{advanceCell(la)}</td><td data-label="Heizkosten-Vorauszahlung">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
+                    <td data-label="Kaution">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
+                    <td><div className="actions">
+                      {canWriteOwnership && <button className="btn" onClick={() => {
+                        setEditingLease(la);
+                        setLeaseFormError(null);
+                        setLeaseForm({
+                          tenant_profile_id: la.tenant_profile_id, valid_from: la.valid_from,
+                          valid_to: la.valid_to ?? "", base_rent: amountInputValue(la.base_rent),
+                          advance_payment: amountInputValue(la.advance_payment), advance_mode: la.advance_mode ?? null,
+                          heating_advance_payment: amountInputValue(la.heating_advance_payment), deposit: amountInputValue(la.deposit), notes: la.notes,
+                        });
+                        setShowLeaseForm(true);
+                      }}>Bearbeiten / beenden</button>}
+                        {canWriteOwnership && <MasterDataDelete entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag ${la.id} · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${formatDate(la.valid_from)} bis ${la.valid_to ? formatDate(la.valid_to) : "offen"}`} remove={deleteLease} onDeleted={reload} />}
+                    </div>
                     </td>
                   </tr>
                   <tr><td colSpan={8}>
@@ -1087,18 +1091,20 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       <button type="button" className="btn" onClick={() => setRevision(previous => previous + 1)}>Mietänderungen erneut laden</button>
     </div>}
     {!loading && !loadError && rows.length === 0 && <p>Noch keine Mietänderungen.</p>}
-    {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
-      selectDate("");
-      setOpen(true);
-    }}>Miete ändern ab …</button>}
-    {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
-      setStaffelStart(""); setStaffelMode("amount"); setStaffelAmount(""); setStaffelPercent("");
-      setStaffelInterval("12"); setStaffelSteps("3"); setFormError(null); setStaffelOpen(true);
-    }}>Staffelmiete anlegen</button>}
-    {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
-      setIndexInput({ old_index: "", new_index: "", declaration_received_on: "" });
-      setIndexPreview(null); setFormError(null); setIndexOpen(true);
-    }}>Indexmiete berechnen</button>}
+    <div className="actions">
+      {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
+        selectDate("");
+        setOpen(true);
+      }}>Miete ändern ab …</button>}
+      {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
+        setStaffelStart(""); setStaffelMode("amount"); setStaffelAmount(""); setStaffelPercent("");
+        setStaffelInterval("12"); setStaffelSteps("3"); setFormError(null); setStaffelOpen(true);
+      }}>Staffelmiete anlegen</button>}
+      {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
+        setIndexInput({ old_index: "", new_index: "", declaration_received_on: "" });
+        setIndexPreview(null); setFormError(null); setIndexOpen(true);
+      }}>Indexmiete berechnen</button>}
+    </div>
     <Dialog open={indexOpen} onOpenChange={next => { if (!mutationLock.current) setIndexOpen(next); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>Indexmiete berechnen</DialogTitle>

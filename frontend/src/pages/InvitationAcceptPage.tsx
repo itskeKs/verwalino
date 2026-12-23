@@ -55,8 +55,8 @@ export function InvitationAcceptPage() {
       <form className="space-y-4" onSubmit={submit} noValidate aria-busy={busy} aria-describedby={error ? "invite-error" : undefined}>
         {error && <p id="invite-error" role="alert" className="break-words text-sm text-destructive">{error}</p>}
         <fieldset disabled={busy} className="min-w-0 space-y-4">
-          <div className="space-y-2"><Label htmlFor="invite-password">Passwort</Label><Input id="invite-password" type="password" className="h-11" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="invite-password-help" required /><p id="invite-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
-          <div className="space-y-2"><Label htmlFor="invite-repeat">Passwort wiederholen</Label><Input id="invite-repeat" type="password" className="h-11" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required /></div>
+          <div className="select-caption-stack"><Label htmlFor="invite-password">Passwort</Label><Input id="invite-password" type="password" className="h-11" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="invite-password-help" required /><p id="invite-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
+          <div className="select-caption-stack"><Label htmlFor="invite-repeat">Passwort wiederholen</Label><Input id="invite-repeat" type="password" className="h-11" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required /></div>
           <Button type="submit" size="lg" className="w-full">{busy ? "Passwort wird gespeichert …" : "Passwort festlegen"}</Button>
         </fieldset>
       </form>

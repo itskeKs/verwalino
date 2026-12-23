@@ -134,8 +134,8 @@ export function LettersPage() {
         </Select></label>
         <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
-      {!loading && !loadError && templates.length === 0 && <p>Noch keine Vorlagen vorhanden.</p>}
-      {canWrite ? <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "1rem" }}>
+      {!loading && !loadError && templates.length === 0 && <p className="mt-4">Noch keine Vorlagen vorhanden.</p>}
+      {canWrite ? <div className="actions" style={{ marginTop: "1rem" }}>
         <button className="btn" disabled={!!busy || !!editor || loading || !!loadError} onClick={() => openEditor(null)}>Neue Vorlage</button>
         <button className="btn" disabled={!template || !!busy || !!editor || loading || !!loadError} onClick={() => openEditor(templateId)}>Vorlage bearbeiten</button>
         <button className="btn btn--primary" disabled={!ready} onClick={() => { if (ready && !lock.current) setConfirming(true); }}>Briefe erstellen</button>
@@ -161,7 +161,7 @@ export function LettersPage() {
           <label style={{ gridColumn: "1 / -1" }}>Brieftext *<textarea required rows={10} value={editor.form.body} onChange={event => setEditor({ ...editor, form: { ...editor.form, body: event.target.value } })} /></label>
         </fieldset>
         {saveError && <p className="error-text" role="alert">{saveError}</p>}
-        <div style={{ display: "flex", gap: "0.5rem", marginTop: "1rem" }}>
+        <div className="actions" style={{ marginTop: "1rem" }}>
           <button className="btn btn--primary" disabled={!!busy || !editor.form.name.trim() || !editor.form.subject.trim() || !editor.form.body.trim()} type="submit">{busy === "save" ? "Speichert…" : "Vorlage speichern"}</button>
           <button className="btn" type="button" disabled={!!busy} onClick={() => { if (!lock.current) { setEditor(null); setSaveError(null); } }}>Abbrechen</button>
         </div>

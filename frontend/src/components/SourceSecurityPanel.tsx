@@ -88,15 +88,19 @@ function SourceSecurityControl({ decision }: { decision: ActivationDecision | nu
     {loading && <p role="status">Zugriffsmodus wird geladen…</p>}
     {state && <p>{verified ? "Aktueller Modus" : "Zuletzt gelesener Modus"}: <strong>{names[state.mode]}</strong></p>}
     <p>Die Aktivierung setzt die geprüften Daten- und Quellenrechte durch. Eine Rückkehr zum bisherigen Zugriff ist danach ausgeschlossen. Pausieren stoppt Aktionen und behält die eingeschränkten Leserechte bei.</p>
-    <button className="btn" type="button" disabled={busy || loading} onClick={reload}>Zugriffsmodus erneut laden</button>
+    <div className="actions">
+      <button className="btn" type="button" disabled={busy || loading} onClick={reload}>Zugriffsmodus erneut laden</button>
+    </div>
     {!pause && <>{decision ? <p className="break-all">Ausgewählter Prüfstand: {decision.snapshot_id}</p>
       : <p>Zum Aktivieren oder Wiederaufnehmen unten einen aktuellen Prüfstand prüfen, die Altbestandsentscheidung speichern und als Grundlage auswählen.</p>}
       {state?.mode === "PAUSED" && <p>Die Wiederaufnahme benötigt einen neuen Prüfstand nach der letzten Pause.</p>}</>}
-    <label className="block space-y-1">Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
+    <label>Begründung der Umstellung<textarea className="w-full" maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
     <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy || loading || !allowed} onChange={event => setAck(event.target.checked)} /><span>{pause
       ? "Ich bestätige die Pause der Aktionen bei weiterhin eingeschränkten Leserechten."
       : "Ich bestätige die Umstellung anhand des ausgewählten Prüfstands und die dauerhafte Durchsetzung der geprüften Zugriffsregeln."}</span></label>
-    <button className="btn" type="button" disabled={busy || loading || !allowed || !ack || !reason.trim()} onClick={() => void submit()}>{action}</button>
+    <div className="actions">
+      <button className="btn" type="button" disabled={busy || loading || !allowed || !ack || !reason.trim()} onClick={() => void submit()}>{action}</button>
+    </div>
     {receipt && <p role="status">Entscheidung gespeichert: {names[receipt.target_mode]} · {formatDateTime(receipt.changed_at)} · {receipt.reason}. Der aktuelle Modus wird gesondert angezeigt.</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
   </section>;

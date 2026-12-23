@@ -67,8 +67,10 @@ function DeleteConfirmation({ entityId, title, entityName, remove, onDeleted }: 
         <DialogDescription>„{entityName}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern. Verknüpfte Daten werden nicht mitgelöscht.</DialogDescription>
         {error && <p role="alert" className="error-text">{error}</p>}
         {busy && <p role="status">Löschung läuft…</p>}
-        <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void confirm(); }}>Löschen bestätigen</button>
-        <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Abbrechen</button>
+        <div className="actions">
+          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void confirm(); }}>Löschen bestätigen</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Abbrechen</button>
+        </div>
       </DialogContent>
     </Dialog>
   </>;

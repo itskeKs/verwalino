@@ -366,7 +366,7 @@ def journey_five_expenses(world):
 
 async def _resize_annual_overview(page, width):
     await page.set_viewport_size({'width': width, 'height': 1000})
-    # Wait for the primary navigation to unmount. Mobile shortcuts remain visible.
+    # Wait for the primary row to unmount when the drawer replaces it.
     navigation = page.get_by_role('navigation', name='Hauptnavigation', exact=True)
     if width == 360:
         await expect(navigation).to_have_count(0)

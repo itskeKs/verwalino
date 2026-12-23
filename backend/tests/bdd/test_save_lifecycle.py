@@ -303,7 +303,7 @@ def followup_editors(browser_world, width, request):
             if ready.is_set():
                 await asyncio.wait_for(completed.wait(), timeout=10)
             await page.unroute(pattern, denied_refresh)
-        await expect(page.get_by_text('ApiError: Zugriff auf Kontakte entzogen', exact=True)).to_be_visible()
+        await expect(page.get_by_text('Zugriff auf Kontakte entzogen', exact=True)).to_be_visible()
         results['private_editor_closed'] = await field(page, 'E-Mail').count() == 0
         await capture('persons-access-loss')
 

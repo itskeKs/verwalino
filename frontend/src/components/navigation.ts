@@ -1,9 +1,4 @@
-/**
- * The navigation table: one source for the labels, the primary links and the phone shortcuts.
- * The desktop bar, the drawer (both in `Sidebar.tsx`) and the shortcut row (`AppShell.tsx`) read
- * it on every page; a label or a primary link changes here and nowhere else.
- */
-
+/** The desktop bar and mobile drawer share the same groups and primary links. */
 import {
   LayoutDashboard,
   CalendarClock,
@@ -26,7 +21,6 @@ import {
   UserCog,
   KeyRound,
   Settings,
-  Inbox,
   type LucideIcon,
 } from "lucide-react";
 
@@ -35,8 +29,6 @@ export interface NavItem {
   label: string;
   icon: LucideIcon;
   end?: boolean;
-  /** Set on the entries of the phone shortcut row; its icon there. */
-  shortcutIcon?: LucideIcon;
 }
 
 export interface NavGroup {
@@ -50,7 +42,7 @@ export const GROUPS: NavGroup[] = [
   {
     label: "Übersicht",
     items: [
-      { to: "/", label: "Heute", icon: LayoutDashboard, end: true, shortcutIcon: LayoutDashboard },
+      { to: "/", label: "Heute", icon: LayoutDashboard, end: true },
       { to: "/aufgaben", label: "Aufgaben", icon: ClipboardList },
       { to: "/briefe", label: "Briefe", icon: FileText },
       { to: "/fristen", label: "Fristenmonitor", icon: CalendarClock },
@@ -61,7 +53,7 @@ export const GROUPS: NavGroup[] = [
   {
     label: "Stammdaten",
     items: [
-      { to: "/objekte", label: "Bestand", icon: Building2, shortcutIcon: Building2 },
+      { to: "/objekte", label: "Bestand", icon: Building2 },
       { to: "/personen", label: "Personen", icon: Users },
     ],
   },
@@ -70,7 +62,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       { to: "/kosten", label: "Kostenpositionen", icon: ReceiptText },
       { to: "/belege", label: "Belege", icon: FileText },
-      { to: "/posteingang", label: "Posteingang", icon: FileText, shortcutIcon: Inbox },
+      { to: "/posteingang", label: "Posteingang", icon: FileText },
       { to: "/klaerungsfaelle", label: "Klärungsfälle", icon: FileText },
     ],
   },
@@ -128,13 +120,6 @@ export const GROUPS: NavGroup[] = [
 /** The primary links, in this order, outside "Weitere Bereiche" on every page. All sit in groups every role sees. */
 export const PRIMARY_PATHS = ["/", "/posteingang", "/objekte", "/zahlungen", "/abrechnungen", "/versammlungen", "/briefe"];
 
-/**
- * The viewport width from which Warm shows its navigation as a bar and not as the drawer: the brand, the seven
- * primary links and “Weitere Bereiche” need about 1040 px in Inter at 1024 px and about 1055 px at this width (the
- * row is styled in `index.css`), so 1024 px is too narrow. Below it the drawer opens from the menu button.
- */
-export const WARM_BAR_MIN_WIDTH = 1100;
-
 /** Heute shares this boundary for the navigation bar and the side-by-side file. */
 export const TODAY_BAR_MIN_WIDTH = 900;
 export const TODAY_MOBILE_QUERY = `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`;
@@ -148,7 +133,3 @@ export function subscribeToWorkLayout(callback: () => void) {
 export function isWorkLayoutMobile() {
   return window.matchMedia?.(TODAY_MOBILE_QUERY).matches ?? false;
 }
-
-/** The phone shortcut row: the entries with a `shortcutIcon`, in the order of `GROUPS`. */
-export const SHORTCUTS = GROUPS.flatMap(group => group.items)
-  .filter((item): item is NavItem & { shortcutIcon: LucideIcon } => !!item.shortcutIcon);

@@ -2,7 +2,7 @@
  * Top bar (UI-Kit) -- hamburger (mobile), spacer, role chip + logout.
  */
 
-import { Menu, LogOut, Key, House, Settings } from "lucide-react";
+import { Menu, LogOut, Key, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { Button } from "./ui/button";
@@ -97,13 +97,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
         <Menu className="h-5 w-5" />
       </button>
 
-      <Link to="/" className="topbar-brand"><House aria-hidden="true" />verwalino</Link>
-      <span className="topbar-context">Ihr Arbeitsbereich</span>
-      <div className="flex-1" />
+      <Link to="/" className="topbar-brand">Verwalino</Link>
 
       {session && (
-        <div className="topbar-actions">
-          <span className="hidden rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground sm:inline">
+        <div className="actions topbar-actions">
+          <span className="badge topbar-role">
             {roleLabel(session.role)}
           </span>
           <MeldungenLink />
@@ -116,11 +114,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
             aria-label="Passwort ändern"
           >
             <Key className="h-4 w-4" />
-            <span className="hidden sm:inline">Passwort ändern</span>
+            <span>Passwort ändern</span>
           </Button>
-          <Button variant="ghost" size="sm" onClick={logout}>
+          <Button variant="ghost" size="sm" aria-label="Abmelden" onClick={logout}>
             <LogOut className="h-4 w-4" />
-            Abmelden
+            <span>Abmelden</span>
           </Button>
         </div>
       )}
@@ -150,7 +148,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
           )}
 
           <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="old-password">Aktuelles Passwort</Label>
               <Input
                 id="old-password"
@@ -160,7 +158,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
                 autoComplete="current-password"
               />
             </div>
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="new-password">Neues Passwort</Label>
               <Input
                 id="new-password"
@@ -170,7 +168,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
                 autoComplete="new-password"
               />
             </div>
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="confirm-password">Neues Passwort bestätigen</Label>
               <Input
                 id="confirm-password"
@@ -183,11 +181,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={resetDialog}>
-              Abbrechen
-            </Button>
             <Button onClick={handlePasswordChange} disabled={loading}>
               {loading ? "Speichern…" : "Passwort ändern"}
+            </Button>
+            <Button variant="outline" onClick={resetDialog}>
+              Abbrechen
             </Button>
           </DialogFooter>
         </DialogContent>

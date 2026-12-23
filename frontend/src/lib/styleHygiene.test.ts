@@ -73,7 +73,7 @@ const referenced = new Set<string>();
 
 beforeAll(async () => {
   for (const { path, css, root: authored } of authoredStyles) {
-    authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
+    if (path !== "../styles/legacy-aliases.css") authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
     const compiled = css.includes("@tailwind") ? (await postcss([tailwindcss("./tailwind.config.cjs")]).process(css, { from: path })).root : authored;
     compiled.walkRules((rule) => selectorClasses(rule.selector).forEach((name) => defined.add(name)));
     compiled.walkDecls((declaration) => {
@@ -117,7 +117,7 @@ describe("style hygiene", () => {
 });
 
 // Issue #1109: control boundaries and focus indicators must stay distinguishable
-// across the two personal designs and the work overview's independent palette.
+// on the shared application palette.
 function tokensFor(path: string, selectors: string[]) {
   const tokens: Record<string, string> = {};
   const root = authoredStyles.find(style => style.path === path)!.root;
@@ -166,25 +166,25 @@ function tint(colour: RGB, background: RGB, alpha: number): RGB {
 // Each focus override has an explicit purpose and an exact declaration contract.
 // This also rejects new local rings, alpha colours, removed outlines and shadow-only rings.
 const focusExceptions: Record<string, { reason: string; declarations: Record<string, string> }> = {
+  '../index.css | :is(.dialog-body, .today-dossier, [data-scroll-region]) :focus-visible': {
+    reason: 'Scroll boundaries clip outside outlines.',
+    declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
+  },
   '../index.css | .app-navigation :is(a, summary):focus-visible': {
     reason: 'Draw inside scrollable navigation links to avoid clipping.',
     declarations: { 'outline-offset': '-3px' },
   },
-  '../index.css | .app-layout--warm:not([data-page="today"]) .app-sidebar :is(.primary-navigation a, .navigation-more > summary):focus-visible': {
-    reason: 'Use the light navigation ink on the dark Warm navigation surface.',
-    declarations: { 'outline-color': 'var(--nav-ink)' },
-  },
-  '../pages/DashboardPage.css | .today button:not(:where(.ui-select-trigger)):focus-visible': {
+  '../index.css | :where(.btn, button, .app-topbar a, input:not([type=checkbox],[type=radio],[type=hidden]), textarea):focus-visible': {
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
-  '../pages/DashboardPage.css | .today :is(.btn--primary, .link-button, .today-back, .dialog-close):focus-visible': {
+  '../index.css | :is(.btn--primary, .btn--danger, .link, .link-button, .today-back, .dialog-close):focus-visible': {
     reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
-  '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': {
-    reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+  '../components/ui/select.css | .ui-select > button.ui-select-trigger:focus': {
+    reason: 'Show the same inset ring for pointer, scripted and keyboard focus.',
+    declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
   '../components/ui/date-field.css | .ui-date-day:focus-visible': {
     reason: 'Draw inside calendar cells without clipping or crossing an adjacent day.',
@@ -194,34 +194,22 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Use the contrasting selected-day ink on the primary fill.',
     declarations: { 'outline-color': 'hsl(var(--primary-foreground))' },
   },
-  '../pages/DashboardPage.css | .today-search:focus-within': {
-    reason: 'Draw the visible ring on the compound search control instead of its input.',
-    declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
-  },
-  '../pages/DashboardPage.css | .today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier))': {
-    reason: 'The enclosing search control has the focus-within ring.',
-    declarations: { outline: '0' },
-  },
-  '../pages/SettlementJourney.css | .today.settlement-journey :is(.btn, a, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea):focus-visible, .today.settlement-journey .btn[aria-expanded]:focus, .today.settlement-journey :is(h2, h3)[tabindex="-1"]:focus': {
-    reason: 'Show focus on expanded actions and programmatically focused headings, with spacing for the settlement layout.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px', 'box-shadow': 'none' },
-  },
-  '../pages/WegSettlementJourney.css | .today.weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus': {
+  '../pages/WegSettlementJourney.css | .weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus': {
     reason: 'Show focus after the journey moves it to a heading, including pointer interaction.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
-  '../pages/WegSettlementJourney.css | .today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus': {
+  '../pages/WegSettlementJourney.css | .weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus': {
     reason: 'Show focus on the resolution or error that receives programmatic focus.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
   '../components/PublicAuthLayout.css | .public-auth-message:focus': {
     reason: 'Show the focused feedback message even after a pointer submission.',
-    declarations: { outline: '2px solid hsl(var(--ring))', 'outline-offset': '3px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
 };
 
 const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.ui-select-carrier|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
-const dividerToken = /var\(\s*--(?:ui-border|today-line)\b/;
+const dividerToken = /var\(\s*--ui-border\b/;
 const fieldTags = new Set(['input', 'Input', 'Select', 'select', 'textarea']);
 const focusUtility = /(?:^|:)focus(?:-visible|-within)?:!?(?:ring|outline|border)(?:-|$)/;
 
@@ -385,14 +373,18 @@ it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'
 // Exact rules of the shared layouts. Keeping this list selector-specific also
 // catches new local rules added under an otherwise familiar form container.
 const sharedWrapperRules = new Set([
+  // Zero-specificity defaults for whole rows, below the caption classes.
+  ':where(form, fieldset)',
+  ':where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date)))',
+  ':where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))',
   // This grid spaces the two fields. Each child label owns its caption spacing.
   '.declaration-document-main',
   '.form-grid', '.form-grid.select-caption-grid :is(label, .search-choice)',
   '.form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))',
   '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
   '.form-grid .select-caption-stack', '.search-choice.select-caption-stack',
-  '.select-caption-row', '.select-caption-column', '.search-choice', '.property-selector',
-  '.form-grid .property-selector', '.property-selector > label', '.form-grid .property-selector > label',
+  '.select-caption-row', '.select-caption-row.actions', '.select-caption-column', '.search-choice', '.property-selector',
+  '.form-grid .property-selector', ':where(.property-selector > label)', ':where(.form-grid .property-selector > label)',
 ]);
 
 it('prevents form-container wrapper rules and utilities from overriding the shared caption layouts', () => {
@@ -440,6 +432,8 @@ it('prevents form-container wrapper rules and utilities from overriding the shar
         if (childTag === 'Input' || childTag === 'input') element.append(document.createElement('input'));
       }
       for (const rule of rules) {
+        // Outer action rows space whole caption groups. A direct field still needs the caption layout.
+        if (!directField && tokens.includes('select-caption-row') && rule.selector === '.actions') continue;
         if (element.matches(rule.selector)) failures.add(`${path}: ${rule.path} ${rule.selector} ${rule.declarations.join(', ')}`);
       }
     });
@@ -464,117 +458,37 @@ it('centers caption rows and keeps their spacing in the shared layout', () => {
 });
 
 describe('accessible control styling', () => {
-  const klar = tokensFor('../index.css', [':root', ':root, :root[data-design-theme="klar"]']);
-  const warm = { ...klar, ...tokensFor('../index.css', [':root[data-design-theme="warm"]']) };
-  const today = tokensFor('../pages/DashboardPage.css', ['.today, .app-layout[data-page="today"]']);
+  const tokens = tokensFor('../index.css', [':root']);
+  const colour = (name: string) => rgb(tokens['--' + name]);
 
-  it('keeps field boundaries and focus rings at 3:1 against their surfaces', () => {
-    const failures: string[] = [];
-    function check(design: string, tokens: Record<string, string>, surfaces: Record<string, RGB>) {
-      for (const token of ['--ui-input', '--ring']) {
-        for (const [surface, colour] of Object.entries(surfaces)) {
-          const ratio = contrast(rgb(tokens[token]), colour);
-          if (ratio < 3) failures.push(`${design} ${token} on ${surface}: ${ratio.toFixed(2)}:1`);
-        }
+  it('keeps fields, navigation, select options and inset rings distinguishable', () => {
+    const surfaces = ['card', 'background', 'muted', 'accent'].map(colour);
+    surfaces.push(tint(colour('secondary'), colour('card'), .4));
+    for (const surface of surfaces) {
+      for (const token of ['ui-input', 'ring']) {
+        expect(contrast(colour(token), surface), token).toBeGreaterThanOrEqual(3);
+      }
+      for (const token of ['foreground', 'muted-foreground', 'primary']) {
+        expect(contrast(colour(token), surface), token).toBeGreaterThanOrEqual(4.5);
       }
     }
-    for (const [design, tokens] of Object.entries({ Klar: klar, Warm: warm })) {
-      const card = rgb(tokens['--card']);
-      const page = rgb(tokens['--background']);
-      const secondary = rgb(tokens['--secondary']);
-      // The shared tinted panels use bg-secondary/40 over cards or the page.
-      check(design, tokens, { card, page, 'tinted card': tint(secondary, card, .4), 'tinted page': tint(secondary, page, .4) });
-    }
-    check('Work overview', today, { base: rgb(today['--today-base']), panel: rgb(today['--today-panel']), selection: rgb(today['--today-selection']) });
-    expect(failures).toEqual([]);
   });
 
-  it('keeps select option text and the active bar distinguishable in all designs', () => {
-    const failures: string[] = [];
-    for (const [design, tokens, active] of [
-      ['Klar', klar, klar['--accent']], ['Warm', warm, warm['--accent']],
-      ['Work overview (Klar)', { ...klar, ...today }, today['--today-selection']],
-      ['Work overview (Warm)', { ...warm, ...today }, today['--today-selection']],
-    ] as const) {
-      for (const surface of [tokens['--card'], active]) {
-        for (const ink of ['--foreground', '--muted-foreground']) {
-          const ratio = contrast(rgb(tokens[ink]), rgb(surface));
-          if (ratio < 4.5) failures.push(`${design} ${ink}: ${ratio.toFixed(2)}:1`);
-        }
-        if (contrast(rgb(tokens['--ring']), rgb(surface)) < 3) failures.push(`${design} active bar`);
-      }
-    }
-    expect(failures).toEqual([]);
+  it.each([
+    ['warning-foreground', 'warning'], ['success-foreground', 'success'],
+    ['destructive', 'danger-tint'], ['primary-foreground', 'primary'],
+    ['primary-foreground', 'primary-hover'], ['destructive-foreground', 'destructive'],
+  ])('keeps %s readable on %s', (ink, fill) => {
+    expect(contrast(colour(ink), colour(fill))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('contrasts every inset outline with the component fill', () => {
-    const failures: string[] = [];
-    function check(name: string, tokens: Record<string, string>, ring: string, ...fills: string[]) {
-      function resolve(value: string) {
-        if (value === 'white' || value === '#fff') return rgb('#ffffff');
-        const token = /var\((--[\w-]+)\)/.exec(value)?.[1];
-        return rgb(token ? tokens[token] : value);
-      }
-      for (const fill of fills) {
-        const ratio = contrast(resolve(ring), resolve(fill));
-        if (ratio < 3) failures.push(`${name} on ${fill}: ${ratio.toFixed(2)}:1`);
-      }
-    }
-    function property(selector: string, prop: string) {
-      let value = '';
-      for (const { root } of authoredStyles) {
-        root.walkRules(selector, rule => {
-          rule.walkDecls(prop, declaration => { value = declaration.value; });
-        });
-      }
-      expect(value, selector + ' ' + prop).toBeTruthy();
-      return value;
-    }
-    const global = property(':focus-visible', 'outline');
-    for (const { root } of authoredStyles) {
-      root.walkDecls('outline-offset', offset => {
-        if (!offset.value.startsWith('-') || offset.parent?.type !== 'rule') return;
-        const selector = offset.parent.selector;
-        switch (selector) {
-          case '.app-navigation :is(a, summary):focus-visible': {
-            check('Klar navigation', klar, global, klar['--nav-surface'], klar['--nav-active'], klar['--nav-hover']);
-            const ink = property('.app-layout--warm:not([data-page="today"]) .app-sidebar :is(.primary-navigation a, .navigation-more > summary):focus-visible', 'outline-color');
-            check('Warm navigation', warm, ink, warm['--nav-surface'], warm['--nav-active'], warm['--nav-hover']);
-            for (const theme of [klar, warm]) check('Drawer', theme, global, theme['--card'], theme['--accent']);
-            check('Heute navigation', today, global, today['--today-panel'], today['--today-selection']);
-            break;
-          }
-          case '.ui-date-day:focus-visible':
-            for (const theme of [klar, warm, { ...klar, ...today }, { ...warm, ...today }]) {
-              check(selector, theme, property(selector, 'outline'), theme['--card'], theme['--accent'],
-                theme['--today-selection'] ?? theme['--accent']);
-              check('Selected calendar day', theme, property('.ui-date-day[aria-selected="true"]:focus-visible', 'outline-color'), theme['--primary']);
-            }
-            break;
-          case '.today-search:focus-within':
-            check(selector, today, property(selector, 'outline'), today['--today-base'], today['--today-panel']);
-            break;
-          case '.today button:not(:where(.ui-select-trigger)):focus-visible': {
-            let ring = global;
-            offset.parent.walkDecls('outline-color', declaration => { ring = declaration.value; });
-            for (const component of ['.today .btn--primary', '.bank-review .bank-review-table button[aria-current="true"]',
-              '.today-filter[aria-pressed="true"], .today-filter:hover']) {
-              const colour = ring === 'currentColor' ? property(component, 'color') : ring;
-              check(component, today, colour, property(component, 'background'));
-              if (component === '.today .btn--primary') check(component, today, colour, property(component + ':hover', 'background'));
-            }
-            for (const theme of [klar, warm]) {
-              const colour = ring === 'currentColor' ? property('.btn', 'color') : ring;
-              check('Heute .btn', { ...theme, ...today }, colour, property('.btn', 'background'), property('.btn:hover', 'background'));
-            }
-            check('Heute plain button', today, ring === 'currentColor' ? today['--today-ink'] : ring, today['--today-base'], today['--today-panel']);
-            break;
-          }
-          default: failures.push('Missing inset contrast check: ' + selector);
-        }
-      });
-    }
-    expect(failures).toEqual([]);
+  it('insets focus rings inside every scroll region', () => {
+    const root = authoredStyles.find(style => style.path === '../index.css')!.root;
+    const offsets: string[] = [];
+    root.walkRules(':is(.dialog-body, .today-dossier, [data-scroll-region]) :focus-visible', rule => {
+      rule.walkDecls('outline-offset', declaration => { offsets.push(declaration.value); });
+    });
+    expect(offsets).toEqual(['-3px']);
   });
 
   it('uses the single solid focus outline and only documented exceptions', () => {
@@ -640,8 +554,9 @@ describe('accessible control styling', () => {
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
         if (!fieldSelector.test(rule.selector)) return;
-        if (path === '../index.css' && rule.selector === ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):disabled, textarea:disabled') {
-          rule.walkDecls(/^(?:opacity|cursor)$/, declaration => { disabled[declaration.prop] = declaration.value; });
+        if (path === '../index.css' && rule.selectors.includes('textarea:disabled')) {
+          rule.walkDecls(declaration => { disabled[declaration.prop] = declaration.value; });
+          return;
         }
         rule.walkDecls(/^border(?:-|$)/, declaration => {
           if (dividerToken.test(declaration.value)) failures.push(`${path} | ${rule.selector}`);
@@ -649,7 +564,7 @@ describe('accessible control styling', () => {
       });
     }
     expect(failures).toEqual([]);
-    expect(disabled).toEqual({ opacity: '.5', cursor: 'not-allowed' });
+    expect(disabled).toEqual({ opacity: '1', cursor: 'not-allowed', background: 'hsl(var(--muted))', color: 'hsl(var(--muted-foreground))', 'border-color': 'hsl(var(--ui-border))' });
   });
 
   it('keeps component fields and focus on the shared styling', () => {
@@ -692,6 +607,7 @@ describe('accessible control styling', () => {
     }
     for (const { path, root } of authoredStyles) {
       root.walkRules(rule => {
+        if (path === '../index.css' && rule.selectors.includes('textarea:disabled')) return;
         if (!selectorClasses(rule.selector).some(name => fieldClasses.has(name))) return;
         rule.walkDecls(/^border(?:-|$)/, declaration => {
           if (dividerToken.test(declaration.value)) failures.add(`${path} | ${rule.selector}`);

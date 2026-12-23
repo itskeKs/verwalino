@@ -70,7 +70,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
           </div>
           <button type="button" className="btn btn--small" aria-label={`${row.is_vacancy ? 'Leerstand' : 'Belegung'} ${index + 1} entfernen`} onClick={() => setDraft(previous => previous.filter((_, i) => i !== index))}>Entfernen</button>
         </fieldset>)}
-        <div className="flex flex-wrap gap-2">
+        <div className="actions">
           <button type="button" className="btn" onClick={() => setDraft(previous => [...previous, { valid_from: '', persons: '', is_vacancy: false }])}>Belegung hinzufügen</button>
           <button type="button" className="btn" onClick={() => setDraft(previous => [...previous, { valid_from: '', persons: '1', is_vacancy: true }])}>Leerstand hinzufügen</button>
           <button type="submit" className="btn btn--primary">{saving ? 'Haushalt wird gespeichert …' : 'Haushalt speichern'}</button>

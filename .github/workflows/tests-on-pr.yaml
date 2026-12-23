@@ -296,7 +296,8 @@ jobs:
   browser:
     name: Browser (Chromium features)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The rendered-control audit of every work route (#1493) brought the job to 31-35 minutes.
+    timeout-minutes: 50
     env:
       UV_LOCKED: "1"
     steps:

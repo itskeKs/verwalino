@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { GROUPS, PRIMARY_PATHS, SHORTCUTS } from "./navigation";
+import { GROUPS, PRIMARY_PATHS } from "./navigation";
 
 const items = GROUPS.flatMap(group => group.items);
 
@@ -17,9 +17,4 @@ it("labels the primary links as the design does, once for the whole table", () =
     ["Heute", "Posteingang", "Bestand", "Zahlungen", "Abrechnungen", "Versammlungen", "Briefe"],
   );
   expect(items.some(item => item.label === "Objekte" || item.label === "Betriebskosten")).toBe(false);
-});
-
-it("takes the phone shortcuts from the primary links", () => {
-  expect(SHORTCUTS.map(item => item.to)).toEqual(["/", "/objekte", "/posteingang"]);
-  for (const shortcut of SHORTCUTS) expect(PRIMARY_PATHS).toContain(shortcut.to);
 });

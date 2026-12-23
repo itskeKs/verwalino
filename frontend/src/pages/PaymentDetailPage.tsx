@@ -333,14 +333,14 @@ export function PaymentDetailPage() {
           Zahlung{" "}
           <span
             className={`badge ${STATUS_CSS[payment.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[payment.status] ?? payment.status}
           </span>
           {isStorno && (
             <span
               className="badge badge--rejected"
-              style={{ fontSize: "0.8rem", verticalAlign: "middle", marginLeft: "0.25rem" }}
+              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
             >
               Storno
             </span>
@@ -348,7 +348,7 @@ export function PaymentDetailPage() {
           {isReversed && (
             <span
               className="badge badge--superseded"
-              style={{ fontSize: "0.8rem", verticalAlign: "middle", marginLeft: "0.25rem" }}
+              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
             >
               Storniert
             </span>
@@ -388,7 +388,7 @@ export function PaymentDetailPage() {
           <strong>GoBD:</strong> Diese Zahlung ist gebucht und unveränderbar.
           Korrekturen sind nur als Stornobuchung (Gegenbuchung) möglich.
           {payment.retention_until && (
-            <div style={{ marginTop: "0.25rem", fontSize: "0.82rem" }}>
+            <div style={{ marginTop: "0.25rem", fontSize: "14px" }}>
               Aufbewahrung bis: {formatDate(payment.retention_until)}
             </div>
           )}
@@ -535,21 +535,16 @@ export function PaymentDetailPage() {
       </div>
 
       {/* Action buttons */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isDraft && (
           <>
             {payment.payment_type === 'RUECKLAGENENTNAHME' && !isEditing && (!payment.reserve_cost_entry_id || !payment.reserve_register_entry_id) &&
               <p role="alert">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</p>}
             {isEditing ? (
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                <label style={{ fontSize: "0.875rem" }}>
+              <div className="actions">
+                <label style={{ fontSize: "14px" }}>
                   Monat:
                   <input
                     type="number"
@@ -560,7 +555,7 @@ export function PaymentDetailPage() {
                     style={{ marginLeft: "4px", width: "60px" }}
                   />
                 </label>
-                <label style={{ fontSize: "0.875rem" }}>
+                <label style={{ fontSize: "14px" }}>
                   Jahr:
                   <input
                     type="number"
@@ -569,7 +564,7 @@ export function PaymentDetailPage() {
                     style={{ marginLeft: "4px", width: "80px" }}
                   />
                 </label>
-                <label style={{ fontSize: "0.875rem" }}>
+                <label style={{ fontSize: "14px" }}>
                   Notiz:
                   <input
                     type="text"

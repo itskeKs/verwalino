@@ -249,9 +249,11 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
       <h1>{property.name}</h1>
-      <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
-      {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
-      {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className="actions mb-2">
+        <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
+        {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
+        {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      </div>
 
       {error && <p className="error-text">{error}</p>}
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
@@ -311,7 +313,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link>
       </section>
 
-      <div className="[&_input]:min-w-0 [&_label]:min-w-0 max-[479px]:[&_button[type=submit]]:w-full">
+      <div className="[&_input]:min-w-0 [&_label]:min-w-0">
         <AttachmentsPanel propertyId={property.id} canWrite={isWrite} />
       </div>
 
@@ -319,8 +321,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <h2 id="einheiten" ref={unitsHeading} tabIndex={-1} style={{ margin: 0 }}>Einheiten</h2>
-        {isWrite && <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-          <Link className="btn btn--wrap max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>
+        {isWrite && <div className="actions">
+          <Link className="btn max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>
             Nachtrag oder Teilungserklärung einlesen
           </Link>
           <button className="btn btn--primary" onClick={openCreateUnit}>
@@ -433,7 +435,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <p className="empty-hint">Keine Einheiten vorhanden.</p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr>
                 <th>Nr.</th>
@@ -460,7 +462,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{u.heated_area ?? "—"}</td>
                   <td>{u.building_part || "—"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <div className="flex flex-wrap gap-2">
+                  <td>{isWrite && <div className="actions">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
                     {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} state={listReturnState} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
                   </div>}</td>
