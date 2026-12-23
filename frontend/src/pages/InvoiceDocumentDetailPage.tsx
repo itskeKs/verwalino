@@ -482,7 +482,7 @@ export function InvoiceDocumentDetailPage() {
             <tr>
               <td>SHA-256</td>
               <td>
-                <code style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
+                <code style={{ fontSize: "14px", wordBreak: "break-all" }}>
                   {doc.content_sha256}
                 </code>
               </td>
@@ -577,7 +577,7 @@ export function InvoiceDocumentDetailPage() {
             {verifyResult.integrity_ok ? "OK" : "FEHLGESCHLAGEN"}
           </strong>
           <br />
-          <code style={{ fontSize: "0.78rem" }}>
+          <code style={{ fontSize: "14px" }}>
             SHA-256: {verifyResult.content_sha256}
           </code>
         </div>
@@ -602,7 +602,7 @@ export function InvoiceDocumentDetailPage() {
               </Badge>
             )}
           </div>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
             Gesamtkonfidenz:{" "}
             <span style={{ color: confidenceColor(ext.confidence), fontWeight: 600 }}>
               {confidenceLabel(ext.confidence)} ({(ext.confidence * 100).toFixed(0)}%)
@@ -671,7 +671,7 @@ export function InvoiceDocumentDetailPage() {
             role={card.hint.role}
             className={card.hint.role === "alert" ? "error-text" : undefined}
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: card.hint.role === "alert" ? undefined : "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -686,7 +686,7 @@ export function InvoiceDocumentDetailPage() {
         ) : (
           <p
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -702,7 +702,7 @@ export function InvoiceDocumentDetailPage() {
               type="file"
               aria-label="Datei der neuen Version"
               accept="application/pdf,application/xml,text/xml"
-              style={{ fontSize: "0.85rem" }}
+              style={{ fontSize: "14px" }}
               onChange={() => setVersionError(null)}
             />
             <button
@@ -723,7 +723,7 @@ export function InvoiceDocumentDetailPage() {
           <h2>Kostenposition aus Beleg erstellen</h2>
           <p
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -935,7 +935,7 @@ function ExtractionRow({
           <span
             style={{
               marginLeft: "0.5rem",
-              fontSize: "0.75rem",
+              fontSize: "14px",
               color: confidenceColor(fieldConf),
               fontWeight: 500,
               whiteSpace: "nowrap",

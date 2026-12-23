@@ -146,7 +146,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   return <section aria-label="Zähler" style={{ marginBlock: "2rem" }}>
     <h2>Zähler</h2>
     {loading && <p>Zähler werden geladen …</p>}
-    {listError && <div role="alert">{listError} <button type="button" className="btn" onClick={() => {
+    {listError && <div role="alert" className="mb-2">{listError} <button type="button" className="btn" onClick={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }}>Erneut versuchen</button></div>}
     {!loading && !listError && meters.length === 0 && <p>Keine Zähler vorhanden.</p>}

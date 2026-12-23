@@ -590,7 +590,7 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={5}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "0.9rem" }}
+              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
@@ -646,7 +646,7 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={8}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "0.9rem" }}
+              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
@@ -802,7 +802,7 @@ export function MeetingDetailPage() {
                       {item.description && (
                         <div
                           style={{
-                            fontSize: "0.85rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                             marginTop: "0.15rem",
                           }}
@@ -822,7 +822,7 @@ export function MeetingDetailPage() {
                                 background: "#fafafa",
                                 borderRadius: "4px",
                                 border: "1px solid var(--border)",
-                                fontSize: "0.85rem",
+                                fontSize: "14px",
                               }}
                             >
                               <div style={{ marginBottom: "0.25rem" }}>
@@ -834,7 +834,7 @@ export function MeetingDetailPage() {
                               <div
                                 style={{
                                   marginTop: "0.25rem",
-                                  fontSize: "0.8rem",
+                                  fontSize: "14px",
                                   color: "var(--text-muted)",
                                 }}
                               >
@@ -936,7 +936,7 @@ export function MeetingDetailPage() {
                 background: "#fafafa",
                 borderRadius: "4px",
                 border: "1px solid var(--border)",
-                fontSize: "0.85rem",
+                fontSize: "14px",
               }}
             >
               <div style={{ marginBottom: "0.25rem" }}>
@@ -948,7 +948,7 @@ export function MeetingDetailPage() {
               <div
                 style={{
                   marginTop: "0.25rem",
-                  fontSize: "0.8rem",
+                  fontSize: "14px",
                   color: "var(--text-muted)",
                 }}
               >
@@ -989,7 +989,7 @@ export function MeetingDetailPage() {
       {showResolutionForm && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Neuen Beschluss erfassen</h2>
-          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
             Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
           </p>
           <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">

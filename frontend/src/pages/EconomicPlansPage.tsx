@@ -188,7 +188,7 @@ export function EconomicPlansPage() {
         <p className="empty-hint">Keine Wirtschaftspläne vorhanden.</p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
             </thead>

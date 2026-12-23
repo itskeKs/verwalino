@@ -1,7 +1,8 @@
 .bank-review .today-workspace { margin-block: 16px; }
 .bank-review .today-workspace > * { min-width: 0; }
 .bank-review .bank-review-table { width: 100%; table-layout: fixed; }
-.bank-review .bank-review-table th, .bank-review .bank-review-table td { min-width: 0; overflow-wrap: anywhere; padding-inline: 5px; }
+.bank-review .bank-review-table th, .bank-review .bank-review-table td { min-width: 0; padding-inline: 5px; }
+.bank-review .bank-review-table td { overflow-wrap: anywhere; }
 .bank-review .bank-review-table th:last-child { width: 54px; }
 .bank-review .bank-review-table th:nth-child(3) { width: 27%; }
 .bank-review .bank-review-table tr[data-selected="true"] { box-shadow: inset 3px 0 hsl(var(--primary)); }

@@ -73,8 +73,8 @@ td > .ui-select {
   border-color: hsl(var(--destructive));
 }
 
-/* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
-.ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
+/* Scripted focus can follow either pointer or keyboard input. */
+.ui-select > button.ui-select-trigger:focus {
   outline: 3px solid currentColor;
   outline-offset: -3px;
 }

@@ -90,7 +90,8 @@ async def clear_caption(trigger):
         }
         const sameFont = getComputedStyle(label).fontSize === getComputedStyle(value).fontSize;
         return {
-            ring: parseFloat(getComputedStyle(element).outlineWidth) + parseFloat(getComputedStyle(element).outlineOffset),
+            ring: getComputedStyle(element).outlineStyle === 'none' ? 0
+                : parseFloat(getComputedStyle(element).outlineWidth) + parseFloat(getComputedStyle(element).outlineOffset),
             gap: beside ? control.left - captionRight : control.top - captionBottom,
             center: beside ? Math.abs((captionTop + captionBottom - control.top - control.bottom) / 2) : null,
             baseline: beside && !label.contains(field) && sameFont ? Math.abs(baseline(label) - baseline(value)) : null,

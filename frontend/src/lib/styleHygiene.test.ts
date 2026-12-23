@@ -182,8 +182,8 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
-  '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': {
-    reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
+  '../components/ui/select.css | .ui-select > button.ui-select-trigger:focus': {
+    reason: 'Show the same inset ring for pointer, scripted and keyboard focus.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
   '../components/ui/date-field.css | .ui-date-day:focus-visible': {

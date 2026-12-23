@@ -769,7 +769,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       {ln.cost_category_code && (
                         <div
                           style={{
-                            fontSize: "0.78rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                           }}
                         >
@@ -779,7 +779,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       {ln.note && (
                         <div
                           style={{
-                            fontSize: "0.78rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                             fontStyle: "italic",
                           }}
@@ -884,7 +884,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
         {needsConsumption(genericEntries) && consumptionLoading && <p>Zählerbasis wird geladen …</p>}
         <p
           style={{
-            fontSize: "0.85rem",
+            fontSize: "14px",
             color: "var(--text-muted)",
             marginBottom: "0.75rem",
           }}
@@ -1085,7 +1085,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           unveränderbar. Änderungen sind nur als Korrekturabrechnung
           (Storno/Neu) möglich.
           {run.snapshot_sha256 && (
-            <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>
+            <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>
               Snapshot SHA-256:{" "}
               <code title={run.snapshot_sha256}>
                 {run.snapshot_sha256}
@@ -1134,7 +1134,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 </span>
                 <span
                   style={{
-                    fontSize: "0.78rem",
+                    fontSize: "14px",
                     color: "var(--text-muted)",
                     marginLeft: "0.5rem",
                   }}

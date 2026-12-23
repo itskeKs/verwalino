@@ -66,6 +66,10 @@
     max-width: 100%;
     white-space: normal;
   }
+  :where(button, .btn, .badge, th, [role="tab"], nav a, nav summary, .app-nav-link) {
+    overflow-wrap: normal;
+    word-break: normal;
+  }
   .ui-date { align-self: start; }
   button, summary { min-height: 44px; }
 }
@@ -85,7 +89,7 @@
 .app-page > * { min-width: 0; }
 .app-page .card, .app-page [class*="bg-card"] { box-shadow: none; }
 
-.app-topbar, .app-topbar .topbar-actions { display: flex; align-items: center; gap: 4px; }
+.app-topbar, .app-topbar .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .app-topbar { grid-row: 1; padding-inline: var(--gutter); border-bottom: 1px solid hsl(var(--ui-border)); }
 .app-topbar .topbar-actions { margin-left: auto; flex-wrap: nowrap; }
 .app-topbar :is(a, button), .navigation-close {
@@ -456,6 +460,8 @@ code {
 }
 :where(.btn svg), :where(button:not([class]) svg) { width: 18px; height: 18px; flex-shrink: 0; }
 @media (max-width: 899.98px) {
+  /* Reserve two 16px card insets, two borders and two 12px cell insets. */
+  :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
   :is(.actions, .form-actions, .property-actions, .property-card-actions) > :is(.btn, button:not([class])) { width: 100%; }
 }
 .btn--small { padding-inline: 12px; }
@@ -770,6 +776,7 @@ label.select-caption-stack, label.select-caption-row,
   margin: 0;
 }
 
+.declaration-decision-actions { margin-top: 8px; }
 .declaration-bulk-select,
 .declaration-decision-actions {
   display: flex;
@@ -868,7 +875,7 @@ label.select-caption-stack, label.select-caption-row,
 :where(.candidate-decision label) {
   font-size: 14px;
   font-weight: 500;
-  margin: 0.65rem 0 0.35rem;
+  margin: 0.65rem 0 6px;
 }
 
 :where(.candidate-decision textarea) {
@@ -1057,7 +1064,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .link-button { background: none; border: 0; color: hsl(var(--primary)); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 
 .knowledge-search-label,
-:where(.knowledge-question-form label) { display: grid; gap: 0.35rem; font-weight: 600; }
+:where(.knowledge-question-form label) { display: grid; gap: 6px; font-weight: 600; }
 .knowledge-search-label :is(input, :where(.ui-select-trigger, .ui-select-carrier)), :where(.knowledge-question-form textarea) { width: 100%; }
 .knowledge-question-form { display: grid; gap: 0.75rem; }
 :where(.knowledge-question-form textarea) { min-height: 5.5rem; resize: vertical; }
@@ -1070,6 +1077,37 @@ dialog, .dialog-content, .declaration-approval-dialog {
 /* --- Responsive helpers --- */
 
 @media (max-width: 899.98px) {
+  :where(.pinned-actions tr > :last-child) {
+    position: sticky;
+    right: 0;
+    background: hsl(var(--card));
+  }
+  .data-table :is(td[data-label]) { height: auto; min-height: 44px; }
+  :where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td) {
+    display: block;
+    width: 100%;
+  }
+  :where(.action-table td .actions) { max-inline-size: 100%; }
+  /* Keep the native headers available to assistive technology. */
+  :where(.action-table > thead) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .data-table.action-table > :where(tbody) > :where(tr) > :where(td) {
+    height: auto;
+    padding-inline: 0;
+    overflow-wrap: anywhere;
+  }
+  :where(.action-table td[data-label])::before {
+    content: attr(data-label) / "";
+    display: block;
+    font-weight: 600;
+    color: hsl(var(--muted-foreground));
+  }
   .data-table {
     font-size: 14px;
   }
@@ -1136,7 +1174,6 @@ dialog, .dialog-content, .declaration-approval-dialog {
   :where(.reserve-ledger-table th),
   :where(.reserve-ledger-table td) { padding: 0.5rem 0.25rem; }
   .settlement-detail .data-table { table-layout: fixed; }
-  :where(.settlement-detail .data-table th),
   :where(.settlement-detail .data-table td) { overflow-wrap: anywhere; }
   .settlement-detail .weg-statement-table { table-layout: auto; }
   :where(.settlement-detail .weg-statement-table th),

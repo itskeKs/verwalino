@@ -259,7 +259,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         !(error || page.error) && <p className="empty-hint">Keine Personen vorhanden.</p>
       ) : (
         <div className="card paged-table">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr>
                 <th>Name</th>

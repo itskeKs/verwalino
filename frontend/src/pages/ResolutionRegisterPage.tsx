@@ -196,7 +196,7 @@ export function ResolutionRegisterPage() {
           marginBottom: "1rem",
           background: "#fff8e1",
           borderColor: "#ffcc02",
-          fontSize: "0.85rem",
+          fontSize: "14px",
         }}
       >
         <strong>Hinweis (§ 24 VII WEG):</strong> Die Beschluss-Sammlung ist
@@ -277,7 +277,7 @@ export function ResolutionRegisterPage() {
                               width: "100%",
                               padding: "0.3rem",
                               fontFamily: "var(--sans)",
-                              fontSize: "0.85rem",
+                              fontSize: "14px",
                             }}
                             value={annotationDraft}
                             onChange={(e) =>
@@ -318,7 +318,7 @@ export function ResolutionRegisterPage() {
                               style={{
                                 color: "#b71c1c",
                                 fontWeight: 500,
-                                fontSize: "0.85rem",
+                                fontSize: "14px",
                               }}
                             >
                               {entry.challenge_annotation}
@@ -327,7 +327,7 @@ export function ResolutionRegisterPage() {
                             <span
                               style={{
                                 color: "var(--text-muted)",
-                                fontSize: "0.8rem",
+                                fontSize: "14px",
                                 fontStyle: "italic",
                               }}
                             >

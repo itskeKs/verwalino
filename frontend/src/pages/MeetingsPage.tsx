@@ -296,7 +296,7 @@ export function MeetingsPage() {
       ) : (
         <div className="card">
           <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+            <table className="data-table pinned-actions">
               <thead>
                 <tr>
                   <th>Datum</th>

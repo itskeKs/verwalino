@@ -191,7 +191,7 @@ export function MandatePage() {
         <Card>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
-              <table className="data-table">
+              <table className="data-table pinned-actions">
                 <thead>
                   <tr>
                     <th className="pl-5">Art</th>

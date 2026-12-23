@@ -656,7 +656,7 @@ export function PaymentsPage() {
       ) : (
         <div className="card">
           <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+            <table className="data-table pinned-actions">
               <thead>
                 <tr>
                   <th>Datum</th>
@@ -683,7 +683,7 @@ export function PaymentsPage() {
                     <td>
                       {PAYMENT_TYPE_LABELS[p.payment_type] ?? p.payment_type}
                       {p.reverses_id && (
-                        <div style={{ fontSize: "0.75rem", color: "#b71c1c" }}>
+                        <div style={{ fontSize: "14px", color: "#b71c1c" }}>
                           Storno
                         </div>
                       )}
@@ -702,7 +702,7 @@ export function PaymentsPage() {
                       {getCounterpartyName(p)}
                       {p.unit_id && <div className="text-sm text-muted-foreground">Einheit: {getUnitNumber(p.unit_id)}</div>}
                     </td>
-                    <td style={{ fontSize: "0.85rem" }}>
+                    <td style={{ fontSize: "14px" }}>
                       {getAccountLabel(p.bank_account_id)}
                     </td>
                     <td

@@ -146,15 +146,32 @@ function attribute(node: ts.JsxOpeningLikeElement, name: string) {
   return node.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name)?.getText() ?? "";
 }
 
-function buttons(node: ts.Node): number {
-  if (ts.isJsxExpression(node)) return node.expression ? buttons(node.expression) : 0;
-  if (ts.isParenthesizedExpression(node)) return buttons(node.expression);
-  if (ts.isJsxFragment(node)) return node.children.reduce((n, c) => n + buttons(c), 0);
+it("protects control labels from inherited emergency wrapping", () => {
+  const rule = declarationsFor(':where(button, .btn, .badge, th, [role="tab"], nav a, nav summary, .app-nav-link)');
+  expect([rule.get("overflow-wrap"), rule.get("word-break")]).toEqual(["normal", "normal"]);
+});
+
+function returnedButtons(body: ts.ConciseBody, components: Set<string>) {
+  if (!ts.isBlock(body)) return buttons(body, components);
+  return Math.max(0, ...body.statements.map(s =>
+    ts.isReturnStatement(s) && s.expression ? buttons(s.expression, components) : 0));
+}
+
+function buttons(node: ts.Node, components: Set<string>): number {
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "map" && node.arguments.length) {
+    const callback = node.arguments[0];
+    if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))
+      return 2 * returnedButtons(callback.body, components);
+  }
+  if (ts.isJsxExpression(node)) return node.expression ? buttons(node.expression, components) : 0;
+  if (ts.isParenthesizedExpression(node)) return buttons(node.expression, components);
+  if (ts.isJsxFragment(node)) return node.children.reduce((n, c) => n + buttons(c, components), 0);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
-    return buttons(node.right);
-  if (ts.isConditionalExpression(node)) return Math.max(buttons(node.whenTrue), buttons(node.whenFalse));
+    return buttons(node.right, components);
+  if (ts.isConditionalExpression(node)) return Math.max(buttons(node.whenTrue, components), buttons(node.whenFalse, components));
   const tag = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : null;
-  return Number(!!tag && (/^(button|Button)$/.test(tag.tagName.getText()) || /\bbtn\b/.test(attribute(tag, "className"))));
+  return Number(!!tag && (components.has(tag.tagName.getText()) || /^(button|Button)$/.test(tag.tagName.getText()) || /\bbtn\b/.test(attribute(tag, "className"))));
 }
 
 it("groups adjacent actions and lets badges inherit their size", () => {
@@ -162,13 +179,20 @@ it("groups adjacent actions and lets badges inherit their size", () => {
   for (const [file, source] of Object.entries(sources)) {
     if (!file.endsWith(".tsx")) continue;
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    // Only resolve local components with a visible root action. The rendered
+    // audit covers imports, nested return paths and runtime list cardinality.
+    const components = new Set<string>();
+    for (const statement of tree.statements) {
+      if (ts.isFunctionDeclaration(statement) && statement.name && statement.body &&
+          returnedButtons(statement.body, components)) components.add(statement.name.text);
+    }
     function visit(node: ts.Node) {
       if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = ts.isJsxElement(node) ? node.openingElement : node;
         const classes = attribute(tag, "className");
         const location = file + ":" + (tree.getLineAndCharacterOfPosition(tag.getStart()).line + 1);
         if (/badge/.test(classes) && /fontSize/.test(attribute(tag, "style"))) issues.push(location + " badge");
-        if (ts.isJsxElement(node) && node.children.reduce((n,c) => n + buttons(c), 0) >= 2 &&
+        if (ts.isJsxElement(node) && node.children.reduce((n,c) => n + buttons(c, components), 0) >= 2 &&
             tag.tagName.getText() !== "DialogFooter" && !group.test(classes)) issues.push(location + " " + tag.getText().slice(0,120));
       }
       ts.forEachChild(node, visit);

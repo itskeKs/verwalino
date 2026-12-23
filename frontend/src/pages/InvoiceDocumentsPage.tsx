@@ -85,7 +85,7 @@ export function InvoiceDocumentsPage() {
         <h2>Beleg hochladen</h2>
         <p
           style={{
-            fontSize: "0.85rem",
+            fontSize: "14px",
             color: "var(--text-muted)",
             marginBottom: "0.75rem",
           }}
@@ -100,7 +100,7 @@ export function InvoiceDocumentsPage() {
             ref={fileRef}
             type="file"
             accept="application/pdf,application/xml,text/xml"
-            style={{ fontSize: "0.85rem" }}
+            style={{ fontSize: "14px" }}
           />
           <button
             className="btn btn--primary"
@@ -125,7 +125,7 @@ export function InvoiceDocumentsPage() {
         <p className="empty-hint">Keine Belege vorhanden.</p>
       ) : (
         <div className="card">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -140,11 +140,11 @@ export function InvoiceDocumentsPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "—"}</td>
-                  <td>v{doc.version}</td>
-                  <td>{formatBytes(doc.content_byte_size)}</td>
-                  <td>{doc.mime_type}</td>
-                  <td>
+                  <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
+                  <td data-label="Version">v{doc.version}</td>
+                  <td data-label="Größe">{formatBytes(doc.content_byte_size)}</td>
+                  <td data-label="Typ">{doc.mime_type}</td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${
                         doc.status === "active"
@@ -163,7 +163,7 @@ export function InvoiceDocumentsPage() {
                       </span>
                     )}
                   </td>
-                  <td>
+                  <td data-label="SHA-256">
                     <code title={doc.content_sha256}>
                       {doc.content_sha256.slice(0, 12)}…
                     </code>

@@ -112,7 +112,11 @@ def correct_split(browser_world, tmp_path):
         await expect(submit).to_be_in_viewport()
         await expect(cancel).to_be_in_viewport()
         a, b = await submit.bounding_box(), await cancel.bounding_box()
-        assert abs(a["y"] - b["y"]) < 2 and b["x"] >= a["x"] + a["width"], "actions are not in one bottom row"
+        if page.viewport_size["width"] < 900:
+            assert abs(b["y"] - a["y"] - a["height"] - 8) <= 0.5, (a, b)
+            assert abs(a["x"] - b["x"]) <= 0.5 and abs(a["width"] - b["width"]) <= 0.5, (a, b)
+        else:
+            assert abs(a["y"] - b["y"]) < 2 and b["x"] >= a["x"] + a["width"], "actions are not in one bottom row"
         directory = Path(__file__).resolve().parents[3] / "docs/assets/design/split-dialog" if os.getenv("VERWALINO_CAPTURE_DESIGN") == "1" else tmp_path
         await page.screenshot(path=str(directory / f"after-actions-{page.viewport_size['width']}.png"), animations="disabled")
         await submit.click()

@@ -113,8 +113,7 @@ exceptions in `lib/design-debt/`.
 system-ui and sans-serif. The root is 15 px with 1.5 line height. Labels, buttons,
 cells and headers use 1 rem. Hints, counts and tags use 14 px.
 The shared text floor is 14 px, including calendar weekdays and the design save status.
-The decorative theme miniatures are exempt. Existing smaller inline page styles remain
-page-specific debt and appear in the rendered audit. Phone fields use 16 px.
+The decorative theme miniatures are exempt. The rendered audit checks the same floor for inline page styles. Phone fields use 16 px.
 Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
 falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
 Text uses break-word with automatic German heading hyphenation where supported.
@@ -128,12 +127,21 @@ Single-line fields, select triggers and date entries are 44 px high. Buttons and
 have a 44 px minimum. The zero-specificity base sizes `.btn` and classless buttons to their
 content on both axes with a 100% width limit. Long labels wrap inside the button with
 8 px of padding above and below. Never clip or truncate an action label.
+Buttons, badges, table headers, tabs and navigation labels wrap only at spaces
+and hyphens. Keep each word intact even inside free text that allows emergency
+wrapping. Stack the group or let its cell grow to fit a long word.
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
 direct action buttons in `.actions`, `.form-actions`, `.property-actions` and
-`.property-card-actions` stack at full width. The top bar keeps its own 44 px icon targets.
-A stacked label or legend leaves 6 px to its field. Grid rows have a 16 px
+`.property-card-actions` stack at full width. Inside a scrolling table, keep the stack
+within the visible column after page gutters, card borders and padding, and cell padding.
+At phone widths, `.pinned-actions` keeps the last column visible as the data
+scrolls horizontally. In `.action-table` each record stacks with its column labels
+and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
+„Heute“ separates the full-row action from the record values so long task titles
+can wrap. Adjacent row targets leave 8 px between them.
+A stacked label or legend leaves 6 px from the caption content box to the field border. Grid rows have a 16 px
 gap and action groups wrap with 8 px gaps. Cards use 20 px padding, 16 px below
 900 px. Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.
@@ -150,8 +158,7 @@ The menu and close controls have 44 × 44 px targets.
 Keyboard focus uses a solid 3 px forest outline at +3 px on filled actions and
 text links. Boxed buttons, text fields, textareas and select triggers draw a current-colour outline at −3 px. Navigation links
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
-the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. The shared select also shows programmatic
-invalid focus. Calendar cells have their own inset ring.
+the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
 pressed. Primary and destructive fills darken. Hovering a text action underlines it.
 Pressed navigation summaries use muted fill and an inset line. Hover uses accent.
@@ -3421,9 +3428,10 @@ failure states read „Lade…“ and „Nicht verfügbar“. A saved selection 
 user, organization, role and run, reread only after a successful access check and
 validated against the returned units and owners. Denied access clears it.
 
-„Einzelabrechnungen“ offers „Einheit {Nummer} · {Eigentümer}“ from the returned
-ownership periods and unit results. Without a unit number the button shows the owner's
-name alone. Choosing a row focuses the corresponding heading.
+„Einzelabrechnungen“ shows the owner above the „Einheit {Nummer}“ button.
+The accessible name is „Einheit {Nummer} · {Eigentümer}“. Without a unit number
+the owner appears above „Einzelabrechnung“ and names the button for screen readers.
+An object-wide reserve keeps the „Rücklage des Objekts“ button. Choosing a row focuses the corresponding heading.
 The selection and the selected statement sit in two columns from 1024 px; on a
 phone „Zurück zur Auswahl“ restores focus to the selected row. A return to the
 list and reopening the run, or reloading it, restores a saved selection.

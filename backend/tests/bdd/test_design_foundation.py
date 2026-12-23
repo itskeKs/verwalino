@@ -28,7 +28,15 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("native", '<textarea></textarea>'),
     ("overflow", '<main class="app-main" style="width:20px"><div style="width:200px">Text</div></main>'),
     ("tablefit", '<div style="width:20px"><table><tr><td>VeryLongWord</td></tr></table></div>'),
+    ("words", '<main style="overflow-wrap:anywhere"><button style="width:28px;overflow-wrap:inherit">Details</button></main>'),
+    ("words", '<span class="badge" style="display:block;width:24px;overflow-wrap:anywhere">Entwurf</span>'),
+    ("words", '<table style="width:24px;table-layout:fixed"><th style="overflow-wrap:anywhere">Ergebnis</th></table>'),
+    ("captions", '<label style="display:grid;gap:4px">Comment<textarea></textarea></label>'),
+    ("bounds", '<main style="width:100px;overflow:auto"><div style="padding-left:120px"><button>Edit</button></div></main>'),
+    ("bounds", '<main><button style="width:757px">Staffelmiete anlegen</button></main>'),
+    ("touching", '<main><div><input></div><div><a class="btn">Apply</a></div></main>'),
     ("touching", '<main><button>One</button><button>Two</button></main>'),
+    ("textsize", '<p style="font-size:12px">Hint</p>'),
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
     ("decimals", '<p>5.00 €</p>'),
@@ -39,6 +47,8 @@ def test_design_foundation_probe(browser_world, name, markup):
 
 
 async def probe(page, name, markup):
+    if name == "bounds":
+        await page.set_viewport_size({"width": 360, "height": 800})
     await page.set_content("<!doctype html>" + markup)
     result = await page.evaluate(AUDIT, [name])
     assert result["failures"] and all(item.startswith(name + " ") for item in result["failures"])

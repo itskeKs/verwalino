@@ -1,6 +1,7 @@
 """Named, independent rendered-design checks for the screen journeys."""
 import json
 import os
+from datetime import date
 from pathlib import Path
 import re
 
@@ -30,16 +31,16 @@ AUDIT = r"""names => {
     if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
     const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
     const own = e && ((name === 'stretch' && property === 'width' && [...e.classList].some(c => c.startsWith('w-'))) ||
-      (name === 'textsize' && e.closest('[style]')?.style.fontSize &&
-       style(e).fontSize === style(e.closest('[style]')).fontSize) ||
-      (name !== 'height' && name !== 'stretch' && e.style[property]) ||
+      (name !== 'height' && name !== 'stretch' && name !== 'textsize' && e.style[property]) ||
       (name === 'stretch' && property === 'width' && e.style.width) || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
     (own ? debt : failures).push(name + ' ' + selector + ' ' + property + '=' + value);
   }
   const mobile = innerWidth < 900;
   const button = '.btn,button:not([class])';
-  const scope = e => e.closest('dialog,[role=dialog],.app-main,main');
-  const controls = all(button + ',input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),.ui-select-trigger,.ui-date-entry').filter(scope);
+  const scope = e => e.closest('dialog,[role=dialog],.app-main,main,header.app-topbar,nav') || document.body;
+  const controls = all(button + ',input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),.ui-select-trigger,.ui-date-entry').filter(e => e.closest('dialog,[role=dialog],.app-main,main'));
+  const interactive = all('button,.btn,[role=button],.today-quick-action,.app-topbar a,input:not([type=checkbox],[type=radio],[type=hidden]),textarea,select,summary')
+    .filter(e => !e.matches('.ui-select-carrier,.ui-date-carrier'));
   const buttons = controls.filter(e => e.matches(button));
   const groups = new Map();
   for (const e of buttons) {
@@ -169,8 +170,77 @@ AUDIT = r"""names => {
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
       }
     },
+    captions() {
+      for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
+        const wrapper = field.closest('.ui-select,.ui-date') || field;
+        const label = field.labels?.[0] || wrapper.closest('label');
+        if (!label || !visible(label)) continue;
+        const box = rect(field);
+        const s = style(label);
+        let bottom;
+        if (!label.contains(wrapper)) {
+          if (rect(label).right <= box.left && rect(label).bottom > box.top) continue;
+          bottom = rect(label).bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth);
+        } else {
+          // A grid's anonymous text item has a line box, unlike the glyphs in a Range.
+          if (s.display === 'flex' && s.flexDirection === 'row' && rect(wrapper).left > rect(label).left) continue;
+          const caption = [...label.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+          if (caption) {
+            const span = document.createElement('span');
+            caption.replaceWith(span);
+            span.append(caption);
+            bottom = rect(span).bottom;
+            span.replaceWith(caption);
+          } else {
+            const child = [...label.children].find(n => !n.contains(wrapper) && n.innerText && visible(n));
+            if (!child) continue;
+            bottom = rect(child).bottom;
+          }
+        }
+        const gap = box.top - bottom;
+        if (Math.abs(gap - 6) > .5) fail(field,'caption '+label.innerText.slice(0,40),gap);
+      }
+    },
+    words() {
+      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,nav summary,.app-nav-link')) {
+        const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) {
+          for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+            range.setStart(node, token.index);
+            range.setEnd(node, token.index + token[0].length);
+            const lines = [...range.getClientRects()].filter(r => r.width);
+            if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
+          }
+        }
+      }
+    },
+    bounds() {
+      if (!mobile) return;
+      for (const cell of all('td[data-label]')) {
+        if (style(cell).display === 'block' && cell.scrollHeight > cell.clientHeight + 1)
+          fail(cell,'stacked cell height', [cell.scrollHeight,cell.clientHeight]);
+      }
+      for (const e of interactive) {
+        const main = scope(e);
+        const box = rect(e);
+        const width = main.clientWidth - parseFloat(style(main).paddingInlineStart) - parseFloat(style(main).paddingInlineEnd);
+        if (box.width > width + .5) fail(e,'control width',box.width);
+        if (!e.matches('button,.btn,summary,.today-quick-action,.app-topbar a')) continue;
+        const label = content(e);
+        if (!label.width) continue;
+        let left = 0, right = innerWidth;
+        for (let p = e.parentElement; p; p = p.parentElement) {
+          if (style(p).overflowX === 'visible') continue;
+          left = Math.max(left, rect(p).left + p.clientLeft);
+          right = Math.min(right, rect(p).left + p.clientLeft + p.clientWidth);
+        }
+        if (label.left < left-.5 || label.right > right+.5)
+          fail(e,'label '+e.innerText.slice(0,32),[label.left,label.right,left,right]);
+      }
+    },
     touching() {
-      const controls = all('button,.btn,input:not([type=checkbox],[type=radio]),textarea,select,summary').filter(scope);
+      const controls = interactive;
       const boxes = controls.map(rect);
       controls.forEach((e,i) => {
         for (let j=0;j<i;j++) {
@@ -179,7 +249,8 @@ AUDIT = r"""names => {
           if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
           if (other.contains(e) || e.contains(other)) continue;
           const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
-          if ((x<0 && y<7.95) || (y<0 && x<7.95)) fail(e,'gap to '+other.localName,Math.max(x,y));
+          if ((x<0 && y<8) || (y<0 && x<8))
+            fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
         }
       });
     },
@@ -354,10 +425,33 @@ EXEMPT = {
 }
 
 
+@given("declaration imports are configured for the design records")
+def design_imports(configured_ai):
+    """Enable fixture uploads without running an extraction worker."""
+
+
+@given("the WEG has a previous owner and a correction draft")
+def weg_records(world):
+    from tests.bdd.steps.browser_setup import create
+    from tests.bdd.steps.weg_correction_draft_discard import begin_correction
+    weg = world.data["weg"]
+    create(world, "/api/ownership", {
+        "unit_id": weg["u1"], "owner_profile_id": weg["owner_b"],
+        "valid_from": "1998-01-01", "valid_to": "1999-12-31",
+    })
+    response = begin_correction(world)
+    assert response.status_code == 201, world.describe_response()
+    world.data["correction"] = response.json()
+
+
 @given("the work records include a payment and a plan")
 def work_records(world):
     from tests.bdd.steps.browser_setup import create
     data = world.data
+    for title in ("Zählerstand prüfen", "Beleg prüfen"):
+        create(world, "/api/tasks", {
+            "property_id": data["property"]["id"], "title": title, "due_date": date.today().isoformat(),
+        })
     data.update(unit=data["units"][0], person=str(data["people"][0].id))
     data["payment"] = create(world, "/api/payments", {
         "bank_account_id": data["account"]["id"], "lease_agreement_id": data["leases"][0]["id"],
@@ -389,6 +483,25 @@ async def route_checks(browser_world, family, names):
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
     paths = dict(FAMILIES[family])
+    required = {
+        "/": ".today-row",
+        "/objekte/:propertyId/einheiten/:unitId": 'button:has-text("Staffelmiete anlegen")',
+        "/weg-abrechnungen/:draft": '.weg-paid-owner input',
+    }
+    if family == "settlement":
+        paths["/abrechnungen"] = None
+        required["/abrechnungen"] = 'td .btn'
+    if family == "asset report":
+        paths["/vermoegensberichte"] = None
+        required["/vermoegensberichte"] = "td .btn"
+    unit = None
+    if family == "weg":
+        weg = data["weg"]
+        unit = f"/objekte/{weg['property']}/einheiten/{weg['u1']}"
+        paths["/weg-abrechnungen"] = None
+        paths[unit] = None
+        required[unit] = 'td button:has-text("Eigentum beenden")'
+        paths["/weg-abrechnungen/:draft"] = "correction"
     if family == "work":
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
@@ -417,8 +530,17 @@ async def route_checks(browser_world, family, names):
                 message = await page.locator(".app-main").inner_text()
                 if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):
                     failures.append(f"{pattern}: missing not-found state")
+            elif pattern == "/meldungen":
+                # A loaded notification list has only plain links or an explicit empty state.
+                await expect(page.locator(".app-main .meldung-row").first.or_(
+                    page.get_by_text("Keine Meldungen vorhanden.", exact=True),
+                )).to_be_visible()
             else:
                 checks += " loaded"
+            if pattern in required:
+                await expect(page.locator(required[pattern]).first).to_be_visible()
+            if family == "weg" and pattern == unit:
+                await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
         finally:
             if pattern in gates:

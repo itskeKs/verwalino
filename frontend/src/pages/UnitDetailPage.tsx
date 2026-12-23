@@ -463,7 +463,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <p className="empty-hint" style={{ marginBottom: "2rem" }}>Keine Eigentumshistorie vorhanden.</p>
       ) : (
         <div className="card" style={{ marginBottom: "2rem" }}>
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Eigentümer</th>
@@ -476,14 +476,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <tbody>
               {ownerships.map((o) => (
                 <tr key={o.id} className={o.corrected_at ? "muted" : undefined}>
-                  <td>
+                  <td data-label="Eigentümer">
                     {ownerProfileLabel(o.owner_profile_id)}
                     {o.corrected_at && <div><span className="badge badge--superseded">Korrigiert</span> <small>am {formatDateTime(o.corrected_at)} von {o.corrected_by_name ?? "unbekannt"}</small></div>}
                   </td>
-                  <td>{formatDate(o.valid_from)}</td>
-                  <td>{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
-                  <td>{o.mea_share ?? "—"}</td>
-                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <>
+                  <td data-label="Von">{formatDate(o.valid_from)}</td>
+                  <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
+                  <td data-label="MEA-Anteil">{o.mea_share ?? "—"}</td>
+                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <div className="actions">
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
                       ownerLabel={ownerProfileLabel(o.owner_profile_id)}
@@ -509,7 +509,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                         reload();
                       }}
                     />
-                  </>}</td>}
+                  </div>}</td>}
                 </tr>
               ))}
             </tbody>
@@ -644,7 +644,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
         <><div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Mieter</th>
@@ -660,12 +660,12 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td>{tenantProfileLabel(la.tenant_profile_id)}</td>
-                    <td>{formatDate(la.valid_from)}</td>
-                    <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
-                    <td>{formatMoney(centsFromDecimal(la.base_rent))}</td>
-                    <td>{advanceCell(la)}</td><td>{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
-                    <td>{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
+                    <td data-label="Mieter">{tenantProfileLabel(la.tenant_profile_id)}</td>
+                    <td data-label="Von">{formatDate(la.valid_from)}</td>
+                    <td data-label="Bis">{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
+                    <td data-label="Kaltmiete">{formatMoney(centsFromDecimal(la.base_rent))}</td>
+                    <td data-label="Betriebskosten-Vorauszahlung">{advanceCell(la)}</td><td data-label="Heizkosten-Vorauszahlung">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
+                    <td data-label="Kaution">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
                     <td><div className="actions">
                       {canWriteOwnership && <button className="btn" onClick={() => {
                         setEditingLease(la);

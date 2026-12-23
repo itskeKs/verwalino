@@ -294,7 +294,7 @@ function BankAccounts() {
         !error && <p className="empty-hint">{accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."}</p>
       ) : (
         <div className="card paged-table">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Bezeichnung</th>
@@ -309,18 +309,18 @@ function BankAccounts() {
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
-                  <td>{a.property_name ?? "Objekt nicht verfügbar"}</td>
-                  <td>
+                  <td data-label="Bezeichnung"><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
+                  <td data-label="Objekt">{a.property_name ?? "Objekt nicht verfügbar"}</td>
+                  <td data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
                       {ACCOUNT_TYPE_LABELS[a.account_type] ?? a.account_type}
                     </span>
                   </td>
-                  <td>{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
-                  <td style={{ fontFamily: "var(--mono)", fontSize: "0.85rem" }}>
+                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
+                  <td data-label="IBAN" style={{ fontFamily: "var(--mono)", fontSize: "14px" }}>
                     {a.iban ? formatIban(a.iban) : "—"}
                   </td>
-                  <td>{a.bank_name ?? "—"}</td>
+                  <td data-label="Bank">{a.bank_name ?? "—"}</td>
                   <td>
                     <div className="actions">
                       <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>

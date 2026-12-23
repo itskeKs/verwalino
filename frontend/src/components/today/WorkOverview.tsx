@@ -374,7 +374,7 @@ export function WorkOverview({
                     <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}{deadlineNote}</span></>}</h3>
                     <ul>
                       {group.map(row => (
-                        <li key={row.id}>
+                        <li className="today-record" key={row.id}>
                           <button
                             type="button"
                             className="today-row"
@@ -388,13 +388,14 @@ export function WorkOverview({
                             ref={node => { if (node) rowButtons.current.set(row.id, node); else rowButtons.current.delete(row.id); }}
                             onClick={() => openItem(row.id)}
                             disabled={pending}
-                          >
+                          />
+                          <div className="today-record-fields" aria-hidden="true">
                             <span className={row.overdue ? "today-overdue" : undefined}>{row.dueDate ? <time dateTime={row.dueDate}>{formatDate(row.dueDate)}</time> : "—"}</span>
                             <strong>{row.propertyName ?? "—"}</strong>
                             <span><strong>{row.title}</strong>{row.task?.unit_number && <small>{row.task.unit_number}</small>}</span>
                             <span className="today-row-assignee">{row.task?.assigned_user_name ? <><span>Zuständig: </span>{row.task.assigned_user_name}</> : "—"}</span>
                             <span className="today-row-arrow"><ArrowRight size={17} aria-hidden="true" /></span>
-                          </button>
+                          </div>
                         </li>
                       ))}
                     </ul>

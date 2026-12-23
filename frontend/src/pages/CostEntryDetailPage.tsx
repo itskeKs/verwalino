@@ -960,7 +960,7 @@ export function CostEntryDetailPage() {
         {documents.length === 0 ? (
           <p className="empty-hint">Keine Belege verknüpft.</p>
         ) : (
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -973,16 +973,16 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "—"}</td>
-                  <td>v{doc.version}</td>
-                  <td>
+                  <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
+                  <td data-label="Version">v{doc.version}</td>
+                  <td data-label="Status">
                     <span
                       className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
                     >
                       {doc.status}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="SHA-256">
                     <code title={doc.content_sha256}>
                       {doc.content_sha256.slice(0, 12)}…
                     </code>

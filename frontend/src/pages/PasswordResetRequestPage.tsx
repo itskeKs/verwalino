@@ -35,7 +35,7 @@ export function PasswordResetRequestPage() {
       <p className="text-sm text-muted-foreground">Bitte prüfen Sie auch Ihren Spam-Ordner. Der Link ist 1 Stunde gültig.</p>
     </> : <form className="space-y-4" onSubmit={submit} aria-busy={busy} aria-describedby={error ? "reset-request-error" : undefined}>
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <div className="space-y-2"><Label htmlFor="reset-email">E-Mail</Label><Input id="reset-email" type="email" className="h-11" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="email" required /></div>
+        <div className="select-caption-stack"><Label htmlFor="reset-email">E-Mail</Label><Input id="reset-email" type="email" className="h-11" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="email" required /></div>
         <div className="hidden" aria-hidden="true"><Label htmlFor="reset-website">Website</Label><Input id="reset-website" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" /></div>
         <Button type="submit" size="lg" className="w-full">{busy ? "Anfrage läuft …" : "Link anfordern"}</Button>
       </fieldset>

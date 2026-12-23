@@ -435,7 +435,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <p className="empty-hint">Keine Einheiten vorhanden.</p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr>
                 <th>Nr.</th>

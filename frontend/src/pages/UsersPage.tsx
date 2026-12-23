@@ -445,11 +445,11 @@ function UserAdministration({ actorId }: { actorId: string }) {
     {page.error && <p className="error-text">{page.error}</p>}
     {notice && <p role="status">{notice}</p>}
     {page.loading && page.items.length === 0 ? <p>Lade…</p> : <div className="card paged-table">
-      <table className="data-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
+      <table className="data-table action-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
-          <td>{user.display_name || "—"}</td><td>{user.email}</td>
-          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
-          <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
+          <td data-label="Name">{user.display_name || "—"}</td><td data-label="E-Mail">{user.email}</td>
+          <td data-label="Rolle">{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
+          <td data-label="Status">{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
           <td><div className="actions">
             <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
               <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>

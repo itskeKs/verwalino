@@ -101,14 +101,14 @@ export function AssetReportsPage() {
         <p className="empty-hint">Keine Vermögensberichte vorhanden.</p>
       ) : (
         <div className="card">
-          <table className="data-table">
+          <table className="data-table action-table">
             <thead><tr><th>Stichtag</th><th>Objekt</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {runs.map((r) => (
                 <tr key={r.id}>
-                  <td>{formatDate(r.period_end)}</td>
-                  <td>{propName(r.property_id)}</td>
-                  <td><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{STATUS_LABELS[r.status] ?? r.status}</span></td>
+                  <td data-label="Stichtag">{formatDate(r.period_end)}</td>
+                  <td data-label="Objekt">{propName(r.property_id)}</td>
+                  <td data-label="Status"><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{STATUS_LABELS[r.status] ?? r.status}</span></td>
                   <td><Link to={`/vermoegensberichte/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ))}

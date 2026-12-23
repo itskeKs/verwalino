@@ -11,8 +11,8 @@
 .weg-review > * { min-width: 0; }
 .weg-review .weg-unit-list { display: grid; align-content: start; gap: 8px; }
 .weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; }
-.weg-settlement-journey .weg-unit-list .btn { overflow-wrap: break-word; }
-.weg-unit-list .btn .weg-user-text { overflow-wrap: break-word; }
+.weg-unit-list .weg-user-text { margin-bottom: 6px; overflow-wrap: anywhere; }
+.weg-settlement-journey .weg-paid-owner { margin-block-end: 8px; }
 .weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: hsl(var(--accent)); border-color: hsl(var(--ring)); }
 .weg-review-heading { margin-block: 8px 12px; }
 .weg-owner-balance dl { margin: 0; }
@@ -44,12 +44,12 @@
 }
 .weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
 .weg-settlement-journey h1 .weg-status { font-size: 14px; vertical-align: middle; }
-.weg-settlement-journey .weg-resolution .ui-select { margin-block: 6px; }
+.weg-settlement-journey .weg-resolution .ui-select { margin-block-end: 6px; }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
 .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
 @media (max-width: 899.98px) {
-  .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin-block: .75rem; }
+  .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-block: .75rem; }
   .weg-settlement-journey .weg-owner-balance dt { min-width: 0; }
   .weg-settlement-journey .weg-paid-owner :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
   .weg-settlement-journey .weg-owner-balance dl > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
