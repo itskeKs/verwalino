@@ -186,6 +186,14 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
     declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
   },
+  '../components/ui/date-field.css | .ui-date-day:focus-visible': {
+    reason: 'Draw inside calendar cells without clipping or crossing an adjacent day.',
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '-3px' },
+  },
+  '../components/ui/date-field.css | .ui-date-day[aria-selected="true"]:focus-visible': {
+    reason: 'Use the contrasting selected-day ink on the primary fill.',
+    declarations: { 'outline-color': 'hsl(var(--primary-foreground))' },
+  },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
     declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
@@ -242,6 +250,8 @@ function classTokens(node: ts.Node, variables: Map<string, ts.Expression> = new 
 // A select with a visible caption opts into the shared layout at its field or form grid.
 // Each remaining site has established spacing or no separate visible caption.
 const selectCaptionExceptions: Record<string, string> = {
+  'components/ui/date-field.tsx | Monat': 'The calendar header displays the month, with an accessible name.',
+  'components/ui/date-field.tsx | Jahr': 'The calendar header displays the year, with an accessible name.',
   'components/PropertySelector.tsx | label': 'The select follows an entire search field with 8px spacing; its legend names the group.',
   'pages/CostEntriesPage.tsx | Statusfilter': 'The filter displays its own selected option and has an accessible name.',
   'pages/CostEntriesPage.tsx | Objektfilter': 'The filter displays its own selected option and has an accessible name.',
@@ -534,6 +544,13 @@ describe('accessible control styling', () => {
             check('Heute navigation', today, global, today['--today-panel'], today['--today-selection']);
             break;
           }
+          case '.ui-date-day:focus-visible':
+            for (const theme of [klar, warm, { ...klar, ...today }, { ...warm, ...today }]) {
+              check(selector, theme, property(selector, 'outline'), theme['--card'], theme['--accent'],
+                theme['--today-selection'] ?? theme['--accent']);
+              check('Selected calendar day', theme, property('.ui-date-day[aria-selected="true"]:focus-visible', 'outline-color'), theme['--primary']);
+            }
+            break;
           case '.today-search:focus-within':
             check(selector, today, property(selector, 'outline'), today['--today-base'], today['--today-panel']);
             break;

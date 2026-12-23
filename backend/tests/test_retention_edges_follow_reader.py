@@ -194,6 +194,7 @@ def add_receipt(connection, org, actor, run, property_id, recorded_at, *, subjec
 
 
 def plan_0246(live):
+    live = importlib.import_module("migrations.versions.0251_settlement_line_unit").patched(live, reverse=True)
     parent = importlib.import_module(COST_LINK_MODULE).patched(live, reverse=True)
     parent = importlib.import_module(SNAPSHOT_MODULE).patched(parent, reverse=True)
     return importlib.import_module(CONTENT_MODULE).patched(parent, reverse=True)
@@ -834,6 +835,8 @@ def test_the_revision_moves_the_edges_into_the_loop_and_the_downgrade_restores_t
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            connection.execute(text(importlib.import_module("migrations.versions.0251_settlement_line_unit").patched(
+                definition(connection), reverse=True)))
             importlib.import_module(COST_LINK_MODULE).downgrade()
             importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()
@@ -879,6 +882,8 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects_or_is_do
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            connection.execute(text(importlib.import_module("migrations.versions.0251_settlement_line_unit").patched(
+                definition(connection), reverse=True)))
             importlib.import_module(COST_LINK_MODULE).downgrade()
             importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()

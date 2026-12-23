@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
+from app.engine.payment_blocks import spread
+from app.engine.unit_account import Block
 from app.engine.periods import plan_instalment_count
 from app.engine.rounding import CENT, distribute_amount
 
@@ -107,6 +109,40 @@ def money(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError('Reserve amounts must be finite')
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def unit_reserve_part(cash: Decimal, payer: str, unit: str, planned: list[dict], owners: list[dict],
+                      period_start: date, period_end: date, year: int, month: int) -> Decimal | None:
+    """Keep the plan's instalment cents, otherwise apply the unrounded ratio of this unit alone."""
+    part = hausgeld_instalment_reserve(cash, payer, {unit}, planned, owners, period_start, period_end, year, month)
+    if part is not None:
+        return part
+    advance = sum(Decimal(row['annual_advance']) for row in owners if row['unit_id'] == unit)
+    if not advance:
+        return None
+    reserve = sum(Decimal(row['amount']) for row in planned if row['unit_id'] == unit)
+    return cash * reserve / advance
+
+
+def reserve_parts_by_block(parts: Mapping[uuid.UUID, Decimal | None],
+                           credits: Mapping[Block, Decimal]) -> dict[Block, Decimal | None]:
+    """Apportion each unit's exact part over its nonzero decided credits before rounding the movement."""
+    totals = {}
+    for block, credit in credits.items():
+        totals[block.unit_id] = totals.get(block.unit_id, Decimal(0)) + credit
+    return {b: part * credit / totals[b.unit_id] if (part := parts[b.unit_id]) is not None else None
+            for b, credit in credits.items()}
+
+
+def block_reserve(parts: Mapping[Block, Decimal | None], frozen: Decimal | None,
+                  credits: Mapping[Block, Decimal]) -> tuple[Decimal | None, dict[Block, Decimal]]:
+    """Round once for the cash row and distribute that amount, preserving an earlier decision."""
+    known = [part for part in parts.values() if part is not None]
+    if frozen is None and not known:
+        return None, {}
+    total = frozen if frozen is not None else money(sum(known, Decimal(0)))
+    weights = {b: part or Decimal(0) for b, part in parts.items()} if any(known) else credits
+    return total, spread(total, weights)
 
 
 def reserve_totals(opening, contributions, withdrawals, overrides, late_cash=Decimal('0.00')):
@@ -223,7 +259,7 @@ def standing_opening(earlier: Sequence[Booked]) -> tuple[Decimal, Decimal]:
 
 
 def record_ledger(
-    *, start: date, end: date, entries: Iterable, pinned: Iterable[uuid.UUID], in_full: Iterable[uuid.UUID],
+    *, start: date, end: date, entries: Iterable, pinned: Iterable[uuid.UUID], in_full: Iterable[uuid.UUID | Block],
     counters: Iterable, kept: Iterable, holders: Mapping, lam: Mapping[uuid.UUID, Decimal | None], movements: Iterable,
     others: Sequence[Booked], members: Sequence, counted: Iterable[uuid.UUID] = (),
 ) -> tuple[list[dict], Decimal, Decimal]:
@@ -391,21 +427,25 @@ def record_ledger(
         if remainder or (movement.payment_type == HAUSGELD and amount == ZERO and not listed.get(movement.id)):
             cash_row(movement, remainder, 'CONTRIBUTION')
 
-    # Out: the split of the shares that are not pinned, per owner; one row per pinned entry. The split of the shares dated before
+    # Out: the split of the shares that are not pinned, per owner or block; one row per pinned entry. The split of the shares dated before
     # the period (`carried`) is a late row beside their late cash, so that what the statement shows as the owner's contribution
     # and as late bookings each keep their meaning; both rows are the owner's own split (`Ledger.split`).
     pinned = set(pinned)
     in_full = set(in_full)
-    own: dict[tuple[uuid.UUID, bool], Decimal] = {}
+    def block_keys(block):
+        return {"unit_id": str(block.unit_id), "since": block.since.isoformat()}
+
+    own: dict[tuple[uuid.UUID | Block, bool], Decimal] = {}
     for entry in entries:
         if entry.movement_id not in pinned:
-            key = (entry.owner_profile_id, entry.role == 'carried')
+            key = (entry.block or entry.owner_profile_id, entry.role == 'carried')
             own[key] = own.get(key, ZERO) + entry.out
     for owner, late in sorted(own, key=lambda key: (str(key[0]), key[1])):
         if own[(owner, late)]:
             rows.append({'kind': 'LATE_CASH' if late else 'CONTRIBUTION', **({'component': 'CONTRIBUTION'} if late else {}),
                          'date': str(end), 'amount': format(-own[(owner, late)], '.2f'),
-                         'owner_profile_id': str(owner), 'correction': SPLIT_RESERVE,
+                         **(block_keys(owner) if isinstance(owner, Block) else {'owner_profile_id': str(owner)}),
+                         'correction': SPLIT_RESERVE,
                          'reason': FORMER_OWNER_CORRECTION_REASON if owner in in_full else SPLIT_RESERVE_CORRECTION_REASON})
     for entry in entries:
         if entry.movement_id in pinned and entry.out:
@@ -414,6 +454,7 @@ def record_ledger(
             rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(end),
                          'amount': format(-entry.out, '.2f'), 'owner_profile_id': str(entry.owner_profile_id),
                          'movement_id': str(entry.movement_id), 'correction': PINNED,
+                         **(block_keys(entry.block) if entry.block else {}),
                          'reason': 'Rücklagenanteil zurückgenommen' + (
                              f' (Zahlung vom {payment.value_date:%d.%m.%Y})' if payment is not None else '')})
     for owner, period, payment, taken, row_period_end in counters:

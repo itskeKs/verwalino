@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -55,8 +56,8 @@ it("prefills property periods and refreshes them when the start year changes", a
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   fireEvent.change(screen.getByLabelText("Wirtschaftsjahr *"), { target: { value: "2025" } });
   await screen.findByRole("option", { hidden: true, name: "2025/2026" });
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01");
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-03-31");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2025-04-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-03-31");
 });
 
 it("keeps dates that still fit the offered period when the property changes", async () => {
@@ -74,11 +75,11 @@ it("keeps dates that still fit the offered period when the property changes", as
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
-  await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01"));
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01"));
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-06-01" } });
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april2");
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-06-01");
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2027-03-31");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-06-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2027-03-31");
 });
 
 it("restores the form draft after leaving and returning to the page", async () => {
@@ -128,8 +129,8 @@ it("keeps the amount and sets the offered period when the amount is typed before
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: "3000.00" } });
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
-  await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01"));
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2027-03-31");
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01"));
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2027-03-31");
   expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("3000.00");
 });
 
@@ -186,7 +187,7 @@ it.each([
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
-  await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01"));
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2025-04-01"));
   expect(screen.getByLabelText("Zeitraum von *")).not.toHaveAttribute("readonly");
   expect(screen.getByLabelText("Zeitraum bis *")).not.toHaveAttribute("readonly");
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: start } });
@@ -211,7 +212,7 @@ async function fillNewPlan() {
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
-  await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01"));
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2025-04-01"));
   return post;
 }
 

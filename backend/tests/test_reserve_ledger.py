@@ -617,7 +617,7 @@ def reads_without_database(monkeypatch, payments):
     from app.repositories.weg_payment_year_repo import WegPaymentYearRepository, reserve_cash_of
 
     async def payment_record(self, property_id, start, end, *, previous, unit_owners, plan_soll, scope_id, mandate_id, run_id,
-                             lam=None, planned=None, refused_type=None):
+                             lam=None, planned=None, refused_type=None, engine=None, blocks=None):
         reserve_cash = reserve_cash_of(payments, [], lam or {})
         record = build_payment_record(payments, start, end, previous=previous, plan_soll=plan_soll, planned=planned or {},
             unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()},
@@ -5676,7 +5676,7 @@ def run_revision_step(step, sync_session):
 
 
 @pytest.mark.asyncio
-async def test_revision_0251_puts_the_0227_guard_text_back_and_changes_neither_privileges_nor_the_retention_catalog(
+async def test_revision_0252_puts_the_0227_guard_text_back_and_changes_neither_privileges_nor_the_retention_catalog(
         migrator_session):
     from importlib import import_module
     signature = 'public.guard_reserve_ledger()'
@@ -5689,7 +5689,7 @@ async def test_revision_0251_puts_the_0227_guard_text_back_and_changes_neither_p
         current = await migrator_session.scalar(definition, params)
         assert 'GREATEST(gross,cost.gross_amount)' not in current
         assert 'IF gross IS NOT NULL AND funded+delta>gross THEN' in current
-        migration = import_module('migrations.versions.0251_reserve_take_back_bound')
+        migration = import_module('migrations.versions.0252_reserve_take_back_bound')
         kept = (await migrator_session.execute(properties, params)).one()
         retained = (await migrator_session.execute(catalog)).all()
         await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
@@ -5708,14 +5708,14 @@ async def test_revision_0251_puts_the_0227_guard_text_back_and_changes_neither_p
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('direction', ['upgrade', 'downgrade'])
-async def test_revision_0251_refuses_a_guard_text_that_is_not_its_own_and_writes_nothing(migrator_session, direction):
+async def test_revision_0252_refuses_a_guard_text_that_is_not_its_own_and_writes_nothing(migrator_session, direction):
     from importlib import import_module
     signature = 'public.guard_reserve_ledger()'
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     params = {'signature': signature}
     savepoint = await migrator_session.begin_nested()
     try:
-        migration = import_module('migrations.versions.0251_reserve_take_back_bound')
+        migration = import_module('migrations.versions.0252_reserve_take_back_bound')
         if direction == 'upgrade':
             await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
         current = await migrator_session.scalar(definition, params)
@@ -5723,7 +5723,7 @@ async def test_revision_0251_refuses_a_guard_text_that_is_not_its_own_and_writes
         altered = current.replace(expected, expected.replace('funded+delta>', 'funded + delta>'))
         assert altered != current
         await migrator_session.execute(text(altered))
-        with pytest.raises(RuntimeError, match='does not hold the text that revision 0251'):
+        with pytest.raises(RuntimeError, match='does not hold the text that revision 0252'):
             await migrator_session.run_sync(lambda sync: run_revision_step(getattr(migration, direction), sync))
         assert await migrator_session.scalar(definition, params) == altered
     finally:
@@ -5735,7 +5735,7 @@ async def test_revision_0227_puts_the_previous_function_texts_back_and_changes_n
     from importlib import import_module
     from tests.migration_rehearsal import project_reserve_take_backs
     migration = import_module('migrations.versions.0227_reserve_ledger_take_back')
-    bound = import_module('migrations.versions.0251_reserve_take_back_bound')
+    bound = import_module('migrations.versions.0252_reserve_take_back_bound')
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     properties = text('SELECT proacl::text,prosecdef,proconfig::text,pg_get_userbyid(proowner) FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)')
     catalog = text("SELECT * FROM public.organization_retention_catalog() WHERE entity='reserve_ledger_entry'")
@@ -5771,7 +5771,7 @@ async def test_revision_0227_refuses_a_function_text_that_is_not_its_own_and_wri
     from importlib import import_module
     from tests.migration_rehearsal import project_reserve_take_backs
     migration = import_module('migrations.versions.0227_reserve_ledger_take_back')
-    bound = import_module('migrations.versions.0251_reserve_take_back_bound')
+    bound = import_module('migrations.versions.0252_reserve_take_back_bound')
     signature = f'public.{migration.GUARD}'
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     savepoint = await migrator_session.begin_nested()

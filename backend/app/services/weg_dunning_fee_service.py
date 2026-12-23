@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant import AuthContext
+from app.engine.booking_day import booking_date
 from app.engine.dunning import MAX_LEVEL
 from app.models.audit_event import AuditEvent
 from app.models.weg_dunning_fee import WegDunningFee
@@ -70,13 +72,19 @@ class WegDunningFeeService:
                 "Mahngebühren nach Beschluss der Eigentümer gibt es nur bei Objekten der Verwaltungsart WEG oder MISCH.")
         seen: set[int] = set()
         checked = []
+        today = booking_date(datetime.now(timezone.utc))
         for fee in fees:
             if not 1 <= fee.level <= MAX_LEVEL:
                 raise _refused("weg_dunning_fee_level", "Mahnstufe: Bitte 1, 2 oder 3 angeben.")
             if fee.level in seen:
                 raise _refused("weg_dunning_fee_level", f"Mahnstufe {fee.level}: Jede Stufe darf nur einmal angegeben werden.")
             seen.add(fee.level)
-            checked.append((fee.level, parse_amount(fee.amount, fee.level), fee.resolved_on))
+            amount = parse_amount(fee.amount, fee.level)
+            if fee.resolved_on > today:
+                raise _refused(
+                    "weg_dunning_fee_resolved_on",
+                    f"Beschluss vom (Stufe {fee.level}): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.")
+            checked.append((fee.level, amount, fee.resolved_on))
         audit = AuditRepository(self._session, self._org_id)
         for level, amount, resolved_on in checked:
             row = await self._fees.get_for_update(property_id, level)

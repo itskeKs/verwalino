@@ -807,6 +807,26 @@ These two keys **do not distribute** — they adopt an **already fixed amount pe
   - **Which statement stands** follows the correction chain in the selected accounting scope, property and organization. A finalized original remains effective until its correction is finalized. While the correction is a draft, the charge furthest in the cost's direction is counted for the chain. A standalone draft can also stay unfinalized, leaving zero in force for that chain. Its saved charge can reserve headroom in the direction of the cost. An opposite-signed draft cannot increase the room available for finalizing another statement. For reserved inputs, each reachable selection takes one version per chain, with an empty alternative for a standalone draft. A shared manual amount for the same unit and service period counts once in each selection. Finalizing the correction makes it the sole effective version. When the original had a recorded cost line or a counted reservation for the cost, the remaining rounded charges must fit the current cost limit. A line of 0,00 € and a reservation for a vacant flat both establish participation. This also applies when a changed service period leaves the cost outside the correction. A cost corrected to `NICHT_UMLAGEFAEHIG` has a tenant limit of zero, including when the replacement has no cost line. Preview and computation can prepare the replacement. Finalization succeeds when no charge or credit remains and otherwise reports the outstanding amount against the zero limit. For example, after a tenant change on 1 July, a 100,00 € manual amount produces finalized shares of 49,59 € and 50,41 €. After reclassification, the first tenant's individual correction cannot be finalized while the other tenant's 50,41 € stands. Recalculation replaces the draft's saved amount. A draft that has never been calculated contributes nothing. A billable manual input remains reserved when it allocates an amount to a different flat and produces no tenant cost line for the statement's addressee. Resetting a calculation by editing advance payments preserves the effective cost versions and the last selected external amounts until the draft is calculated again or deleted. A dated provider input reserved for one tenant keeps that tenant's selected amount while the original rows remain available for editing. Inactive cost versions and non-recoverable costs are excluded from the recorded manual reservations. Older reset drafts that retain only raw inputs use those inputs as a conservative bound until recalculation. If that bound exceeds the limit, the refusal describes uncertainty. A missing or zero amount adds nothing.
   - **Overlapping reservations** are calculated independently for groups of chains that share facts. Each group with up to 64 combinations is checked exactly. For larger groups, a safe upper bound within the cost limit proves that the calculation can proceed. When the check cannot prove compliance, it asks the manager to review the input and open corrections. A numeric excess refers to a reachable combination. The amount attributed to other statements comes from the same combination as the proposed statement.
   - **Parallel finalizations** acquire the organization's financial-input lock. The second calculation reads the first one's committed charge. A finalized snapshot keeps its original figures.
+- **Joint correction (#1375)** accepts 2 to 10 distinct `BK_MIETER` correction drafts of finalized
+  statements in one organization, property and accounting scope. Shared confirmed cost chains
+  with a manual or external version must connect all members, directly or through other members.
+  Each calculation starts from the saved inputs. Omitted or null amount lists keep the saved
+  values. A supplied list replaces the member's unit amounts and any explicitly supplied
+  other-unit cost/unit amounts, keeping unspecified other-unit values. Empty lists clear the
+  member's own amounts. The service refuses a missing member amount on a billable direct
+  position (`correction_group_direct_amount_required`, identifying the member and cost); zero
+  remains an explicit amount. The engine must assign the position to the target lease. An
+  external amount assigned only to the previous tenant of the same unit does not qualify.
+  The service checks each member against the other members'
+  proposed replacements and the unchanged standing chains outside the group. The shared manual
+  amount and both limits still apply. For a change on 1 July 2025, 181 and 184 days split 100,00 €
+  into 49,59 € and 50,41 €. Reducing the amount to 80,00 € gives 39,67 € and 40,33 €. Neither
+  intermediate total (90,08 € or 89,92 €) is permitted.
+  Preview rolls back the draft writes and returns a SHA-256 digest of the ordered draft and original
+  IDs, totals, balances and result lines (cost ID, type and amount). Finalization recalculates
+  under the financial lock. A digest mismatch returns HTTP 409 (`correction_group_stale`).
+  One transaction finalizes all members and records each audit event and computation receipt.
+  The original snapshots, lines and correction links remain intact.
 
 ### 2.6 Up-front validation (before every calculation — fail-loud)
 
@@ -814,7 +834,7 @@ The engine checks **before** calculating and **escalates** instead of silently p
 
 1. Every `cost_entry` to be distributed is **active & confirmed** (m2 §3.4) and belongs to the property; its service period **overlaps** the settlement period (otherwise it does not belong in this settlement).
 2. For every weighted key: all participating units have the **required base quantity** (no NULL for `area`/`mea`/`heated_area`/consumption); `Σw > 0`.
-3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357).
+3. For per-unit keys, the sum of the unit amounts must stay within the tenant limit (§2.5, #1344). Manual amounts must name units in the property. After the engine calculates, the service checks the inputs and rounded charges across standing tenant statements. Finalization also checks the remaining charges for costs removed by the correction (§2.5, #1357). For joint corrections every billable direct position requires an amount for the member's unit, and the same engine validation runs before the service checks the end state after writing all member calculations in the transaction.
 4. Tenant periods + vacancy periods cover the settlement period per unit **without gaps & without overlaps** (follows from the M1 EXCLUDE; the engine nevertheless checks defensively, §3.4).
 5. `tenant_apportionable` sphere consistent (no `GEMISCHT_PRUEFEN`/`TEILWEISE_PRUEFEN` without a determined tenant share on any key, and a tenant share between zero and the cost, §6, #1344).
 

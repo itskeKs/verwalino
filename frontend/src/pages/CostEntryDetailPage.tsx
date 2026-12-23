@@ -1,3 +1,5 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Cost entry detail page -- view, edit (drafts only), confirm, reject, correct.
@@ -456,7 +458,7 @@ export function CostEntryDetailPage() {
                 </tr>
                 <tr>
                   <td>Umlagefähigkeit</td>
-                  <td>{entry.tenant_apportionable}</td>
+                  <td>{APPORTIONABILITY_LABELS[fromDbApportionability(entry.tenant_apportionable)] ?? entry.tenant_apportionable}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
                   <tr>
@@ -556,8 +558,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={editForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -569,8 +570,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -582,8 +582,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -701,11 +700,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>
@@ -776,8 +771,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -789,8 +783,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -802,8 +795,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -921,11 +913,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>

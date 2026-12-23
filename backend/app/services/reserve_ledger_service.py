@@ -1,5 +1,7 @@
 """Reserve funding is cash; budgets and administrator adjustments stay explicit."""
 import uuid
+from dataclasses import replace
+from types import SimpleNamespace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
@@ -8,11 +10,13 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
-from app.engine.payment_placement import PLACED_FROM, RecordRefusal, engine_version
+from app.engine.fristen import owner_installment_due_date
+from app.engine.payment_blocks import Planned
+from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal, at_least, engine_version
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
     SPLIT_RESERVE, Booked, money, planned_reserve_per_owner,
-    record_ledger, reserve_totals, standing_opening,
+    hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part,
 )
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
@@ -39,6 +43,24 @@ CORRECTION_KIND_INVALID = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Sie kön
 # names them (#1178); `tests/test_correction_draft_ledger_message.py` pins the words here, in that sentence and in the panel.
 TAKE_BACK_LABEL = 'Korrektur zurücknehmen'
 REDUCE_LABEL = 'Korrektur ändern / löschen'
+
+
+def _planned_for_blocks(rows, blocks, plan, federal_state):
+    """Keep the plan's instalments in this statement's months and scope.
+
+    The planned cell's display date may precede the Hausgeld due date. Even a
+    cell of a zero-Soll unit belongs with the owners on that same due date.
+    """
+    planned = []
+    for row in rows:
+        unit, day = uuid.UUID(row['unit_id']), date.fromisoformat(row['date'])
+        month = day.year, day.month
+        if unit not in blocks.scope_units or not (blocks.start.year, blocks.start.month) <= month <= (blocks.end.year, blocks.end.month):
+            continue
+        due = owner_installment_due_date(*month, plan.monthly_due_day, plan_start=plan.period_start,
+                                         plan_end=plan.period_end, federal_state=federal_state)
+        planned.append(Planned(unit, day, Decimal(row['amount']), due))
+    return tuple(planned)
 
 
 class CorrectionEntries(NamedTuple):
@@ -111,6 +133,7 @@ class SourceCorrectionDraft(NamedTuple):
 class ReserveLedgerService:
     def __init__(self, session, org_id, user_id):
         self.session, self.org_id, self.user_id = session, org_id, user_id
+        self._payments = None
         self.repo = ReserveLedgerRepository(session, org_id)
         self.scope = FinancialScopeService(session, org_id, user_id)
 
@@ -259,8 +282,7 @@ class ReserveLedgerService:
         assignments = {entry.payment_id: entry for entry in entries if entry.component == 'CONTRIBUTION' and entry.payment_id}
         payments = await self.repo.payments(run, start)
         payment_by_id = {p.id: p for p in payments}
-        record = await self._record(run, current_id, plan, await self._draft_lam(run, plan, payments, assignments, history),
-                                    {uuid.UUID(owner): amount for owner, amount in planned_reserve_per_owner(rows).items()})
+        record = await self._record(run, current_id, plan, rows, payments, assignments, history)
         others = await self._booked(run, compatible)
         members = await self._own_members(run)
         try:
@@ -337,19 +359,20 @@ class ReserveLedgerService:
                   'unlinked_payment_ids': unlinked,
                   'opening_source_run_id': str(prior.id) if prior else None,
                   'entries': sorted(rows, key=lambda row: (row['date'], created_at.get(row.get('id') or row.get('payment_id'), ''),
-                      row.get('id') or row.get('payment_id', ''), row['kind'], row.get('unit_id', ''), row.get('owner_profile_id', ''),
+                      row.get('id') or row.get('payment_id', ''), row['kind'], row.get('unit_id', ''), row.get('since', ''), row.get('owner_profile_id', ''),
                       row.get('movement_id', '')))}
         return ledger, record
 
-    async def _draft_lam(self, run, plan, payments, assignments, history):
+    async def _draft_lam(self, run, plan, payments, assignments, history, blocks=None):
         """The reserve cash of each Hausgeld payment and Storno as the draft gives it: its reserve assignment (the Storno the
         negated one of its payment), else its plan share (the plan of the period that froze its value date), else None
         (`UNASSIGNED`). What a finalized ledger listed first wins over it (`weg_payment_year_repo.reserve_cash_of`).
 
         The database is asked per plan, never per payment: the plans of the dates of a draft without a plan of its own in one
-        statement, then for each plan the cells once and the shares of all its payments in one more (`hausgeld_shares`)."""
+        statement, then for each plan the cells once. For the owner record return pooled shares (`hausgeld_shares`).
+        For a block record return assignments and the inputs with exact, unrounded per-unit shares."""
         hausgeld = [p for p in payments if p.payment_type == 'HAUSGELD_VORSCHUSS']
-        owner_units = await self.repo.owner_units(hausgeld)
+        owner_units = await self.repo.owner_units(hausgeld) if blocks is None else {}
         cash_plans = await self.repo.cash_plans(run, min((p.value_date for p in hausgeld), default=run.period_start)) if any(
             p.value_date < run.period_start for p in hausgeld) else []
         lam, pending = {}, []
@@ -358,7 +381,8 @@ class ReserveLedgerService:
             assignment = assignments.get(payment.id) or assignments.get(payment.reverses_id)
             if assignment:
                 lam[payment.id] = assignment.amount if assignment.payment_id == payment.id else -assignment.amount
-                continue
+                if blocks is None:
+                    continue
             cash_plan = plan
             if payment.value_date < run.period_start:
                 source_id = next(((r.snapshot_payload or {}).get('reserve_ledger', {}).get('economic_plan_id')
@@ -377,23 +401,73 @@ class ReserveLedgerService:
             if plan is None and payment.value_date >= run.period_start:
                 cash_plan = dated.get(payment.value_date)
             if cash_plan is None:
-                lam[payment.id] = None
+                lam.setdefault(payment.id, None)
             else:
                 by_plan.setdefault(cash_plan.id, (cash_plan, []))[1].append((payment, signed, owner_units.get(payment.id, set())))
-        for cash_plan, items in by_plan.values():
-            lam.update(await self.repo.hausgeld_shares(cash_plan, items))
-        return {payment.id: lam[payment.id] for payment in hausgeld}
+        if blocks is None:
+            for cash_plan, items in by_plan.values():
+                lam.update(await self.repo.hausgeld_shares(cash_plan, items))
+            return {payment.id: lam[payment.id] for payment in hausgeld}
 
-    async def _record(self, run, scope_id, plan, lam, planned):
+        # Only an assignment or frozen ledger fixes the total. The engine rounds exact unit parts once.
+        exact = {}
+        for cash_plan, items in by_plan.values():
+            cells = await self.repo.plan_cells(cash_plan)
+            owners = cash_plan.snapshot_payload['result']['owners']
+            for payment, _, _ in items:
+                amounts = {}
+                for part in blocks.parts.get(payment.id, ()):
+                    amounts[part.unit_id] = amounts.get(part.unit_id, ZERO) + part.amount
+                for unit, cash in amounts.items():
+                    exact[payment.id, unit] = unit_reserve_part(
+                        cash, str(payment.owner_profile_id), str(unit), cells, owners, cash_plan.period_start,
+                        cash_plan.period_end, *hausgeld_paid_month(payment.period_year, payment.period_month, payment.value_date))
+        return lam, replace(blocks, reserve_parts=exact)
+
+    def record_service(self):
+        """Share plan and block reads only for this request's block ledger."""
+        from app.services.payment_service import PaymentService
+        from app.services.weg_settlement_service import ENGINE_VERSION
+
+        if not at_least(ENGINE_VERSION, BLOCKS_FROM):
+            return PaymentService(self.session, self.org_id, self.user_id)
+        if self._payments is None:
+            self._payments = PaymentService(self.session, self.org_id, self.user_id)
+        return self._payments
+
+    async def record_amounts(self, service, run, scope_id, plan, *, rows=None, payments=None, assignments=None, history=None):
+        """Use the same block facts for a ledger and a standalone read of the statement's payments."""
+        sphere = SimpleNamespace(id=scope_id) if scope_id is not None else None
+        blocks = await service.record_blocks(run.property_id, sphere, plan, run.period_start, run.period_end)
+        if rows is None:
+            if blocks is None:
+                return None, None
+            rows = await self.repo.plan_rows(plan) if plan else []
+            _, compatible, _ = await self._history(run)
+            history = [r for r, _ in compatible if r.period_end < run.period_start]
+            payments = await self.repo.payments(run, min((r.period_start for r in history), default=run.period_start))
+            assignments = {e.payment_id: e for e in await self.repo.entries(run) if e.component == 'CONTRIBUTION' and e.payment_id}
+        if blocks is None:
+            return await self._draft_lam(run, plan, payments, assignments, history), None
+        prop = (await service._owner_plan_inputs(plan))[2] if plan else None
+        planned = _planned_for_blocks(rows, blocks, plan, prop.federal_state if prop else None)
+        return await self._draft_lam(run, plan, payments, assignments, history, replace(blocks, planned=planned))
+
+    async def _record(self, run, scope_id, plan, rows, payments, assignments, history):
         """The payment record of the draft `run` (`WegPaymentYearRepository.payment_record`): the one the statement freezes, and
         for an asset report of a period without WEG statement the one a statement of its period would freeze."""
         from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
         from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
-        from app.services.payment_service import PaymentService, dated_plan_soll
+        from app.services.payment_service import dated_plan_soll
+        from app.services.weg_settlement_service import ENGINE_VERSION
 
+        service = self.record_service()
+        lam, blocks = await self.record_amounts(service, run, scope_id, plan, rows=rows, payments=payments,
+                                                assignments=assignments, history=history)
+        planned = {uuid.UUID(owner): amount for owner, amount in planned_reserve_per_owner(rows).items()}
         years = WegPaymentYearRepository(self.session, self.org_id)
         previous = await years.previous_statement(run.property_id, scope_id, run.period_start)
-        shares = await PaymentService(self.session, self.org_id, self.user_id).owner_plan_charge_totals(
+        shares = await service.owner_plan_charge_totals(
             plan, run.period_start, run.period_end) if plan else {}
         return await years.payment_record(
             run.property_id, run.period_start, run.period_end,
@@ -401,7 +475,7 @@ class ReserveLedgerService:
             unit_owners=await CoverageDeclarationRepository(self.session, self.org_id).unit_owners(run),
             plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=run.management_mandate_id,
             run_id=run.id if run.run_type == 'WEG_JAHRESABRECHNUNG' else None, lam=lam, planned=planned,
-            refused_type=run.run_type)
+            refused_type=run.run_type, engine=ENGINE_VERSION, blocks=blocks)
 
     async def _booked(self, run, compatible):
         """The standing statements of the other periods of the reserve as the ledger of the record reads them (`Booked`): per
@@ -711,7 +785,7 @@ class ReserveLedgerService:
         return entry
 
     async def take_back_refusal(self, original, amount):
-        """Return the refusal for this counter-entry, or None if the guard (0251) allows its funding effect.
+        """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
         Funding across all runs and scopes must stay nonnegative. Only a rise (taking back
         a positive adjustment) must also end at or below the last confirmed gross amount.

@@ -9,7 +9,7 @@ import pdfplumber
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, ledger, native, submit
 from tests.bdd.steps.browser_setup import bank_account, create, create_scope, rental
 
 
@@ -66,7 +66,7 @@ async def _browser_notice(browser_world, period_start, period_end, cutoff):
     await browser_world.select("Mieter *", data["tenants"][0]["id"])
     await browser_world.select("Mietvertrag *", data["leases"][0]["id"])
     for label, value in (("Zeitraum von *", period_start), ("Zeitraum bis *", period_end), ("Stichtag", cutoff)):
-        await field(page, label).fill(value)
+        await fill_date(field(page, label), value)
     await browser_world.scope()
     assert await field(page, "Basiszinssatz (%)").count() == 0
     await submit(browser_world, "Entwurf anlegen", "/api/dunning/tenant")
@@ -197,8 +197,8 @@ def scoped_rent(world, seed_data):
 async def shortcut(browser_world):
     page = browser_world.page
     await browser_world.visit("/offene-posten")
-    await field(page, "Zeitraum von *").fill("2026-01-01")
-    await field(page, "Zeitraum bis *").fill("2026-12-31")
+    await fill_date(field(page, "Zeitraum von *"), "2026-01-01")
+    await fill_date(field(page, "Zeitraum bis *"), "2026-12-31")
     await browser_world.scope()
     await button(page, "Offene Posten laden").click()
     # 12 x 850,00 € owed, 100,00 € paid into the first scope's account and 900,00 € into the second one's.
@@ -211,11 +211,11 @@ async def shortcut(browser_world):
 @browser_step
 async def correct_period(browser_world):
     page = browser_world.page
-    await field(page, "Zeitraum von *").fill("2025-01-01")
-    await field(page, "Stichtag").fill("2027-01-15")
+    await fill_date(field(page, "Zeitraum von *"), "2025-01-01")
+    await fill_date(field(page, "Stichtag"), "2027-01-15")
     await button(page, "Entwurf anlegen").click()
     await expect(page.get_by_text("Report period is outside accounting scope", exact=True)).to_be_visible()
-    await field(page, "Zeitraum von *").fill("2026-01-01")
+    await fill_date(field(page, "Zeitraum von *"), "2026-01-01")
 
 
 @then("the notice form keeps the first scope selected and requires no manual rate")
@@ -266,13 +266,14 @@ def batch_rent(world, seed_data):
 async def preview_batch(browser):
     page = browser.page
     await browser.visit("/offene-posten")
-    await field(page, "Zeitraum von *").fill("2026-10-01")
-    await field(page, "Zeitraum bis *").fill("2026-10-31")
+    await fill_date(field(page, "Zeitraum von *"), "2026-10-01")
+    await fill_date(field(page, "Zeitraum bis *"), "2026-10-31")
     await button(page, "Mahnlauf öffnen").click()
     batch = page.get_by_role("region", name="Mahnlauf", exact=True)
     await browser.select("Immobilie für Abrechnungskreis", browser.world.data["property"]["id"], batch)
     await browser.scope(batch)
-    for label, value in (("Stichtag *", "2026-11-15"), ("Mindestrückstand (EUR) *", "100.00"), ("Karenztage", "0")):
+    await fill_date(field(batch, "Stichtag *"), "2026-11-15")
+    for label, value in (("Mindestrückstand (EUR) *", "100.00"), ("Karenztage", "0")):
         await field(batch, label).fill(value)
     await button(batch, "Mahnlauf prüfen").click()
     await expect(batch.get_by_text("3 geeignete Rückstände oberhalb des Mindestbetrags.", exact=True)).to_be_visible()
@@ -657,8 +658,8 @@ async def unscoped_rent_account(browser_world):
     page = browser_world.page
     await browser_world.visit("/mietkonto")
     await browser_world.select("Mietvertrag *", browser_world.world.data["leases"][0]["id"])
-    await field(page, "Zeitraum von *").fill("2026-04-01")
-    await field(page, "Zeitraum bis *").fill("2026-04-30")
+    await fill_date(field(page, "Zeitraum von *"), "2026-04-01")
+    await fill_date(field(page, "Zeitraum bis *"), "2026-04-30")
     await button(page, "Abrufen").click()
     await expect(page.get_by_role("heading", name="Kontoauszug", exact=True)).to_be_visible()
 

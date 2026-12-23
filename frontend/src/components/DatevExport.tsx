@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadDatevCsv, getDatevSources, previewDatev, type DatevConfig, type DatevPreview, type DatevSources } from "../api/datev";
@@ -129,14 +130,14 @@ export function DatevExport({ properties }: { properties: Property[] }) {
       <div className="select-caption-row"><label htmlFor="datev-property">DATEV-Objekt *</label><Select id="datev-property" required value={propertyId} onChange={event => {
         invalidate(true); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
       }}><option value="">Bitte wählen</option>{properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select></div>
-      <div className="select-caption-row"><label htmlFor="datev-start">Zeitraum von *</label><input id="datev-start" type="date" required value={start} onChange={event => { invalidate(true); setStart(event.target.value); }} /></div>
-      <div className="select-caption-row"><label htmlFor="datev-end">Zeitraum bis *</label><input id="datev-end" type="date" required value={end} onChange={event => { invalidate(true); setEnd(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-start">Zeitraum von *</label><DateField id="datev-start" required value={start} onChange={event => { invalidate(true); setStart(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-end">Zeitraum bis *</label><DateField id="datev-end" required value={end} onChange={event => { invalidate(true); setEnd(event.target.value); }} /></div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="export" value={scopeId} onValidityChange={handleScopeValidity} onChange={value => { invalidate(true); setScopeId(value); }} />}
       <button type="button" disabled={!validSelection || !!busy} onClick={() => void loadSources()}>{busy === "sources" ? "DATEV-Quellen werden geladen…" : "DATEV-Quellen laden"}</button>
       <div className="select-caption-row"><label htmlFor="datev-chart">Kontenrahmen *</label><Select id="datev-chart" required value={chart} onChange={event => {
         invalidate(false, true); setChart(event.target.value as "" | DatevConfig["chart"]);
       }}><option value="">Bitte ausdrücklich wählen</option><option value="SKR03">SKR03</option><option value="SKR04">SKR04</option></Select></div>
-      <div className="select-caption-row"><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><input id="datev-fiscal" type="date" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
+      <div className="select-caption-row"><label htmlFor="datev-fiscal">Wirtschaftsjahresbeginn *</label><DateField id="datev-fiscal" required value={fiscalStart} onChange={event => { invalidate(); setFiscalStart(event.target.value); }} /></div>
       <div className="select-caption-row"><label htmlFor="datev-advisor">Beraternummer *</label><input id="datev-advisor" inputMode="numeric" required value={advisor} onChange={event => { invalidate(); setAdvisor(event.target.value); }} /></div>
       <div className="select-caption-row"><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
       <div className="select-caption-row"><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>

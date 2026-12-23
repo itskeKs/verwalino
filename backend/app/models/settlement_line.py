@@ -15,10 +15,10 @@ test asserts they stay consistent (section 1.5 "doppelte Wahrheit, bewusst").
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, Numeric, SmallInteger, String, Text, func
+from sqlalchemy import Date, ForeignKey, Numeric, SmallInteger, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,6 +51,11 @@ class SettlementLine(Base, UUIDPrimaryKeyMixin):
         ForeignKey("owner_profile.id", ondelete="RESTRICT"),
         nullable=True,
     )
+
+    # Unit/group address, introduced by 0251. Both fields are present together,
+    # mutually exclusive with the legacy per-owner address (database CHECK).
+    addressee_unit_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    addressee_since: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     cost_category_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

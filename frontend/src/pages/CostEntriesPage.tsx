@@ -1,3 +1,5 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
@@ -38,7 +40,6 @@ import {
   fromDbApportionability,
   fromDbDistributionKey,
   DISTRIBUTION_KEY_LABELS,
-  APPORTIONABILITY_LABELS,
 } from "../lib/costVocabulary";
 
 const STATUS_OPTIONS: { value: CostEntryStatus | ""; label: string }[] = [
@@ -412,8 +413,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Rechnungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.invoice_date}
                 onChange={(e) =>
@@ -423,8 +423,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_from}
                 onChange={(e) =>
@@ -434,8 +433,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_to}
                 onChange={(e) =>
@@ -550,11 +548,7 @@ export function CostEntriesPage() {
                   setForm({ ...form, tenant_apportionable: e.target.value })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>

@@ -10,7 +10,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, native, submit
 from tests.bdd.world import target_url
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
@@ -225,7 +225,7 @@ async def fill_in_form(browser_world, unit, d1, m1, d2, m2, year, day, month, ye
     await browser_world.select("Wirtschaftsplan", data["plan"])
     for label, value in (("Zeitraum von *", iso(d1, m1, year)), ("Zeitraum bis *", iso(d2, m2, year)),
                          ("Stichtag", iso(day, month, year2))):
-        await field(page, label).fill(value)
+        await fill_date(field(page, label), value)
 
 
 @then("the form offers the units of the WEG and no single owner")

@@ -290,11 +290,24 @@ A new owner notice takes the fee of **its property and its level** from there an
 no row is held**: the organization fees of the settings never apply to an owner. A row of 0,00 EUR is a
 resolved fee of nothing and is told apart from no row only by the date: the fee line of the notice and
 of its PDF reads „Mahngebühr (Beschluss vom 12.03.2026)“ exactly when a row was used, and „Mahngebühr
-(Stufe 2)“ otherwise. The fee of another property or of another level is never used. Interest is
-unchanged (it runs on the principal only, never on a fee); total = principal + interest + fee, to the cent.
+(Stufe 2)“ otherwise. The fee of another property or of another level is never used, nor is a fee resolved
+after the notice's Stichtag. Interest still runs on the principal only. The total is principal plus
+interest plus fee, to the cent.
 The free override fee of an owner notice stays and wins over the held fee; a notice with an override names
 no resolution, because its fee is not the resolved one. A notice for a unit (#1127) carries the held fee of its
 WEG once, however many owners it names.
+
+A held fee applies from its resolution date, including that day (#1191). If the Stichtag precedes
+the resolution, the notice charges 0,00 EUR and names no resolution, even for a held fee of 0,00 EUR.
+Each level keeps only its latest saved resolution. A backdated notice therefore charges no held fee
+even if a resolution since replaced was in force on that day. Saving a date after today in Germany
+is refused. For level 1 the message reads
+„Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.“
+
+For example, Gartenstraße 5 holds 5,00 EUR for level 1, resolved on 01.12.2026. For Anna's March
+Hausgeld of 400,00 EUR without interest, a level 1 notice with Stichtag 16.06.2026 demands 400,00 EUR
+with a fee of 0,00 EUR and no resolution. With Stichtag 05.12.2026 it shows
+„Mahngebühr (Beschluss vom 01.12.2026)“ 5,00 EUR and a total of 405,00 EUR.
 
 The fee and the date are frozen with the draft (the date as an internal key of the first frozen item,
 next to the property). A draft made before revision 0229 keeps the fee it stored, and so does a draft

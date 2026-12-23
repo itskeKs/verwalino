@@ -1,3 +1,4 @@
+import { DateField } from "../ui/date-field";
 import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
@@ -11,10 +12,10 @@ import { amountInputValue, amountReader, type AmountReader } from '../../lib/ger
 type Form = { seller_name: string; document_number: string; document_kind: '' | 'invoice' | 'credit_note'; currency: '' | 'EUR';
   invoice_date: string; service_period_from: string; service_period_to: string; gross_amount: string; vat_amount: string; vat_rate: string };
 type Draft = { expected: string | null; proposal: string; extraction: string; form: Form; reason: string; acknowledged: boolean; origin: string };
-const fields: { key: keyof Omit<Form, 'document_kind' | 'currency'>; label: string; type?: string; max?: number }[] = [
+const fields: { key: keyof Omit<Form, 'document_kind' | 'currency'>; label: string; date?: boolean; max?: number }[] = [
   { key: 'seller_name', label: 'Aussteller geprüft', max: 255 }, { key: 'document_number', label: 'Belegnummer geprüft', max: 100 },
-  { key: 'invoice_date', label: 'Rechnungsdatum geprüft', type: 'date' }, { key: 'service_period_from', label: 'Leistungszeitraum von', type: 'date' },
-  { key: 'service_period_to', label: 'Leistungszeitraum bis', type: 'date' }, { key: 'gross_amount', label: 'Bruttobetrag geprüft' },
+  { key: 'invoice_date', label: 'Rechnungsdatum geprüft', date: true }, { key: 'service_period_from', label: 'Leistungszeitraum von', date: true },
+  { key: 'service_period_to', label: 'Leistungszeitraum bis', date: true }, { key: 'gross_amount', label: 'Bruttobetrag geprüft' },
   { key: 'vat_amount', label: 'Umsatzsteuerbetrag (optional)' }, { key: 'vat_rate', label: 'Umsatzsteuersatz (optional)' },
 ];
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
@@ -112,7 +113,8 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
             <div><label htmlFor="review-kind">Belegart geprüft</label><Select id="review-kind" className="w-full select-padded" value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></Select></div>
             <div><label htmlFor="review-currency">Währung geprüft</label><Select id="review-currency" className="w-full select-padded" value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></Select></div>
             {fields.map(field => <div key={field.key} className="min-w-0"><label htmlFor={`review-${field.key}`}>{field.label}</label>
-              <input id={`review-${field.key}`} className={inputClass} type={field.type ?? 'text'} maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} /></div>)}
+              {field.date ? <DateField id={`review-${field.key}`} className={`block ${inputClass}`} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />
+                : <input id={`review-${field.key}`} className={inputClass} type="text" maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />}</div>)}
           </div>
           <label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
           <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</label>

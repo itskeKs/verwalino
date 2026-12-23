@@ -1,3 +1,5 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Invoice document detail page -- view, verify integrity, extraction review,
@@ -787,8 +789,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Rechnungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.invoice_date}
                 onChange={(e) =>
@@ -798,8 +799,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Leistungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.service_period_from}
                 onChange={(e) =>
@@ -812,8 +812,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.service_period_to}
                 onChange={(e) =>
@@ -891,9 +890,7 @@ export function InvoiceDocumentDetailPage() {
                   })
                 }
               >
-                <option value="UMLAGEFAEHIG">Voll umlagefähig</option>
-                <option value="TEILWEISE_PRUEFEN">Teilweise umlagefähig</option>
-                <option value="NICHT_UMLAGEFAEHIG">Nicht umlagefähig</option>
+                <ApportionabilityOptions databaseValues />
               </Select>
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />

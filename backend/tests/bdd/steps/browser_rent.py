@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, ledger, ledger_row
+from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, fill_date, ledger, ledger_row
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 
@@ -19,7 +19,8 @@ async def record_change(browser_world):
     page = browser_world.page
     await page.get_by_role("button", name="Miete ändern ab", exact=False).click()
     dialog = page.get_by_role("dialog", name="Miete ändern", exact=True)
-    for label, value in (("Gültig ab", "2026-04-01"), ("Kaltmiete (EUR)", "750.00"), ("Betriebskosten-Vorauszahlung (EUR)", "150.00")):
+    await fill_date(field(dialog, "Gültig ab"), "2026-04-01")
+    for label, value in (("Kaltmiete (EUR)", "750.00"), ("Betriebskosten-Vorauszahlung (EUR)", "150.00")):
         await field(dialog, label).fill(value)
     await button(dialog, "Mietänderung speichern").click()
     await expect(dialog).not_to_be_visible()
@@ -117,7 +118,7 @@ async def deposit_payment(browser, direction, amount, day):
     await choose(field(page, "Zahlungstyp *"), "KAUTION")
     await choose(field(page, "Richtung *"), direction)
     await field(page, "Betrag *").fill(amount)
-    await field(page, "Wertstellungsdatum *").fill(day)
+    await fill_date(field(page, "Wertstellungsdatum *"), day)
     await browser.select("Mieter", browser.world.data["tenants"][0]["id"])
     await browser.select("Mietvertrag", browser.world.data["leases"][0]["id"])
     await button(page, "Anlegen").click()
@@ -173,7 +174,7 @@ async def record_combined_change(browser_world):
     page = browser_world.page
     await page.get_by_role("button", name="Miete ändern ab", exact=False).click()
     dialog = page.get_by_role("dialog", name="Miete ändern", exact=True)
-    await field(dialog, "Gültig ab").fill("2026-04-01")
+    await fill_date(field(dialog, "Gültig ab"), "2026-04-01")
     await choose(field(dialog, "Vorauszahlungsart"), "COMBINED")
     await field(dialog, "Kaltmiete (EUR)").fill("750,00")
     await field(dialog, "Betriebskosten-Vorauszahlung inkl. Heizkosten (EUR)").fill("240,00")

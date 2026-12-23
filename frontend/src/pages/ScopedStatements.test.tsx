@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -103,8 +104,8 @@ it.each(["READ_ONLY", "CLERK"])("offers %s with only read access the selected re
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   fireEvent.click(await screen.findByRole("link", { name: "Zum Mietkonto" }));
   expect(nativeSelect(await screen.findByLabelText("Mietvertrag *"))).toHaveValue("lease");
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-04-30");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
   expect(endpoints.leaseStatement).toHaveBeenCalledWith("lease", "2026-04-01", "2026-04-30", "scope", expect.any(String));

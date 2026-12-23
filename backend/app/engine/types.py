@@ -475,6 +475,7 @@ class WegSettlementInput:
     # The payments and Stornos the statement counted, per owner (`app.engine.payment_record`, engine m4.18.0): the facts
     # that `paid_advances` and `levy_paid` are sums of. Always frozen, an empty tuple when it counted none.
     payment_record: tuple[RecordEntry, ...] = ()
+    payment_record_blocks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

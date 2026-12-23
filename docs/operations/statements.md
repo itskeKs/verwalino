@@ -30,6 +30,42 @@ out, and the draft stays a draft ([Bank accounts without an Abrechnungskreis](ac
 When the meter basis cannot be loaded (for example for the same reason), the three buttons are
 disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
 „Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
+When a manual cost position has no amounts entered, the alert names the position and asks for
+the amounts of the relevant units under „Strukturierte Eingaben“.
+
+## Correcting several tenant statements together
+
+When tenants change on 1 July 2025, a manual amount of 100,00 € for the flat gives the
+first tenant 49,59 € and the second 50,41 €. If the cost falls to 80,00 €, either individual
+correction would leave more than 80,00 € charged. Use the joint action for both statements.
+
+For a property with accounting scopes, the joint action requires preparation and approval
+rights in the same scope. For an external charge, check the occupancy dates beside the amount.
+In a correction draft, when the manual amount conflicts with an amount in another finalized statement
+for the same unit and service period, the alert names the previous amount. For the same cost version,
+enter that amount. If the other finalized statement still uses an earlier cost version, the alert directs you
+to correct both statements together. When a pending correction conflicts and the version in its
+finalized original cannot be identified, the alert gives both options in conditional wording.
+
+1. Confirm the corrected cost. Create a correction from each finalized statement. When the
+   first draft links to the other statement for the same manual amount, follow that link to
+   prepare its correction. The original remains effective until its replacement is finalized.
+   Save the advances and confirm the financial inputs for each draft. Only manual amounts
+   and external charges can be changed in the joint dialog.
+2. Open one correction and choose „Korrekturen gemeinsam finalisieren“. The list includes
+   up to ten corrections in the same property and mandate connected through saved manual or
+   external cost inputs. The dialog reports when there are more. Use „Entfernen“ to exclude
+   drafts and „Rückgängig“ to restore them with their edits. Check the selection again after a change.
+   The server verifies that the final selection of 2 to 10 drafts belongs to one
+   accounting scope and is connected by shared confirmed cost chains.
+3. Enter „80,00“ for „Manueller Betrag“ in both rows. Every billable manual or external position
+   needs a member amount. For „Externe Abrechnung“, an amount assigned to a previous tenant
+   of the same unit does not count for the current tenant. Enter „0,00“ explicitly for a zero charge. The saved amounts of other
+   units are retained. Choose „Gemeinsam prüfen“. Compare the previous and proposed costs and balances.
+   The new charges are 39,67 € and 40,33 €. Advances still reduce each tenant's balance.
+4. Choose „Gemeinsam finalisieren“. Open each result via „Abrechnung öffnen“. Both originals
+   remain readable. A refusal leaves all drafts unchanged. If the preview has expired or you
+   edit an amount, check the figures again before confirming.
 
 ## Deleting a tenant statement draft
 

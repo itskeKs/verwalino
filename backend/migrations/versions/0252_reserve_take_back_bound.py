@@ -8,8 +8,8 @@ already written under 0227 stay in place without rechecking or rewriting them.
 from alembic import op
 from sqlalchemy import text
 
-revision = '0251'
-down_revision = '0250'
+revision = '0252'
+down_revision = '0251'
 branch_labels = None
 depends_on = None
 
@@ -25,7 +25,7 @@ def replace_bodies(reverse=False):
     definition = bind.scalar(text("SELECT pg_get_functiondef('public.guard_reserve_ledger()'::regprocedure)"))
     before, after = (AFTER, BEFORE) if reverse else (BEFORE, AFTER)
     if definition.count(before) != 1:
-        raise RuntimeError(f'guard_reserve_ledger() does not hold the text that revision 0251 '
+        raise RuntimeError(f'guard_reserve_ledger() does not hold the text that revision 0252 '
                            f'{"wrote" if reverse else "replaces"}; refusing to {"downgrade" if reverse else "upgrade"}')
     op.execute(definition.replace(before, after))
 
@@ -36,6 +36,6 @@ def upgrade():
 
 
 def downgrade():
-    """No preflight is needed. The wider 0227 guard accepts every row allowed by 0251 and no data is lost."""
+    """No preflight is needed. The wider 0227 guard accepts every row allowed by 0252 and no data is lost."""
     op.execute('LOCK TABLE reserve_ledger_entry,settlement_run IN SHARE ROW EXCLUSIVE MODE NOWAIT')
     replace_bodies(reverse=True)

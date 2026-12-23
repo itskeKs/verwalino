@@ -1,5 +1,5 @@
 import { chooseOption, nativeSelect } from "../test/select";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthCtx } from "../auth/useAuth";
 import type { BankAccount, Property } from "../api/types";
@@ -69,6 +69,16 @@ it("invalidates config and preview on bank or scope selection", async () => {
 it("read-only can view and request server-authorized exports but never configure", async () => {
   show("READ_ONLY"); await ready(); expect(screen.queryByRole("button", { name: "Gläubiger speichern" })).toBeNull(); expect(screen.queryByRole("button", { name: "Mandat registrieren" })).toBeNull(); expect(screen.queryByRole("button", { name: /widerrufen/ })).toBeNull();
   expect(screen.getByRole("button", { name: "SEPA-XML herunterladen" })).toBeEnabled();
+});
+it("disables the previous debit date and calendar until RCUR is chosen", async () => {
+  show(); await load();
+  const previous = screen.getByLabelText("Tatsächlicher vorheriger Einzug (neues Mandat)");
+  const calendar = within(previous.closest<HTMLElement>(".ui-date")!).getByRole("button", { name: "Kalender öffnen" });
+  expect(previous).toBeDisabled(); expect(calendar).toBeDisabled();
+  change("Sequenz neues Mandat *", "RCUR");
+  expect(previous).toBeEnabled(); expect(calendar).toBeEnabled();
+  change("Sequenz neues Mandat *", "FRST");
+  expect(previous).toBeDisabled(); expect(calendar).toBeDisabled();
 });
 it("requires current contact IBAN and retained signed original, then reloads saved config", async () => {
   show(); await load(); change("Mieter für neues Mandat *", "t1"); change("Mandatsreferenz *", "SIGNED-2"); change("Unterschrieben am *", "2026-01-02"); change("Sequenz neues Mandat *", "FRST"); change("Schuldner-Land (ISO) *", "DE"); change("Original-Aufbewahrungsreferenz *", "External 44"); change("IBAN ausdrücklich bestätigen *", "WRONG"); fireEvent.click(screen.getByLabelText(/Das unterschriebene Original/));

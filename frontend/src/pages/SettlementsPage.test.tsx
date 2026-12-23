@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -138,8 +139,8 @@ it.each([403, 404, 409, 422, "network"])("preserves values and retries after %s"
   fireEvent.click(submit);
   expect(await within(region).findByRole("alert")).toHaveTextContent(typeof status === "number" ? `Fehler ${status}` : "Netzwerk nicht verfügbar");
   expect(nativeSelect(within(region).getByRole("combobox", { name: "Objekt *" }))).toHaveValue("property-1");
-  expect(within(region).getByLabelText("Zeitraum von *")).toHaveValue("2025-07-01");
-  expect(within(region).getByLabelText("Zeitraum bis *")).toHaveValue("2026-06-30");
+  expect(dateValue(within(region).getByLabelText("Zeitraum von *"))).toBe("2025-07-01");
+  expect(dateValue(within(region).getByLabelText("Zeitraum bis *"))).toBe("2026-06-30");
   fireEvent.click(submit);
   await within(region).findByRole("status");
   expect(within(region).queryByRole("alert")).toBeNull();
@@ -277,16 +278,16 @@ it("offers and prefills the selected lease's clipped span and reclips on a lease
   chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
   await screen.findByRole("option", { hidden: true, name: "2025/2026" });
   chooseOption(screen.getByRole("combobox", { name: "Mietvertrag *" }), "lease-1");
-  await waitFor(() => expect(screen.getByLabelText("Abrechnungszeitraum von *")).toHaveValue("2025-06-15"));
-  expect(screen.getByLabelText("Abrechnungszeitraum bis *")).toHaveValue("2025-09-30");
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Abrechnungszeitraum von *"))).toBe("2025-06-15"));
+  expect(dateValue(screen.getByLabelText("Abrechnungszeitraum bis *"))).toBe("2025-09-30");
   const picker = screen.getByRole("combobox", { name: "Mietvertrag *" });
   fireEvent.keyDown(picker, { key: "Enter" });
   expect(screen.getByRole("option", { name: /15\.06\.2025.*30\.09\.2025/ })).toBeVisible();
   fireEvent.keyDown(picker, { key: "Escape" });
   expect(screen.queryByRole("option", { hidden: true, name: /^2024\/2025/ })).toBeNull();
   chooseOption(screen.getByRole("combobox", { name: "Mietvertrag *" }), "lease-2");
-  await waitFor(() => expect(screen.getByLabelText("Abrechnungszeitraum von *")).toHaveValue("2025-10-01"));
-  expect(screen.getByLabelText("Abrechnungszeitraum bis *")).toHaveValue("2026-03-31");
+  await waitFor(() => expect(dateValue(screen.getByLabelText("Abrechnungszeitraum von *"))).toBe("2025-10-01"));
+  expect(dateValue(screen.getByLabelText("Abrechnungszeitraum bis *"))).toBe("2026-03-31");
 });
 
 it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("offers the property's April period in %s and keeps free dates", async action => {
@@ -300,10 +301,12 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("offers the property's April per
   chooseOption(await screen.findByRole("combobox", { name: "Abrechnungszeitraum" }), "2025-04-01");
   const start = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *");
   const end = screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *");
-  await waitFor(() => expect(start).toHaveValue("2025-04-01"));
-  expect(end).toHaveValue("2026-03-31");
+  await waitFor(() => expect(dateValue(start)).toBe("2025-04-01"));
+  expect(dateValue(end)).toBe("2026-03-31");
+  expect(start).toHaveValue("01.04.2025");
+  expect(end).toHaveValue("31.03.2026");
   fireEvent.change(end, { target: { value: "2025-12-31" } });
-  expect(end).toHaveValue("2025-12-31");
+  expect(dateValue(end)).toBe("2025-12-31");
 });
 
 it.each([
@@ -321,8 +324,8 @@ it.each([
   chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
   fireEvent.change(screen.getByLabelText(`${label} ${field} *`), { target: { value: "2025-12-31" } });
   await act(async () => resolveOffers([{ year: 2025, label: "2025/2026", period_start: "2025-04-01", period_end: "2026-03-31" }]));
-  expect(screen.getByLabelText(`${label} von *`)).toHaveValue(field === "von" ? "2025-12-31" : "");
-  expect(screen.getByLabelText(`${label} bis *`)).toHaveValue(field === "bis" ? "2025-12-31" : "");
+  expect(dateValue(screen.getByLabelText(`${label} von *`))).toBe(field === "von" ? "2025-12-31" : "");
+  expect(dateValue(screen.getByLabelText(`${label} bis *`))).toBe(field === "bis" ? "2025-12-31" : "");
 });
 
 it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("prefills the backend's last ended November period in %s", async action => {
@@ -335,8 +338,8 @@ it.each(["BK-Sammellauf", "+ Neue Abrechnung"])("prefills the backend's last end
   fireEvent.click(screen.getByRole("button", { name: action }));
   chooseOption(screen.getByRole("combobox", { name: "Objekt *" }), "property-1");
   await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/properties/property-1/settlement-periods"));
-  expect(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *")).toHaveValue("2024-11-01");
-  expect(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *")).toHaveValue("2025-10-31");
+  expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum von *" : "Abrechnungszeitraum von *"))).toBe("2024-11-01");
+  expect(dateValue(screen.getByLabelText(action === "BK-Sammellauf" ? "Zeitraum bis *" : "Abrechnungszeitraum bis *"))).toBe("2025-10-31");
   expect(screen.getAllByRole("option", { hidden: true, name: /^202\d\/202\d$/ })).toHaveLength(2);
 });
 

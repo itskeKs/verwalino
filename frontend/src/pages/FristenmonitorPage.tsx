@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 /**
  * Fristenmonitor (M9) -- read-only overview of statutory and provisional
  * deadlines: §556 III BK deadline (hard), WEG/Wirtschaftsplan deadlines
@@ -83,8 +84,7 @@ export function FristenmonitorPage() {
         <h1 className="m-0">Fristenmonitor</h1>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           Stichtag
-          <input
-            type="date"
+          <DateField
             value={referenceDate}
             onChange={(e) => { const date = e.target.value || todayIso(); if (date !== referenceDate) { setResult(null); setReferenceDate(date); } }}
             className="h-9 rounded-md border border-input bg-card px-2.5 text-sm text-foreground"

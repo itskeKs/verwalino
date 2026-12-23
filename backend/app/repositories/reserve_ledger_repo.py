@@ -225,7 +225,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         """Return the last confirmed item's gross amount, or None if nothing counts.
 
         The item named by the entry may predate a reduction. Its higher gross amount would
-        allow an out-of-order take-back to overfund the chain. The guard (0251) agrees.
+        allow an out-of-order take-back to overfund the chain. The guard (0252) agrees.
         """
         counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
         if counted is None:

@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, field, ledger
+from tests.bdd.steps.browser_common import button, expect_date, field, fill_date, ledger
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/journeys/rent_account_due.feature'))
@@ -37,7 +37,7 @@ def open_account(browser_world, width, tmp_path):
         await browser_world.page.set_viewport_size({'width': width, 'height': 1000})
         await ledger(browser_world)
         await browser_world.page.screenshot(path=str(tmp_path / f'initial-{width}.png'), full_page=True)
-        await field(browser_world.page, 'Fällig am *').fill('2026-11-01')
+        await fill_date(field(browser_world.page, 'Fällig am *'), '2026-11-01')
         await button(browser_world.page, 'Abrufen').click()
     browser_world.run(run())
 
@@ -55,7 +55,7 @@ def november_account(browser_world, tmp_path):
             await rent_row(page, f'2026/{month}', 'Betriebskosten-Vorauszahlung', '150,00 €', 'noch nicht fällig')
         saldo = page.get_by_role('row').filter(has=page.get_by_role('cell', name='Saldo', exact=True))
         await expect(saldo).not_to_contain_text('Rückstand')
-        await expect(field(page, 'Zeitraum bis *')).to_have_value('2026-12-31')
+        await expect_date(field(page, 'Zeitraum bis *'), '2026-12-31')
         assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         assert await field(page, 'Fällig am *').evaluate('e => {const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth}')
         directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/rent-account-due' if os.getenv('VERWALINO_CAPTURE_DESIGN') == '1' else tmp_path
@@ -71,7 +71,7 @@ def november_account(browser_world, tmp_path):
 def change_cutoff(browser_world):
     async def run():
         page = browser_world.page
-        await field(page, 'Fällig am *').fill('2026-11-04')
+        await fill_date(field(page, 'Fällig am *'), '2026-11-04')
         await expect(page.get_by_role('cell', name='Saldo', exact=True)).to_have_count(0)
         await button(page, 'Abrufen').click()
     browser_world.run(run())
