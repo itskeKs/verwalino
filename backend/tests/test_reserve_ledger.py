@@ -5120,8 +5120,9 @@ async def test_the_funding_order_holds_when_the_relying_correction_belongs_to_an
     ('100.00', '70.01', '29,99 €'),
     ('100.00', '0.00', None),
     ('0.00', '0.00', '0,00 €'),
+    ('100.00', '110.00', '0,00 €'),
     (None, '0.00', '0,00 €'),
-], ids=['restore-above-lowered-cost', 'one-cent-short', 'zero-current', 'zero-limit', 'unknown-limit'])
+], ids=['restore-above-lowered-cost', 'one-cent-short', 'zero-current', 'zero-limit', 'above-limit', 'unknown-limit'])
 async def test_raising_take_back_uses_only_known_funding_before_the_entry(before, current, refusal):
     from unittest.mock import AsyncMock
 
@@ -5379,6 +5380,24 @@ async def test_the_take_back_bound_counts_the_entries_of_another_run_and_a_booke
 
 
 @pytest.mark.asyncio
+async def test_a_payout_reversed_before_the_adjustment_still_contributed_to_the_peak(
+        client_a_admin, seed_data, app_rw_session, migrator_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    cash = await payment(api, w, '200.00', kind='RUECKLAGENENTNAHME', direction='OUT',
+        evidence={'reserve_cost_entry_id': w['cost'], 'reserve_register_entry_id': w['register']})
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == Decimal('300.00')
+    assert (await api.post(f'/api/payments/{cash}/reverse', json={'note': 'Payout cancelled'})).status_code == 201
+    adjustment = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    await add_entry(api, w, draft, 'WITHDRAWAL', '200.00')
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == Decimal('270.00')
+    await check_take_back(api, draft, adjustment, None, migrator_session)
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == Decimal('300.00')
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('gross', ['80.00', '50.00'], ids=['above-funding', 'below-funding'])
 async def test_a_take_back_is_not_trapped_by_a_gross_amount_that_was_lowered_after_the_entries(client_a_admin, seed_data, app_rw_session, gross):
     api, seed = client_a_admin, seed_data
@@ -5441,10 +5460,42 @@ async def test_a_raised_gross_amount_does_not_create_room_for_a_take_back(client
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('order', ['ABW', 'BAW', 'AWB', 'BWA', 'WAB', 'WBA'])
+async def test_two_positive_adjustments_can_restore_the_same_peak_in_either_order(
+        client_a_admin, seed_data, app_rw_session, migrator_session, order):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    entries = {'W': await add_entry(api, w, draft, 'WITHDRAWAL', '100.00'),
+               'A': await add_entry(api, w, draft, 'ADJUSTMENT', '10.00'),
+               'B': await add_entry(api, w, draft, 'ADJUSTMENT', '10.00')}
+    await assert_funding_and_closing(api, w, app_rw_session, seed_data, '80.00')
+    # An early withdrawal would leave -20 or -10. Retry it once both adjustments are back.
+    steps = iter(('90.00', '100.00', '0.00'))
+    for index, key in enumerate(order if order.endswith('W') else order + 'W'):
+        refusal = None
+        if key == 'W' and index < 2:
+            refusal = withdrawals_refusal(('20,00 €', '10,00 €')[index])
+            expected = ('80.00', '90.00')[index]
+        else:
+            expected = next(steps)
+        probe = await app_rw_session.begin_nested()
+        try:
+            assert await insert_counter(app_rw_session, seed_data, draft, entries[key],
+                component='WITHDRAWAL' if key == 'W' else 'ADJUSTMENT',
+                amount='-100.00' if key == 'W' else '-10.00') == (refusal['code'].lower() if refusal else None)
+        finally:
+            await probe.rollback()
+        await check_take_back(api, draft, entries[key], refusal, migrator_session)
+        await assert_funding_and_closing(api, w, app_rw_session, seed_data, expected)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('reverse_order', [True, False], ids=['last-in-first-out', 'out-of-order'])
-async def test_two_cost_corrections_keep_separate_bounds_for_each_adjustment(client_a_admin, seed_data, app_rw_session, reverse_order):
+async def test_two_cost_corrections_preserve_the_same_peak_for_both_adjustments(
+        client_a_admin, seed_data, app_rw_session, reverse_order):
     """K 1.000,00 -> K' 80,00 -> K'' 60,00. Against K: W 100,00 and +30,00 (funding 70,00). Against K': W 10,00 (80,00) and +5,00 (75,00).
-    The first adjustment can restore 100, the second only 80."""
+    Both adjustments can restore 100."""
     api, seed = client_a_admin, seed_data
     w = await take_back_world(api, seed)
     draft = w['draft']
@@ -5466,16 +5517,15 @@ async def test_two_cost_corrections_keep_separate_bounds_for_each_adjustment(cli
         (positive, funding_refusal('25,00 €'), '75.00'),
         (withdrawal_2, None, '65.00'),
         (positive, None, '95.00'),
-        (positive_2, funding_refusal('0,00 €'), '95.00'),
-        (withdrawal, withdrawals_refusal('5,00 €'), '95.00'),
+        (positive_2, None, '100.00'),
+        (withdrawal, None, '0.00'),
     ):
         taken = await take_back(api, draft, entry)
         if refusal is None:
             assert taken.status_code == 201, taken.text
         else:
             assert (taken.status_code, taken.json().get('detail')) == (422, refusal)
-        assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, second)) == (
-            f'-{funding}', Decimal(funding))
+        await assert_funding_and_closing(api, {**w, 'cost': second}, app_rw_session, seed, funding)
 
 
 @pytest.mark.asyncio
@@ -5729,6 +5779,60 @@ def run_revision_step(step, sync_session):
 
 
 @pytest.mark.asyncio
+async def test_historical_and_current_funding_both_exclude_payment_linked_corrections(migrator_session):
+    # The 0149 CHECK precludes such rows, so check both installed predicates directly.
+    for signature in ('reserve_funding_before(uuid,uuid)', 'reserve_funded_amount(uuid,uuid,uuid)'):
+        body = await migrator_session.scalar(text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))'),
+                                             {'signature': signature})
+        assert "e.payment_id IS NULL AND e.component IN ('WITHDRAWAL','ADJUSTMENT')" in body
+
+
+@pytest.mark.no_db
+def test_import_waits_for_the_original_reserve_history_before_checking_a_take_back():
+    from app.services.organization_import_service import insertion_order, reserve_predecessors
+
+    # Archive position puts the counter immediately after its original. The
+    # withdrawal establishing the peak is last and waits for another parent.
+    rows = [{'id': key, 'property_id': 'house', 'component': component,
+             'created_at': f'2025-01-01T00:00:0{second}+00:00'}
+            for key, component, second in [('A', 'ADJUSTMENT', 2), ('undo', 'ADJUSTMENT', 4),
+                                           ('B', 'ADJUSTMENT', 3), ('W', 'WITHDRAWAL', 1)]]
+    previous = reserve_predecessors(rows)
+    dependencies = [[previous[row['id']]] if row['id'] in previous else [] for row in rows]
+    dependencies[1].append('A')
+    dependencies[3].append('parent')
+    dependencies.append([])
+    assert insertion_order(['A', 'undo', 'B', 'W', 'parent'], dependencies.__getitem__) == ([4, 3, 0, 2, 1], [])
+
+
+@pytest.mark.asyncio
+async def test_archived_funding_uses_original_times_even_when_rows_arrive_in_reverse_order(
+        client_a_admin, seed_data, migrator_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entries = await out_of_order_entries(api, w, w['draft'])
+    session = migrator_session
+    savepoint = await session.begin_nested()
+    try:
+        # Isolate the historical reader from admission checks on an incomplete archive.
+        await session.execute(text('ALTER TABLE reserve_ledger_entry DISABLE TRIGGER USER'))
+        await session.execute(text("""
+            WITH archived AS (DELETE FROM reserve_ledger_entry WHERE settlement_run_id=CAST(:run AS uuid) RETURNING *)
+            INSERT INTO reserve_ledger_entry SELECT * FROM archived ORDER BY created_at DESC
+        """), {'run': w['draft']})
+        params = {'org': seed_data['org_a_id'], 'entry': uuid.UUID(entries['A'])}
+        limit = text('SELECT reserve_funding_before(:org,:entry)')
+        assert await session.scalar(limit, params) == Decimal('500.00')
+        await session.execute(text("""
+            UPDATE reserve_ledger_entry SET created_at=(SELECT created_at FROM reserve_ledger_entry WHERE id=:entry)
+            WHERE id=:withdrawal
+        """), {**params, 'withdrawal': uuid.UUID(entries['W1'])})
+        assert await session.scalar(limit, params) is None
+    finally:
+        await savepoint.rollback()
+
+
+@pytest.mark.asyncio
 async def test_revision_0252_reads_legacy_funding_without_rewriting_entries(client_a_admin, seed_data, migrator_session):
     from importlib import import_module
 
@@ -5740,12 +5844,11 @@ async def test_revision_0252_reads_legacy_funding_without_rewriting_entries(clie
     savepoint = await session.begin_nested()
     try:
         captured = await take_back_rows(session, w['draft'])
-        assert captured[entries['A']]['funding_before'] == 500
         await session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
         legacy = await take_back_rows(session, w['draft'])
         await session.run_sync(lambda sync: run_revision_step(migration.upgrade, sync))
         upgraded = await take_back_rows(session, w['draft'])
-        assert upgraded == {key: {**row, 'funding_before': None} for key, row in legacy.items()}
+        assert upgraded == legacy == captured
         assert await session.scalar(text('SELECT reserve_funding_before(:org,:entry)'),
             {'org': seed_data['org_a_id'], 'entry': uuid.UUID(entries['A'])}) == Decimal('500.00')
     finally:

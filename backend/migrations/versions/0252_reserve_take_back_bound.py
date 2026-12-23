@@ -1,9 +1,4 @@
-"""Limit a raising take-back to funding just before the adjustment (#1167).
-
-The guard records that amount on insert, including payments and earlier writes
-in the same transaction. Existing rows stay untouched. For older adjustments
-replay the chain at their creation time, including payments reversed later.
-"""
+"""Limit raising take-backs to the peak funding before each adjustment (#1167)."""
 
 from alembic import op
 from sqlalchemy import text
@@ -35,18 +30,12 @@ BEFORE = """          WITH RECURSIVE cost_chain AS (
             RAISE EXCEPTION 'Reserve take-back would exceed the confirmed cost amount'"""
 AFTER = """          prior_funding:=public.reserve_funding_before(NEW.organization_id,original.id);
           IF prior_funding IS NULL OR funded+delta>prior_funding THEN
-            RAISE EXCEPTION 'Reserve take-back would exceed funding before the adjustment'"""
-CHECK = """          IF NEW.component='ADJUSTMENT' AND NEW.amount>0
-            AND NEW.amount>public.reserve_funded_amount(NEW.organization_id,cost.id,NULL) THEN"""
-CAPTURE = """          IF NEW.component='ADJUSTMENT' AND NEW.amount>0 THEN
-            NEW.funding_before:=public.reserve_funded_amount(NEW.organization_id,cost.id,NULL);
-          END IF;
-          IF NEW.component='ADJUSTMENT' AND NEW.amount>0 AND NEW.amount>NEW.funding_before THEN"""
+            RAISE EXCEPTION 'Reserve take-back would exceed peak funding before the adjustment'"""
 
 
 def patched(definition, reverse=False):
     for before, after in (('delta numeric; gross numeric;', 'delta numeric; prior_funding numeric;'),
-                          (BEFORE, AFTER), (CHECK, CAPTURE)):
+                          (BEFORE, AFTER)):
         if reverse:
             before, after = after, before
         if definition.count(before) != 1:
@@ -64,13 +53,13 @@ def guard(reverse=False):
 
 def upgrade():
     definition = guard()
-    op.execute('ALTER TABLE public.reserve_ledger_entry ADD COLUMN funding_before numeric')
-    # Invoker rights preserve RLS as in reserve_funded_amount (0149). For legacy rows
-    # a tied timestamp has no reliable order. Never use a UUID to invent one.
+    # Invoker rights preserve RLS as in reserve_funded_amount (0149). Replay
+    # original times, never archive position or UUID order. A reversal removes
+    # the payment at reversal time without erasing an earlier peak.
     op.execute("""
     CREATE FUNCTION public.reserve_funding_before(org uuid,entry_id uuid) RETURNS numeric
     LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
-      SELECT COALESCE(original.funding_before, (
+      SELECT (
         WITH RECURSIVE cost_chain AS (
           SELECT c.id,c.superseded_by_id FROM public.cost_entry c
             WHERE c.organization_id=org AND c.id=original.cost_entry_id
@@ -82,20 +71,27 @@ def upgrade():
           SELECT e.created_at AS written, CASE WHEN e.component='ADJUSTMENT' THEN -e.amount ELSE e.amount END AS amount
           FROM public.reserve_ledger_entry e
           WHERE e.organization_id=org AND e.cost_entry_id IN (SELECT id FROM cost_chain)
-            AND e.component IN ('WITHDRAWAL','ADJUSTMENT') AND e.id<>original.id
-          UNION ALL
-          SELECT CASE WHEN reversal.booked_at=original.created_at THEN NULL
-                      WHEN p.reserve_cost_entry_id IS NULL THEN link.created_at ELSE p.booked_at END, p.amount
+            AND e.payment_id IS NULL AND e.component IN ('WITHDRAWAL','ADJUSTMENT') AND e.id<>original.id
+        ), payouts AS (
+          SELECT CASE WHEN p.reserve_cost_entry_id IS NULL THEN link.created_at ELSE p.booked_at END AS written,
+                 p.amount, p.reversed_by_id, reversal.booked_at AS reversed
           FROM public.payment p
           LEFT JOIN public.reserve_ledger_entry link ON link.organization_id=org AND link.payment_id=p.id AND link.component='FUNDING'
           LEFT JOIN public.payment reversal ON reversal.organization_id=org AND reversal.id=p.reversed_by_id
           WHERE p.organization_id=org AND COALESCE(p.reserve_cost_entry_id,link.cost_entry_id) IN (SELECT id FROM cost_chain)
             AND p.status='booked' AND p.reverses_id IS NULL
-            AND (p.reversed_by_id IS NULL OR reversal.booked_at>=original.created_at)
+        ), history AS (
+          SELECT written,amount FROM movements
+          UNION ALL SELECT written,amount FROM payouts WHERE reversed IS NULL OR reversed>written
+          UNION ALL SELECT reversed,-amount FROM payouts WHERE reversed_by_id IS NOT NULL AND (reversed IS NULL OR reversed>written)
+        ), balances AS (
+          SELECT written, sum(amount) OVER (ORDER BY written) AS funding,
+                 count(*) OVER (PARTITION BY written) AS simultaneous
+          FROM history WHERE written IS NULL OR written<=original.created_at
         )
-        SELECT CASE WHEN bool_or(written IS NULL OR written=original.created_at) THEN NULL
-                    ELSE COALESCE(sum(amount) FILTER (WHERE written<original.created_at),0) END FROM movements
-      ))
+        SELECT CASE WHEN bool_or(written IS NULL OR written=original.created_at OR simultaneous>1) THEN NULL
+                    ELSE GREATEST(0,max(funding)) END FROM balances
+      )
       FROM public.reserve_ledger_entry original
       WHERE original.organization_id=org AND original.id=entry_id AND original.component='ADJUSTMENT'
         AND original.amount>0 AND original.reverses_entry_id IS NULL
@@ -106,7 +102,6 @@ def upgrade():
 
 
 def downgrade():
-    """Restore the 0227 guard before removing the derived limit and its reader."""
+    """Restore the 0227 guard before removing the historical reader."""
     op.execute(guard(reverse=True))
     op.execute('DROP FUNCTION public.reserve_funding_before(uuid,uuid)')
-    op.execute('ALTER TABLE public.reserve_ledger_entry DROP COLUMN funding_before')

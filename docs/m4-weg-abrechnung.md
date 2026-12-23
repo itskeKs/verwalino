@@ -2785,10 +2785,12 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   for example „Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die
   verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.“
 
-  Taking back a positive Sonstige Korrektur may restore at most the net funding the cost chain held
-  immediately before that adjustment was written. Later cost corrections leave this limit unchanged.
-  The insert guard records the amount on the adjustment. For earlier entries the reader uses the times of
-  ledger entries, payment bookings, funding links and reversals. If the order is unknown, no increase is allowed.
+  Taking back a positive Sonstige Korrektur may restore at most the highest net funding the cost chain held
+  at any time before that adjustment was written. Later cost corrections leave this limit unchanged.
+  The service and guard use the same running total ordered by the original timestamps of ledger entries,
+  payment bookings, funding links and reversals. If the order is unknown, no increase is allowed.
+  For example, after a withdrawal of 100,00 € and two adjustments of +10,00 € each, either adjustment
+  can go first. Funding rises from 80,00 € to 90,00 €, then to 100,00 €. Undo the withdrawal last.
   Taking back a withdrawal or a negative adjustment can lower funding to zero even if it starts above the corrected cost.
 
   For a Kostenbeleg of 1.000,00 €, enter an Entnahmekorrektur of 500,00 €, a Sonstige Korrektur of +400,00 €

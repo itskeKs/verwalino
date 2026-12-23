@@ -461,14 +461,18 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     return projected
 
                 assert version() == (TARGET,)
-                for table in ('settlement_run_recipient', 'settlement_run_resolution'):
-                    if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
-                        # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
-                        # its recipients (#901), which 0214 and 0218 refuse to discard (tests/test_weg_statement_resolution.py,
-                        # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
-                        connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
-                        connection.execute(text(f'DELETE FROM public.{table}'))
-                        connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
+
+                def project_statement_links():
+                    for table in ('settlement_run_recipient', 'settlement_run_resolution'):
+                        if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
+                            # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
+                            # its recipients (#901), which 0214 and 0218 refuse to discard (tests/test_weg_statement_resolution.py,
+                            # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
+                            connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
+                            connection.execute(text(f'DELETE FROM public.{table}'))
+                            connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
+
+                project_statement_links()
                 # Earlier scenarios of the session committed payments that name a unit (#1124); 0226 refuses to discard
                 # them and no older schema can hold them. The final rollback restores them.
                 project_payment_units(connection)
@@ -807,6 +811,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
             # The rollback also restored the units of the payments, which `retained` was taken without (#1124).
             restored = connection.begin()
             try:
+                project_statement_links()
                 project_payment_units(connection)
                 project_reserve_take_backs(connection)
                 project_dunning_periods(connection)

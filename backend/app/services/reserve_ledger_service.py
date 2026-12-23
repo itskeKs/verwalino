@@ -787,8 +787,8 @@ class ReserveLedgerService:
     async def take_back_refusal(self, original, amount):
         """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
-        Only undoing a positive adjustment raises funding. It may restore the amount
-        held just before that entry, even after a reduction of the cost.
+        Only undoing a positive adjustment raises funding. It may restore the highest funding
+        held at any time before that entry, even after a reduction of the cost.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
