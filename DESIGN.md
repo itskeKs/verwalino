@@ -1344,7 +1344,8 @@ or Alt+↓ for „Datum wählen“. The calendar uses the shared popup surface,
 8 px gap and viewport margins. It flips above or shifts over the field
 when necessary. The six Monday-first rows use 40 px cells (44 px on coarse
 pointers), empty adjacent-month cells, muted disabled dates, an inset line
-for today and primary fill for the selection. Hover fills the cell. The
+for today and primary fill for the selection. Hover fills the cell; pressed darkens the
+hover tone on days, arrows, month, year and the calendar icon. The
 3 px keyboard outline sits inside it and uses the selected ink on primary.
 The calendar is 298 px wide, or 326 px on coarse pointers. Its height is limited
 to the viewport minus the 8 px margins. On short screens it scrolls internally

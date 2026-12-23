@@ -96,7 +96,7 @@
 
 .ui-date-calendar button.ui-date-nav {
   min-width: 0;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -149,3 +149,8 @@
   .ui-date-header { grid-template-columns: 44px minmax(0, 1.58fr) minmax(0, 1fr) 44px; }
   .ui-date-calendar button.ui-date-nav { min-height: 44px; }
 }
+
+/* Pressed is hover plus a darker tone, so the two states differ on every control. */
+.ui-date button.ui-date-icon:not(:disabled):active,
+.ui-date-calendar button:not(:disabled):active,
+.ui-date-day:not([aria-disabled="true"]):active { filter: brightness(.9); }
