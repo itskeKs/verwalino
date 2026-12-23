@@ -302,6 +302,7 @@ code {
   padding: 20px;
   box-shadow: none;
 }
+.card.grid { grid-template-columns: minmax(0, 1fr); }
 .card-title { font-size: 1.35rem; font-weight: 600; }
 @media (max-width: 899.98px) {
   .card { padding: 16px; }

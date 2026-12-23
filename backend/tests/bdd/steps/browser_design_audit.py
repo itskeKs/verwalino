@@ -152,6 +152,11 @@ AUDIT = r"""names => {
         fail(e,'listStyleType',style(e).listStyleType);
     },
     overflow() {
+      for (const block of all('.card.grid > *')) {
+        const card = block.parentElement;
+        if (rect(block).right > rect(card).right + .5 || rect(block).left < rect(card).left - .5)
+          fail(block, 'card bounds', [rect(block).width, rect(card).width]);
+      }
       for (const main of all('.app-main')) {
         const right = rect(main).left + main.clientWidth - parseFloat(style(main).paddingRight);
         const left = rect(main).left + parseFloat(style(main).paddingLeft);
@@ -736,6 +741,18 @@ async def opened_checks(page, pattern, checks):
         await page.wait_for_load_state("networkidle")
         failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
         failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
+        if name == "CSV-Stammdaten importieren":
+            csv = (
+                b"kind;key;property_key;name;street;zip_code;city;management_type;number;area;heated_area;usage_type;"
+                b"first_name;last_name;email;phone;company_name\n"
+                b"property;P1;;Beispielobjekt;Musterweg 1;12345;Musterstadt;MIET;;;;;;;;;\n"
+            )
+            await page.get_by_label("CSV-Datei").set_input_files(
+                {"name": "objekte.csv", "mimeType": "text/csv", "buffer": csv},
+            )
+            await page.get_by_role("button", name="Vorschau prüfen").click()
+            await page.get_by_role("checkbox", name="Ich bestätige, dass die geprüften CSV-Zeilen").wait_for()
+            failures.extend(f"Importvorschau: {item}" for item in await audit(page, "overflow"))
         if name in {"Passwort ändern", "Kalender öffnen"}:
             await page.keyboard.press("Escape")
             await page.get_by_role("dialog").wait_for(state="hidden")

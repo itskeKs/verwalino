@@ -162,7 +162,9 @@ above the actions at [1280 px](docs/assets/design/foundation/meter-1280.png)
 and [360 px](docs/assets/design/foundation/meter-360.png).
 
 Cards use 20 px padding, 16 px below
-900 px. Panels and dialogs have square corners, a 1 px divider and no shadow.
+900 px. Stacked cards (`.card.grid`) use one `minmax(0, 1fr)` column so wide tables
+scroll inside their wrappers and the CSV confirmation wraps within the card.
+Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.
 
 ### Icons
