@@ -5742,11 +5742,12 @@ async def test_two_cost_corrections_preserve_the_same_peak_for_both_adjustments(
 async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_the_figures_it_corrects(
         client_a_admin, seed_data, migrator_session):
     """Row (c) and the second half of row (b): the take-backs net to nothing; delete stays refused; the year after opens from it."""
-    from tests.test_weg_finalize_previous_correction_draft import paid_of_anton, with_2026
+    from tests.test_weg_finalize_previous_correction_draft import with_2026
     api = client_a_admin
     w = await take_back_world(api, seed_data)
     draft, root = w['draft'], w['root']
-    corrected_paid = await paid_of_anton(api, w, root)
+    # m4.19.0 on purpose: the PDF of a block statement answers 409 until #1129, and this test compares PDF bytes.
+    corrected_paid = await teil_paid(api, w, root)
     frozen_before = (await migrator_session.execute(text("SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"),
                                                     {'run': root})).one()
     pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
@@ -5762,7 +5763,7 @@ async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_
     assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_FINALIZE)
     finalized = await finalize_declared(api, w, draft)
     assert finalized['status'] == 'finalized'
-    assert Decimal(str(await paid_of_anton(api, w, draft))) == Decimal(str(corrected_paid)) == Decimal('12000.00')
+    assert await teil_paid(api, w, draft) == corrected_paid == Decimal('12000.00')
     ledger = await ledger_of(api, draft)
     assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total'], ledger['frozen']) == ('0.00', '0.00', '0.00', True)
     assert len(own_rows(ledger)) == 6 and not any('can_take_back' in row for row in ledger['entries'])
