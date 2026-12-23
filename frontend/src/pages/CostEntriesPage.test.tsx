@@ -480,6 +480,11 @@ describe("German cost money inputs", () => {
     fireEvent.change(screen.getByLabelText("Bruttobetrag *"), { target: { value: "60,00" } });
   }
   const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+  it("offers the complete apportionability vocabulary", async () => {
+    await form();
+    const select = nativeSelect(screen.getByLabelText("Umlagefähigkeit *"));
+    expect(Array.from(select.options, option => option.label)).toEqual(Object.values(APPORTIONABILITY_LABELS));
+  });
   it("requires the invoice date and shows German feedback before saving", async () => {
     await form();
     const date = screen.getByLabelText("Rechnungsdatum *");
