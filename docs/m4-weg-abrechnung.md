@@ -334,7 +334,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 Engine `m4.20.0` (activated by part E3 of #1128) keys payment record entries by unit and
 the first day of a continuous ownership group. The payer stays on each entry. Earlier
-versions keep their per-owner records. See [ADR 0018](adr/0018-frozen-payment-record.md).
+versions keep their per-owner records. The block record and reserve ledger use the final
+net amount per receipt, unit and settlement target at the cutoff. The live account keeps
+the dated changes. After allocation, more than 50,000 booked owner payments in the
+property credit basis stop block computation with HTTP 422 (`weg_payment_record_too_large`).
+This limit bounds synchronous work in the shared container. See [ADR 0018](adr/0018-frozen-payment-record.md).
 
 
 - **Expected advance payments (resolution-relevant):** from the linked `economic_plan` (§1.5), per owner/unit, copied into the snapshot. This is the **authoritative** quantity for the settlement balance.
