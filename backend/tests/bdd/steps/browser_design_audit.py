@@ -1,4 +1,5 @@
 """Named, independent rendered-design checks for the screen journeys."""
+import json
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,11 @@ from tests.bdd.steps.browser_common import browser_step
 
 CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 
+DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
+PREVIEW = json.loads(DEBT.read_text())["preview"]
+
 AUDIT = r"""names => {
+  const preview = PREVIEW_DEBT;
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -22,6 +27,7 @@ AUDIT = r"""names => {
   const palette = /^(?:[\w-]+:)*(?:bg|text|border|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+/;
   let name;
   function fail(e, property, value) {
+    if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
     const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
     const own = e && (e.style[property] || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
     (own ? debt : failures).push(name + ' ' + selector + ' ' + property + '=' + value);
@@ -126,7 +132,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}"""
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
 
 
 async def audit(page, names):

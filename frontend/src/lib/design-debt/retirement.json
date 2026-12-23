@@ -2,12 +2,6 @@
   "css": [
     {
       "file": "index.css",
-      "selector": ".theme-option",
-      "check": "radius",
-      "reason": "Keep the stored design previews intact until retirement."
-    },
-    {
-      "file": "index.css",
       "selector": ".theme-mini",
       "check": "colour",
       "reason": "Keep the stored design previews intact until retirement."
@@ -84,5 +78,15 @@
       "check": "colour",
       "reason": "Keep the stored design previews intact until retirement."
     }
-  ]
+  ],
+  "preview": {
+    "selector": ".theme-option > .theme-mini[aria-hidden=\"true\"]",
+    "checks": [
+      "colour",
+      "radius",
+      "textsize"
+    ],
+    "owner": "R",
+    "reason": "Decorative replicas of the retired palettes remain until the design picker is removed."
+  }
 }

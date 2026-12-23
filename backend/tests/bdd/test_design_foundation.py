@@ -10,7 +10,6 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
 
 
 @pytest.mark.browser
-@pytest.mark.no_db
 @pytest.mark.parametrize(("name", "markup"), [
     ("frame", '<header class="app-topbar">Bar</header>'),
     ("font", '<style>body {font-family: serif}</style>Text'),
@@ -28,14 +27,20 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("decimals", '<p>5.00 €</p>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
 ])
-def test_design_foundation_probe(page, name, markup):
-    page.set_content("<!doctype html>" + markup)
-    result = page.evaluate(AUDIT, [name])
+def test_design_foundation_probe(browser_world, name, markup):
+    browser_world.run(probe(browser_world.page, name, markup))
+
+
+async def probe(page, name, markup):
+    await page.set_content("<!doctype html>" + markup)
+    result = await page.evaluate(AUDIT, [name])
     assert result["failures"] and all(item.startswith(name + " ") for item in result["failures"])
-    page.set_content("""<!doctype html><style>
+    await page.set_content("""<!doctype html><style>
         body {margin:0; font:16px 'Source Sans 3'}
         dialog {position:fixed; top:8px; margin:0; border-top:3px solid #234535; border-radius:0}
         button {height:44px; width:44px; border-radius:0; font:inherit}
-        </style><header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>
+        .theme-mini {color:#2156ca; border-radius:6px; font-size:8px}
+        </style><div class="theme-option"><div class="theme-mini" aria-hidden="true">Preview</div></div>
+        <header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
-    assert page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+    assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}

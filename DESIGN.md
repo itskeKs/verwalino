@@ -17,6 +17,9 @@ contract. All screens use one light design.
 Every authenticated role can still store “Klar” or “Warm” at `/einstellungen`.
 Both choices render the same frame and palette. Their schematic previews describe the
 former designs and remain until the retirement issue removes the choice.
+Only the hidden decorative miniature inside each option retains its historical colours,
+rounding and small text. The surrounding label is square with a 14 px caption.
+Older Klar/Warm comparisons below document captures from their respective issues.
 `GET /api/auth/preferences` reads `user.design_theme`. A PATCH stores `klar` or `warm`.
 The frame exposes the saved preference through `data-design-theme` for compatibility.
 Stylesheets never read it. Account changes discard stale reads and saves.
