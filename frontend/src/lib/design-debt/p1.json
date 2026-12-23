@@ -1,0 +1,10 @@
+{
+  "css": [
+    {
+      "file": "index.css",
+      "selector": "@media (max-width: 400px)",
+      "check": "width",
+      "reason": "Keep the wordmark clear of phone actions."
+    }
+  ]
+}

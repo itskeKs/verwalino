@@ -150,7 +150,7 @@ def phone_controls(browser_world, tmp_path):
     b.run(run())
 
 
-@then("static navigation remains accessible when resizing across 768 pixels")
+@then("static navigation remains accessible when resizing across 900 pixels")
 def resizing(browser_world, tmp_path):
     b = browser_world
 
@@ -170,13 +170,13 @@ def resizing(browser_world, tmp_path):
         page = b.page
         await desktop_navigation()
         await capture(b, tmp_path, "list-objekte-desktop")
-        await page.set_viewport_size({"width": 767, "height": 900})
+        await page.set_viewport_size({"width": 899, "height": 900})
         toggle = page.get_by_role("button", name="Navigation umschalten", exact=True)
         await expect(toggle).to_be_focused()
         await expect(page.get_by_role("navigation", name="Hauptnavigation")).to_have_count(0)
         await toggle.press("Enter")
         await expect(page.get_by_role("dialog", name="Navigation", exact=True)).to_be_visible()
-        await page.set_viewport_size({"width": 768, "height": 900})
+        await page.set_viewport_size({"width": 900, "height": 900})
         await expect(page.get_by_role("dialog")).to_have_count(0)
         await visible_focus(page)
         await expect(page.locator("nav a:focus")).to_have_count(1)

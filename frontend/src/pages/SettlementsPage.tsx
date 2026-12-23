@@ -263,16 +263,10 @@ export function SettlementsPage() {
 
   return (
     <div className="today settlement-journey min-w-0">
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
           justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
+          marginBottom: "1rem" }}>
         <h1 style={{ margin: 0 }}>Abrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
           + Neue Abrechnung
@@ -505,7 +499,7 @@ export function SettlementsPage() {
                       : "—"}
                   </td>
                   <td data-label="Typ">{run.run_type}</td>
-                  <td data-label="Ergebnis" className="settlement-money" style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
+                  <td data-label="Ergebnis" className="settlement-money min-[900px]:text-right" style={{ fontFamily: "var(--mono)" }}>
                     {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
                   </td>
                   <td data-label="Status">

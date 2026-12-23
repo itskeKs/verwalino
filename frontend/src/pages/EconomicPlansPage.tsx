@@ -122,7 +122,7 @@ export function EconomicPlansPage() {
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
+      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
         <h1 style={{ margin: 0 }}>Wirtschaftspläne</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>
           + Neuer Wirtschaftsplan
@@ -188,7 +188,7 @@ export function EconomicPlansPage() {
         <p className="empty-hint">Keine Wirtschaftspläne vorhanden.</p>
       ) : (
         <div className="card overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table pinned-actions">
             <thead>
               <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
             </thead>

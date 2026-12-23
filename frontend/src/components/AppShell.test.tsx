@@ -7,9 +7,9 @@ import * as endpoints from "../api/endpoints";
 import { DesignThemeCtx } from "../design/useDesignTheme";
 import type { DesignTheme } from "../api/types";
 import { AppShell } from "./AppShell";
-import { TODAY_BAR_MIN_WIDTH, WARM_BAR_MIN_WIDTH } from "./navigation";
-import shellCss from "../index.css?raw";
-import todayCss from "../pages/DashboardPage.css?raw";
+import { TODAY_BAR_MIN_WIDTH } from "./navigation";
+import routes from "../App.tsx?raw";
+
 
 vi.mock("./OrganizationDeletionBanner", () => ({ OrganizationDeletionBanner: () => null }));
 
@@ -89,19 +89,27 @@ it("dismisses an immediate backdrop click before outside pointer handling is reg
   await waitFor(() => expect(toggle).toHaveFocus());
 });
 
-it("shows the bar from the width where its seven links fit: Warm from its constant, Klar from 768 px, Heute from 900 px", () => {
-  for (const [theme, path, query] of [
-    ["warm", "/objekte", `(min-width: ${WARM_BAR_MIN_WIDTH}px)`],
-    ["klar", "/objekte", "(min-width: 768px)"],
-    ["warm", "/", `not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`],
-  ] as const) {
-    shell(false, path, theme);
-    const asked = vi.mocked(window.matchMedia).mock.calls.map(([media]) => media);
-    expect(asked.length).toBeGreaterThan(0);
-    expect(new Set(asked)).toEqual(new Set([query]));
-    cleanup();
+const paths = [...new Set(Array.from(routes.matchAll(/path="([^"]+)"/g), match =>
+  match[1].replace(/:\w+/g, "example").replace("*", "/unknown")))];
+
+it.each(paths)("uses the same frame at both widths and both stored preferences on %s", path => {
+  vi.spyOn(endpoints, "listMeldungen").mockResolvedValue({ items: [] });
+  expect(TODAY_BAR_MIN_WIDTH).toBe(900);
+  for (const theme of ["klar", "warm"] as const) {
+    for (const width of [1280, 360]) {
+      const desktop = width >= 900;
+      shell(desktop, path, theme);
+      expect(document.querySelectorAll(".app-topbar")).toHaveLength(1);
+      expect(document.querySelector(".app-layout")).toHaveAttribute("data-navigation", desktop ? "desktop" : "mobile");
+      expect(document.querySelector(".app-layout")).toHaveAttribute("data-design-theme", theme);
+      expect(document.querySelectorAll(".app-desktop-nav")).toHaveLength(desktop ? 1 : 0);
+      if (!desktop) expect(document.querySelector(".app-menu-button")).toBeInTheDocument();
+      expect(new Set(vi.mocked(window.matchMedia).mock.calls.map(([query]) => query)))
+        .toEqual(new Set(["not all and (min-width: 900px)"]));
+      expect(document.querySelector("[data-page], .mobile-shortcuts, [aria-label='Schnellnavigation']")).toBeNull();
+      cleanup();
+    }
   }
-  expect(WARM_BAR_MIN_WIDTH).toBeGreaterThan(1024);
 });
 
 it("keeps desktop navigation outside a modal dialog", () => {
@@ -144,7 +152,7 @@ it.each([true, false])("offers the Meldungen with their count in the top bar of 
 const PRIMARY_LABELS = ["Heute", "Posteingang", "Bestand", "Zahlungen", "Abrechnungen", "Versammlungen", "Briefe"];
 const labels = (container: HTMLElement) => Array.from(container.querySelectorAll("a")).map(link => link.textContent);
 
-it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and the shortcut row from one table on %s", async path => {
+it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar and the drawer from one table on %s", async path => {
   shell(true, path);
   const bar = screen.getByRole("navigation", { name: "Hauptnavigation" });
   expect(labels(bar.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
@@ -153,7 +161,6 @@ it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and t
   cleanup();
 
   shell(false, path);
-  expect(labels(screen.getByRole("navigation", { name: "Schnellnavigation" }))).toEqual(["Heute", "Bestand", "Posteingang"]);
   await userEvent.click(screen.getByRole("button", { name: "Navigation umschalten" }));
   const drawer = screen.getByRole("dialog", { name: "Navigation" });
   expect(labels(drawer.querySelector(".primary-navigation")!)).toEqual(PRIMARY_LABELS);
@@ -162,37 +169,6 @@ it.each(["/", "/aufgaben", "/objekte"])("reads the desktop bar, the drawer and t
   await userEvent.keyboard("{Escape}");
 });
 
-
-it("uses the shell layout state for Heute's responsive styles", () => {
-  expect(TODAY_BAR_MIN_WIDTH).toBe(900);
-  expect(todayCss).not.toContain("899px");
-  expect(todayCss).toContain('[data-navigation="mobile"]');
-  expect(todayCss).toContain('[data-layout="mobile"]');
-});
-
-it("keeps the work overview's large title styles scoped to its heading", () => {
-  expect(todayCss).toContain('.app-layout[data-page="today"] .today-heading h1');
-  expect(todayCss).toContain('.today[data-layout="mobile"] .today-heading h1');
-  expect(todayCss).not.toContain('.today h1');
-  expect(todayCss).toMatch(/\.app-layout\[data-page="today"\] \.today-dossier > h1[^{}]*\{[^{}]*font-size:\s*1\.05rem/);
-});
-
-it("limits Warm's light focus token and dark topbar palette to pages other than Heute", () => {
-  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-sidebar[^{}]+:focus-visible\s*\{\s*outline-color:\s*var\(--nav-ink\)/);
-  expect(shellCss).toMatch(/\.app-layout--warm:not\(\[data-page="today"\]\)\s+\.app-topbar\s*\{\s*--ring:\s*var\(--sidebar-foreground\)/);
-  expect(todayCss).toContain("--ring: 152 33% 20%");
-});
-
-it("anchors the Warm navigation panel to the trigger and aligns it below the summary", () => {
-  expect(shellCss).toMatch(/\.navigation-more\s*\{\s*position:\s*relative/);
-  expect(shellCss).toMatch(/\.navigation-more > \.navigation-groups\s*\{[^{}]*top:\s*100%;[^{}]*inset-inline:\s*auto 0/);
-});
-
-it("uses the work layout on the bank transactions route with a trailing slash", () => {
-  shell(true, "/bankkonten/a/umsaetze/", "warm");
-  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
-  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith("not all and (min-width: 900px)");
-});
 
 // jsdom does not implement the visibility of the content slot of closed native details.
 function emulateDetailsVisibility() {
@@ -204,7 +180,7 @@ it.each([
   ["klar", false, "/bankkonten/a/umsaetze/"],
   ["warm", true, "/bankkonten/a/umsaetze/"],
   ["warm", false, "/bankkonten/a/umsaetze"],
-] as const)("keeps further areas closed on the bank work page (%s, desktop: %s, %s)", async (theme, desktop, path) => {
+] as const)("opens the active group only in the drawer on the bank work page (%s, desktop: %s, %s)", async (theme, desktop, path) => {
   emulateDetailsVisibility();
   shell(desktop, path, theme);
   const user = userEvent.setup();
@@ -213,6 +189,10 @@ it.each([
   const nav = screen.getByRole("navigation", { name: "Hauptnavigation" });
   const summary = within(nav).getByText("Weitere Bereiche");
   const disclosure = summary.closest("details")!;
+  if (!desktop) {
+    expect(disclosure.open).toBe(true);
+    await user.click(summary);
+  }
   expect(disclosure.open).toBe(false);
   expect(within(nav).queryByRole("link", { name: "Bankkonten" })).not.toBeInTheDocument();
   summary.focus();
@@ -241,8 +221,7 @@ it.each([
   }
   const reopenedNav = screen.getByRole("navigation", { name: "Hauptnavigation" });
   const reopenedSummary = within(reopenedNav).getByText("Weitere Bereiche");
-  expect(reopenedSummary.closest("details")!.open).toBe(false);
-  await user.click(reopenedSummary);
+  expect(reopenedSummary.closest("details")!.open).toBe(!desktop);
   await user.click(within(reopenedNav).getByRole("link", { name: "Heute" }));
   if (!desktop) await user.click(toggle);
   const todayNav = screen.getByRole("navigation", { name: "Hauptnavigation" });
@@ -259,24 +238,4 @@ it("closes Heute's desktop disclosure on Escape and returns focus to its summary
   await user.keyboard("{Escape}");
   expect(summary.closest("details")!.open).toBe(false);
   expect(summary).toHaveFocus();
-});
-
-
-it.each(["/offene-posten", "/mahnungen", "/mahnungen/draft", "/mietkonto"])("uses the Heute work layout for the dunning journey at %s", path => {
-  shell(true, path, "warm");
-  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
-});
-
-
-it.each(['/posteingang', '/posteingang/batch-1', '/posteingang/belege/ref-1', '/posteingang/belege/ref-1/'])('uses the Heute shell for %s', path => {
-  shell(true, path, 'warm');
-  expect(screen.getByRole('main').closest('.app-layout')).toHaveAttribute('data-page', 'today');
-  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
-});
-
-
-it.each(["/abrechnungen", "/abrechnungen/run-1", "/abrechnungen/run-1/", "/weg-abrechnungen", "/weg-abrechnungen/run-1/"])("uses the Heute shell for statements at %s", path => {
-  shell(true, path, "warm");
-  expect(screen.getByRole("main").closest(".app-layout")).toHaveAttribute("data-page", "today");
-  expect(vi.mocked(window.matchMedia)).toHaveBeenCalledWith(`not all and (min-width: ${TODAY_BAR_MIN_WIDTH}px)`);
 });

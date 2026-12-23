@@ -113,7 +113,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
       </fieldset>
     </form>
     {(error || page.error) && <p role="alert" className="error-text">{error || page.error}</p>}
-    <div className="card paged-table"><table className="data-table"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
+    <div className="card paged-table"><table className="data-table pinned-actions"><thead><tr><th>Teammitglied</th><th>Rechte</th><th>Begründung</th><th>Status</th><th>Aktion</th></tr></thead><tbody>
       {page.items.map(grant => <tr key={grant.id}><td>{grant.user_display_name}</td><td>{grant.capabilities.map(cap => capabilities[cap as keyof typeof capabilities]).join(", ")}</td><td>{grant.reason}</td>
         <td>{grant.revoked_at ? "Widerrufen" : grant.expires_at ? `Vorbereitet bis ${formatDateTime(grant.expires_at)}` : "Vorbereitet ohne Ablauf"}</td>
         <td>{!grant.revoked_at && <button className="btn" disabled={busy} onClick={() => void revoke(grant)}>Widerrufen</button>}</td></tr>)}
@@ -128,9 +128,9 @@ export function PropertyDataDomainsPage() {
   if (session?.role !== "OWNER_ADMIN") return <p className="error-text">Zugriff nur für Inhaber/Admin.</p>;
   return <div className="paged-list scope-setup"><h1>Gemeinsame Gebäudedaten</h1>
     <p>Diese Freigaben bestimmen bei aktivem Quellschutz den Zugriff auf Gebäudedaten und Quellen. Den aktuellen Zustand und die nächsten Schritte finden Sie unter Berechtigungen.</p>
-    <p><Link to="/kontaktdaten-rechte">Kontaktdaten-Rechte vorbereiten</Link></p>
-    <p><Link to="/altquellen">Bereits zugeordnete Altquellen prüfen</Link></p>
-    <p><Link to="/berechtigungen/pruefungen/quellen">Eigene Originale prüfen und für den Datenbereich freigeben</Link></p>
+    <p className="mb-2"><Link to="/kontaktdaten-rechte">Kontaktdaten-Rechte vorbereiten</Link></p>
+    <p className="mb-2"><Link to="/altquellen">Bereits zugeordnete Altquellen prüfen</Link></p>
+    <p className="mb-2"><Link to="/berechtigungen/pruefungen/quellen">Eigene Originale prüfen und für den Datenbereich freigeben</Link></p>
     <p><Link to="/berechtigungen">Berechtigungen</Link></p>
     <p>Finanzielle Berechtigungen werden separat in den <Link to="/berechtigungen/teamrechte">Abrechnungsbereichen</Link> verwaltet.</p>
     {domainId ? <DomainGrants key={domainId} domainId={domainId} /> : <DomainList />}

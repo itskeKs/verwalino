@@ -99,7 +99,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       <h2>Datenschutz (DSGVO)</h2>
 
       {error && <p className="error-text">{error}</p>}
-      {notice && <p style={{ color: "#1b7a37", fontSize: "0.85rem" }}>{notice}</p>}
+      {notice && <p style={{ color: "#1b7a37", fontSize: "14px" }}>{notice}</p>}
 
       {status && (
         <>
@@ -143,8 +143,8 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
 
           {status.bindings.length > 0 && (
             <div style={{ marginTop: "0.75rem" }}>
-              <strong style={{ fontSize: "0.85rem" }}>Aufbewahrungsbindungen</strong>
-              <ul style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0.4rem 0 0", paddingLeft: "1.2rem" }}>
+              <strong style={{ fontSize: "14px" }}>Aufbewahrungsbindungen</strong>
+              <ul style={{ fontSize: "14px", color: "var(--text-muted)", margin: "0.4rem 0 0", paddingLeft: "1.2rem" }}>
                 {status.bindings.map((b: DsgvoBinding, i) => (
                   <li key={i}>
                     {BINDING_LABELS[b.kind] ?? b.kind}
@@ -156,7 +156,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           )}
 
           {!status.already_anonymized && (
-            <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <div className="actions" style={{ marginTop: "1rem" }}>
               <button
                 className="btn btn--small"
                 disabled={busy || !canPrepare}
@@ -189,7 +189,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
             </div>
           )}
 
-          <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.75rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginTop: "0.75rem" }}>
             Aufbewahrungspflichtige Belege (Buchungen, finalisierte Abrechnungen,
             Mahnungen) werden nie verändert; geändert werden ausschließlich die
             Personenstammdaten. Fristen/Aufbewahrungsdauer sind provisorisch

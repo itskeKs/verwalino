@@ -182,13 +182,13 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
               {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
               {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
-              {!readOnly && !locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
+              {!readOnly && !locked && entry.id && entry.can_take_back && <div className="actions">{entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
                 }}>Korrektur ändern / löschen</button>
                 : <button className="btn" disabled={disabled} onClick={() => {
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
-                }}>Korrektur zurücknehmen</button>)}
+                }}>Korrektur zurücknehmen</button>}</div>}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td data-label="Betrag" style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></table>
@@ -210,7 +210,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             <label>Verbleibender Korrekturbetrag *<input required inputMode="decimal" value={reducedTo} onChange={event => setReducedTo(event.target.value)} /></label>
             <div>
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
-              <p id={reductionReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={reductionReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {reductionError && <p role="alert" className="error-text">{reductionError}</p>}
           </fieldset>
@@ -232,7 +232,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
             <div>
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
-              <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={takeBackReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {takeBackError && <p role="alert" className="error-text">{takeBackError}</p>}
           </fieldset>
@@ -275,7 +275,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <p aria-live="polite">Differenz: {openingDifference === null ? 'Bitte geben Sie einen gültigen Gesamtbestand ein.' : `${cents(openingDifference) > 0n ? '+' : ''}${formatMoney(centsFromDecimal(openingDifference))}`}</p></>}
         <div>
           <label>Begründung *<textarea required maxLength={2000} aria-describedby={reasonHintId} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <p id={reasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+          <p id={reasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
         </div>
         {formError && <p role="alert" className="error-text">{formError}</p>}
       </fieldset>

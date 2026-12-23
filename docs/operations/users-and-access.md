@@ -26,19 +26,17 @@ when mail is available.
 
 Open “Einstellungen” from the top bar or the navigation's “Persönlich” group.
 Every signed-in role, including read-only, can choose **Klar** or **Warm**.
-Klar is the default for new and existing accounts: pale side navigation and blue
-accents. Warm uses petrol horizontal desktop navigation, cream surfaces and
-property cards. On phones, the navigation stays at the top; the menu contains all
-other areas available to your role.
+Both choices now have the same appearance. The preview images show the previous
+designs. The preference remains available until its retirement.
 
 Choose a preview and press “Design speichern”. Until the server confirms, the
-choice is marked “Noch nicht gespeichert.” and the previous design stays active.
+choice is marked “Noch nicht gespeichert.” and the previous preference remains stored.
 Failed saves retain the choice for another attempt. A failed initial load offers
 “Erneut laden” and does not overwrite an existing saved preference. A successful
-save applies immediately without clearing work on the current page.
+save updates the preference without clearing work on the current page.
 
 The choice belongs to your user account, survives reloads and future logins, and
-does not change a colleague's design. Both designs provide the same functions and
+does not change a colleague's settings. The choice has no effect on functions or
 permissions. No additional appearance options or browser-local preferences exist.
 
 ## Recovering a forgotten password

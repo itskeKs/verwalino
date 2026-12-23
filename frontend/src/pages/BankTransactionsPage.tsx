@@ -377,7 +377,7 @@ function AccountTransactions({ id }: { id: string }) {
         <h2>Kontoauszug importieren</h2>
         <p>Datei auswählen, Vorschau prüfen und anschließend ausdrücklich übernehmen.</p>
         <label>Kontoauszug<input type="file" accept=".csv,text/csv,.xml,application/xml,text/xml,.zip,application/zip" disabled={busy && preview !== null} onChange={event => changeFile(event.target.files?.[0] ?? null)} /></label>
-        <button type="button" className="btn" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
+        <button type="button" className="btn mt-4" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
         {importError && <p role="alert" className="error-text">{importError}</p>}
         {preview && <div>
           <h3>Importvorschau</h3>
@@ -440,7 +440,7 @@ function AccountTransactions({ id }: { id: string }) {
       </div>}
       {loading && items.length === 0 ? <p>Lade Umsätze…</p> : items.length === 0 ? !listError && (status === "" ? <p className="empty-hint">Keine Umsätze vorhanden.</p> : <div className="empty-hint">
         <p>Keine Umsätze mit Status {STATUS_LABELS[status]}.</p>
-        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        <p className="actions mt-4">
           {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>
@@ -488,16 +488,16 @@ function AccountTransactions({ id }: { id: string }) {
               {!editing && errorInFile && mutationError && <p role="alert" className="error-text">{mutationError.message}</p>}
               {selectedSuggestions.length > 0 && <div>
                 <p>{directLines ? directLines.some(line => line.payment_type === "RUECKLAGENENTNAHME") ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen." : "Zahlungen werden gebucht und der Umsatz wird zugeordnet." : "Beträge und Ziele vor dem Buchen prüfen."}</p>
-                <button className="btn btn--primary" disabled={mutating || !account} onClick={event => {
+                <button className="btn w-full btn--primary" disabled={mutating || !account} onClick={event => {
                   splitTrigger.current = event.currentTarget;
                   acceptSuggestion(selected);
                 }}>Vorschlag übernehmen</button>
               </div>}
-              <div><p>Aufteilung prüfen und Beträge bearbeiten.</p><button className="btn" disabled={mutating || !account} onClick={event => {
+              <div><p>Aufteilung prüfen und Beträge bearbeiten.</p><button className="btn w-full" disabled={mutating || !account} onClick={event => {
                 splitTrigger.current = event.currentTarget;
                 openSplit(selected);
               }}>Aufteilen</button></div>
-              <div><p>Der Umsatz wird ohne Zuordnung als ignoriert markiert.</p><button className="btn" disabled={mutating || !account} onClick={() => void mutate(selected)}>Ignorieren</button></div>
+              <div><p>Der Umsatz wird ohne Zuordnung als ignoriert markiert.</p><button className="btn w-full" disabled={mutating || !account} onClick={() => void mutate(selected)}>Ignorieren</button></div>
             </div>}
             {!canWrite && <p>Sie können den Umsatz ansehen.</p>}
           </> : selected.status === "ZUGEORDNET" ? <div>
@@ -791,7 +791,9 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
             <label className="form-full-width min-w-0">Notiz<input maxLength={500} value={item.note} onChange={event => update(item.key, { note: event.target.value })} /></label>
             <div className="form-actions"><button type="button" className="btn" disabled={rows.length <= 1} onClick={() => { setRows(current => current.filter(other => other.key !== item.key)); setValidation(null); }}>Zeile entfernen</button></div>
           </fieldset>)}
-          <button type="button" className="btn form-full-width justify-self-start" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
+          <div className="actions form-full-width">
+            <button type="button" className="btn" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
+          </div>
           <p className="form-full-width">Restbetrag: {remaining === null ? "Beträge eingeben" : money(decimal(remaining))}</p>
         </fieldset>
         <p className="form-full-width">{createsDraft ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen; weitere Zahlungen werden gebucht." : "Die oben erfassten Zahlungen werden gebucht und der Umsatz wird zugeordnet."}</p>

@@ -100,11 +100,11 @@ test-scenarios-report: frontend/node_modules ## All API and browser features aga
 	( unset VERWALINO_TARGET_URL VERWALINO_TARGET_ADMIN_EMAIL VERWALINO_TARGET_ADMIN_PASSWORD; \
 	  . ./scripts/test-env.sh && cd backend && $(UV_TEST) pytest tests/bdd --run-browser --scenario-report ../report $(PYTEST_ARGS) )
 
-screenshots: frontend/node_modules ## Refresh the DESIGN.md theme-table screenshots from synthetic records on the test database
+screenshots: frontend/node_modules ## Refresh the DESIGN.md foundation screenshots from synthetic records on the test database
 	@$(TESTDB_LOCK); \
 	$(MAKE) --no-print-directory check-testdb && \
 	( unset VERWALINO_TARGET_URL VERWALINO_TARGET_ADMIN_EMAIL VERWALINO_TARGET_ADMIN_PASSWORD; \
-	  . ./scripts/test-env.sh && cd backend && VERWALINO_CAPTURE_DESIGN=1 $(UV_TEST) pytest tests/bdd/test_personal_design.py --run-browser -q -k design_table )
+	  . ./scripts/test-env.sh && cd backend && VERWALINO_CAPTURE_DESIGN=1 $(UV_TEST) pytest tests/bdd/test_design_foundation.py --run-browser -q -k "foundation_capture or phone_menu" )
 
 # ---- static checks ---------------------------------------------------------
 

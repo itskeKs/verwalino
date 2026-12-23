@@ -484,7 +484,7 @@ export function MeetingDetailPage() {
           Versammlung {formatDate(meeting.meeting_date)}{" "}
           <span
             className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[meeting.status] ?? meeting.status}
           </span>
@@ -590,11 +590,11 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={5}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "0.9rem" }}
+              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
-            <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+            <div className="actions" style={{ marginTop: "0.5rem" }}>
               <button
                 className="btn btn--primary"
                 onClick={saveInvitation}
@@ -646,11 +646,11 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={8}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "0.9rem" }}
+              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
-            <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+            <div className="actions" style={{ marginTop: "0.5rem" }}>
               <button
                 className="btn btn--primary"
                 onClick={saveProtocol}
@@ -802,7 +802,7 @@ export function MeetingDetailPage() {
                       {item.description && (
                         <div
                           style={{
-                            fontSize: "0.85rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                             marginTop: "0.15rem",
                           }}
@@ -822,7 +822,7 @@ export function MeetingDetailPage() {
                                 background: "#fafafa",
                                 borderRadius: "4px",
                                 border: "1px solid var(--border)",
-                                fontSize: "0.85rem",
+                                fontSize: "14px",
                               }}
                             >
                               <div style={{ marginBottom: "0.25rem" }}>
@@ -834,7 +834,7 @@ export function MeetingDetailPage() {
                               <div
                                 style={{
                                   marginTop: "0.25rem",
-                                  fontSize: "0.8rem",
+                                  fontSize: "14px",
                                   color: "var(--text-muted)",
                                 }}
                               >
@@ -852,13 +852,9 @@ export function MeetingDetailPage() {
                                   <span> | Mehrheitsart: {res.majority_type}</span>
                                 )}
                               </div>
-                              <div
+                              <div className="actions"
                                 style={{
-                                  display: "flex",
-                                  gap: "0.5rem",
-                                  marginTop: "0.4rem",
-                                }}
-                              >
+                                  marginTop: "0.4rem" }}>
                                 {isHeld && (
                                   <button
                                     className="btn btn--small"
@@ -892,13 +888,9 @@ export function MeetingDetailPage() {
                         </div>
                       )}
                     </div>
-                    <div
+                    <div className="actions"
                       style={{
-                        display: "flex",
-                        gap: "0.25rem",
-                        flexShrink: 0,
-                      }}
-                    >
+                        flexShrink: 0 }}>
                       {isPlanned && (
                         <>
                           <button
@@ -944,7 +936,7 @@ export function MeetingDetailPage() {
                 background: "#fafafa",
                 borderRadius: "4px",
                 border: "1px solid var(--border)",
-                fontSize: "0.85rem",
+                fontSize: "14px",
               }}
             >
               <div style={{ marginBottom: "0.25rem" }}>
@@ -956,7 +948,7 @@ export function MeetingDetailPage() {
               <div
                 style={{
                   marginTop: "0.25rem",
-                  fontSize: "0.8rem",
+                  fontSize: "14px",
                   color: "var(--text-muted)",
                 }}
               >
@@ -966,7 +958,7 @@ export function MeetingDetailPage() {
                 {res.votes_abstain_mea && <span> | MEA Enthaltung: {res.votes_abstain_mea}</span>}
                 {res.majority_type && <span> | Mehrheitsart: {res.majority_type}</span>}
               </div>
-              <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.4rem" }}>
+              <div className="actions">
                 {isHeld && (
                   <button
                     className="btn btn--small"
@@ -997,7 +989,7 @@ export function MeetingDetailPage() {
       {showResolutionForm && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Neuen Beschluss erfassen</h2>
-          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
             Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
           </p>
           <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
@@ -1190,14 +1182,9 @@ export function MeetingDetailPage() {
       )}
 
       {/* Action buttons */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isPlanned && (
           <>
             <button

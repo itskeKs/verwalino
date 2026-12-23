@@ -424,7 +424,7 @@ export function InvoiceDocumentDetailPage() {
         Beleg: {doc.original_filename ?? "Ohne Name"}{" "}
         <span
           className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
-          style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+          style={{ verticalAlign: "middle" }}
         >
           {doc.status}
         </span>
@@ -432,7 +432,6 @@ export function InvoiceDocumentDetailPage() {
           <span
             className="badge badge--weg"
             style={{
-              fontSize: "0.8rem",
               verticalAlign: "middle",
               marginLeft: "0.25rem",
             }}
@@ -484,7 +483,7 @@ export function InvoiceDocumentDetailPage() {
             <tr>
               <td>SHA-256</td>
               <td>
-                <code style={{ fontSize: "0.78rem", wordBreak: "break-all" }}>
+                <code style={{ fontSize: "14px", wordBreak: "break-all" }}>
                   {doc.content_sha256}
                 </code>
               </td>
@@ -535,15 +534,9 @@ export function InvoiceDocumentDetailPage() {
       </div>
 
       {/* Actions */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         <a
           href={invoiceDocumentContentUrl(doc.id)}
           target="_blank"
@@ -585,7 +578,7 @@ export function InvoiceDocumentDetailPage() {
             {verifyResult.integrity_ok ? "OK" : "FEHLGESCHLAGEN"}
           </strong>
           <br />
-          <code style={{ fontSize: "0.78rem" }}>
+          <code style={{ fontSize: "14px" }}>
             SHA-256: {verifyResult.content_sha256}
           </code>
         </div>
@@ -610,7 +603,7 @@ export function InvoiceDocumentDetailPage() {
               </Badge>
             )}
           </div>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
             Gesamtkonfidenz:{" "}
             <span style={{ color: confidenceColor(ext.confidence), fontWeight: 600 }}>
               {confidenceLabel(ext.confidence)} ({(ext.confidence * 100).toFixed(0)}%)
@@ -679,7 +672,7 @@ export function InvoiceDocumentDetailPage() {
             role={card.hint.role}
             className={card.hint.role === "alert" ? "error-text" : undefined}
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: card.hint.role === "alert" ? undefined : "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -694,7 +687,7 @@ export function InvoiceDocumentDetailPage() {
         ) : (
           <p
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -704,13 +697,13 @@ export function InvoiceDocumentDetailPage() {
           </p>
         )}
         {card.form && (
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <div className="actions">
             <input
               ref={versionFileRef}
               type="file"
               aria-label="Datei der neuen Version"
               accept="application/pdf,application/xml,text/xml"
-              style={{ fontSize: "0.85rem" }}
+              style={{ fontSize: "14px" }}
               onChange={() => setVersionError(null)}
             />
             <button
@@ -731,7 +724,7 @@ export function InvoiceDocumentDetailPage() {
           <h2>Kostenposition aus Beleg erstellen</h2>
           <p
             style={{
-              fontSize: "0.85rem",
+              fontSize: "14px",
               color: "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
@@ -941,7 +934,7 @@ function ExtractionRow({
           <span
             style={{
               marginLeft: "0.5rem",
-              fontSize: "0.75rem",
+              fontSize: "14px",
               color: confidenceColor(fieldConf),
               fontWeight: 500,
               whiteSpace: "nowrap",

@@ -91,13 +91,17 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
   return <section className="space-y-3" aria-label="Freigabevorschlag">
     <h3>Konkrete Teamfreigaben vorschlagen</h3>
     <p>Gebäude-, Kontakt- und Finanzdaten haben getrennte Leserkreise. Das Speichern erteilt keine Rechte. Die ausdrückliche Annahme setzt alle vorgeschlagenen Änderungen gemeinsam um.</p>
-    <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
+    <div className="actions">
+      <button className="btn" type="button" disabled={busy} onClick={()=>{setLoaded(false);setReload(v=>v+1);}}>Gespeicherten Vorschlag laden</button>
+    </div>
     {!loaded && !error && <p role="status">Vorschlag wird geladen…</p>}
     {proposal ? <>
       <ul className="space-y-2">{proposal.changes.map((c,i)=><li className="card space-y-1" key={i}>{summary(c)}</li>)}</ul>
       {proposal.acceptance ? <p role="status">Annahme gespeichert · {formatDateTime(proposal.acceptance.accepted_at)}. Dieser Beleg dokumentiert die damalige Änderung. Spätere Widerrufe bleiben wirksam. Für die weitere Prüfung einen neuen Prüfstand erfassen.</p> : <>
         <label className="flex items-start gap-2"><input type="checkbox" checked={ack} disabled={busy} onChange={e=>setAck(e.target.checked)} /><span>Ich möchte genau diese Teamfreigaben jetzt erteilen, ersetzen oder widerrufen.</span></label>
-        <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
+        <div className="actions">
+          <button className="btn" disabled={busy || !loaded || !ack} onClick={()=>void accept()}>Freigabevorschlag verbindlich annehmen</button>
+        </div>
       </>}
     </> : loaded && <>
       {(!complete || !reviewed) && <p>Alle Einträge laden und den Prüfstand als geprüft vermerken, bevor Änderungen vorgeschlagen werden.</p>}
@@ -109,10 +113,14 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
         {action==="set" && <><div className="flex flex-wrap gap-3">{choices.map(cap=><label className="flex gap-1" key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>
           <label className="select-caption-stack">Ablaufdatum (optional)<DateTimeField className="block w-full border rounded-md p-2" value={expiry} onChange={e=>setExpiry(e.target.value)} /></label></>}
-        <button className="btn" type="button" disabled={!audience || !member || changes.length>=100}
-          onClick={event => { if (event.currentTarget.form?.reportValidity()) add(Date.now()); }}>Änderung vormerken</button>
+        <div className="actions">
+          <button className="btn" type="button" disabled={!audience || !member || changes.length>=100}
+            onClick={event => { if (event.currentTarget.form?.reportValidity()) add(Date.now()); }}>Änderung vormerken</button>
+        </div>
         <ul className="space-y-2">{changes.map((c,i)=><li className="card space-y-1" key={i}>{summary(c)}<button className="btn" type="button" onClick={()=>setChanges(changes.filter((_,n)=>n!==i))}>Änderung entfernen</button></li>)}</ul>
-        <button className="btn" type="button" disabled={!changes.length} onClick={()=>void save()}>Vorschlag zur Prüfung speichern</button>
+        <div className="actions">
+          <button className="btn" type="button" disabled={!changes.length} onClick={()=>void save()}>Vorschlag zur Prüfung speichern</button>
+        </div>
       </fieldset>
       </form>
     </>}

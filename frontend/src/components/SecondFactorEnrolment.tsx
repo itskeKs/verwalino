@@ -64,7 +64,7 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
         <ol className="recovery-codes">
           {phase.recoveryCodes.map(item => <li key={item}><code>{item}</code></li>)}
         </ol>
-        <div className="theme-save-row">
+        <div className="actions theme-save-row">
           <Button variant="outline" onClick={() => window.print()}>Wiederherstellungscodes drucken</Button>
           <Button onClick={() => { setPhase({ kind: "done" }); setCode(""); onDone?.(); }}>Fertig</Button>
         </div>

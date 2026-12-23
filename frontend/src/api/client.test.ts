@@ -13,6 +13,25 @@ describe("api client", () => {
     vi.stubGlobal("fetch", vi.fn());
   });
 
+  it("stringifies only the user-facing message", () => {
+    expect(String(new ApiError(500, "Interner Serverfehler"))).toBe("Interner Serverfehler");
+  });
+
+  it("preserves a lost reply as a transport failure and localizes its display", async () => {
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await expect(api.get("/api/properties")).rejects.toBe(offline);
+    expect(offline).not.toBeInstanceOf(ApiError);
+    expect(offline).not.toHaveProperty("status");
+    expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+  });
+
+  it("preserves cancellation", async () => {
+    const abort = new DOMException("Cancelled", "AbortError");
+    vi.mocked(fetch).mockRejectedValue(abort);
+    await expect(api.get("/api/properties")).rejects.toBe(abort);
+  });
+
   it.each(["json", "upload"])("keeps import diagnostics outside the German message for %s", async mode => {
     vi.mocked(fetch).mockResolvedValue(response({ detail: {
       code: "IMPORT_INTEGRITY_REFUSAL",

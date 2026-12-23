@@ -269,7 +269,7 @@ export function OpenItemsPage() {
               {getTenantName(r.lease.tenant_profile_id)}
               <span
                 style={{
-                  fontSize: "0.85rem",
+                  fontSize: "14px",
                   fontWeight: 400,
                   color: "var(--text-muted)",
                   marginLeft: "0.5rem",
@@ -351,7 +351,7 @@ export function OpenItemsPage() {
             </table>
           </div>
 
-          <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div className="actions" style={{ marginTop: "0.5rem" }}>
             <Link to="/mietkonto" className="btn btn--small" id={openItemsActionId(rowContext(r, "account"))}
               state={{ openItems: rowContext(r, "account") }} onClick={event => rememberReturn(event, rowContext(r, "account"))}>
               Zum Mietkonto

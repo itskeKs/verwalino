@@ -224,7 +224,7 @@ export function ReportsPage() {
           <label htmlFor="report-year">Jahr *</label>
           <input id="report-year" type="number" min="1" max="9999" step="1" required value={year} onChange={event => { invalidate(); setYear(event.target.value); }} />
         </div>
-        <p>Ganzes Kalenderjahr von 1 bis 9999.</p>
+        <p className="mt-4">Ganzes Kalenderjahr von 1 bis 9999.</p>
       </div>
       {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} capability="read" value={scopeId} onValidityChange={setScopeValid} onChange={value => { invalidate(); setScopeId(value); }} />}
       <p>Bei gebundenen Objekten bitte den genauen Abrechnungskreis wählen. Die Übersicht erfordert vollständigen Lesezugriff auf das Objekt und das Kalenderjahr.</p>

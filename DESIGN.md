@@ -10,75 +10,56 @@ Source files: `frontend/tailwind.config.cjs` (token mapping), `frontend/src/inde
 classes), `frontend/src/components/ui/` (UI kit), `frontend/src/components/AppShell.tsx`,
 `Sidebar.tsx`, `Topbar.tsx` (shell). Copy and format rules also appear in the
 [frontend rule](.claude/rules/frontend-ui.md). The current theme is light; dark mode is outside this
-contract. Two personal light designs are supported: **Klar** (default) and **Warm**.
-Dark mode and additional palettes are outside this change.
+contract. All screens use one light design.
 
 ### Personal design contract
 
-`/einstellungen` is available to every authenticated role, including read-only.
-Two labelled radio choices show schematic previews: Klar uses cobalt accents and a
-pale vertical desktop navigation; Warm uses petrol horizontal desktop navigation,
-cream content surfaces, sage portfolio panels and grouped property cards.
-The same routes, domain fields, permissions and actions work in both designs.
-The selection is personal to the user, stored in `user.design_theme`, and loaded
-through `GET /api/auth/preferences`; `PATCH` accepts only `design_theme` (`klar` or
-`warm`). Login/session responses stay unchanged. Theme changes update tokens and
-layout without remounting routed work. Account changes discard stale reads/saves.
+Every authenticated role can still store “Klar” or “Warm” at `/einstellungen`.
+Both choices render the same frame and palette. Their schematic previews describe the
+former designs and remain until the retirement issue removes the choice.
+Only the hidden decorative miniature inside each option retains its historical colours,
+rounding and small text. The surrounding label is square with a 14 px caption.
+Older Klar/Warm comparisons below document captures from their respective issues.
+`GET /api/auth/preferences` reads `user.design_theme`. A PATCH stores `klar` or `warm`.
+The frame exposes the saved preference through `data-design-theme` for compatibility.
+Stylesheets never read it. Account changes discard stale reads and saves.
 
 Choosing a radio is a draft. “Noch nicht gespeichert.” remains until explicit
 “Design speichern” succeeds. “Wird gespeichert …” disables repeat submission;
-failure retains the choice and the last saved appearance. A failed save announces
+failure retains the choice and the last saved preference. A failed save announces
 the error as `role="alert"` in the same row as “Design speichern”
-(`.theme-save-row`), visible at 360 px without scrolling in both designs; only the
+(`.theme-save-row`), visible at 360 px without scrolling; only the
 initial-read failure keeps its message and “Erneut laden” above the selection.
 A failed initial read shows “Design konnte nicht geladen werden.” and “Erneut laden”, with saving
-disabled. Success says “Design für Ihr Benutzerkonto gespeichert.” Only then does
-the new design apply. No appearance preference is stored in browser storage.
+disabled. Success says “Design für Ihr Benutzerkonto gespeichert.” No appearance preference is stored in browser storage.
 
-Shared tokens style kit components and legacy forms/buttons/search fields/cards.
-Mobile controls have at least 44 px targets and editable fields use 16 px text.
-The mobile minimum applies to portalled dialogs too, including password
-save/cancel and the close control; it is not scoped only to the app shell.
-Navigation is at the top, with a three-route shortcut row and a menu for every
-other role-appropriate route; seven primary links lead it on every page ([App shell](#app-shell)). Property lists become labelled cards at 360 px.
-Klar uses a desktop table and Warm uses labelled cards. [Heute](#work-overview)
-uses the same forest-green work surface in both designs.
-
-Klar foundations: background `#f5f7fb`, sidebar `#eef2f8`, accent `#2156ca`,
-white panels, 12 px panel radius. Warm: background `#f5f3ee`, navigation `#123f40`,
-accent `#175d5b`, sage `#e8ece2`, white panels, 15 px panel radius. Text stays
-dark ink with clear muted contrast. Global legacy token aliases follow the same
-active palette. Product-specific shell, personal-preview and property layout classes live in `index.css`; existing domain components remain in place.
-
-The design-table scenario of `make screenshots` captures synthetic records on the
-test database. The dashboard images show the greeting, “Fällige Aufgaben” and
-“Ihr Bestand” in [Klar on desktop](docs/assets/design/themes-klar-dashboard-1280.png),
-[Klar on a phone](docs/assets/design/themes-klar-dashboard-360.png),
-[Warm on desktop](docs/assets/design/themes-warm-dashboard-1280.png) and
-[Warm on a phone](docs/assets/design/themes-warm-dashboard-360.png).
-For the “Arbeitsübersicht” list and dossier, see [Heute](#work-overview).
-
-| Screen | Klar desktop / phone | Warm desktop / phone |
-| --- | --- | --- |
-| Properties | [1280 px](docs/assets/design/themes-klar-properties-1280.png) · [360 px](docs/assets/design/themes-klar-properties-360.png) | [1280 px](docs/assets/design/themes-warm-properties-1280.png) · [360 px](docs/assets/design/themes-warm-properties-360.png) |
-| Property form | [1280 px](docs/assets/design/themes-klar-form-1280.png) · [360 px](docs/assets/design/themes-klar-form-360.png) | [1280 px](docs/assets/design/themes-warm-form-1280.png) · [360 px](docs/assets/design/themes-warm-form-360.png) |
-| Personal settings | [1280 px](docs/assets/design/themes-klar-settings-1280.png) · [360 px](docs/assets/design/themes-klar-settings-360.png) | [1280 px](docs/assets/design/themes-warm-settings-1280.png) · [360 px](docs/assets/design/themes-warm-settings-360.png) |
-
-Previous dashboard: [desktop](docs/assets/design/themes-before-dashboard-1280.png) ·
-[phone](docs/assets/design/themes-before-dashboard-360.png).
+`make screenshots` runs the foundation scenarios against synthetic records on the shared
+test database. With `VERWALINO_CAPTURE_DESIGN=1` the browser steps write the 1280 and
+360 px views to `docs/assets/design/foundation/`. Earlier captures elsewhere in this
+document illustrate the workflows at the revisions when they were recorded.
 
 ## How to build a screen
 
-Two styling layers coexist:
+Use the [kit and global classes](#components) with the [shared palette](#colour).
+Review every screen against the owner's checklist from #1401.
 
-- **UI kit** (`frontend/src/components/ui/`, Tailwind utilities on the tokens below). The shell, the
-  dashboard, mandates and the dialogs are written this way; their file headers call it "UI-Kit".
-- **Global classes** in `index.css` (`.card`, `.btn`, `.badge`, `.data-table`, `.info-table`, `.form-grid`,
-  `.error-text`, `.empty-hint`, ...). About 430 raw `<button class="btn">` and most list/detail pages use
-  them. `index.css` says they were restyled to match the kit, so both layers look the same.
-
-Follow [Components](#components) for the permitted styling layers and their source files, and
-[Colour](#colour) for token use.
+> the design has to hold in its details, not only in its structure. The walk-through and every design
+> review therefore check, per screen at 1280 and 360 px, by looking at the rendered page and by
+> hovering, focusing and pressing every control:
+>
+> - the hover, focus and pressed area of a control fills its whole visual cell (found: the figure
+>   tiles of the work overview were highlighted only as high as their own content);
+> - icons and arrows keep the same inset from a boundary as the text beside them (found: the select
+>   arrow sat against the right boundary);
+> - no control or list falls back to the browser's or the operating system's own look (found: the
+>   option list of a select; #1475);
+> - equal elements in a row have equal height, baseline and spacing; nothing is cut off, overlaps or
+>   touches a neighbour;
+> - hover, focus, selected, disabled, loading, empty and error states exist and are told apart for
+>   every control;
+> - texts are German, complete and not truncated without a way to read them.
+>
+> A place that fails one of these is on the walk-through list like a place with the old design.
 
 The property creation/edit form offers an optional shared select labelled
 “Bundesland”, with all sixteen states. “Nicht festgelegt – bundesweite Feiertage”
@@ -105,138 +86,108 @@ form-grid spacing and responsive behaviour apply.
 
 ### Colour
 
-Tokens are HSL channels on `:root` in `index.css`, exposed to Tailwind in `tailwind.config.cjs`
-(`bg-primary`, `text-muted-foreground`, `border-border`, ...). Hex values are rounded renderings.
+`index.css` defines HSL channels on `:root`. Use `hsl(var(--primary))` and corresponding
+semantic tokens so portals share the page palette. `styles/legacy-aliases.css` supports
+remaining inline styles. The CSS guard checks every source stylesheet and rejects stale
+exceptions in `lib/design-debt/`.
 
-| Token (Tailwind) | HSL | Hex | Role |
-|---|---|---|---|
-| `background` | 220 43% 97% | `#f5f7fb` | Klar page background; inputs/dialogs use card |
-| `foreground` | 214 37% 15% | `#192536` | body text |
-| `card` / `card-foreground` | 0 0% 100% / as foreground | `#ffffff` | cards, topbar, outline buttons |
-| `primary` | 221 72% 46% | `#2156ca` | main action, links, focus ring, active hover border |
-| `primary-foreground` | 0 0% 100% | `#ffffff` | text on primary |
-| `secondary` | 219 28% 95% | `#eff2f6` | default badge, role chip, quiet panels (`bg-secondary/40`) |
-| `muted` / `muted-foreground` | 214 24% 95% / 216 15% 42% | `#5b687b` text | secondary text, hints, descriptions, table headers |
-| `accent` | 221 83% 95% | `#eaf0fd` | hover on outline and ghost buttons, table row hover (50%) |
-| `destructive` | 0 72% 50% | `#db2424` | error text, destructive button |
-| `border` (`--ui-border`) | 215 30% 89% | `#dce3ec` | dividers, panels and labelled outline buttons |
-| `input` (`--ui-input`) | 215 20% 56% | `#788ba5` | field boundaries |
-| `ring` | 221 72% 46% | `#2156ca` | keyboard focus ring |
-
-Semantic colours that are **not** tokens: `ui/badge.tsx` uses the Tailwind palette
-(blue = primary/type, emerald = success, amber = warning/attention, red = destructive, slate = info/neutral).
-There is no `success` token; `warning` is a CSS variable read only by `.knowledge-status--needs_clarification`, and `--sidebar-foreground` and `--sidebar-accent` only override `--ring` and `--accent` in the Warm mobile topbar (navigation colours are the `--nav-*` variables); none of the three has a Tailwind colour. Legacy `.badge--*` classes use fixed
-hex pairs. `--border` (hex) and `--ui-border` (HSL) are different variables: the kit uses `--ui-border`.
-Legacy variables `--color-primary`, `--bg-content`, `--text`, `--text-muted` remain as
-aliases to the active semantic tokens for old inline styles. Use token colours rather than hard-coded hex values: pick a role from the table;
-for a new status colour reuse a `Badge` tone.
+| Tokens | Rendered value | Use |
+|---|---|---|
+| `--background`, `--card`, `--popover` | `#f9fbf8` | Canvas and surfaces |
+| `--foreground`, `--card-foreground`, `--popover-foreground`, `--accent-foreground`, `--secondary-foreground` | `#1b241e` | Text |
+| `--primary`, `--ring` | `#234535` | Main action, links, focus and active navigation |
+| `--primary-hover` | `#19382a` | Main action hover |
+| `--primary-foreground`, `--destructive-foreground` | white | Filled action text |
+| `--muted`, `--secondary` | `#eff2ed` | Panels, navigation, headers, disabled fill |
+| `--muted-foreground` | `#4a574d` | Secondary text |
+| `--accent` | `#e5ece5` | Hover and selection |
+| `--destructive`, `--danger-tint` | `#912922`, `#f7e6e4` | Error ink and tint |
+| `--warning`, `--warning-foreground` | `#f5ecd2`, `#6b4e00` | Warning fill and ink |
+| `--success`, `--success-foreground` | `#e1efe3`, `#1f5130` | Success fill and ink |
+| `--ui-border` | `#c4cdc3` | Dividers and card edges |
+| `--ui-input` | `114 9% 50.5%` | Field and outline button boundaries |
 
 ### Typography
 
-- Family: Inter Variable, self-hosted through `@fontsource-variable/inter` (imported in `main.tsx`),
-  fallback `system-ui`. In `index.css`, monospace (`--mono`) is used for `code`, declaration `pre`
-  blocks (`.declaration-value-grid`, `.declaration-rule-details`) and `.candidate-decision textarea`.
-  Inline styles also use it for amounts in `OpenItemsPage.tsx` and identifiers in `ResolutionRegisterPage.tsx`.
-- The root font size is **15 px** (`:root`), so 1 rem = 15 px and all rem-based Tailwind sizes scale with it.
-- Scale as used: page title `h1` 1.5rem / 600 / -0.01em (`index.css`; dashboard uses `text-2xl`);
-  section title `h2` 1.05rem / 600; card title `text-base font-semibold`; body 15 px; form labels
-  `text-sm` (kit) or 0.82rem / 500 (`.form-grid`); table header 0.72rem uppercase, tracking 0.05em;
-  badges `text-xs`; nav group labels 0.68rem uppercase.
-- Numbers in tables and tiles use `tabular-nums`. `-webkit-font-smoothing: antialiased` is global.
+`--sans` starts with self-hosted Source Sans 3 Variable, followed by Source Sans 3,
+system-ui and sans-serif. The root is 15 px with 1.5 line height. Labels, buttons,
+cells and headers use 1 rem. Hints, counts and tags use 14 px.
+The shared text floor is 14 px, including calendar weekdays and the design save status.
+Only the decorative „Einstellungen“ theme miniatures are exempt. The source guard in
+`designFoundation.test.ts` checks CSS sizes and font shorthands, inline TypeScript and JSX
+styles, the Tailwind `text-xs` mapping and arbitrary text sizes. It uses the app's 15 px
+root for rem and a 14 px parent for relative sizes. The browser audit checks computed
+text sizes again after opening forms and dialogs, including inherited and variable sizes.
+Phone fields use 16 px.
+Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
+falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
+Text uses break-word with automatic German heading hyphenation where supported.
+Table cells and `.amount` use tabular figures. Amounts stay on one line.
 
 ### Spacing, radius, elevation
 
-- Spacing is the default Tailwind scale (on the 15 px rem). Page gutter `px-4 py-6`, from `md`
-  `px-8 py-8`; content is centred at `max-w-6xl` (72 rem). Vertical rhythm between blocks: `space-y-5`
-  or `space-y-6` (kit pages), `1.5rem` bottom margin per legacy card. Card padding `p-5` (kit) or
-  `1.25rem 1.4rem` (`.card`). Grids: `gap-4` for card grids, `gap-6` for main panels, `.form-grid` gap
-  `1rem 1.1rem`.
-- Radius: `--radius` = 0.8 rem for Klar, 1 rem for Warm. `rounded-lg` = radius (cards, tiles), `rounded-md` = radius - 2 px
-  (buttons, inputs, nav items), `rounded-sm` = radius - 4 px. Badges and the role chip are `rounded-full`.
-- Elevation is flat: cards and primary buttons `shadow-sm` with a 1 px border; dialogs `shadow-lg`
-  over a `bg-black/50` overlay.
-  Stacking: Warm desktop navigation/dropdown `z-20`/`z-25`, dialog and overlay `z-50`.
+The page gutter is `clamp(16px, 2.8vw, 40px)`. Tailwind spacing uses the 16 px reference
+scale in pixels, independent of the 15 px root. Thus `gap-2` is 8 px and `min-h-11` is 44 px.
+Single-line fields, select triggers and date entries are 44 px high. Buttons and summaries
+have a 44 px minimum. The zero-specificity base sizes `.btn` and classless buttons to their
+content on both axes with a 100% width limit. Long labels wrap inside the button with
+8 px of padding above and below. Never clip or truncate an action label.
+Buttons, summaries, badges, table headers, tabs and navigation labels wrap only at spaces
+and hyphens. Keep each word intact even inside free text that allows emergency
+wrapping. An unlayered rule sets `overflow-wrap: normal`, `word-break: normal` and
+`hyphens: manual` with `!important` directly on these targets so inherited wrapping and
+ordinary component rules cannot split a word. Stack the group or let its cell grow to fit a long word.
+
+Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
+bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
+direct action buttons in `.actions`, `.form-actions`, `.property-actions` and
+`.property-card-actions` stack at full width. Inside a scrolling table, keep the stack
+within the visible column after page gutters, card borders and padding, and cell padding.
+At phone widths, `.pinned-actions` keeps the last column visible as the data
+scrolls horizontally. In `.action-table` each record stacks with its column labels
+and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
+„Heute“ separates the full-row action from the record values so long task titles
+can wrap. Adjacent row targets leave 8 px between them.
+Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
+targets along the axis that separates them. Measure each fragment of an inline link
+against nearby controls, excluding the surrounding prose.
+
+A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
+stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
+to the first field and above an `.actions` group following a sibling. The zero-specificity
+base supplies these defaults. Keep at least 8 px between consecutive visible blocks,
+including paragraphs, captions of different fields and action groups.
+In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
+Action groups wrap with 8 px gaps.
+The synthetic „Zähler anlegen“ example shows the same 16 px gap
+above the actions at [1280 px](docs/assets/design/foundation/meter-1280.png)
+and [360 px](docs/assets/design/foundation/meter-360.png).
+
+Cards use 20 px padding, 16 px below
+900 px. Stacked cards (`.card.grid`) use one `minmax(0, 1fr)` column so wide tables
+scroll inside their wrappers and the CSV confirmation wraps within the card.
+Panels and dialogs have square corners, a 1 px divider and no shadow.
+Tailwind radii including `full` resolve to zero.
 
 ### Icons
 
-`lucide-react` only; no custom SVG, no emoji. Icons accompany a text label, except the mobile menu
-button (`aria-label="Navigation umschalten"`), its close icon (`aria-label="Navigation schließen"`),
-and the topbar key button below `sm` (`title`). Sizes (rem,
-so x 15 px): `h-4 w-4` inside buttons (`Button` forces `[&_svg]:h-4 [&_svg]:w-4`) and in the quick-action
-tile; 1.05 rem in the nav. Colour follows the text colour.
+Use Lucide icons with accessible names for icon-only actions. Button icons are 18 px
+with an 8 px gap. The work search reserves 40 px for its leading icon at a 12 px inset.
+Only plain unclassed text links outside navigation receive the default underline.
+The menu and close controls have 44 × 44 px targets.
 
 ### Interaction
 
-Every control has a label, and dialogs are keyboard-operable. Mark errors with `role="alert"` and
-outcomes with `role="status"`.
-
-The shared `:focus-visible` rule draws a solid 3 px outline in `hsl(var(--ring))` with
-a 3 px offset. It also covers dialog content and headings with `tabindex="-1"`.
-The dialog close icon becomes fully opaque on focus. Scrollable reserve dialog
-fieldsets leave room for the entire outline and scroll the focused field into view
-when it reaches an edge. The main area (`.app-main`) keeps 8 px clear at its top and bottom
-when focus scrolls a control into view, so the ring is not cut at the edge. Each figure
-tile of the work overview („Kennzahlen“) is one link that fills its whole cell: hover and
-focus mark the full tile, also when a neighbour is taller.
-
-- Navigation links, summaries and Heute buttons draw the ring inside their edges
-  to avoid clipping. Inset button outlines use the button’s text colour. Filled
-  primary buttons and buttons without a box of their own there (`.link-button`, `.today-back`, the dialog
-  close icon) keep the outer ring: inside a filled button a ring reads as a smaller button,
-  and without a box it would cross the text or icon. White
-  against the forest fill (#234535) gives 10.64:1, rising to 12.80:1 on primary
-  hover (#19382a). This includes sticky actions and split-dialog buttons.
-  Warm uses light navigation ink on the dark bar. The drawer
-  container suppresses its own outline as focus moves to a link.
-- The Heute search wrapper draws a 2 px inset forest outline on `:focus-within`.
-  It replaces the input outline. The wrapper, filter buttons and mobile menu button
-  use the field boundary colour.
-- At 400 px and below the top bar hides the house icon and uses a 1 rem wordmark.
-  Heute caps its mobile wordmark at 5vw. At 360 px the full outer ring fits around
-  „Abmelden“ in both designs.
-- Settlement journey `.btn` actions keep their outer outline with a 2 px offset.
-  Expanded actions, headings, resolutions, errors and public sign-in feedback can
-  also show focus after a pointer action. Public feedback uses a 2 px outline.
-
-Contrast ratios below use rendered sRGB colours. Klar and Warm list the white
-card or dialog, page and `bg-secondary/40` over the page, in that order. Heute
-lists its base (`#f9fbf8`), panel (`#eff2ed`) and hovered or pressed filter
-(`#e5ece5`). Each ratio must reach 3:1.
-
-| Design | `--ui-input` | Boundary contrast | `--ring` | Focus contrast |
-|---|---|---|---|---|
-| Klar | `215 20% 56%` (#788ba5) | 3.48 / 3.22 / 3.14 | `221 72% 46%` (#2156ca) | 6.46 / 5.98 / 5.83 |
-| Warm | `66 10% 49%` (#878970) | 3.59 / 3.27 / 3.16 | `178 60% 23%` (#175e5b) | 7.53 / 6.85 / 6.61 |
-| Heute | `114 9% 50.5%` (#788c75) | 3.48 / 3.20 / 3.01 | `152 33% 20%` (#224434) | 10.38 / 9.56 / 8.98 |
-
-Field boundaries and the keyboard focus ring before and after, at 1280 px and 360 px, on the test
-database with synthetic data (property form at „Objekte“ → „+ Neues Objekt“, sign-in signed out).
-The empty form is refused by the browser's own required-field check, which moves focus to „Name *“;
-the app shows no message of its own. The disabled picture holds the save request so that the form
-stays in its saving state.
-
-| State | Before, 1280 px | After, 1280 px | Before, 360 px | After, 360 px |
-|---|---|---|---|---|
-| Klar: Property form, empty | [View](docs/assets/design/field-focus/before-property-form-normal-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-normal-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-normal-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-normal-klar-360.png) |
-| Klar: Keyboard focus in „Name *“ | [View](docs/assets/design/field-focus/before-property-form-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-focus-klar-360.png) |
-| Klar: Keyboard focus on „Speichern“ | [View](docs/assets/design/field-focus/before-property-form-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-button-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-klar-360.png) |
-| Klar: Empty „Speichern“ refused | [View](docs/assets/design/field-focus/before-property-form-error-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-error-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-error-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-error-klar-360.png) |
-| Klar: Save pending, fields disabled | [View](docs/assets/design/field-focus/before-property-form-disabled-klar-1280.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-klar-1280.png) | [View](docs/assets/design/field-focus/before-property-form-disabled-klar-360.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-klar-360.png) |
-| Warm: Property form, empty | [View](docs/assets/design/field-focus/before-property-form-normal-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-normal-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-normal-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-normal-warm-360.png) |
-| Warm: Keyboard focus in „Name *“ | [View](docs/assets/design/field-focus/before-property-form-focus-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-focus-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-focus-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-focus-warm-360.png) |
-| Warm: Keyboard focus on „Speichern“ | [View](docs/assets/design/field-focus/before-property-form-button-focus-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-button-focus-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-button-focus-warm-360.png) |
-| Warm: Empty „Speichern“ refused | [View](docs/assets/design/field-focus/before-property-form-error-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-error-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-error-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-error-warm-360.png) |
-| Warm: Save pending, fields disabled | [View](docs/assets/design/field-focus/before-property-form-disabled-warm-1280.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-warm-1280.png) | [View](docs/assets/design/field-focus/before-property-form-disabled-warm-360.png) | [View](docs/assets/design/field-focus/after-property-form-disabled-warm-360.png) |
-| Sign-in: Empty form | [View](docs/assets/design/field-focus/before-sign-in-normal-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-normal-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-normal-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-normal-klar-360.png) |
-| Sign-in: Keyboard focus in „E-Mail“ | [View](docs/assets/design/field-focus/before-sign-in-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-focus-klar-360.png) |
-| Sign-in: Keyboard focus on „Anmelden“ | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-button-focus-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-button-focus-klar-360.png) |
-| Sign-in: Wrong password refused | [View](docs/assets/design/field-focus/before-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-1280.png) | [View](docs/assets/design/field-focus/before-sign-in-error-klar-360.png) | [View](docs/assets/design/field-focus/after-sign-in-error-klar-360.png) |
-
-Disabled text-like inputs (including file inputs), selects and textareas use 50%
-opacity and a `not-allowed` cursor, including inside a disabled fieldset. Checkboxes,
-radios and hidden inputs are excluded so native controls receive no extra dimming. Read-only fields retain their usual appearance.
-Errors use the existing red message. Transitions are colour/shadow only and short (about 0.15 s). Dialogs do not
-animate: the `tailwindcss-animate` plugin is not installed (`plugins: []`), so `animate-in` and `fade-in` classes would do nothing.
+Keyboard focus uses a solid 3 px forest outline at +3 px on filled actions and
+text links. Boxed buttons, text fields, textareas and select triggers draw a current-colour outline at −3 px. Navigation links
+use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
+the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
+Boxed actions fill with accent on hover and muted with a 1 px inset line when
+pressed. Primary and destructive fills darken. Hovering a text action underlines it.
+Pressed navigation summaries use muted fill and an inset line. Hover uses accent.
+Selected rows use accent. The active navigation link adds a 2 px forest bar.
+Disabled shared buttons and fields stay opaque, with muted fill and ink, a divider
+border and the not-allowed cursor. Native choices retain their existing handling.
 
 The shared dialog remembers the focused control outside the dialog when it opens. If focus
 has already fallen back to the document body, it remembers the most recent connected
@@ -401,37 +352,18 @@ every export had before #1332):
 
 ### App shell
 
-`AppShell.tsx`: a viewport-height flex shell with a 220 px **Sidebar** for Klar, or
-horizontal navigation for Warm, plus a column of **Topbar**
-and `main` (the scroll container; the window itself never scrolls) with centred content.
-Klar has a pale 220 px desktop sidebar with grouped disclosures; Warm has petrol
-horizontal desktop navigation with the same grouped links in dropdowns. The row of the
-horizontal bar, in Warm on every page and on Heute in both designs, is one rule set in
-`index.css`: the seven links and “Weitere Bereiche” stay on one line, without icons and
-without wrapping a label, and the padding and gaps follow the viewport width
-(`clamp(…, vw, …)`). Warm’s bar starts at 1100 px because that row, with the brand, needs
-about 1040 px at 1024 px, 1055 px at 1100 px, 1075 px at 1200 px and 1090 px at 1280 px (Inter,
-without kerning); `DashboardPage.css` adds only Heute’s colours, type size and placement. Topbar right side: role chip (from `sm`), "Meldungen" with
-its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
-(opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
+Every signed-in route uses the same viewport grid. A 3 px forest edge sits above
+a 59 px bar with the Verwalino wordmark, role tag, „Meldungen“, „Einstellungen“,
+„Passwort ändern“ and „Abmelden“. Targets are at least 44 px with 4 px gaps.
+The main scroll region spans the viewport. The desktop navigation row sits on the
+muted panel from 900 px. Below that width a menu button opens a full-height drawer
+of width `min(320px, 88vw)` with a 3 px forest edge and its own scrollable links.
+The phone hides the role and action text while retaining accessible names and count.
 
-Below 768 px, the standard shell has shortcuts for Heute, Bestand and Posteingang.
-Below 768 px in Klar and 1100 px in Warm (`WARM_BAR_MIN_WIDTH` in `components/navigation.ts`; on Heute below 900 px in both
-designs), the hamburger opens a modal navigation drawer over a `bg-black/40`
-overlay. Closed navigation is unmounted. The existing Radix Dialog primitive moves focus to
-“Navigation schließen”, contains Tab and Shift+Tab, and hides the obscured page from assistive
-technology. Escape, the close button, route selection and the backdrop close the drawer and return
-focus to “Navigation umschalten”. A primary click on the backdrop closes the drawer from the
-moment the backdrop can receive input, including during the opening slide. Navigation links and
-the close button have a visible focus ring. Focused links scroll into view even when Shift+Tab
-wraps to the last entry.
-At each design’s desktop breakpoint, navigation moves outside the dialog. Crossing the breakpoint closes the
-mobile drawer; focus moves from disappearing navigation to the visible toggle, or from the mobile
-toggle/drawer to the active desktop link. A focused closed toggle also transfers focus when it
-disappears: the shell remembers navigation focus and restores it after the new layout mounts.
-The drawer retains its 200 ms slide; while closing it is
-inert until unmounted. The shell uses the layout classes and drawer keyframes in `index.css`; it has no
-stylesheet of its own. The scoped Heute shell rules live in `DashboardPage.css`.
+The drawer traps focus. Escape, its close control, the backdrop and route selection
+dismiss it and restore toggle focus. Crossing the breakpoint closes the drawer
+and transfers navigation focus to the visible toggle or active desktop link.
+Other focused controls retain focus. The closing drawer is inert during its 200 ms slide.
 
 First-run setup opens when `GET /api/setup` reports `required: true`; the backend
 owns the deployment decision. Required setup takes precedence over login and
@@ -443,25 +375,12 @@ adding visual elements.
 
 ### Public authentication
 
-Login, hosted registration and its confirmation share `PublicAuthLayout`, the
-Verwalino house mark and the existing Klar semantic tokens. A centred desktop
-grid places a restrained brand/context block beside a white kit card. Below
-768 px the compact wordmark sits above the card, and the context block is hidden.
-The form remains first in the mobile page flow after the brand.
-
-The heading names the current action, with persistent labels and kit inputs at
-16 px and at least 44 px high. Full-width primary buttons state the pending action.
-Login and signup disable their fields while submitting and retain useful input
-after failure. Errors use `role="alert"` and receive focus so feedback above a
-long phone form scrolls into view. The generic signup receipt uses `role="status"`
-and receives focus when it replaces the form. Secondary links have 44 px targets;
-long descriptions and feedback wrap inside the card. Below 390 px the heading is 1.5 rem
-(1.65 rem up to 767 px), so “Wiederherstellungscodes” is not broken inside the word on a
-360 px phone.
-
-Public pages keep the signed-out Klar default. The saved personal design loads
-after authentication. The public layout adds no appearance control or browser
-preference.
+Public authentication screens align the wordmark and square card at the top
+with the shared gutter, canvas, and 3 px forest edge. Below 900 px the wordmark
+sits above the form and the supplementary product description is hidden.
+Loading uses the same canvas, edge and wordmark with „Lade…“ in a status region.
+Refused submissions retain the field values and focus the feedback message where
+the page uses `PublicAuthMessage`.
 
 ### Hosted registration
 
@@ -633,11 +552,12 @@ Before and after captures of the next-step texts (sign-up receipt, recovery code
 second step, ended session, reset dialog for a deactivated user, 1280 px and 360 px):
 [docs/assets/design/auth-screen-texts/](docs/assets/design/auth-screen-texts/).
 
-### Sidebar groups
+### Navigation groups
 
-Source: `GROUPS` in `components/navigation.ts`, shared by both designs and the mobile menu.
-The active group opens automatically; native disclosures group the remaining links.
-Klar highlights the active link on white; Warm uses a pale petrol tint.
+`GROUPS` in `components/navigation.ts` defines navigation for the row and drawer.
+„Weitere Bereiche“ starts closed on desktop. Escape closes it and restores
+summary focus. In the drawer the group containing the current secondary route opens.
+
 Detail pages (`/objekte/:id`, `/mandate/:id`, ...) have no nav entry; the parent stays highlighted. „Meldungen“
 (`/meldungen`) is the one top-level screen without an entry in `GROUPS`: its entry sits in the topbar, so that it is reachable
 from every page at every width without opening a drawer.
@@ -659,18 +579,17 @@ Navigation entries are `NavItem`s in `GROUPS` in `components/navigation.ts` (lab
 their routes are in `App.tsx`. Add a new top-level screen's nav entry to `GROUPS`; detail pages keep their parent's entry.
 `FileText` is reused for document entries; the permissions area uses `KeyRound`.
 
-The desktop bar, drawer and phone shortcuts take their labels from `GROUPS`.
+The desktop bar and drawer take their labels from `GROUPS`.
 “Bestand” links to `/objekte`, where the page heading is “Objekte”.
 “Abrechnungen” links to `/abrechnungen`. All roles see the seven links in
 `PRIMARY_PATHS` in order, starting with Heute, Posteingang and Bestand, followed by
 Zahlungen, Abrechnungen, Versammlungen and Briefe. “Weitere Bereiche” opens a panel
 below its trigger with the remaining links grouped by area. Empty groups stay hidden.
 Only `OWNER_ADMIN` sees the admin groups.
-The phone shortcut row is the entries with a `shortcutIcon` (Heute, Bestand, Posteingang), three of the seven.
 
 ### Work overview
 
-Heute applies Figma Make version 6 to the signed-in work surface. It uses self-hosted
+The work overview now shares its tokens, frame and control rules with every screen. It uses self-hosted
 Source Sans 3, forest green `#234535`, a light canvas `#f9fbf8` and dossier surface
 `#eff2ed`. At 900 px and wider the desktop navigation is horizontal. The list and
 file share a top edge and divide the workspace about 72:28. Below 900 px, choosing
@@ -684,9 +603,9 @@ table scrolls within the file if its formatted amounts need extra room.
 The shell and list use the same mobile media query `not all and (min-width: 900px)`,
 derived from `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`, to select the
 layout for both the controls and their CSS.
-Both designs use a dark focus ring on the light Heute navigation links,
+The frame uses a dark focus ring on the light Heute navigation links,
 “Weitere Bereiche” and topbar buttons. Below the desktop breakpoint the menu
-button opens the shared drawer and the shortcut row stays hidden. The brand is
+button opens the shared drawer. The brand is
 smaller, the organization line wraps above the property filter, the four metrics
 form two columns and the action bar stays at the bottom with a full-width button.
 
@@ -969,8 +888,7 @@ Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
 „Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
 button. A new calculation closes the evidence and focuses „Kostenaufstellung“
 of the new result, with the saved-result heading as fallback while no costs
-exist. Focus uses a solid 3 px outline in the `ring` token with a 2 px offset.
-Primary buttons also show a 2 px inner stripe in the Heute canvas colour.
+exist. Focus uses a solid 3 px outline in the `ring` token with a +3 px offset.
 The evidence heading and
 its originating button have clearance above and below for the focus outline.
 Deletion confirmations, notices and structured inputs use the same unit
@@ -1135,11 +1053,11 @@ New screens follow these page structures and use a German noun as their `h1`.
   wenn der Punkt ein Tausenderpunkt ist, oder 1,000 mit Dezimalkomma, wenn er ein Dezimalpunkt ist.”: both readings of
   the typed text side by side, each derived from it (for “12.125”: 12125 and 12,125), never a generic example; the typed
   text stays in the field and nothing is saved (screenshots below).
-- **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
+- **Form.** `.form-grid` (two columns, one below 900 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
-  A stacked caption leaves 8 px of clear space above its control. Beside a control,
+  A stacked caption leaves 6 px of clear space above its control. Beside a control,
   the horizontal gap is 12 px. Fields and buttons in a row share a vertical centre
-  within 0.5 px. The 6 px
+  within 0.5 px. The inset 3 px
   focus ring remains clear of captions and neighbouring controls. Opt in with
   `.select-caption-stack`, `.select-caption-row` or `.select-caption-grid` for a shared grid
   including its sibling fields. Use `.select-caption-column` for 8 px between rows. Standalone
@@ -1175,19 +1093,20 @@ popover and falls back to fixed positioning. Only an open field renders the list
 The carrier determines the selected text, including an empty-value option, which
 has the same ink as every other choice. The button receives the forwarded focus ref.
 
-Closed fields match adjacent inputs in both frames. A visually hidden native
+Closed fields match adjacent inputs on all routes. A visually hidden native
 carrier shares the trigger's grid cell, sizing inline and table fields by the
 widest option. Fields in stretched form labels fill the available width,
 including the Tasks create/edit dialog. Inline captions and fields share a
 wrapping center-aligned flex row with 12 px between columns and 8 px between lines.
 Use one caption arrangement throughout each form, including text, date, and number
-fields. Stacked captions use an 8 px gap and the full field width. Checkbox and
-radio captions keep their own inline choice layout. Group neighbouring inline
+fields. Stacked captions use a 6 px gap and the full field width. Labels directly containing a
+checkbox or radio in form grids, fieldsets and dialogs keep the control vertically
+centred beside its wrapping caption with an 8 px gap. Group neighbouring inline
 fields and actions in a shared row with gaps instead of individual margins.
 On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label
 and rotates on opening; a long value truncates with an ellipsis and its title
-contains the full label. Hover, open, focus, disabled (50% opacity) and invalid
+contains the full label. Hover, open, focus, disabled and invalid
 field states use the shared tokens.
 
 Field rules use `:is(input, :where(.ui-select-trigger, .ui-select-carrier))`
@@ -1196,15 +1115,11 @@ specificity of an input, including in forms and media queries. A PostCSS test
 checks every authored stylesheet for field selectors outside this pattern,
 with explicit exceptions for native choices, compound controls and select internals.
 
-Desktop compact filters use 0.82 rem text and a 42 px minimum height.
-Phones use 16 px field text and a 44 px minimum height. Coarse pointers also
-get the 44 px minimum on wider screens. Stacked phone filters fill the row.
-The two Costs filters share it when two 10 rem columns and their gap fit.
-AI settings fields use the same 2.5 rem height with the shared minimum.
-SearchChoice associates one visible label with each control and omits the
-duplicate group announcement. Each caption has an 8 px layout gap. PropertySelector
-uses the same typography as surrounding text inputs and leaves 8 px between
-the search label, input and select. On „Fristen“ the accounting scope spans
+Fields use 15 px text on desktop and 16 px on phones, with a 44 px height.
+Phone filters fill their row. The Costs filters can share a row when two 10 rem
+columns fit. SearchChoice labels both controls and omits the duplicate group
+announcement. PropertySelector leaves 6 px between caption and field and 8 px
+between controls. On „Fristen“ the accounting scope spans
 both grid columns. „Umsatz aufteilen“ uses up to 48 rem so the payment type
 fits on desktop. Long phone values wrap in the list.
 On the work overview the property field fills the remaining space, with 8 px
@@ -1240,9 +1155,8 @@ closed field keeps 8 px between its text and the arrow. The carrier measures the
 widest option at the selected row's weight and reserves space for the 1 em arrow
 or check mark, the gap, the list border and its scrollbar. Rows use the field's
 horizontal padding. The carrier contributes width only; the visible trigger
-determines height like a neighbouring text input (42 px at desktop, 44 px on
-phones and in journeys that require larger fields). A field
-refused on submit takes focus and shows the shared 3 px ring at 2 px offset. The list maintains
+matches the 44 px text input. A list without an enabled option omits the check mark. A field
+refused on submit takes focus and shows a 3 px current-colour ring at −3 px offset. The list maintains
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
 more room there, leaving 8 px above the caption or the unlabelled field.
@@ -1372,7 +1286,7 @@ einem Eigentümer.”
 All date inputs use `DateField` for a calendar date and `DateTimeField` for a
 local date and time. The labelled textbox receives the focus ref.
 Use the surrounding form's caption layout, including the shared select's
-opt-in stacked captions with an 8 px gap.
+opt-in stacked captions with a 6 px gap.
 Inline captions keep their fields in the text flow, and stacked captions and
 block-styled fields keep their block layout. Pass `inputClassName` in kit dialogs.
 The calendar icon sits at the text inset and fills the end of the field, with a
@@ -1721,7 +1635,7 @@ folder); that state no longer exists.
 
 ### Permissions area
 
-`/berechtigungen` has one admin sidebar entry, a kit card overview and wrapping section
+`/berechtigungen` has one admin navigation entry, a kit card overview and wrapping section
 navigation: **Übersicht**, **Teamrechte**, **Bestand prüfen**, **Offene Prüfungen**.
 Contact and building-data permissions are text links from the area. Altquellen and
 Seitenauszüge retain their existing navigation.
@@ -1774,9 +1688,12 @@ wrap when a single word exceeds the available width.
 
 | Width | Behaviour |
 |---|---|
-| < 640 (`sm`) | `DialogFooter` stacks (Cancel under primary) |
-| < 768 (`md`) | top shortcuts and dialog menu; role chip and topbar action labels hidden; page gutter 18 px; `.form-grid` 1 column; property cards; 44 px controls |
-| >= 1100 (`WARM_BAR_MIN_WIDTH`) | Warm horizontal desktop navigation |
+| Below 900 px | Menu and drawer, single-column form grid, property cards, 16 px field text |
+| From 900 px | Horizontal navigation row, property table, 15 px fields |
+| From 1024 px | Two-column work layouts where the journey uses them |
+
+Phone rules use `max-width: 899.98px`. The remaining narrower exceptions have
+specific owners and reasons in `frontend/src/lib/design-debt/`.
 
 Wide tables use `overflow-x-auto` (`MandatePage.tsx`) or `.paged-list .paged-table` (`index.css`). Long
 content uses shrinkable grid columns and `overflow-wrap: anywhere` on Heute and in
@@ -2197,7 +2114,7 @@ Synthetic unit-identity views use one long-named owner with `01 – Vorderhaus`
 zero reserve. The rows retain annual/monthly advances of 300.00/25.00 EUR and
 900.00/75.00 EUR respectively. Before views show revision
 `f354dc020b18af0406da8776f79b0fc82bdc025f`; after views show this change in
-the current Klar design, refreshed after integrating main revision
+the previous design, refreshed after integrating main revision
 `1d61cc06903b92cde036367ce3e76e736600b405`.
 
 | Unit identity state | 1280 px | 360 px |
@@ -2229,17 +2146,20 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 
 | File | Exports | Variants | Use when |
 |---|---|---|---|
-| `button.tsx` | `Button` (forwardRef) | variant `primary` (default), `outline`, `ghost`, `destructive`; size `sm` (h-8), `md` (h-9, default), `lg` (h-11) | `primary`: the main action of a view or form (with the deviation below). `outline`: cancel and secondary actions. `ghost`: topbar and toolbars. `destructive`: confirm of an irreversible action (`OrganizationDeletion.tsx`). `lg`: submit buttons of the public authentication pages (full width) and the organization data and deletion actions. A variant or size is added together with its first call site. Legacy twin: `.btn`, `.btn--primary`, `.btn--danger`, `.btn--small`, `.btn--wrap` (wrapping label). |
-| `badge.tsx` | `Badge`, `BadgeTone` | tone `default`, `primary`, `success`, `warning`, `destructive`, `info`, `outline` | A short status or type label. `primary` = category/type (WEG), `success` = done/confirmed, `warning` = needs attention/due, `destructive` = overdue/rejected, `info` = neutral note, `default` = neutral, `outline` = unmapped raw value. Legacy twin: `.badge` + modifier. |
-| `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | none; compose | Every panel. A table card uses `CardContent className="p-0"` with edge cells `pl-5`/`pr-5`. Legacy twin: `.card` with an `h2`. |
-| `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (+ `DialogPortal`, `DialogOverlay`) | none | Short focused tasks and confirmations on Radix: focus trap, Esc, built-in close "Schließen". Max width 32 rem, full width on phones. |
-| `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection. |
-| `input.tsx` | `Input` (forwardRef), `inputClassName` | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
-| `label.tsx` | `Label` (forwardRef) | none; `text-sm font-medium` | `Label htmlFor` + `Input id` in a `grid gap-2`. |
+| `button.tsx` | `Button` | primary, outline, ghost, destructive | Maps to `.btn` with the corresponding modifier. Only sm reduces horizontal padding. All sizes start at 44 px and grow for wrapped labels. |
+| `badge.tsx` | `Badge`, `BadgeTone` | default, primary, info, success, warning, destructive, outline | Short labels |
+| `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | Shared panel | Title 1.35 rem at 600 |
+| `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogPortal`, `DialogOverlay` | Modal | Focused tasks |
+| `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection |
+| `input.tsx`, `label.tsx` | `Input`, `inputClassName`, `Label` | Shared field and caption | Associate by id or wrap the control |
 
-Kit adoption today, counted as non-test files with runtime imports (excluding type-only
-imports): `Badge` 8, `Dialog` 9, `Card` 7, `Button` 6, `Input` 3, `Label` 2.
-The remaining UI uses the global classes below.
+Dialog content uses a 3 px forest top edge and a foreground overlay at 45%,
+also used behind the drawer. Desktop width is at most 560 px and the top inset is
+`clamp(8px, 10vh, 96px)`. Below 900 px the top and side insets are 8 px.
+The height limit leaves the same bottom clearance. The kit keeps direct headings
+and footer outside the scrollable `.dialog-body`. Put the primary action first
+in DOM order in the sticky `DialogFooter`. The close control is 44 × 44 px.
+Native dialogs share the surface and insets and retain their own content structure.
 
 Deviation: the archive form's "Abbrechen" in `MandateDetailPage.tsx` uses the default `primary` variant.
 The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
@@ -2248,14 +2168,15 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 
 | Class | Purpose |
 |---|---|
-| `.card` | panel surface, `h2` heading |
-| `.btn`, `.btn--primary`, `.btn--danger`, `.btn--small`, `.btn--wrap` | button, main action, destructive, compact (table rows), wrapping label |
-| `.badge` + `--weg`/`--primary` (blue), `--miet`/`--confirmed`/`--finalized`/`--booked`/`--success` (green), `--sev`/`--review`/`--warning` (amber), `--misch`/`--superseded` (violet), `--draft` (grey), `--rejected`/`--storno`/`--danger` (red) | status pill |
-| `.data-table`, `.info-table` | list table; key-value table (label column 180 px, muted) |
+| `.card` | Square panel with a divider edge |
+| `.btn`, `.btn--primary`, `.btn--danger`, `.btn--ghost`, `.btn--small` | Outline by default, forest, destructive, borderless, 12 px horizontal padding instead of 16 px, wrapping. Classless buttons use the outline appearance. |
+| `.actions`, `.amount` | Required for adjacent actions without a component group, with 8 px gaps and wrapping. Amounts use tabular unbroken figures. |
+| `.badge` | Square 14 px tag, weight 600, padding 2 × 8 px. Default ink on muted, primary and info forest on accent, success, warning and destructive on tints, or outline. |
+| `.data-table`, `.info-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
 | `.form-grid`, `.form-full-width`, `.form-actions` | form layout |
 | `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading |
 | `.link`, `.link-button` | text link; button that looks like a link |
-| `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count pill (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
+| `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
 | `.paged-list`, `.paged-list .paged-table` | list page wrapper; horizontally scrollable table wrapper only inside `.paged-list` |
 
 Legacy modifiers use two hyphens (`btn--primary`, `badge--warning`); `btn-primary` is a typo. A class in a
@@ -2366,6 +2287,12 @@ imports and on a design token nothing reads.
   strings: no floats.
 
 ## States
+
+Shared disabled controls use the opaque muted palette described under Interaction.
+Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
+The shared errorMessage helper displays „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
+Cancellation passes through unchanged.
+
 
 The property year overview at `/berichte` appends an "Anlage V" section using
 `Card`, `CardHeader`, `CardTitle`, `CardDescription` and `CardContent`. Its two
@@ -3530,9 +3457,10 @@ failure states read „Lade…“ and „Nicht verfügbar“. A saved selection 
 user, organization, role and run, reread only after a successful access check and
 validated against the returned units and owners. Denied access clears it.
 
-„Einzelabrechnungen“ offers „Einheit {Nummer} · {Eigentümer}“ from the returned
-ownership periods and unit results. Without a unit number the button shows the owner's
-name alone. Choosing a row focuses the corresponding heading.
+„Einzelabrechnungen“ shows the owner above the „Einheit {Nummer}“ button.
+The accessible name is „Einheit {Nummer} · {Eigentümer}“. Without a unit number
+the owner appears above „Einzelabrechnung“ and names the button for screen readers.
+An object-wide reserve keeps the „Rücklage des Objekts“ button. Choosing a row focuses the corresponding heading.
 The selection and the selected statement sit in two columns from 1024 px; on a
 phone „Zurück zur Auswahl“ restores focus to the selected row. A return to the
 list and reopening the run, or reloading it, restores a saved selection.
@@ -3540,7 +3468,7 @@ Without a selection the review shows owner summaries and no unit amounts.
 The selected row keeps its background and border on hover. The badge resets
 heading tracking and wraps between words. On a phone, paid Hausgeld labels and
 unit labels sit above their values. Resolution controls leave space for the
-3 px focus ring and 2 px offset.
+3 px inset focus ring.
 
 Each selected owner's balance row ends in „ · {Name} · alle Einheiten“, including
 „Abrechnungsspitze erhalten (vorläufig)“ and any Sonderumlage rows. The notice
@@ -5035,11 +4963,10 @@ whose evaluation waits for the organization's AI setup is at rest and none); nob
 included.
 
 - **Entry** (`components/meldungen/MeldungenLink.tsx`, in the topbar of every page, in front of „Einstellungen“): a lucide `Bell`,
-  the word „Meldungen“ and the count as a pill (`.topbar-count`). The word is hidden below 1024 px like „Einstellungen“; the icon
+  the word „Meldungen“ and the count as a pill (`.topbar-count`). The word is hidden below 900 px like „Einstellungen“; the icon
   and the count stay, and the link keeps the accessible name „Meldungen, {n} offen“. The count is the number of rows of the list
-  (`GET /api/meldungen`). `0` is shown (muted pill); a number the server has not told yet (before the first answer, or when the
-  first request failed) is not shown at all, never as `0`. A pill with `n > 0` is primary blue (pale green with petrol text in the Warm
-  topbar below 768 px, where the topbar itself is petrol).
+  (`GET /api/meldungen`). `0` is shown (muted tag); a number the server has not told yet (before the first answer, or when the
+  first request failed) is not shown at all, never as `0`. A count above zero uses white on forest.
 - **List** (`pages/MeldungenPage.tsx`, `/meldungen`, every role): `h1` „Meldungen“, then one `card` row per Meldung (a link to its
   target, whole card clickable, primary border on hover): the title „Teilungserklärung einlesen“ (bold) with a `Badge` for the state
   on the right (wraps under the title at 360 px), what it is about (the property's name, or „Neues Objekt: {document titles}“, wrapping), and
@@ -5178,7 +5105,7 @@ table above (one owner chosen, one row per owner and month):
 
 A failed “Design speichern” announces “Design konnte nicht gespeichert werden. Bitte erneut
 versuchen.” (or the server message) as `role="alert"` inside `.theme-save-row`, directly at the
-save action, so the feedback stays visible at 360 px without scrolling in both designs. The
+save action, so the feedback stays visible at 360 px without scrolling. The
 previously saved design stays active and the unsaved radio choice remains checked; a successful
 retry applies the choice. Only the initial-read failure keeps its message and “Erneut laden”
 above the selection, with saving disabled.

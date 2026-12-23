@@ -5,18 +5,10 @@ type Variant = "primary" | "outline" | "ghost" | "destructive";
 type Size = "sm" | "md" | "lg";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm",
-  outline:
-    "border border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground",
-  ghost: "text-foreground hover:bg-accent hover:text-accent-foreground",
-  destructive:
-    "bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm",
-};
-
-const SIZES: Record<Size, string> = {
-  sm: "h-8 px-3 text-xs",
-  md: "h-9 px-4 text-sm",
-  lg: "h-11 px-6 text-sm",
+  primary: "btn--primary",
+  outline: "",
+  ghost: "btn--ghost",
+  destructive: "btn--danger",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -28,12 +20,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "primary", size = "md", ...props }, ref) => (
     <button
       ref={ref}
-      className={cn(
-        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0",
-        VARIANTS[variant],
-        SIZES[size],
-        className,
-      )}
+      className={cn("btn", VARIANTS[variant], size === "sm" && "btn--small", className)}
       {...props}
     />
   ),

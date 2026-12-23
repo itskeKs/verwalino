@@ -47,10 +47,10 @@ export function ScopeControl() {
       <p role="status"><strong>{state.mode === "paused" ? "Bereichsbezogene Finanzaktionen pausiert" : "Bereichsbezogene Finanzaktionen nach bestehenden Rechten aktiv"}</strong></p>
       {state.event && <p>Letzte Änderung: {formatDateTime(state.event.created_at)} · {state.event.reason}</p>}
       <p>Eine Wiederaufnahme verwendet die aktuell gültigen Rechte. Widerrufene Freigaben werden nicht wiederhergestellt.</p>
-      <form onSubmit={submit}>
+      <form className="mb-2" onSubmit={submit}>
         <fieldset disabled={busy || loading} style={{ border: 0, padding: 0, minWidth: 0 }}>
           <label>Begründung der Betriebsänderung<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <button className="btn" type="submit" disabled={!reason.trim()}>{state.mode === "paused" ? "Bereichsbezogene Finanzaktionen wieder aufnehmen" : "Bereichsbezogene Finanzaktionen pausieren"}</button>
+          <div className="actions mt-2"><button className="btn" type="submit" disabled={!reason.trim()}>{state.mode === "paused" ? "Bereichsbezogene Finanzaktionen wieder aufnehmen" : "Bereichsbezogene Finanzaktionen pausieren"}</button></div>
         </fieldset>
       </form>
     </>}

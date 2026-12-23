@@ -110,12 +110,14 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
                 <Input id="login-recovery-code" autoComplete="off" value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value)} required autoFocus />
               </div>
             )}
-            <button type="button" className="link public-auth-recovery" onClick={() => { setUseRecovery(value => !value); setError(null); }}>
-              {useRecovery ? "Zum Authenticator-Code" : "Authenticator-App nicht zur Hand?"}
-            </button>
-            <Button type="submit" size="lg" className="w-full" disabled={loading}>
-              {loading ? "Anmeldung läuft …" : "Anmelden"}
-            </Button>
+            <div className="actions">
+              <button type="button" className="link public-auth-recovery" onClick={() => { setUseRecovery(value => !value); setError(null); }}>
+                {useRecovery ? "Zum Authenticator-Code" : "Authenticator-App nicht zur Hand?"}
+              </button>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
+                {loading ? "Anmeldung läuft …" : "Anmelden"}
+              </Button>
+            </div>
           </fieldset>
         </form>
         {/* Only an account that has a factor and whose password was accepted reaches this step. */}

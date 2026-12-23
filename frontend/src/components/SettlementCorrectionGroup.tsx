@@ -254,10 +254,12 @@ export function SettlementCorrectionGroup(props: Props) {
               {blank && <p className="error-text" id={errorId} role="alert" tabIndex={-1}>{error.missing}</p>}
             </div>;
           })}
-          {row.draft.id !== run.id && <button className="btn" onClick={() => {
-            setRemoved([...removed, row]);
-            edit(rows.filter(item => item !== row));
-          }}>Entfernen</button>}
+          {row.draft.id !== run.id && <div className="actions">
+            <button className="btn" onClick={() => {
+              setRemoved([...removed, row]);
+              edit(rows.filter(item => item !== row));
+            }}>Entfernen</button>
+          </div>}
         </fieldset>)}
         {removed.map(row => <div key={row.draft.id} className="correction-removed">
           <span>{label(row.draft)} entfernt.</span>

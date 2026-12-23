@@ -68,18 +68,18 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
       <CardContent>
         <form className="space-y-4" onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
           {error && <p id="setup-error" role="alert" className="break-words text-sm text-destructive">{error}</p>}
-          <div className="space-y-2"><Label htmlFor="setup-org">Organisation</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-org">Organisation</Label>
             <Input id="setup-org" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" className="h-11" /></div>
-          <div className="space-y-2"><Label htmlFor="setup-name">Name</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-name">Name</Label>
             <Input id="setup-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={255} required autoComplete="name" className="h-11" /></div>
-          <div className="space-y-2"><Label htmlFor="setup-email">E-Mail</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-email">E-Mail</Label>
             <Input id="setup-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} required autoComplete="email" className="h-11" /></div>
-          <div className="space-y-2"><Label htmlFor="setup-password">Passwort</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-password">Passwort</Label>
             <Input id="setup-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" aria-describedby="setup-password-help" className="h-11" />
             <p id="setup-password-help" className="text-sm text-muted-foreground">Verwenden Sie 12 bis 128 Zeichen.</p></div>
-          <div className="space-y-2"><Label htmlFor="setup-repeat">Passwort wiederholen</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-repeat">Passwort wiederholen</Label>
             <Input id="setup-repeat" type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} minLength={12} maxLength={128} required autoComplete="new-password" className="h-11" /></div>
-          <div className="space-y-2"><Label htmlFor="setup-token">Einrichtungs-Token</Label>
+          <div className="select-caption-stack"><Label htmlFor="setup-token">Einrichtungs-Token</Label>
             <Input id="setup-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} maxLength={256} required autoComplete="off" spellCheck={false} aria-describedby="setup-token-help" className="h-11" />
             <p id="setup-token-help" className="text-sm text-muted-foreground">Der Token gilt einmalig für 24 Stunden. Ein erneuter Start ersetzt einen noch offenen Token.</p></div>
           <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy ? "Einrichtung läuft …" : "Einrichtung abschließen"}</Button>

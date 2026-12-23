@@ -30,7 +30,7 @@ export function OrganizationQuotaCard() {
   return <Card role="region" aria-labelledby="organization-quota-title">
     <CardHeader><h2 id="organization-quota-title" className="text-base font-semibold">Kontingent</h2></CardHeader>
     <CardContent>
-      {failed ? <div role="alert" className="flex flex-wrap items-center gap-2">
+      {failed ? <div role="alert" className="actions">
         <span>Kontingent nicht verfügbar.</span>
         <Button variant="outline" onClick={() => { setFailed(false); setRevision(n => n + 1); }}>Erneut laden</Button>
       </div> : !quota ? <p role="status">Kontingent wird geladen …</p> : <>

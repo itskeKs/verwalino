@@ -1,0 +1,841 @@
+"""Named, independent rendered-design checks for the screen journeys."""
+import json
+import os
+from datetime import date
+from pathlib import Path
+import re
+
+from playwright.async_api import expect
+from pytest_bdd import given, parsers, then, when
+
+from tests.bdd.steps.browser_common import browser_step
+
+CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
+
+DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
+PREVIEW = json.loads(DEBT.read_text())["preview"]
+
+AUDIT = r"""names => {
+  const preview = PREVIEW_DEBT;
+  const failures = [], debt = [];
+  const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
+    && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
+  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
+  const elements = all("body, body *");
+  const rect = e => e.getBoundingClientRect();
+  const style = e => getComputedStyle(e);
+  const text = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(" ").trim();
+  const palette = /^(?:[\w-]+:)*(?:bg|text|border|outline)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+/;
+  let name;
+  function fail(e, property, value) {
+    if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
+    const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
+    const own = e && ((name === 'stretch' && property === 'width' && [...e.classList].some(c => c.startsWith('w-'))) ||
+      (name !== 'height' && name !== 'stretch' && name !== 'textsize' && e.style[property]) ||
+      (name === 'stretch' && property === 'width' && e.style.width) || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
+    (own ? debt : failures).push(name + ' ' + selector + ' ' + property + '=' + value);
+  }
+  const mobile = innerWidth < 900;
+  const button = '.btn,button:not([class])';
+  const scope = e => e.closest('dialog,[role=dialog],.app-main,main,header.app-topbar,nav') || document.body;
+  const controls = all(button + ',input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),.ui-select-trigger,.ui-date-entry').filter(e => e.closest('dialog,[role=dialog],.app-main,main'));
+  const interactive = all('button,.btn,[role=button],.today-quick-action,a[href],.link,input:not([type=checkbox],[type=radio],[type=hidden]),textarea,select,summary')
+    .filter(e => !e.matches('.ui-select-carrier,.ui-date-carrier'));
+  const buttons = controls.filter(e => e.matches(button));
+  const groups = new Map();
+  for (const e of buttons) {
+    if (!groups.has(e.parentElement)) groups.set(e.parentElement, []);
+    groups.get(e.parentElement).push(e);
+  }
+  function content(e) {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect();
+  }
+  const checks = {
+    frame() {
+      const bars = all('.app-topbar'), nav = all('.app-desktop-nav'), menu = all('.app-menu-button');
+      for (const bar of bars) for (const control of bar.querySelectorAll('a,button')) {
+        if (visible(control) && (rect(control).top < rect(bar).top || rect(control).bottom > rect(bar).bottom))
+          fail(control, 'outside top bar', rect(control).bottom);
+      }
+      if (bars.length !== 1) fail(null, '.app-topbar', bars.length);
+      if (document.querySelector('.mobile-shortcuts')) fail(null, '.mobile-shortcuts', 'present');
+      if (menu.length !== Number(mobile)) fail(null, '.app-menu-button', menu.length);
+      if (nav.length !== Number(!mobile)) fail(null, '.app-desktop-nav', nav.length);
+      for (const e of nav) if (rect(e).width < document.documentElement.clientWidth - .5) fail(e, 'width', rect(e).width);
+    },
+    font() {
+      for (const e of all('body, button, input, textarea, select, label, th, td, dialog, [role=dialog]'))
+        if (!/^["']?Source Sans 3/.test(style(e).fontFamily)) fail(e, 'fontFamily', style(e).fontFamily);
+    },
+    colour() {
+      const old = new Set(['rgb(33, 86, 202)','rgb(36, 86, 200)','rgb(232, 238, 253)','rgb(244, 246, 251)','rgb(18, 63, 64)']);
+      for (const e of elements) {
+        const s = style(e);
+        for (const key of ['color','backgroundColor','borderLeftColor','borderRightColor','borderTopColor','borderBottomColor','outlineColor'])
+          if (old.has(s[key])) fail(e, key, s[key]);
+      }
+    },
+    radius() {
+      for (const e of elements) {
+        if (e.matches('input[type=checkbox],input[type=radio]') && style(e).appearance !== 'none') continue;
+        if (style(e).borderRadius !== '0px') fail(e,'borderRadius',style(e).borderRadius);
+      }
+    },
+    loaded() {
+      const main = document.querySelector('.app-main, main');
+      if (!main || /nicht gefunden|konnte nicht geladen/i.test(main.innerText) ||
+          !all('button,input,textarea,select,summary,.btn').some(e => main.contains(e)))
+        fail(main, 'page', 'missing record or controls');
+    },
+    height() {
+      for (const e of controls) {
+        const h = rect(e).height;
+        if (h < 43.5 || (h > 44.5 && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
+          fail(e,'height',h);
+      }
+    },
+    stretch() {
+      for (const e of buttons) {
+        const s = style(e), r = rect(e), c = content(e);
+        const sum = (...keys) => keys.reduce((v,k) => v + (parseFloat(s[k]) || 0), 0);
+        const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
+        const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
+        if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
+        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.property-card-actions')) continue;
+        if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
+      }
+    },
+    fits() {
+      for (const e of buttons) if (e.scrollWidth > e.clientWidth+1 || e.scrollHeight > e.clientHeight+1)
+        fail(e,'content',[e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]);
+    },
+    equal() {
+      for (const group of groups.values()) group.forEach((e,i) => {
+        for (const sibling of group.slice(0,i)) {
+          const a = rect(e), b = rect(sibling);
+          if (Math.abs(a.top-b.top)<=1 && Math.abs(a.height-b.height)>.5) fail(e,'heights',[a.height,b.height]);
+        }
+      });
+    },
+    groups() {
+      for (const [parent, children] of groups) if (children.length >= 2 &&
+          !parent.matches('.actions,.form-actions,.property-actions,.property-card-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
+        fail(parent,'buttons',children.length);
+    },
+    dialog() {
+      const dialogs = all('dialog, [role=dialog]:not(.navigation-drawer)');
+      if (!dialogs.length) fail(null,'dialog','missing');
+      for (const e of dialogs) {
+        const r = rect(e), s = style(e);
+        if (s.borderTop !== '3px solid rgb(35, 69, 53)') fail(e,'borderTop',s.borderTop);
+        if (s.borderRadius !== '0px') fail(e,'borderRadius',s.borderRadius);
+        if (mobile ? r.top !== 8 || r.left !== 8 || innerWidth-r.right !== 8 : r.top < 0 || r.top > 96)
+          fail(e,'insets',[r.top,r.left,innerWidth-r.right]);
+        const close = e.querySelector('.dialog-close');
+        if (!close || rect(close).width !== 44 || rect(close).height !== 44)
+          fail(e,'close',close ? [rect(close).width,rect(close).height] : 'missing');
+      }
+    },
+    apierror() {
+      for (const e of elements) if (/^ApiError:/.test(text(e))) fail(e,'text',text(e));
+    },
+    native() {
+      for (const e of all('input[type=checkbox], input[type=radio]'))
+        if (style(e).appearance !== 'none') fail(e,'appearance',style(e).appearance);
+      for (const e of all('input[type=number]'))
+        if (style(e).appearance !== 'textfield' && getComputedStyle(e,'::-webkit-inner-spin-button').appearance !== 'none')
+          fail(e,'spinner','visible');
+      for (const e of all('textarea')) if (style(e).resize !== 'none') fail(e,'resize',style(e).resize);
+      for (const e of all('summary')) if (style(e).display.includes('list-item') && style(e).listStyleType !== 'none')
+        fail(e,'listStyleType',style(e).listStyleType);
+    },
+    overflow() {
+      for (const block of all('.card.grid > *')) {
+        const card = block.parentElement;
+        if (rect(block).right > rect(card).right + .5 || rect(block).left < rect(card).left - .5)
+          fail(block, 'card bounds', [rect(block).width, rect(card).width]);
+      }
+      for (const main of all('.app-main')) {
+        const right = rect(main).left + main.clientWidth - parseFloat(style(main).paddingRight);
+        const left = rect(main).left + parseFloat(style(main).paddingLeft);
+        for (const e of all('.app-main *')) {
+          const box = rect(e);
+          const modal = e.closest('dialog:modal, :popover-open');
+          if (modal ? box.left >= -.5 && box.right <= innerWidth+.5 : box.right <= right+.5 && box.left >= left-.5) continue;
+          if (e.closest('table')) debt.push('table overflow ' + e.localName);
+          else fail(e,'bounds',[box.left,box.right,left,right]);
+        }
+      }
+    },
+    tablefit() {
+      for (const e of all('table')) {
+        if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
+        for (let p=e.parentElement; p && !p.matches('.app-main, body'); p=p.parentElement)
+          if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
+      }
+    },
+    captions() {
+      for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
+        const label = field.parentElement, box = rect(field);
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        range.setStartAfter(field);
+        const caption = range.getBoundingClientRect();
+        const gap = caption.left - box.right;
+        const offset = (caption.top + caption.bottom - box.top - box.bottom) / 2;
+        if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
+          fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
+      }
+      for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
+        const wrapper = field.closest('.ui-select,.ui-date') || field;
+        const label = field.labels?.[0] || wrapper.closest('label');
+        if (!label || !visible(label) || field.closest('[role=dialog],dialog') !== label.closest('[role=dialog],dialog')) continue;
+        const box = rect(field);
+        const s = style(label);
+        let bottom;
+        if (!label.contains(wrapper)) {
+          if (rect(label).right <= box.left && rect(label).bottom > box.top) continue;
+          bottom = rect(label).bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth);
+        } else {
+          // A grid's anonymous text item has a line box, unlike the glyphs in a Range.
+          if (s.display === 'flex' && s.flexDirection === 'row' && rect(wrapper).left > rect(label).left) continue;
+          const caption = [...label.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+          if (caption) {
+            const span = document.createElement('span');
+            caption.replaceWith(span);
+            span.append(caption);
+            bottom = rect(span).bottom;
+            span.replaceWith(caption);
+          } else {
+            const child = [...label.children].find(n => !n.contains(wrapper) && n.innerText && visible(n));
+            if (!child) continue;
+            bottom = rect(child).bottom;
+          }
+        }
+        const gap = box.top - bottom;
+        if (Math.abs(gap - 6) > .5) fail(field,'caption '+label.innerText.slice(0,40),gap);
+      }
+    },
+    words() {
+      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link')) {
+        const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) {
+          for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+            range.setStart(node, token.index);
+            range.setEnd(node, token.index + token[0].length);
+            const lines = [...range.getClientRects()].filter(r => r.width);
+            if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
+          }
+        }
+      }
+    },
+    bounds() {
+      if (!mobile) return;
+      for (const cell of all('td[data-label]')) {
+        if (style(cell).display === 'block' && cell.scrollHeight > cell.clientHeight + 1)
+          fail(cell,'stacked cell height', [cell.scrollHeight,cell.clientHeight]);
+      }
+      for (const e of interactive) {
+        const main = scope(e);
+        const box = rect(e);
+        const width = main.clientWidth - parseFloat(style(main).paddingInlineStart) - parseFloat(style(main).paddingInlineEnd);
+        if (box.width > width + .5) fail(e,'control width',box.width);
+        if (!e.matches('button,.btn,summary,.today-quick-action,.app-topbar a')) continue;
+        // Measure the painted value box for ellipsized selects and the icon for screen-reader-labelled actions.
+        const painted = e.querySelector(':scope > .ui-select-value, :scope > svg:has(+ .sr-only)');
+        const label = painted ? rect(painted) : content(e);
+        if (!label.width) continue;
+        let left = 0, right = innerWidth;
+        for (let p = e.parentElement; p; p = p.parentElement) {
+          if (style(p).overflowX === 'visible') continue;
+          left = Math.max(left, rect(p).left + p.clientLeft);
+          right = Math.min(right, rect(p).left + p.clientLeft + p.clientWidth);
+        }
+        if (label.left < left-.5 || label.right > right+.5)
+          fail(e,'label '+e.innerText.slice(0,32),[label.left,label.right,left,right]);
+      }
+    },
+    touching() {
+      const containers = 'form,fieldset,dialog,[role=dialog]';
+      const fields = 'label,fieldset,.form-grid,.select-caption-stack,input,textarea,.ui-date,.ui-select';
+      for (const parent of all(`${containers},:is(${containers}) *,:has(> .actions, > label)`)) {
+        if (parent.matches('label,table,thead,tbody,tr,select,.ui-date,.ui-select')) continue;
+        const inside = parent.closest(containers);
+        const blocks = [...parent.children].filter(e => visible(e) && rect(e).height &&
+          !e.matches('.ui-select-carrier,.ui-date-carrier') &&
+          !['inline','contents'].includes(style(e).display) && !['absolute','fixed'].includes(style(e).position));
+        for (let i=1;i<blocks.length;i++) {
+          const prev=blocks[i-1], next=blocks[i], a=rect(prev), b=rect(next);
+          if (!inside && !next.matches(fields + ',.actions,.form-actions') && !prev.matches(fields)) continue;
+          // A separate caption and its control are one field. The captions check owns their 6px gap.
+          if (prev.matches('label,legend') && next.matches('input,textarea,.ui-date,.ui-select')) continue;
+          if (a.right>b.left && b.right>a.left && b.top>=a.top && b.top-a.bottom<8)
+            fail(next,'block '+prev.innerText.slice(0,20)+' to '+next.innerText.slice(0,20),b.top-a.bottom);
+        }
+      }
+      // Inline links may occupy several disjoint line fragments.
+      // For targets in different panes only the painted portions can touch.
+      // Within a pane keep testing even the rows below the fold.
+      const boxes = interactive.map(e => {
+        let pane = e.parentElement;
+        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        const full = [...e.getClientRects()];
+        const clipped = pane ? full.map(r => ({
+          left:r.left, right:r.right, top:Math.max(r.top,rect(pane).top), bottom:Math.min(r.bottom,rect(pane).bottom)
+        })).filter(r => r.bottom > r.top) : full;
+        return {pane,full,clipped};
+      });
+      interactive.forEach((e,i) => {
+        for (let j=0;j<i;j++) {
+          const other=interactive[j];
+          const composite = e.closest('.ui-select,.ui-date');
+          if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
+          if (other.contains(e) || e.contains(other)) continue;
+          const view = boxes[i].pane === boxes[j].pane ? 'full' : 'clipped';
+          for (const a of boxes[i][view]) for (const b of boxes[j][view]) {
+            const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
+            if ((x<0 && y<8) || (y<0 && x<8))
+              fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
+          }
+        }
+      });
+    },
+    textsize() {
+      for (const e of elements) if ((text(e) || e.matches('input,textarea,select')) && parseFloat(style(e).fontSize)<14)
+        fail(e,'fontSize',style(e).fontSize);
+    },
+    codes() {
+      for (const e of elements) if (/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/.test(text(e)) ||
+        (e.matches('td,th,.badge') && /^(MIET|MISCH|WOHNUNG|GEWERBE|STELLPLATZ|MANUAL|active)$/.test(e.innerText.trim())))
+        fail(e,'code',e.innerText);
+    },
+    decimals() {
+      for (const e of elements) if (/\d+\.\d{2}\s+(?:m²|%|€)/.test(text(e))) fail(e,'decimal',text(e));
+    },
+    footer() {
+      for (const e of all(':is(dialog,[role=dialog]) :is(footer,.dialog-footer,.actions)'))
+        if (!e.querySelector('button')?.matches('.btn--primary')) fail(e,'first button',e.querySelector('button')?.className);
+    }
+  };
+  for (name of names) checks[name]();
+  return {failures, debt};
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
+
+
+async def audit(page, names):
+    await page.evaluate("document.fonts.ready")
+    result = await page.evaluate(AUDIT, re.split(r"[, ]+", names.strip()))
+    for item in result["debt"]:
+        print(f"Design debt {page.url} (frontend/src/pages or components): {item}")
+    return result["failures"]
+
+
+@then(parsers.parse('the page passes the design checks "{names}"'))
+@browser_step
+async def check_page(browser_world, names):
+    page = browser_world.page
+    failures = await audit(page, names)
+    assert not failures, f"{page.url}\n" + "\n".join(failures)
+
+
+async def capture(page, name):
+    if os.getenv("VERWALINO_CAPTURE_DESIGN") == "1":
+        CAPTURES.mkdir(parents=True, exist_ok=True)
+        await page.screenshot(path=CAPTURES / f"{name}-{page.viewport_size['width']}.png", full_page=True)
+
+
+@when(parsers.parse("the foundation is opened at {width:d} pixels"))
+@browser_step
+async def foundation_viewport(browser_world, width):
+    page = browser_world.page
+    height = 800 if width == 360 else 900
+    await page.set_viewport_size({"width": width, "height": height})
+    if width == 360:
+        # Keep the shared browser fixture's local-only routing, trace and German locale.
+        session = await page.context.new_cdp_session(page)
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            "width": width, "height": height, "mobile": True, "deviceScaleFactor": 1,
+        })
+        await session.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
+    await browser_world.visit("/")
+    await page.locator(".app-topbar").wait_for()
+
+
+@when(parsers.parse('the foundation screen "{screen}" is displayed'))
+@browser_step
+async def foundation_screen(browser_world, screen):
+    page = browser_world.page
+    data = browser_world.world.data
+    if screen == "loading":
+        # Last navigation in this context. Keep the initial session probe pending.
+        await page.add_init_script("""{
+          const original = window.fetch;
+          window.fetch = (url, init) => String(url).endsWith('/api/auth/session')
+            ? new Promise(() => {}) : original.call(window, url, init);
+        }""")
+        await page.goto("/", wait_until="domcontentloaded")
+        await expect(page.get_by_role("status")).to_have_text("Lade…")
+        await capture(page, screen)
+        return
+    if screen == "drawer":
+        await page.locator(".app-menu-button").click()
+        await page.locator(".navigation-drawer").wait_for()
+        await capture(page, screen)
+        return
+    if screen == "list-error":
+        await page.route("**/api/properties/page*", lambda route: route.fulfill(status=500, json={"detail": "Interner Serverfehler"}))
+        await browser_world.visit("/objekte")
+        await page.locator(".error-text").first.wait_for()
+    elif screen in ("Passwort ändern", "Benutzer bearbeiten", "Aufgabe anlegen"):
+        await page.get_by_role("button", name=screen, exact=True).first.click()
+        dialog = page.get_by_role("dialog", name=screen, exact=True)
+        await expect(dialog).to_be_visible()
+        if screen == "Passwort ändern":
+            top = (await dialog.bounding_box())["y"]
+            await dialog.locator("#old-password").fill("Incorrect-example-1493!")
+            for field in ("new-password", "confirm-password"):
+                await dialog.locator("#" + field).fill("New-example-1493!Long")
+            await dialog.get_by_role("button", name=screen, exact=True).click()
+            await expect(dialog.get_by_text("Altes Passwort ist falsch.")).to_be_visible()
+            assert (await dialog.bounding_box())["y"] == top
+    else:
+        path = screen.replace(":property", data["property"]["id"]).replace(":account", data["account"]["id"])
+        if path == "/login":
+            await page.context.clear_cookies()
+        await browser_world.visit(path)
+        await page.locator(".public-auth" if path in ("/login", "/passwort-vergessen") else ".app-topbar").wait_for()
+        await page.wait_for_load_state("networkidle")
+        if path == "/login":
+            await page.locator("#login-email").fill("foundation@example.invalid")
+            await page.locator("#login-password").fill("Wrong-password-1493!")
+            await page.locator('button[type="submit"]').click()
+            await page.locator(".public-auth-message--alert").wait_for()
+    await capture(page, re.sub(r"[^\w-]+", "-", screen.lower()).strip("-") or "heute")
+
+
+def foundation_routes():
+    """Follow the router's path literals, including relative children and public flows."""
+    source = Path(__file__).resolve().parents[4] / "frontend/src"
+    app = (source / "App.tsx").read_text()
+    parents = [""]
+    routes = []
+    # A multiline declaration or two routes on one line must never disappear silently.
+    declarations = re.findall(r"<Route\b", app)
+    lines = app.splitlines()
+    assert len(declarations) == sum("<Route " in line for line in lines), "Unparsed Route declaration"
+    for line in lines:
+        if "</Route>" in line:
+            parents.pop()
+        if "<Route " not in line or "<Route index " in line:
+            continue
+        match = re.search(r'<Route path="([^"]+)"', line)
+        assert match, f"Unparsed route: {line}"
+        path = match[1]
+        if path == "*":
+            continue  # Redirect to another audited screen.
+        path = path if path.startswith("/") else f"{parents[-1]}/{path}"
+        routes.append(path)
+        if not line.rstrip().endswith("/>"):
+            parents.append(path)
+    assert parents == [""] and "/" in routes
+    public = (source / "auth/publicAuthPaths.ts").read_text()
+    return routes + ["/login", *re.findall(r'pathname === "([^"]+)"', public)]
+
+
+# Each parameter is resolved from its own scenario, including the three distinct run IDs.
+FAMILIES = {
+    "work": {
+        "/mandate/:mandateId": "mandate", "/objekte/:propertyId": "property",
+        "/objekte/:propertyId/wissen": "property", "/objekte/:propertyId/teilungserklaerung/import": "property",
+        "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
+        "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
+        "/berechtigungen/teamrechte/:scopeId": "scope", "/kosten/:entryId": "cost",
+        "/belege/:docId": "receipt", "/versammlungen/:meetingId": "register_meeting",
+        "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
+        "/wirtschaftsplaene/:planId": "plan",
+    },
+    "settlement": {"/abrechnungen/:runId": "draft"},
+    "weg": {"/weg-abrechnungen/:runId": "original"},
+    "asset report": {"/vermoegensberichte/:runId": "recipient_report"},
+    "sources": {
+        "/teilungserklaerung/import/:importId": "source_draft", "/gebaeudedaten-rechte/:domainId": "source_domain",
+        "/berechtigungen/pruefungen/quellen/:reviewId": "source_review", "/quellenfreigaben/:reviewId": "source_review",
+    },
+    "inbox": {"/posteingang/:batchId": "batch"},
+}
+EXEMPT = {
+    # Legacy classification receipts have their own IDs, distinct from admission reviews.
+    "/altquellen/:reviewId": "P1",
+    "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
+    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
+}
+
+
+@given("declaration imports are configured for the design records")
+def design_imports(configured_ai):
+    """Enable fixture uploads without running an extraction worker."""
+
+
+@given("the WEG has a previous owner and a correction draft")
+def weg_records(world):
+    from tests.bdd.steps.browser_setup import create
+    from tests.bdd.steps.weg_correction_draft_discard import begin_correction
+    weg = world.data["weg"]
+    create(world, "/api/ownership", {
+        "unit_id": weg["u1"], "owner_profile_id": weg["owner_b"],
+        "valid_from": "1998-01-01", "valid_to": "1999-12-31",
+    })
+    response = begin_correction(world)
+    assert response.status_code == 201, world.describe_response()
+    world.data["correction"] = response.json()
+
+
+@given("the work records include a payment and a plan")
+def work_records(world):
+    from tests.bdd.steps.browser_setup import create
+    data = world.data
+    for title in ("Zählerstand prüfen", "Beleg prüfen"):
+        create(world, "/api/tasks", {
+            "property_id": data["property"]["id"], "title": title, "due_date": date.today().isoformat(),
+        })
+    data.update(unit=data["units"][0], person=str(data["people"][0].id))
+    data["payment"] = create(world, "/api/payments", {
+        "bank_account_id": data["account"]["id"], "lease_agreement_id": data["leases"][0]["id"],
+        "tenant_profile_id": data["tenants"][0]["id"], "payment_type": "KALTMIETE", "direction": "IN",
+        "amount": "700.00", "value_date": "2026-06-01", "period_year": 2026, "period_month": 6,
+    })
+    data["plan"] = create(world, "/api/economic-plans", {"property_id": data["register_property"], "plan_year": 2026})
+
+
+@given("the browser administrator has an inbox property and accounting scope")
+def browser_inbox_records(world, seed_data):
+    # The worker fixture uses a different tenant from the signed-in browser.
+    from tests.bdd.steps.inbox import prepare_reviewer
+    prepare_reviewer(world, seed_data["user_a_admin_id"])
+
+
+# Only reviewed, non-mutating openers may be clicked. Repeated names are distinct
+# controls (for example the invitation and protocol editors on a meeting).
+OPENERS = {
+    "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
+    "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
+    "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten"],
+    "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
+    "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
+    "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
+    "/berichte": ["DATEV-Export öffnen"],
+    "/briefe": ["Neue Vorlage"],
+    "/kosten": ["+ Neue Kostenposition"],
+    "/kosten/:entryId": ["Korrektur erstellen"],
+    "/mahnungen": ["+ Neue Mahnung"],
+    "/mandate": ["Neues Mandat"],
+    "/mandate/:mandateId": ["Mandat bearbeiten"],
+    "/objekte": ["CSV-Stammdaten importieren", "+ Neues Objekt", "Bearbeiten"],
+    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten"],
+    "/objekte/:propertyId/einheiten/:unitId": [
+        "Haushalt bearbeiten",
+        "Zähler anlegen",
+        "+ Eigentum",
+        "+ Mietvertrag",
+        "Bearbeiten / beenden",
+        "Miete ändern ab …",
+        "Staffelmiete anlegen",
+        "Indexmiete berechnen",
+        "Mietvertrag erstellen",
+        "Übergabeprotokoll",
+        "Korrigieren",
+        "Eigentum beenden",
+    ],
+    "/offene-posten": ["Mahnlauf öffnen"],
+    "/personen": ["+ Neue Person", "Bearbeiten"],
+    "/personen/:personId": ["Als Dienstleister kennzeichnen"],
+    "/teilungserklaerung/import/:importId/review": ["Übernahme vorbereiten"],
+    "/users": ["Problem melden", "Benutzer bearbeiten", "Passwort zurücksetzen", "Zweiten Faktor zurücksetzen"],
+    "/vermoegensberichte": ["+ Neuer Vermögensbericht"],
+    "/versammlungen": ["+ Neue Versammlung"],
+    "/versammlungen/:meetingId": ["Bearbeiten"],
+    "/weg-abrechnungen": ["+ Neue WEG-Abrechnung"],
+    "/weg-abrechnungen/:draft": [
+        "Korrektur erfassen",
+        "Freigegebene Belege auswählen",
+        "Nachfolger des Wirtschaftsplans prüfen",
+    ],
+    "/wirtschaftsplaene": ["+ Neuer Wirtschaftsplan", "Plan aus Vorjahres-Ist"],
+    "/wirtschaftsplaene/:planId": ["+ Position", "Freigegebene Belege auswählen", "Hausgeld buchen"],
+    "/zahlungen": ["+ Neue Zahlung", "SEPA-Lastschrift öffnen"],
+    "/zahlungen/:paymentId": ["Bearbeiten"],
+}
+
+
+# Navigation, retrieval, immediate mutations and confirmation prompts. Never
+# infer safety from a verb: "Korrektur erstellen" can also write a new record.
+OTHER_CONTROLS = {
+    "/": ["Alle", "Meine Aufgaben", "Fristen"],
+    "/abrechnungen": ["Details"],
+    "/abrechnungen/:runId": ["Aus Zahlungen ableiten", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"],
+    "/altquellen": ["Liste neu laden"],
+    "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden"],
+    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
+    "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
+    "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
+    "/berechtigungen": ["Status und Bestand neu laden"],
+    "/berechtigungen/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
+    "/berechtigungen/bestand": [
+        "Zugriffsmodus erneut laden",
+        "Bestand aktualisieren",
+        "Budgetregel erneut laden",
+        "Neuen Prüfstand erfassen",
+        "Gespeicherte Prüfstände laden",
+    ],
+    "/berechtigungen/pruefungen": ["Liste neu laden", "Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/mahnungen": ["Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/mandate": ["Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/quellen": ["Liste neu laden"],
+    "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
+    "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
+    "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/freigaben-vorbereiten": [
+        "Zugriffsmodus erneut laden",
+        "Bestand aktualisieren",
+        "Budgetregel erneut laden",
+        "Neuen Prüfstand erfassen",
+        "Gespeicherte Prüfstände laden",
+    ],
+    "/gebaeudedaten-rechte/:domainId": ["Widerrufen"],
+    "/kautionen": ["Zahlung erfassen", "Aktualisieren"],
+    "/klaerungsfaelle": ["Fälle aktualisieren"],
+    "/klaerungsfaelle/:caseId": ["Fall aktualisieren", "Abschlussprüfung aktualisieren"],
+    "/kontaktdaten-rechte/:domainId": ["Widerrufen"],
+    "/kosten": ["Details", "CSV herunterladen"],
+    "/kosten/:entryId": ["Ansehen"],
+    "/mahnquarantaene": ["Quarantäne neu laden"],
+    "/mahnungen": ["Details"],
+    "/mahnungen/:dunningId": ["Erneut laden"],
+    "/mandate": ["Öffnen"],
+    "/mandate/:mandateId": ["Öffnen", "Unterlagen neu laden"],
+    "/mandatsquarantaene": ["Quarantäne neu laden"],
+    "/mietkonto": ["Abrufen"],
+    "/objekte": ["Teilungserklärung importieren", "Objekt öffnen"],
+    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen"],
+    "/objekte/:propertyId/einheiten/:unitId": [
+        "Aufgabe anlegen",
+        "Einheit löschen",
+        "Mietvertrag löschen",
+        "Vertragsdokumente anzeigen",
+    ],
+    "/objekte/:propertyId/wissen": ["Verlauf anzeigen"],
+    "/offene-posten": ["Zum Mietkonto", "Offene Posten laden"],
+    "/personen/:personId": [
+        "Person löschen",
+        "Als Eigentümer kennzeichnen",
+        "Löschung beantragen (Art. 17)",
+        "Anonymisieren",
+        "Daten anzeigen (Art. 15)",
+    ],
+    "/posteingang": ["Klärungsfälle öffnen", "Stapel öffnen", "Liste aktualisieren"],
+    "/posteingang/:batchId": ["Original herunterladen", "Belege und Vorschläge ansehen", "Stand aktualisieren"],
+    "/posteingang/belege/:documentRefId": ["Belege aktualisieren"],
+    "/quellenfreigaben": ["Liste neu laden"],
+    "/teilungserklaerung/import/:importId": ["Import starten"],
+    "/teilungserklaerung/import/:importId/review": [
+        "Sichere Vorschläge akzeptieren (1)",
+        "Akzeptieren",
+        "Korrektur speichern",
+        "Klärung anfordern",
+        "Ablehnen",
+    ],
+    "/users": ["Daten exportieren", "Organisation löschen"],
+    "/vermoegensberichte": ["Details"],
+    "/vermoegensberichte/:runId": ["PDF herunterladen"],
+    "/versammlungen": ["Details"],
+    "/versammlungen/:meetingId": [
+        "Versandhistorie neu laden",
+        "In Beschluss-Sammlung",
+        "Einladung als PDF",
+        "Niederschrift-PDF",
+    ],
+    "/weg-abrechnungen": ["Details"],
+    "/weg-abrechnungen/:draft": ["Entwurf löschen", "Aus Zahlenstand übernehmen", "Berechnen", "Finalisieren"],
+    "/weg-abrechnungen/:runId": ["Rücklage des Objekts", "PDF herunterladen"],
+    "/wirtschaftsplaene": ["Details", "Abbrechen"],
+    "/wirtschaftsplaene/:planId": ["Berechnen", "Finalisieren", "PDF herunterladen", "Korrektur erstellen"],
+    "/zahlungen": ["Details", "CSV herunterladen"],
+    "/zahlungen/:paymentId": ["Buchen", "Entwurf verwerfen"],
+    "/zuordnungen/:versionId": ["Zuordnung neu laden"],
+    "/zweiter-faktor": ["Zweiten Faktor einrichten"],
+}
+
+
+DISCLOSURES = {
+    "Mahneinstellungen", "CSV-Kopfzeile anzeigen", "Original identifizieren",
+    "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
+    "Zuordnungen und Freigabekennungen", "Weitere Bereiche", "Übersicht", "Stammdaten",
+    "Kosten & Belege", "Abrechnungen", "WEG", "Versammlungen", "Zahlungen", "Verwaltung",
+    "Persönlich", "Erweitert",
+}
+
+
+async def disclosure_checks(page, checks, selector):
+    failures = []
+    opened = []
+    names = []
+    # DOM order exposes nested summaries after their parent opens.
+    for summary in await page.locator(selector).all():
+        if not await summary.is_visible() or await summary.evaluate("s => s.parentElement.open || !!s.closest('[aria-hidden=true]')"):
+            continue
+        name = (await summary.inner_text()).strip()
+        if name not in DISCLOSURES:
+            failures.append(f"unclassified control {name!r}")
+            continue
+        await summary.click()
+        opened.append(summary)
+        names.append(name)
+    if opened:
+        context = ", ".join(names)
+        failures.extend(f"{context}: {item}" for item in await audit(page, checks))
+        for summary in reversed(opened):
+            await summary.evaluate("s => s.parentElement.open = false")
+    return failures
+
+
+async def opened_checks(page, pattern, checks):
+    # Close the navigation overlay before clicking disclosures in the page beneath it.
+    # The navigation menu uses the same checks as the foundation drawer scenario.
+    failures = await disclosure_checks(page, "font colour radius height apierror textsize", ".app-navigation details > summary")
+    failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
+    buttons = page.get_by_role("button").and_(page.locator("button:enabled, [role=button]:not(:disabled)"))
+    candidates = buttons.or_(page.locator("a.btn")).filter(visible=True)
+    names = await candidates.evaluate_all("""controls => controls
+        .filter(b => !(b.form && b.type === 'submit') && !b.matches('[aria-disabled=true]'))
+        .map(b => b.getAttribute('aria-label') || b.innerText.trim() || b.title)""")
+    actions = []
+    for position, name in enumerate(names):
+        if name in OPENERS.get(pattern, []) or name in {"Passwort ändern", "Kalender öffnen"}:
+            actions.append((name, names[:position].count(name)))
+        elif name in OTHER_CONTROLS.get(pattern, []) or name in {
+            "Abmelden", "Navigation umschalten",
+        }:
+            continue
+        elif pattern == "/objekte/:propertyId" and name.startswith("Eigentümer zuweisen, Einheit "):
+            continue
+        elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
+            continue
+        elif pattern == "/teilungserklaerung/import/:importId/review" and re.match(r"Quelle auf Seite [0-9]+: ", name):
+            continue  # Opens the original PDF in a frame.
+        elif pattern == "/weg-abrechnungen/:runId" and re.match(r"Einheit [0-9]+ · ", name):
+            continue
+        else:
+            failures.append(f"unclassified control {name!r}")
+    for index, (name, occurrence) in enumerate(actions):
+        if index and actions[index - 1][0] not in {"Passwort ändern", "Kalender öffnen"}:
+            await page.reload(wait_until="networkidle")
+        named = page.get_by_role("button", name=name, exact=True).or_(page.get_by_role("link", name=name, exact=True))
+        button = candidates.and_(named).nth(occurrence)
+        assert not await button.evaluate("b => !!b.form && b.type === 'submit'")
+        await button.click()
+        await page.wait_for_load_state("networkidle")
+        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
+        failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
+        if name == "CSV-Stammdaten importieren":
+            csv = (
+                b"kind;key;property_key;name;street;zip_code;city;management_type;number;area;heated_area;usage_type;"
+                b"first_name;last_name;email;phone;company_name\n"
+                b"property;P1;;Beispielobjekt;Musterweg 1;12345;Musterstadt;MIET;;;;;;;;;\n"
+            )
+            await page.get_by_label("CSV-Datei").set_input_files(
+                {"name": "objekte.csv", "mimeType": "text/csv", "buffer": csv},
+            )
+            await page.get_by_role("button", name="Vorschau prüfen").click()
+            await page.get_by_role("checkbox", name="Ich bestätige, dass die geprüften CSV-Zeilen").wait_for()
+            failures.extend(f"Importvorschau: {item}" for item in await audit(page, "overflow"))
+        if name in {"Passwort ändern", "Kalender öffnen"}:
+            await page.keyboard.press("Escape")
+            await page.get_by_role("dialog").wait_for(state="hidden")
+    return failures
+
+
+@then(parsers.parse('the router paths of the "{family}" data pass the design checks "{names}"'))
+@browser_step
+async def route_checks(browser_world, family, names):
+    page = browser_world.page
+    data = browser_world.world.data
+    failures = []
+    # Only the entry gates need special sessions. Keep the seeded admin for work screens.
+    gates = {
+        "/setup": ("setup", {"required": True}),
+        "/zweiter-faktor": ("auth/session", {"second_factor_enrolment_required": True}),
+        "/login": ("auth/session", None),
+        "/signup": ("meta", {"deployment_mode": "hosted"}),
+        "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
+    }
+    paths = dict(FAMILIES[family])
+    required = {
+        "/": ".today-row",
+        "/objekte/:propertyId/einheiten/:unitId": 'button:has-text("Staffelmiete anlegen")',
+        "/weg-abrechnungen/:draft": '.weg-paid-owner input',
+    }
+    if family == "settlement":
+        paths["/abrechnungen"] = None
+        required["/abrechnungen"] = 'td .btn'
+    if family == "asset report":
+        paths["/vermoegensberichte"] = None
+        required["/vermoegensberichte"] = "td .btn"
+    unit = None
+    if family == "weg":
+        weg = data["weg"]
+        unit = f"/objekte/{weg['property']}/einheiten/{weg['u1']}"
+        paths["/weg-abrechnungen"] = None
+        paths[unit] = None
+        required[unit] = 'td button:has-text("Eigentum beenden")'
+        paths["/weg-abrechnungen/:draft"] = "correction"
+    if family == "work":
+        paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
+        paths.update(dict.fromkeys(EXEMPT))
+    for pattern, key in paths.items():
+        path = pattern
+        if key:
+            record = data[key]
+            identifier = record["id"] if isinstance(record, dict) else record
+            if ":unitId" in path:
+                path = path.replace(":propertyId", data["property"]["id"])
+            path = re.sub(r":\w+", str(identifier), path)
+        elif pattern in EXEMPT:
+            path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
+        if pattern in gates:
+            endpoint, body = gates[pattern]
+            await page.route(f"**/api/{endpoint}", lambda route: route.fulfill(
+                status=200 if body else 401, json=body or {},
+            ))
+        try:
+            await browser_world.visit(path)
+            await page.wait_for_load_state("networkidle")
+            await page.locator(".app-topbar, main h1").first.wait_for()
+            public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
+            checks = names if public else names + " frame"
+            if pattern in EXEMPT:
+                message = await page.locator(".app-main").inner_text()
+                if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):
+                    failures.append(f"{pattern}: missing not-found state")
+            elif pattern == "/meldungen":
+                # A loaded notification list has only plain links or an explicit empty state.
+                await expect(page.locator(".app-main .meldung-row").first.or_(
+                    page.get_by_text("Keine Meldungen vorhanden.", exact=True),
+                )).to_be_visible()
+            else:
+                checks += " loaded"
+            if pattern in required:
+                await expect(page.locator(required[pattern]).first).to_be_visible()
+            if family == "weg" and pattern == unit:
+                await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
+            failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
+            route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern
+            failures.extend(f"{pattern}: {item}" for item in await opened_checks(page, route, checks))
+        finally:
+            if pattern in gates:
+                await page.unroute(f"**/api/{endpoint}")
+    assert not failures, "\n".join(failures)

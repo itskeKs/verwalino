@@ -145,9 +145,9 @@ export function AssetReportDetailPage() {
   function itemEditor(items: AssetItemIn[], set: (v: AssetItemIn[]) => void, title: string) {
     return (
       <div style={{ marginTop: "1rem" }}>
-        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{title} <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>(Verwalter-Angabe)</span></h3>
+        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{title} <span style={{ fontSize: "14px", color: "var(--text-muted)" }}>(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
-          <div key={idx} style={{ display: "flex", gap: "0.5rem", marginBottom: "0.4rem", flexWrap: "wrap" }}>
+          <div className="actions" key={idx} style={{ marginBottom: "0.4rem" }}>
             <input type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
             <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} style={{ maxWidth: "140px" }}
@@ -172,7 +172,7 @@ export function AssetReportDetailPage() {
       </p>
       <h1 style={{ marginTop: 0 }}>
         Vermögensbericht{" "}
-        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
+        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
           {STATUS_LABELS[run.status] ?? run.status}
         </span>
       </h1>
@@ -188,7 +188,7 @@ export function AssetReportDetailPage() {
       {isFinalized && (
         <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
           <strong>GoBD:</strong> Finalisiert und unveränderbar.
-          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
+          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
         </div>
       )}
 
@@ -209,7 +209,7 @@ export function AssetReportDetailPage() {
       {isDraft && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Vermögenswerte erfassen</h2>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)" }}>
             Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Der Anfangsbestand kann im ersten Rücklagenjahr mit Begründung importiert werden. Bitte prüfen Sie alle Kontostände zum Stichtag.
             Forderungen/Verbindlichkeiten sind manuelle Verwalter-Angaben (kein Buchungssaldo).
           </p>
@@ -273,7 +273,7 @@ export function AssetReportDetailPage() {
                         {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]
                           ? <span style={{ color: "var(--text-muted)" }}> — {l.label}</span> : null}
-                        {note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{note}</div> : null}
+                        {note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{note}</div> : null}
                       </td>
                       <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.amount))}</td>
                     </tr>

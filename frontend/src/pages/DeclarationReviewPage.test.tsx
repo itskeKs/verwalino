@@ -214,8 +214,9 @@ describe("Teilungserklärung review", () => {
     mockReviewData();
     renderReview();
 
-    await screen.findByRole("button", { name: /quelle auf seite 5: teilungserklärung watelerstraße/i });
-    fireEvent.click(screen.getByRole("button", { name: /quelle auf seite 5/i }));
+    const source = await screen.findByRole("button", { name: /quelle auf seite 5: teilungserklärung watelerstraße/i });
+    expect(source.parentElement).toHaveClass("actions");
+    fireEvent.click(source);
 
     expect(screen.getByTitle("Originalquelle: Teilungserklärung Watelerstraße")).toHaveAttribute(
       "src", "/api/declaration-imports/import-1/documents/document-1/content#page=5",

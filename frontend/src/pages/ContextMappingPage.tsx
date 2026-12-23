@@ -54,10 +54,10 @@ function MappingDetail({ versionId }: { versionId: string }) {
       {view.current.state === 'active' && !view.master_current && <p>Die aktuellen Stammdaten unterstützen die Wiederverwendung nicht mehr.</p>}
       {view.can_prepare && (view.current.state === 'active' || submitted) && <>
         <fieldset className="space-y-3" disabled={blocked || submitted}>
-          <label className="block">Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
+          <label>Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
           <label className="flex items-start gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
         </fieldset>
-        <button className="btn btn--wrap" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
+        <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
       </>}
     </section>}
   </main>;

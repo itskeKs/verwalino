@@ -1,0 +1,46 @@
+{
+  "css": [
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": "@media (max-width: 680px)",
+      "check": "width",
+      "reason": "Stack the correction form and rows."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".settlement-journey :is(.data-table, .info-table)",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".settlement-journey :is(.data-table, .info-table) :is(tbody, tr, td)",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".settlement-journey .data-table:not(.settlement-summary-table) td[data-label]::before",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".settlement-journey .settlement-summary-table tr",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".correction-group :is(table, tbody, tr, td)",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".correction-group td::before",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    }
+  ]
+}

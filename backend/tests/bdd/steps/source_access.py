@@ -58,7 +58,7 @@ def reviewed_property(world, source_staff_client):
     source = next(item for item in pending if item["document_id"] == document["id"])
     preview = world.look(admin, f"/api/property-source-admission-reviews/originals/{document['id']}/content")
     assert preview.status_code == 200 and preview.content == pdf
-    create(world, "/api/property-source-admission-reviews", {
+    world.data["source_review"] = create(world, "/api/property-source-admission-reviews", {
         "document_id": document["id"], "import_id": draft["id"], "draft_revision": source["draft_revision"],
         "content_sha256": source["content_sha256"], "reason": "Original and destination reviewed",
     }, keyed=True)

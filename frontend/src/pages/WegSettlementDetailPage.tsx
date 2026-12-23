@@ -519,13 +519,21 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {run.lines.length === 0 ? (
         <p className="empty-hint">{canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."}</p>
       ) : (<div className="weg-review" data-selected={!!selected}>
-        <section className="card weg-unit-list" aria-label="Einzelabrechnungen">
+        <section className="card weg-unit-list actions" aria-label="Einzelabrechnungen">
           <h2>Einzelabrechnungen</h2>
           {selections.map(item => {
             const key = wegSelectionKey(item);
-            return <button key={key} ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }} className="btn" aria-pressed={key === selectionKey} onClick={() => choose(key)}>
-              <span className="min-w-0 weg-user-text">{item.unit && `Einheit ${item.unit} · `}{ownerName(item.ownerId === "—" ? null : item.ownerId)}</span>
-            </button>;
+            const name = ownerName(item.ownerId === "—" ? null : item.ownerId);
+            const unit = item.unit ? `Einheit ${item.unit}` : null;
+            return <div key={key} className="min-w-0">
+              {item.ownerId !== "—" && <div className="weg-user-text">{name}</div>}
+              <div className="actions">
+                <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
+                  className="btn" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
+                  {unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}
+                </button>
+              </div>
+            </div>;
           })}
         </section>
         <div className="min-w-0">
@@ -571,12 +579,16 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               </div>
             ))}
             {!ownerBearsNoCost(oid) && <div className="weg-cost-evidence">
-            {selected && <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>}
+            {selected && <div className="actions">
+              <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>
+            </div>}
             {(!selected || evidence) && <>
               {selected && <>
                 <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung{ownerScope}</h4>
                 <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : oid === "—" ? "Gespeicherte Positionen der Rücklage." : "Gespeicherte Positionen"}</p>
-                <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
+                <div className="actions">
+                  <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
+                </div>
               </>}
               <div className="overflow-x-auto">
               <table className="data-table weg-statement-table">
@@ -589,7 +601,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                       <tr key={l.id} style={isSummary ? { fontWeight: isSpitze ? 700 : 600 } : undefined}>
                         <td data-label="Position">
                           {LINE_LABELS[l.line_type] ?? l.label}
-                          {l.note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}
+                          {l.note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}
                         </td>
                         <td data-label="Schlüssel">{l.distribution_key || "—"}</td>
                         <td data-label="Gesamt" className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
@@ -612,7 +624,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {isFinalized && (
         <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
           <strong>GoBD:</strong> Finalisiert und unveränderbar.
-          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
+          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
         </div>
       )}
 
@@ -662,7 +674,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
-            <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
+            <button className="btn btn--primary" disabled={busy} onClick={handleFinalize}>
               Finalisieren
             </button>
           </div>

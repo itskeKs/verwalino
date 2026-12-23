@@ -59,7 +59,7 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
       {view.options.map((option, index) => <div className="space-y-2" key={`${option.kind}:${option.value}:${index}`}>
         <p className="break-words">{option.kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'} · Seite {option.page_number}: „{option.quotation}“</p>
         {option.current && <a className="block underline" href={`/zuordnungen/${option.current.id}`}>Gespeicherte Version {option.current.revision_number} öffnen ({option.current.state === 'active' ? 'aktiv' : 'widerrufen'})</a>}
-        <button className="btn btn--wrap" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
+        <button className="btn" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
       </div>)}
     </>}
     {draft && authorized && <>
@@ -72,7 +72,7 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
         <label className="block">Begründung der wiederverwendbaren Zuordnung<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value, consent: false })} /></label>
         <label className="flex items-start gap-2"><input type="checkbox" checked={draft.consent} onChange={e => setDraft({ ...draft, consent: e.target.checked })} />Kennung, Ziel und Zeitraum geprüft. Berechtigte Personen dieses Objekts dürfen diese Zuordnung als Hinweis wiederverwenden.</label>
       </fieldset>
-      <button className="btn btn--wrap" disabled={blocked || (!submitted && (stale || !view?.can_activate || !draft.start || !draft.end || draft.start > draft.end || !draft.reason.trim() || !draft.consent))} onClick={() => void save()}>{submitted ? 'Dieselbe Zuordnung erneut speichern' : 'Zuordnung zur Wiederverwendung speichern'}</button>
+      <button className="btn" disabled={blocked || (!submitted && (stale || !view?.can_activate || !draft.start || !draft.end || draft.start > draft.end || !draft.reason.trim() || !draft.consent))} onClick={() => void save()}>{submitted ? 'Dieselbe Zuordnung erneut speichern' : 'Zuordnung zur Wiederverwendung speichern'}</button>
     </>}
   </section>;
 }

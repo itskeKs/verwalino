@@ -168,7 +168,7 @@ async def check_selector(browser):
             const halo = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
             return {left: rect.left - halo, right: rect.right + halo,
                 panelLeft: panel.left, panelRight: panel.right,
-                visible: style.outlineStyle !== 'none' && halo > 0};
+                visible: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 3};
         }''')
         measurements.append(f'{screen} {page.viewport_size["width"]} {state}: {geometry}; focus={focus}')
         if geometry['scroll'] > geometry['client'] or geometry['outside']:

@@ -100,7 +100,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
       <label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
       <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
       {error && <p className="error-text" role="alert">{error}</p>}
-      <div className="declaration-decision-actions">
+      <div className="actions declaration-decision-actions">
         <button type="button" className="btn btn--primary" disabled={decisionLock.pending} onClick={() => void submit("ACCEPTED")}>Akzeptieren</button>
         <button type="button" className="btn" disabled={decisionLock.pending} onClick={() => void submit("CORRECTED")}>Korrektur speichern</button>
         <button type="button" className="btn" disabled={decisionLock.pending} onClick={() => void submit("NEEDS_CLARIFICATION")}>Klärung anfordern</button>

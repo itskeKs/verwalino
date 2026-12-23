@@ -25,14 +25,16 @@ export function EvidenceViewer({ importId, evidence, documentTitles }: EvidenceV
           const title = documentTitles.get(item.document_id) ?? item.document_id;
           return (
             <li key={item.id}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setSelected(item)}
-                aria-label={`Quelle auf Seite ${item.pdf_page}: ${title}`}
-              >
-                {title}, Seite {item.pdf_page}
-              </button>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSelected(item)}
+                  aria-label={`Quelle auf Seite ${item.pdf_page}: ${title}`}
+                >
+                  {title}, Seite {item.pdf_page}
+                </button>
+              </div>
               <p>{item.quote}</p>
             </li>
           );

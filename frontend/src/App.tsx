@@ -88,6 +88,15 @@ function PermissionRedirect({ to, parameter }: { to: string; parameter: "scopeId
   return <Navigate to={`${to}/${encodeURIComponent(params[parameter] ?? "")}`} replace />;
 }
 
+function LoadingScreen() {
+  return <main className="public-auth">
+    <div>
+      <div className="public-auth-wordmark">Verwalino</div>
+      <p role="status">Lade…</p>
+    </div>
+  </main>;
+}
+
 function PublicAuthRoutes() {
   const deployment = useDeploymentMode();
   const location = useLocation();
@@ -96,7 +105,7 @@ function PublicAuthRoutes() {
   // "Abmelden" or an ended session) the address returns to the sign-in at "/".
   if (location.pathname === "/zweiter-faktor") return <Navigate to="/" replace />;
 
-  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade…</main>;
+  if (deployment.mode === null && !deployment.error) return <LoadingScreen />;
 
   if (location.pathname === "/signup" || location.pathname === "/signup/confirm") {
     if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
@@ -118,9 +127,7 @@ export function AppRoutes() {
   const setupRequired = !setup.error ? setup.required : false;
 
   if (loading || setupRequired === null) {
-    return (
-      <div style={{ padding: "2rem", textAlign: "center" }}>Lade…</div>
-    );
+    return <LoadingScreen />;
   }
 
   if (setupRequired) {

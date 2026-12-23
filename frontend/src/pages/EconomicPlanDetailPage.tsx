@@ -273,7 +273,7 @@ export function EconomicPlanDetailPage() {
       </p>
       <h1 style={{ marginTop: 0 }}>
         Wirtschaftsplan {plan.plan_year}{" "}
-        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
+        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
           {STATUS_LABELS[plan.status] ?? plan.status}
         </span>
       </h1>
@@ -290,7 +290,7 @@ export function EconomicPlanDetailPage() {
         <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
           <strong>GoBD:</strong> Finalisiert und unveränderbar. Änderungen nur als Korrektur.
           {plan.snapshot_sha256 && (
-            <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>Snapshot SHA-256: <code className="break-all">{plan.snapshot_sha256}</code></div>
+            <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code className="break-all">{plan.snapshot_sha256}</code></div>
           )}
         </div>
       )}
@@ -316,8 +316,8 @@ export function EconomicPlanDetailPage() {
       {isDraft && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Geplante Kosten</h2>
-          <div className="max-sm:-mx-[1.4rem] max-sm:[&_tr>*:first-child]:pl-2" style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <div className="max-sm:-mx-4 max-sm:[&_tr>*:first-child]:pl-2" style={{ overflowX: "auto" }}>
+            <table className="data-table pinned-actions">
               <thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Geplant (Jahr)</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r, idx) => (
@@ -374,7 +374,7 @@ export function EconomicPlanDetailPage() {
       )}
 
       {isFinalized && !plan.superseded_by_id && (
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
+        <div className="actions" style={{ marginBottom: "1.5rem" }}>
           <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
           <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
         </div>
@@ -424,7 +424,7 @@ export function EconomicPlanDetailPage() {
               <tbody>
                 {costLines.map((l) => (
                   <tr key={l.id}>
-                    <td className="whitespace-normal">{l.label}{l.note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}</td>
+                    <td className="whitespace-normal">{l.label}{l.note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}</td>
                     <td>{l.distribution_key ?? "—"}</td>
                     <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
                   </tr>

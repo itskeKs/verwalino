@@ -1,0 +1,16 @@
+{
+  "css": [
+    {
+      "file": "index.css",
+      "selector": "@media (max-width: 560px)",
+      "check": "width",
+      "reason": "Keep recovery codes readable in one column."
+    },
+    {
+      "file": "components/PublicAuthLayout.css",
+      "selector": "@media (max-width: 389px)",
+      "check": "width",
+      "reason": "Fit public headings on narrow phones."
+    }
+  ]
+}

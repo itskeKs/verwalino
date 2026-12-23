@@ -270,10 +270,10 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                               {!row.booked && !row.draft && !unknown && (
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
-                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "0.9rem" }}
+                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "14px" }}
                                     onChange={e => update(key, { amount: e.target.value })} />
                                   <DateField aria-label={`Wertstellung ${label}`} value={entry.value_date}
-                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "9.25rem", fontSize: "0.9rem" }}
+                                    aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "9.25rem", fontSize: "14px" }}
                                     onChange={e => update(key, { value_date: e.target.value })} />
                                 </div>
                               )}

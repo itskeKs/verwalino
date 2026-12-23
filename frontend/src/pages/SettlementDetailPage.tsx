@@ -769,7 +769,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       {ln.cost_category_code && (
                         <div
                           style={{
-                            fontSize: "0.78rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                           }}
                         >
@@ -779,7 +779,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       {ln.note && (
                         <div
                           style={{
-                            fontSize: "0.78rem",
+                            fontSize: "14px",
                             color: "var(--text-muted)",
                             fontStyle: "italic",
                           }}
@@ -884,7 +884,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
         {needsConsumption(genericEntries) && consumptionLoading && <p>Zählerbasis wird geladen …</p>}
         <p
           style={{
-            fontSize: "0.85rem",
+            fontSize: "14px",
             color: "var(--text-muted)",
             marginBottom: "0.75rem",
           }}
@@ -1058,7 +1058,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           Betriebskostenabrechnung{" "}
           <span
             className={`badge ${STATUS_CSS[run.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[run.status] ?? run.status}
           </span>
@@ -1085,7 +1085,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           unveränderbar. Änderungen sind nur als Korrekturabrechnung
           (Storno/Neu) möglich.
           {run.snapshot_sha256 && (
-            <div style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>
+            <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>
               Snapshot SHA-256:{" "}
               <code title={run.snapshot_sha256}>
                 {run.snapshot_sha256}
@@ -1134,7 +1134,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 </span>
                 <span
                   style={{
-                    fontSize: "0.78rem",
+                    fontSize: "14px",
                     color: "var(--text-muted)",
                     marginLeft: "0.5rem",
                   }}
@@ -1142,24 +1142,22 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   ({run.advance_payments_source})
                 </span>
                 {isDraft && canWrite && !editingAdvance && (
-                  <>
+                  <div className="actions">
                     <button
                       className="btn btn--small"
-                      style={{ marginLeft: "0.5rem" }}
                       onClick={() => { setAdvanceErrors({ operating: false, heating: false }); setEditingAdvance(true); }}
                     >
                       Ändern
                     </button>
                     <button
                       className="btn btn--small"
-                      style={{ marginLeft: "0.25rem" }}
                       onClick={handleDeriveAdvance}
                       disabled={actionLoading}
                       title="Beide Vorauszahlungssummen aus erfassten NK- und HK-Zahlungen ableiten"
                     >
                       Aus Zahlungen ableiten
                     </button>
-                  </>
+                  </div>
                 )}
               </td>
             </tr>
@@ -1290,16 +1288,11 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {run.status === "draft" && canWrite && <FinancialCoverageReview kind="settlement" subjectId={run.id} values={{ advance_payments_total: run.advance_payments_total, advance_payments_source: run.advance_payments_source, heating_advance_payments_total: run.heating_advance_payments_total, heating_advance_payments_source: run.heating_advance_payments_source }} />}
       {/* Action buttons; a refusal shows up here, where the click was made, not at the top of a long page. */}
-      <div
+      <div className="actions"
         role="group"
         aria-label="Abrechnung bearbeiten"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isDraft && canWrite && <p id="settlement-finalize-note" className="settlement-finalize-note">Berechnen speichert die Berechnung im Entwurf. Vorschau zeigt eine ungespeicherte Berechnung. {FINALIZATION_NOTICE}</p>}
         {actionError && (
           <div

@@ -364,7 +364,7 @@ export function DunningNoticeDetailPage() {
           {LEVEL_LABELS[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[notice.status] ?? notice.status}
           </span>
@@ -398,7 +398,7 @@ export function DunningNoticeDetailPage() {
           <strong>GoBD:</strong> Diese Mahnung ist ausgestellt und unveränderbar.
           Die gespeicherten Inhalte dürfen nicht nachträglich geändert werden. Die Ausstellung allein ist kein Zustellnachweis.
           {notice.issued_at && (
-            <div style={{ marginTop: "0.25rem", fontSize: "0.82rem" }}>
+            <div style={{ marginTop: "0.25rem", fontSize: "14px" }}>
               Ausgestellt am: {issuedAt}
             </div>
           )}
@@ -648,14 +648,9 @@ export function DunningNoticeDetailPage() {
       {isDraft && canWrite && grants?.failed && <p role="alert" className="error-text">Berechtigungen konnten nicht vollständig geprüft werden. Laden Sie die Seite erneut.</p>}
       {isDraft && !canIssue && !canDiscard && (!canWrite || (grants && !grants.failed)) && <p className="muted">Sie können diesen Entwurf einsehen.</p>}
       {/* Action buttons */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {canIssue && (
             <button
               className="btn btn--primary"

@@ -11,6 +11,10 @@ export class ApiError extends Error {
   /** Structured error body (FastAPI `detail` object), when the API sent one. */
   payload?: unknown;
 
+  override toString() {
+    return this.message;
+  }
+
   constructor(status: number, message: string, code?: string, technicalDetails?: string, payload?: unknown) {
     super(message);
     this.name = "ApiError";
@@ -24,7 +28,11 @@ export class ApiError extends Error {
 // Track explicit API details separately from HTTP status text without changing ApiError.
 const errorsWithDetail = new WeakSet<ApiError>();
 
+// A lost reply is not an HTTP refusal. Preserve the rejection for retry decisions.
+const networkFailures = new WeakSet<object>();
+
 export function errorMessage(error: unknown, serverFallback?: string): string {
+  if (error instanceof Error && networkFailures.has(error)) return "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
   if (serverFallback && error instanceof ApiError && error.status >= 500 && !errorsWithDetail.has(error)) return serverFallback;
   return error instanceof Error ? error.message : String(error);
 }
@@ -92,14 +100,20 @@ async function request<T>(
   options: RequestInit = {},
   responseType: "json" | "blob" | "download" = "json",
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name !== "AbortError" && !options.signal?.aborted) networkFailures.add(error);
+    throw error;
+  }
 
   if (!res.ok) throw await responseError(res);
 

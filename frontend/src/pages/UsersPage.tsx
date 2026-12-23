@@ -205,8 +205,10 @@ function PendingInvitations({ reloadToken }: { reloadToken: number }) {
         <td>{invitation.email}</td>
         <td>{roles.find(option => option.value === invitation.role)?.label ?? invitation.role}</td>
         <td>{formatDateTime(invitation.expires_at)}</td>
-        <td><button type="button" onClick={() => void resend(invitation)}>Erneut senden</button>
-          <button type="button" onClick={() => void revoke(invitation)}>Widerrufen</button></td>
+        <td><div className="actions">
+          <button type="button" onClick={() => void resend(invitation)}>Erneut senden</button>
+            <button type="button" onClick={() => void revoke(invitation)}>Widerrufen</button>
+        </div></td>
       </tr>)}</tbody>
     </table>}
   </div>;
@@ -302,8 +304,10 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
             <p>12 bis 128 Zeichen. Das Passwort wird nicht angezeigt oder automatisch zugestellt.</p>
             {self && <p>Das Zurücksetzen des eigenen Passworts beendet die aktuelle Sitzung. Danach ist eine erneute Anmeldung erforderlich.</p>}
           </>}
-          <button type="submit" disabled={saving || !valid}>{mode === "edit" ? "Änderungen speichern" : "Passwort zurücksetzen"}</button>
-          <button type="button" disabled={saving} onClick={close}>Abbrechen</button>
+          <div className="actions">
+            <button type="submit" disabled={saving || !valid}>{mode === "edit" ? "Änderungen speichern" : "Passwort zurücksetzen"}</button>
+            <button type="button" disabled={saving} onClick={close}>Abbrechen</button>
+          </div>
         </fieldset>
       </form>
     </DialogContent>
@@ -351,7 +355,7 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
         {!user.is_active && <span className="mt-2 block">Das Konto von {user.display_name || user.email} ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</span>}
       </DialogDescription>
       {error && <p role="alert" className="error-text">{error}</p>}
-      <DialogFooter className="gap-2 sm:gap-0">
+      <DialogFooter>
         <Button variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
         <Button disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
       </DialogFooter>
@@ -441,14 +445,16 @@ function UserAdministration({ actorId }: { actorId: string }) {
     {page.error && <p className="error-text">{page.error}</p>}
     {notice && <p role="status">{notice}</p>}
     {page.loading && page.items.length === 0 ? <p>Lade…</p> : <div className="card paged-table">
-      <table className="data-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
+      <table className="data-table action-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
-          <td>{user.display_name || "—"}</td><td>{user.email}</td>
-          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
-          <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
-          <td><button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
-            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>
-            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset-second-factor" }); }}>Zweiten Faktor zurücksetzen</button></td>
+          <td data-label="Name">{user.display_name || "—"}</td><td data-label="E-Mail">{user.email}</td>
+          <td data-label="Rolle">{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
+          <td data-label="Status">{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
+          <td><div className="actions">
+            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
+              <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>
+              <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset-second-factor" }); }}>Zweiten Faktor zurücksetzen</button>
+          </div></td>
         </tr>)}</tbody>
       </table>
       {page.items.length === 0 && <p>Keine Benutzer gefunden.</p>}
@@ -474,5 +480,5 @@ export function UsersPage() {
   }, [hash, ownerAdmin]);
 
   return <div className="paged-list"><h1>Benutzer</h1>{session?.role === "OWNER_ADMIN"
-    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>}</div>;
+    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p className="mb-4"><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>}</div>;
 }

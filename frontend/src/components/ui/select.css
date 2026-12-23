@@ -73,21 +73,10 @@ td > .ui-select {
   border-color: hsl(var(--destructive));
 }
 
-/* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
-.ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
-  outline: 3px solid hsl(var(--ring));
-  outline-offset: 2px;
-}
-
-/* Without a top layer, a transformed dialog would establish the fixed list's
-   containing block and clip it. Center the same dialog without a transform. */
-[role="dialog"]:not(.ui-date-calendar):has(:is(.ui-select-list, .ui-date-calendar):not([popover])) {
-  inset: 0;
-  margin: auto;
-  height: fit-content;
-  transform: none;
-  translate: none;
-  transition-property: none;
+/* Scripted focus can follow either pointer or keyboard input. */
+.ui-select > button.ui-select-trigger:focus {
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
 }
 
 .ui-select-list {
@@ -102,11 +91,11 @@ td > .ui-select {
   overflow-x: hidden;
   overscroll-behavior: contain;
   border: 1px solid hsl(var(--ui-input));
-  border-radius: calc(var(--radius) - 4px);
+  border-radius: 0;
   padding: 0;
-  background: hsl(var(--card));
-  color: hsl(var(--foreground));
-  box-shadow: 0 6px 12px hsl(var(--foreground) / .16);
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 6px 12px hsl(var(--popover-foreground) / .16);
   font: inherit;
   font-weight: 400;
   pointer-events: auto;
@@ -117,7 +106,7 @@ td > .ui-select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 42px;
+  min-height: 44px;
   padding-block: .6rem;
   padding-inline: var(--select-padding-start) var(--select-padding-end);
   cursor: pointer;
@@ -148,12 +137,6 @@ td > .ui-select {
   background: hsl(var(--accent));
 }
 
-.today .ui-select > button.ui-select-trigger:not(:disabled):hover,
-.today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
-.today .ui-select-option[data-active="true"] {
-  background: var(--today-selection);
-}
-
 .ui-select-option[aria-disabled="true"] {
   color: hsl(var(--muted-foreground));
   cursor: not-allowed;
@@ -162,12 +145,12 @@ td > .ui-select {
 /* A list that scrolls says so at rest: its own scrollbar is always drawn, in the field's boundary colour. */
 .ui-select-list::-webkit-scrollbar { width: 10px; }
 .ui-select-list::-webkit-scrollbar-thumb {
-  border: 3px solid hsl(var(--card));
-  border-radius: 5px;
+  border: 3px solid hsl(var(--popover));
+  border-radius: 0;
   background: hsl(var(--ui-input));
 }
 @supports not selector(::-webkit-scrollbar) {
-  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--card)); }
+  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--popover)); }
 }
 
 .ui-select-group {
@@ -184,27 +167,13 @@ td > .ui-select {
   font-weight: 600;
 }
 
-@media (pointer: coarse) {
-  .ui-select-option {
-    min-height: 44px;
-  }
-}
-
 /* Full-width fields may shrink below the longest option in a grid. */
 .select-tight, .select-padded, .select-small { grid-template-columns: minmax(0, 1fr); }
-.select-small > :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { height: 2.5rem; }
+.select-small > :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { height: 44px; }
 
 /* Phone filters fill their row. The Costs list keeps its two filters together. */
-@media (max-width: 767px) {
+@media (max-width: 899.98px) {
   .compact-filter { flex: 1 1 100%; }
   .cost-entry-filters .compact-filter { flex: 1 1 min(100%, 10rem); }
-  .planned-cost-category.ui-select { min-width: 0; width: calc(100vw - 3.5rem); max-width: none; }
-}
-
-@media (min-width: 768px) {
-  .compact-filter { font-size: .82rem; }
-}
-
-@media (min-width: 768px) and (pointer: fine) {
-  .compact-filter > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 42px; }
+  .planned-cost-category.ui-select { min-width: 0; width: calc(100vw - 104px); max-width: none; }
 }
