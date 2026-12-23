@@ -327,9 +327,11 @@ export function PaymentsPage() {
         </button>
       </div>
 
-      <button type="button" className="btn" aria-expanded={showSepa} aria-controls="payments-sepa" onClick={() => setShowSepa(value => !value)}>
-        {showSepa ? "SEPA-Lastschrift schließen" : "SEPA-Lastschrift öffnen"}
-      </button>
+      <div className="actions">
+        <button type="button" className="btn" aria-expanded={showSepa} aria-controls="payments-sepa" onClick={() => setShowSepa(value => !value)}>
+          {showSepa ? "SEPA-Lastschrift schließen" : "SEPA-Lastschrift öffnen"}
+        </button>
+      </div>
       {showSepa && <div id="payments-sepa"><SepaExport bankAccounts={bankAccounts} properties={properties} /></div>}
 
       {/* Filters */}
@@ -381,7 +383,9 @@ export function PaymentsPage() {
         </Select>
       </div>
 
-      <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      <div className="actions">
+        <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      </div>
       {downloading && <p>CSV wird geladen…</p>}
       {downloadError && <p role="alert" className="error-text">{downloadError} Bitte CSV herunterladen erneut versuchen.</p>}
       {error && <p role="alert" className="error-text">{error} <button type="button" onClick={reload}>Liste erneut laden</button></p>}

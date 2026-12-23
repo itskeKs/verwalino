@@ -119,7 +119,7 @@ export function PropertyKnowledgePage() {
         <header><div><h2>Originalquelle</h2><p>{selectedSource.document_title}{selectedSource.section ? ` · ${selectedSource.section}` : ""}{selectedSource.printed_page ? ` · gedruckte Seite ${selectedSource.printed_page}` : ""}</p></div><button ref={viewerCloseButton} type="button" className="btn" onClick={closeSource}>Schließen</button></header>
         <p>{selectedSource.quote}</p>
         {viewerError && <p className="error-text" role="alert">Das PDF konnte nicht geladen werden. Die Quellenangaben bleiben verfügbar.</p>}
-        <div className="knowledge-viewer-actions"><button type="button" className="btn btn--small" onClick={() => { setViewerError(false); setViewerKey((value) => value + 1); }}>PDF neu laden</button><a className="btn btn--small" href={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} target="_blank" rel="noreferrer">PDF separat öffnen</a></div>
+        <div className="actions knowledge-viewer-actions"><button type="button" className="btn btn--small" onClick={() => { setViewerError(false); setViewerKey((value) => value + 1); }}>PDF neu laden</button><a className="btn btn--small" href={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} target="_blank" rel="noreferrer">PDF separat öffnen</a></div>
         <iframe key={viewerKey} title={`Originalquelle: ${selectedSource.document_title}`} src={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} onError={() => setViewerError(true)} onErrorCapture={() => setViewerError(true)} />
     </dialog>}
   </div>;

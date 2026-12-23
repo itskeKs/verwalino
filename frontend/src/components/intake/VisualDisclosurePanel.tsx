@@ -70,8 +70,10 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
       {loading && <p role="status">Prüfe aktuellen Freigabestand…</p>}
       {alreadyPublished && <p>Dieser Auszug ist für den gewählten Bereich bereits freigegeben.</p>}
       {!canPublish && <p>Neue Freigaben sind mit den aktuellen Quellrechten nicht möglich. Bestehende Freigaben können Sie unten prüfen.</p>}
-      {canPublish && <button className="btn" disabled={sending || withdrawPending || (!pending && (!valid || loading))} onClick={() => void publish()}>{pending ? 'Dieselbe Freigabe erneut senden' : 'Geprüften Auszug freigeben'}</button>}
-      <button className="btn" disabled={sending || withdrawPending} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Freigabegrundlage neu prüfen</button>
+      <div className="actions">
+        {canPublish && <button className="btn" disabled={sending || withdrawPending || (!pending && (!valid || loading))} onClick={() => void publish()}>{pending ? 'Dieselbe Freigabe erneut senden' : 'Geprüften Auszug freigeben'}</button>}
+        <button className="btn" disabled={sending || withdrawPending} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Freigabegrundlage neu prüfen</button>
+      </div>
       {error && <p role="alert" className="error-text">{error}</p>}
       {receipt && <p role="status">Freigabebefehl gespeichert. {receipt.current.available ? 'Dieser Auszug ist derzeit freigegeben.' : 'Die gespeicherte Bestätigung ist historisch; diese Freigabe ist derzeit nicht abrufbar.'}</p>}
     </> : <p>Die privaten Auszugsdaten sind derzeit nicht verfügbar. Ausgehende Freigaben können Sie über die Übersicht prüfen und gegebenenfalls widerrufen.</p>}

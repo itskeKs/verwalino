@@ -134,7 +134,7 @@ const Calendar = forwardRef<HTMLSpanElement, CalendarProps>(function Calendar({
     popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
     className="ui-date-calendar" onKeyDown={handleKey}
     onClick={event => event.preventDefault()} onInput={event => event.stopPropagation()} onChange={event => event.stopPropagation()}>
-    <span className="ui-date-header">
+    <span className="actions ui-date-header">
       <button type="button" className="ui-date-nav" aria-label="Vorheriger Monat"
         disabled={active.slice(0, 7) === min.slice(0, 7)} onClick={() => navigate(moveMonths(active, -1))}><ChevronLeft size="1em" /></button>
       <Select aria-label="Monat" value={String(month)} onChange={event => navigate(moveMonths(active, Number(event.target.value) - month))}>

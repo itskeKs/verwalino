@@ -335,7 +335,7 @@ export function WorkOverview({
               )}
             </header>
             <div className="today-controls">
-              <div className="today-filters" role="group" aria-label="Vorgänge filtern">
+              <div className="today-filters actions" role="group" aria-label="Vorgänge filtern">
                 {FILTERS.filter(item => item.id !== "mine" || userId).map(item => (
                   <button type="button" className="today-filter" key={item.id} aria-pressed={filter === item.id} disabled={pending} onClick={() => {
                     setFilter(item.id);
@@ -407,7 +407,7 @@ export function WorkOverview({
               ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
               : <p className="today-list-message">Finanzielle Fristen sind derzeit nicht verfügbar.</p>)}
             {filter !== "deadline" && (
-              <div className="today-pagination">
+              <div className="actions today-pagination">
                 {query && partial && <p>Weitere Aufgaben können durchsucht werden.</p>}
                 {compactEmpty && <p className="today-empty-message" role="status">{emptyMessage}</p>}
                 {showPrevious && <button className="btn" type="button" onClick={() => changePage(Math.max(0, offset - PAGE_SIZE * batchSize), "previous")} disabled={pending || waiting}>Vorherige Aufgaben</button>}

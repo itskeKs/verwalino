@@ -67,7 +67,9 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
   return <section className="card min-w-0 space-y-4" aria-label="Entscheidung über Altbestände">
     <h3>Entscheidung über Altbestände und Teamzuordnung</h3>
     <p>Diese Entscheidung dokumentiert ausdrücklich beibehaltene Sperren nach einer späteren Umstellung. Sie erteilt keine Freigaben und aktiviert keine Zugriffsregeln. Bereits vorgesehene administrative Quarantäneprüfungen bleiben möglich.</p>
-    <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
+    <div className="actions">
+      <button className="btn" type="button" disabled={busy || loading} onClick={() => void reload()}>Entscheidungsgrundlage erneut laden</button>
+    </div>
     {loading && <p role="status">Entscheidungsgrundlage wird geladen…</p>}
     {state && <>
       <p>{state.retained_count} gesperrte Altbestände · {state.team_count} Teamzuordnungen · {state.blocker_count} offene Einträge · {state.active_work_count} laufende Vorgänge</p>
@@ -87,10 +89,14 @@ export function AccessDispositionPanel({ snapshotId, onDecisionSelected }: { sna
       <label className="flex items-start gap-2"><input type="checkbox" checked={team} disabled={busy || loading || !verified} onChange={event => setTeam(event.target.checked)} /><span>Ich habe die Teamzuordnungen und ausdrücklich erteilten Freigaben geprüft.</span></label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={retention} disabled={busy || loading || !verified} onChange={event => setRetention(event.target.checked)} /><span>Ich bestätige, dass die aufgeführten Altbestände nach der Umstellung gesperrt aufbewahrt werden und hierfür keine Freigaben erteilt werden.</span></label>
       {!allLoaded && <p>Vor der Entscheidung alle Einträge laden und prüfen.</p>}
-      <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>
+      <div className="actions">
+        <button className="btn" type="button" disabled={busy || loading || !verified || !state?.acceptance_available || !allLoaded || !team || !retention || !reason.trim()} onClick={() => void accept()}>Altbestandsentscheidung speichern</button>
+      </div>
     </>}
-    {saved && onDecisionSelected && <button className="btn" type="button" disabled={busy || loading || !verified || !state?.current || !allLoaded || !!state.blocker_count || !!state.active_work_count}
-      onClick={() => { onDecisionSelected(saved); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>}
+    {saved && onDecisionSelected && <div className="actions">
+      <button className="btn" type="button" disabled={busy || loading || !verified || !state?.current || !allLoaded || !!state.blocker_count || !!state.active_work_count}
+        onClick={() => { onDecisionSelected(saved); document.getElementById("zugriffsmodus")?.scrollIntoView({ behavior: "smooth" }); }}>Als Grundlage für die Umstellung auswählen</button>
+    </div>}
     {error && <p role="alert" className="error-text">{error}</p>}
   </section>;
 }

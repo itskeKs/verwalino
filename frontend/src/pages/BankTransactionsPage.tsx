@@ -440,7 +440,7 @@ function AccountTransactions({ id }: { id: string }) {
       </div>}
       {loading && items.length === 0 ? <p>Lade Umsätze…</p> : items.length === 0 ? !listError && (status === "" ? <p className="empty-hint">Keine Umsätze vorhanden.</p> : <div className="empty-hint">
         <p>Keine Umsätze mit Status {STATUS_LABELS[status]}.</p>
-        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        <p className="actions mt-1">
           {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>
@@ -791,7 +791,9 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
             <label className="form-full-width min-w-0">Notiz<input maxLength={500} value={item.note} onChange={event => update(item.key, { note: event.target.value })} /></label>
             <div className="form-actions"><button type="button" className="btn" disabled={rows.length <= 1} onClick={() => { setRows(current => current.filter(other => other.key !== item.key)); setValidation(null); }}>Zeile entfernen</button></div>
           </fieldset>)}
-          <button type="button" className="btn form-full-width justify-self-start" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
+          <div className="actions form-full-width">
+            <button type="button" className="btn" disabled={rows.length >= 100} onClick={() => setRows(current => [...current, row(Math.max(...current.map(item => item.key)) + 1)])}>Zeile hinzufügen</button>
+          </div>
           <p className="form-full-width">Restbetrag: {remaining === null ? "Beträge eingeben" : money(decimal(remaining))}</p>
         </fieldset>
         <p className="form-full-width">{createsDraft ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen; weitere Zahlungen werden gebucht." : "Die oben erfassten Zahlungen werden gebucht und der Umsatz wird zugeordnet."}</p>

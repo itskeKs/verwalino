@@ -59,13 +59,12 @@
 .today-list-heading { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding-block: 5px; }
 .today-list-heading h2 { margin: 0; font-size: 1.5rem; font-weight: 600; }
 .today-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
-.today-filters { display: flex; min-width: 0; }
+.today-filters { display: flex; gap: 8px; min-width: 0; }
 .today-filter {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid hsl(var(--ui-input));
 }
-.today-filter + .today-filter { margin-inline-start: -1px; }
 .today-filter[aria-pressed="true"], .today-filter:hover { background: hsl(var(--accent)); color: hsl(var(--primary)); }
 .today-filter[aria-pressed="true"] { border-color: hsl(var(--primary)); z-index: 1; }
 .today-search { position: relative; flex: 1; min-width: min(100%, 200px); }
@@ -106,7 +105,7 @@
 .today-row-assignee > span { display: none; }
 .today-row-arrow { display: grid; width: 44px; height: 44px; place-content: center; color: hsl(var(--primary)); }
 .today-row[aria-current="true"] .today-row-arrow { color: white; background: hsl(var(--primary)); }
-.today-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; padding-block: 9px; }
+.today-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 9px; }
 .today-pagination p { flex-basis: 100%; color: hsl(var(--muted-foreground)); }
 .today-pagination p.today-empty-message { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .today-pagination > .link { display: inline-flex; align-items: center; min-height: 44px; }

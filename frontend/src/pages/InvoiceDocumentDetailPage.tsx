@@ -533,15 +533,9 @@ export function InvoiceDocumentDetailPage() {
       </div>
 
       {/* Actions */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         <a
           href={invoiceDocumentContentUrl(doc.id)}
           target="_blank"
@@ -702,7 +696,7 @@ export function InvoiceDocumentDetailPage() {
           </p>
         )}
         {card.form && (
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <div className="actions">
             <input
               ref={versionFileRef}
               type="file"

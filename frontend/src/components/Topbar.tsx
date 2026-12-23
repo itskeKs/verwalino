@@ -100,7 +100,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
       <Link to="/" className="topbar-brand">Verwalino</Link>
 
       {session && (
-        <div className="topbar-actions">
+        <div className="actions topbar-actions">
           <span className="badge topbar-role">
             {roleLabel(session.role)}
           </span>

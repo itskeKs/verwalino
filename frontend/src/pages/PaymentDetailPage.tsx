@@ -535,20 +535,15 @@ export function PaymentDetailPage() {
       </div>
 
       {/* Action buttons */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isDraft && (
           <>
             {payment.payment_type === 'RUECKLAGENENTNAHME' && !isEditing && (!payment.reserve_cost_entry_id || !payment.reserve_register_entry_id) &&
               <p role="alert">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</p>}
             {isEditing ? (
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <div className="actions">
                 <label style={{ fontSize: "0.875rem" }}>
                   Monat:
                   <input

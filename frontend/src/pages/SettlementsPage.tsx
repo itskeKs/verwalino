@@ -262,16 +262,10 @@ export function SettlementsPage() {
 
   return (
     <div className="today settlement-journey min-w-0">
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
           justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
+          marginBottom: "1rem" }}>
         <h1 style={{ margin: 0 }}>Abrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={batchSaving}>
           + Neue Abrechnung

@@ -147,7 +147,7 @@ export function AssetReportDetailPage() {
       <div style={{ marginTop: "1rem" }}>
         <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{title} <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
-          <div key={idx} style={{ display: "flex", gap: "0.5rem", marginBottom: "0.4rem", flexWrap: "wrap" }}>
+          <div className="actions" key={idx} style={{ marginBottom: "0.4rem" }}>
             <input type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
             <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} style={{ maxWidth: "140px" }}

@@ -82,7 +82,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
 
   return (
     <div className="today settlement-journey weg-settlement-journey">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
+      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
         <h1 style={{ margin: 0 }}>WEG-Jahresabrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>

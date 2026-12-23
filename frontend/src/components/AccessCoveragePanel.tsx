@@ -119,7 +119,7 @@ export function AccessCoveragePanel({ onDecisionSelected }: { onDecisionSelected
   return <section className="space-y-4" aria-label="Versionierte Prüfstände">
     <h2>Prüfstand mit konkreten Zuordnungen</h2>
     <p>Erfasst Kennungen, wirksame Freigaben und Prüfhilfen. Quelleninhalte werden hier nicht angezeigt. Das Erfassen und Prüfen eines Stands allein aktiviert keine Zugriffsregeln.</p>
-    <div className="flex flex-wrap gap-2"><button className="btn" type="button" disabled={busy} onClick={()=>void capture()}>Neuen Prüfstand erfassen</button>
+    <div className="actions"><button className="btn" type="button" disabled={busy} onClick={()=>void capture()}>Neuen Prüfstand erfassen</button>
       <button className="btn" type="button" disabled={history.loading} onClick={history.reload}>Gespeicherte Prüfstände laden</button></div>
     {error && <p role="alert" className="error-text">{error}</p>}
     {history.loading && <p role="status">Prüfstände werden geladen…</p>}

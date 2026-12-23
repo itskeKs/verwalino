@@ -1139,24 +1139,22 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   ({run.advance_payments_source})
                 </span>
                 {isDraft && canWrite && !editingAdvance && (
-                  <>
+                  <div className="actions">
                     <button
                       className="btn btn--small"
-                      style={{ marginLeft: "0.5rem" }}
                       onClick={() => { setAdvanceErrors({ operating: false, heating: false }); setEditingAdvance(true); }}
                     >
                       Ändern
                     </button>
                     <button
                       className="btn btn--small"
-                      style={{ marginLeft: "0.25rem" }}
                       onClick={handleDeriveAdvance}
                       disabled={actionLoading}
                       title="Beide Vorauszahlungssummen aus erfassten NK- und HK-Zahlungen ableiten"
                     >
                       Aus Zahlungen ableiten
                     </button>
-                  </>
+                  </div>
                 )}
               </td>
             </tr>
@@ -1287,16 +1285,11 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
         {run.status === "draft" && canWrite && <FinancialCoverageReview kind="settlement" subjectId={run.id} values={{ advance_payments_total: run.advance_payments_total, advance_payments_source: run.advance_payments_source, heating_advance_payments_total: run.heating_advance_payments_total, heating_advance_payments_source: run.heating_advance_payments_source }} />}
       {/* Action buttons; a refusal shows up here, where the click was made, not at the top of a long page. */}
-      <div
+      <div className="actions"
         role="group"
         aria-label="Abrechnung bearbeiten"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isDraft && canWrite && <p id="settlement-finalize-note" className="settlement-finalize-note">Berechnen speichert die Berechnung im Entwurf. Vorschau zeigt eine ungespeicherte Berechnung. {FINALIZATION_NOTICE}</p>}
         {actionError && (
           <div

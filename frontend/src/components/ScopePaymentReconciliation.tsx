@@ -43,7 +43,9 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
   return <form onSubmit={apply}>
     <p>Die Vorschau prüft gebuchte Altzahlungen anhand ihres bereits zugeordneten Kontos. Eine Übernahme ergänzt die belegte Kreiszuordnung und erhält die ursprüngliche Buchung.</p>
     <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
-      <button type="button" className="btn" onClick={reload}>Vorschau neu laden</button>
+      <div className="actions">
+        <button type="button" className="btn" onClick={reload}>Vorschau neu laden</button>
+      </div>
       {page.error && <p role="alert" className="error-text">Vorschau nicht verfügbar: {page.error}</p>}
       <div className="paged-table"><table className="data-table"><thead><tr><th>Auswahl</th><th>Konto / Datum</th><th>Betrag</th><th>Prüfung</th></tr></thead><tbody>
         {page.items.map(item => {
@@ -60,7 +62,9 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
       <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
       <p>{selected.length} Zahlungen ausgewählt (höchstens 200 je Übernahme).</p>
       <label>Begründung der Übernahme<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-      <button type="submit" className="btn btn--primary" disabled={!selected.length || !reason.trim() || !!page.error || page.loading}>Auswahl verbindlich zuordnen</button>
+      <div className="actions">
+        <button type="submit" className="btn btn--primary" disabled={!selected.length || !reason.trim() || !!page.error || page.loading}>Auswahl verbindlich zuordnen</button>
+      </div>
     </fieldset>
     {error && <p role="alert" className="error-text">{error}</p>}
     {result !== null && <p role="status">{result} Zahlungen wurden zugeordnet. Die ursprünglichen Buchungen bleiben erhalten.</p>}

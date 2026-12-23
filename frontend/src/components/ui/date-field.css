@@ -84,7 +84,7 @@
   pointer-events: auto;
 }
 
-.ui-date-header {
+.ui-date-calendar .ui-date-header {
   display: grid;
   grid-template-columns: 36px minmax(0, 1.58fr) minmax(0, 1fr) 36px;
   gap: 6px;

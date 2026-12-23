@@ -352,7 +352,7 @@ export function OpenItemsPage() {
             </table>
           </div>
 
-          <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div className="actions" style={{ marginTop: "0.5rem" }}>
             <Link to="/mietkonto" className="btn btn--small" id={openItemsActionId(rowContext(r, "account"))}
               state={{ openItems: rowContext(r, "account") }} onClick={event => rememberReturn(event, rowContext(r, "account"))}>
               Zum Mietkonto

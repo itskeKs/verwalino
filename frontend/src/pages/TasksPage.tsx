@@ -168,9 +168,9 @@ function TasksContent() {
       <h2>{task.title}</h2><p className="whitespace-pre-wrap">{task.note}</p>
       <p>{task.completed ? "Erledigt" : "Offen"} · {task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · {task.assigned_user_name || "Zuständig zugeordnet"}</p>
       <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
-      {canWrite && <div className="flex gap-2"><button disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
+      {canWrite && <div className="actions"><button disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
     </li>)}</ul>{!page.items.length && !loading && <p>Keine Aufgaben gefunden.</p>}</>}
-    {(showPrevious || showNext) && <div className="flex flex-wrap items-center gap-3">
+    {(showPrevious || showNext) && <div className="actions">
       {showPrevious && <button className="btn" disabled={pending || loading} onClick={() => changePage(Math.max(0, offset - 50), "previous")}>Zurück</button>}
       <span>Seite {Math.floor(offset / 50) + 1}</span>
       {showNext && <button className="btn" disabled={pending || loading} onClick={() => { if (page?.next_offset != null) changePage(page.next_offset, "next"); }}>Weiter</button>}
@@ -188,10 +188,12 @@ function TasksContent() {
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Einheit<Select aria-label="Einheit" disabled={!!(fixedUnit || fixedLease)} value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value, lease: "" }))}><option value="">Keine Einheit</option>{choices?.units.filter(u => u.property_id === form.property).map(u => <option key={u.id} value={u.id}>Einheit {u.number}{u.location ? ` · ${u.location}` : ""}</option>)}</Select></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Mietvertrag<Select aria-label="Mietvertrag" disabled={!!fixedLease} value={form.lease} onChange={e => field("lease", e.target.value)}><option value="">Kein Mietvertrag</option>{choices?.leases.filter(l => l.unit_id === form.unit).map(l => <option key={l.id} value={l.id}>Mietvertrag ab {formatDate(l.valid_from)}{l.valid_to ? ` bis ${formatDate(l.valid_to)}` : " (offen)"}</option>)}</Select></label>
           {mutationError && <p role="alert">{mutationError}</p>}
-          <div className="flex gap-3"><button className="btn btn--primary" type="submit">Speichern</button><button type="button" onClick={() => { if (!lock.current) setEditing(null); }}>Abbrechen</button></div>
+          <div className="actions"><button className="btn btn--primary" type="submit">Speichern</button><button type="button" onClick={() => { if (!lock.current) setEditing(null); }}>Abbrechen</button></div>
         </fieldset></form>
       </DialogContent>
     </Dialog>
-    <Dialog open={!!deleting} onOpenChange={open => { if (!open && !lock.current) setDeleting(null); }}><DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }}><DialogTitle>Aufgabe löschen?</DialogTitle><DialogDescription>Die Aufgabe „{deleting?.title}“ wird gelöscht.</DialogDescription>{mutationError && <p role="alert">{mutationError}</p>}<button disabled={pending} onClick={() => { if (deleting) void mutate(() => deleteTask(deleting.id), () => setDeleting(null)); }}>Aufgabe löschen</button><button disabled={pending} onClick={() => { if (!lock.current) setDeleting(null); }}>Abbrechen</button></DialogContent></Dialog>
+    <Dialog open={!!deleting} onOpenChange={open => { if (!open && !lock.current) setDeleting(null); }}><DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }}><DialogTitle>Aufgabe löschen?</DialogTitle><DialogDescription>Die Aufgabe „{deleting?.title}“ wird gelöscht.</DialogDescription>{mutationError && <p role="alert">{mutationError}</p>}<div className="actions">
+      <button disabled={pending} onClick={() => { if (deleting) void mutate(() => deleteTask(deleting.id), () => setDeleting(null)); }}>Aufgabe löschen</button><button disabled={pending} onClick={() => { if (!lock.current) setDeleting(null); }}>Abbrechen</button>
+    </div></DialogContent></Dialog>
   </div>;
 }

@@ -156,7 +156,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           )}
 
           {!status.already_anonymized && (
-            <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <div className="actions" style={{ marginTop: "1rem" }}>
               <button
                 className="btn btn--small"
                 disabled={busy || !canPrepare}

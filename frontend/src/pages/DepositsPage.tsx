@@ -55,7 +55,7 @@ export function DepositsPage() {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div className="actions justify-between mb-4">
         <h1>Kautionen</h1>
         {canWrite && <Link className="btn btn--primary" to="/zahlungen">Zahlung erfassen</Link>}
       </div>

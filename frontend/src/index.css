@@ -89,7 +89,7 @@
 }
 .app-page .card, .app-page [class*="bg-card"] { box-shadow: none; }
 
-.app-topbar, .topbar-actions { display: flex; align-items: center; gap: 4px; }
+.app-topbar, .app-topbar .topbar-actions { display: flex; align-items: center; gap: 4px; }
 .app-topbar { grid-row: 1; padding-inline: var(--gutter); border-bottom: 1px solid hsl(var(--ui-border)); }
 .topbar-actions { margin-left: auto; }
 .app-topbar :is(a, button), .navigation-close {

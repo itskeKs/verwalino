@@ -571,12 +571,16 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               </div>
             ))}
             {!ownerBearsNoCost(oid) && <div className="weg-cost-evidence">
-            {selected && <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>}
+            {selected && <div className="actions">
+              <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>
+            </div>}
             {(!selected || evidence) && <>
               {selected && <>
                 <h4 tabIndex={-1} ref={evidenceHeading}>Kostenaufstellung{ownerScope}</h4>
                 <p>{ownerScope ? `Gespeicherte Kostenpositionen für ${context.owner}, alle Einheiten.` : oid === "—" ? "Gespeicherte Positionen der Rücklage." : "Gespeicherte Positionen"}</p>
-                <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
+                <div className="actions">
+                  <button className="btn" onClick={closeEvidence}>Zurück zur Einzelabrechnung</button>
+                </div>
               </>}
               <div className="overflow-x-auto">
               <table className="data-table weg-statement-table">

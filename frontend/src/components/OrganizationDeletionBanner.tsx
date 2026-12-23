@@ -46,7 +46,7 @@ export function OrganizationDeletionBanner() {
         <DialogHeader><DialogTitle>Löschung widerrufen</DialogTitle>
           <DialogDescription>Die vorgemerkte Löschung wird nicht durchgeführt. Ihre Organisation ist danach wieder bearbeitbar.</DialogDescription></DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>Abbrechen</Button>
           <Button type="button" disabled={busy} onClick={() => void cancel()}>{busy ? "Wird widerrufen …" : "Löschung widerrufen"}</Button>
         </DialogFooter>

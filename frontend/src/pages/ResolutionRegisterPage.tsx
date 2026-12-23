@@ -285,13 +285,9 @@ export function ResolutionRegisterPage() {
                             }
                             placeholder="Vermerk eingeben oder leer lassen zum Entfernen"
                           />
-                          <div
+                          <div className="actions"
                             style={{
-                              display: "flex",
-                              gap: "0.25rem",
-                              marginTop: "0.25rem",
-                            }}
-                          >
+                              marginTop: "0.25rem" }}>
                             <button
                               className="btn btn--small btn--primary"
                               onClick={saveAnnotation}

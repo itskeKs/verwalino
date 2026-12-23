@@ -594,7 +594,7 @@ export function MeetingDetailPage() {
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
-            <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+            <div className="actions" style={{ marginTop: "0.5rem" }}>
               <button
                 className="btn btn--primary"
                 onClick={saveInvitation}
@@ -650,7 +650,7 @@ export function MeetingDetailPage() {
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
-            <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+            <div className="actions" style={{ marginTop: "0.5rem" }}>
               <button
                 className="btn btn--primary"
                 onClick={saveProtocol}
@@ -852,13 +852,9 @@ export function MeetingDetailPage() {
                                   <span> | Mehrheitsart: {res.majority_type}</span>
                                 )}
                               </div>
-                              <div
+                              <div className="actions"
                                 style={{
-                                  display: "flex",
-                                  gap: "0.5rem",
-                                  marginTop: "0.4rem",
-                                }}
-                              >
+                                  marginTop: "0.4rem" }}>
                                 {isHeld && (
                                   <button
                                     className="btn btn--small"
@@ -892,13 +888,9 @@ export function MeetingDetailPage() {
                         </div>
                       )}
                     </div>
-                    <div
+                    <div className="actions"
                       style={{
-                        display: "flex",
-                        gap: "0.25rem",
-                        flexShrink: 0,
-                      }}
-                    >
+                        flexShrink: 0 }}>
                       {isPlanned && (
                         <>
                           <button
@@ -966,7 +958,7 @@ export function MeetingDetailPage() {
                 {res.votes_abstain_mea && <span> | MEA Enthaltung: {res.votes_abstain_mea}</span>}
                 {res.majority_type && <span> | Mehrheitsart: {res.majority_type}</span>}
               </div>
-              <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.4rem" }}>
+              <div className="actions" style={{ marginTop: "0.4rem" }}>
                 {isHeld && (
                   <button
                     className="btn btn--small"
@@ -1190,14 +1182,9 @@ export function MeetingDetailPage() {
       )}
 
       {/* Action buttons */}
-      <div
+      <div className="actions"
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          marginBottom: "1.5rem",
-          flexWrap: "wrap",
-        }}
-      >
+          marginBottom: "1.5rem" }}>
         {isPlanned && (
           <>
             <button

@@ -206,7 +206,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
           )}
         </div>
 
-        <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <div className="actions" style={{ marginTop: "1rem" }}>
           {person.can_prepare && !hasOwner && (
             <button className="btn btn--small" onClick={addOwnerProfile} disabled={actionLoading}>
               Als Eigentümer kennzeichnen

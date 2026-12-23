@@ -66,11 +66,15 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
   const disabled = parentBusy || loading || sending || !!pending;
   return <li className="min-w-0 space-y-3 rounded-md border border-border p-3">
     <CorrectionImpactList items={[item.snapshot]} />
-    <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void load()}>Bearbeitungsstand prüfen</button>
+    <div className="actions">
+      <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void load()}>Bearbeitungsstand prüfen</button>
+    </div>
     {loading && <p role="status">Prüfe aktuelle Berechnung und Nachweise…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {saved && <p role="status">Abschlussnachweis gespeichert. Den aktuellen Bearbeitungsstand können Sie erneut prüfen.</p>}
-    {pending && <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void send()}>Denselben Abschluss erneut senden</button>}
+    {pending && <div className="actions">
+      <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void send()}>Denselben Abschluss erneut senden</button>
+    </div>}
     {sending && <p role="status">Bestätige Folgearbeit…</p>}
     {!parentBusy && status && <>
       <p role="status">{status.status === 'completed' ? 'Folgearbeit nachweisbar erledigt.' : status.status === 'changed' ? 'Nach dem letzten Abschluss hat sich die Grundlage geändert. Erneute Prüfung erforderlich.' : 'Folgearbeit offen.'}</p>

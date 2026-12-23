@@ -264,8 +264,10 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
 
           {archiveDoc && <form onSubmit={handleArchive}>
             <label>Begründung der Archivierung<input required maxLength={2000} disabled={archiving} value={archiveReason} onChange={e => setArchiveReason(e.target.value)} /></label>
-            <Button type="submit" disabled={archiving || !archiveReason.trim()}>Archivierung speichern</Button>
-            <Button type="button" disabled={archiving} onClick={() => setArchiveDoc(null)}>Abbrechen</Button>
+            <div className="actions">
+              <Button type="submit" disabled={archiving || !archiveReason.trim()}>Archivierung speichern</Button>
+              <Button type="button" disabled={archiving} onClick={() => setArchiveDoc(null)}>Abbrechen</Button>
+            </div>
             <p>Original und Zuordnung bleiben erhalten. Archivierte Unterlagen können weiterhin mit Exportrecht geöffnet werden.</p>
           </form>}
           {error ? <p role="alert">Unterlagen derzeit nicht verfügbar. Bitte neu laden.</p> : docs.length === 0 ? (
@@ -304,7 +306,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                       <td className="tabular-nums">{formatSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · {d.archive_reason}</span>}</td>
                       <td className="tabular-nums">{d.uploaded_at ? formatDate(d.uploaded_at) : "—"}</td>
                       <td>
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="actions justify-end">
                           <a
                             href={mandateDocumentDownloadUrl(mandate.id, d.id)}
                             target="_blank"

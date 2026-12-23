@@ -35,7 +35,7 @@ export function ExceptionsPage() {
         <p>{item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(item.snoozed_until!)}` : item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'}</p>
         <p>{item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'} · {item.dependency_count} verknüpfte Vorschläge</p>
       </article>)}
-      <div className="flex flex-wrap gap-3">{cursor && <button className="btn" onClick={() => setCursor(undefined)}>Zur ersten Seite</button>}
+      <div className="actions">{cursor && <button className="btn" onClick={() => setCursor(undefined)}>Zur ersten Seite</button>}
         {page.next_cursor && <button className="btn" onClick={() => setCursor(page.next_cursor!)}>Nächste Fälle</button>}</div>
     </>}
   </div>;

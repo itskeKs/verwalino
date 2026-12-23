@@ -47,24 +47,34 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
     } finally { if (alive.current) setSending(false); }
   }
   return <section className="space-y-3" aria-label="Freigabeverlauf">
-    <button className="btn" disabled={loading || sending} onClick={() => { setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
+    <div className="actions">
+      <button className="btn" disabled={loading || sending} onClick={() => { setCursor(null); setError(null); if (!pending) setSelected(null); setGeneration(value => value + 1); }}>Freigaben neu laden</button>
+    </div>
     {error && <p role="alert" className="error-text">{error}</p>}
     {loading ? <p role="status">Lade Freigaben…</p> : items.length === 0 ? <p>Keine Freigaben auf dieser Ergebnisseite.</p> : <ul className="space-y-3">{items.map(item => <li key={item.receipt.id} className="rounded-md border p-3 space-y-2 break-words">
       <p>{item.destination ? `${item.destination.label} · ${item.destination.scope_type}` : 'Zielbereich derzeit nicht lesbar'} · {item.receipt.output_page_count} Seite(n)</p>
       <p>{formatDateTime(item.receipt.created_at)} · {item.current.available ? 'Freigegeben' : 'Widerrufen'}</p>
-      {item.current.can_download && <a className="btn" href={visualDisclosureApi.content(item.receipt.id)} target="_blank" rel="noreferrer">Freigegebenen Auszug öffnen</a>}
+      {item.current.can_download && <div className="actions">
+        <a className="btn" href={visualDisclosureApi.content(item.receipt.id)} target="_blank" rel="noreferrer">Freigegebenen Auszug öffnen</a>
+      </div>}
       {item.current.available && !item.current.can_download && <p>Zum Öffnen ist die Exportberechtigung im Zielbereich erforderlich.</p>}
-      {item.current.can_withdraw && <button className="btn" disabled={!!pending || sending || mutationDisabled} onClick={() => { setSelected(item); setReason(''); setAck(false); setReceipt(null); }}>Freigabe widerrufen</button>}
+      {item.current.can_withdraw && <div className="actions">
+        <button className="btn" disabled={!!pending || sending || mutationDisabled} onClick={() => { setSelected(item); setReason(''); setAck(false); setReceipt(null); }}>Freigabe widerrufen</button>
+      </div>}
     </li>)}</ul>}
-    {next && <button className="btn" disabled={loading || sending || !!pending} onClick={() => { setSelected(null); setCursor(next); }}>Weitere Freigaben</button>}
+    {next && <div className="actions">
+      <button className="btn" disabled={loading || sending || !!pending} onClick={() => { setSelected(null); setCursor(next); }}>Weitere Freigaben</button>
+    </div>}
     {(selected || pending) && <div className="rounded-md border p-3 space-y-3" role="group" aria-label="Widerruf prüfen">
       <p>Der Widerruf sperrt den weiteren Abruf dieser Freigabe. Bereits heruntergeladene Dateien bleiben bei ihren Empfängern.</p>
       <fieldset disabled={sending || !!pending} className="space-y-3">
         <label className="block">Grund des Widerrufs<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
       </fieldset>
-      <button className="btn" disabled={sending || !enabled || mutationDisabled || (!pending && (!ack || !reason.trim()))} onClick={() => void withdraw()}>{pending ? 'Denselben Widerruf erneut senden' : 'Widerruf bestätigen'}</button>
-      {!pending && <button className="btn" disabled={sending} onClick={() => setSelected(null)}>Abbrechen</button>}
+      <div className="actions">
+        <button className="btn" disabled={sending || !enabled || mutationDisabled || (!pending && (!ack || !reason.trim()))} onClick={() => void withdraw()}>{pending ? 'Denselben Widerruf erneut senden' : 'Widerruf bestätigen'}</button>
+        {!pending && <button className="btn" disabled={sending} onClick={() => setSelected(null)}>Abbrechen</button>}
+      </div>
     </div>}
     {receipt && <p role="status">Widerruf gespeichert. {receipt.current.kind === 'withdrawn' ? 'Diese Freigabe ist derzeit gesperrt.' : 'Inzwischen besteht ein neuerer Freigabestand. Bitte erneut laden.'}</p>}
   </section>;

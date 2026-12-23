@@ -182,13 +182,13 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
               {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
               {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
-              {!readOnly && !locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
+              {!readOnly && !locked && entry.id && entry.can_take_back && <div className="actions">{entry.current_amount !== undefined
                 ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(amountInputValue(entry.current_amount)); setReductionReason(''); setReductionError('');
                 }}>Korrektur ändern / löschen</button>
                 : <button className="btn" disabled={disabled} onClick={() => {
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
-                }}>Korrektur zurücknehmen</button>)}
+                }}>Korrektur zurücknehmen</button>}</div>}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td data-label="Betrag" style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>; })}</tbody></table>

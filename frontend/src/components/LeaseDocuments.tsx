@@ -123,7 +123,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
   return <Card className="mt-4 min-w-0">
     <CardHeader><CardTitle className="break-words">Vertragsdokumente · {tenantLabel}</CardTitle></CardHeader>
     <CardContent><section className="min-w-0 space-y-3" aria-label="Vertragsdokumente">
-    <div className="flex flex-wrap gap-2">
+    <div className="actions">
       {canWrite && <Button variant="outline" onClick={() => { setError(null); requestId.current = null; setOpen(true); }}>Mietvertrag erstellen</Button>}
       {canWrite && <Button variant="outline" onClick={() => { setError(null); changed(); setHandoverOpen(true); void loadMeters(); }}>Übergabeprotokoll</Button>}
       <Button variant="outline" disabled={loading} onClick={() => { void loadHistory(); }}>Vertragsdokumente anzeigen</Button>
@@ -166,9 +166,13 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
               {keys.map((key, index) => <div className="grid gap-2 rounded-md border border-border p-3" key={index}>
                 <Label htmlFor={`${leaseId}-key-${index}`}>Schlüsselart {index + 1}</Label><Input id={`${leaseId}-key-${index}`} required maxLength={100} value={key.type} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, type: event.target.value } : row)); }} />
                 <Label htmlFor={`${leaseId}-count-${index}`}>Anzahl {index + 1}</Label><Input id={`${leaseId}-count-${index}`} type="number" required min={0} max={1000} step={1} value={key.count} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, count: event.target.value } : row)); }} />
-                <Button type="button" variant="outline" onClick={() => { changed(); setKeys(previous => previous.filter((_, i) => i !== index)); }}>Schlüssel {index + 1} entfernen</Button>
+                <div className="actions">
+                  <Button type="button" variant="outline" onClick={() => { changed(); setKeys(previous => previous.filter((_, i) => i !== index)); }}>Schlüssel {index + 1} entfernen</Button>
+                </div>
               </div>)}
-              <Button type="button" variant="outline" disabled={keys.length >= 100} onClick={() => { changed(); setKeys(previous => [...previous, { type: '', count: '1' }]); }}>Schlüssel hinzufügen</Button>
+              <div className="actions">
+                <Button type="button" variant="outline" disabled={keys.length >= 100} onClick={() => { changed(); setKeys(previous => [...previous, { type: '', count: '1' }]); }}>Schlüssel hinzufügen</Button>
+              </div>
             </fieldset>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-notes`}>Mängel / Notizen</Label><textarea id={`${leaseId}-notes`} rows={4} maxLength={10000} className="w-full rounded-md border border-input p-3" value={notes} onChange={event => { changed(); setNotes(event.target.value); }} /></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-signatures`}>Unterschriften (Namen)</Label><textarea id={`${leaseId}-signatures`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={signatures} onChange={event => { changed(); setSignatures(event.target.value); }} /></div>

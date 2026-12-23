@@ -374,7 +374,7 @@ export function EconomicPlanDetailPage() {
       )}
 
       {isFinalized && !plan.superseded_by_id && (
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
+        <div className="actions" style={{ marginBottom: "1.5rem" }}>
           <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
           <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
         </div>

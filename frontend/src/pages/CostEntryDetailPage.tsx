@@ -489,14 +489,9 @@ export function CostEntryDetailPage() {
           )}
 
           {/* Action buttons */}
-          <div
+          <div className="actions"
             style={{
-              display: "flex",
-              gap: "0.5rem",
-              marginBottom: "1.5rem",
-              flexWrap: "wrap",
-            }}
-          >
+              marginBottom: "1.5rem" }}>
             {editable && (
               <button className="btn btn--primary" onClick={startEdit}>
                 Bearbeiten
