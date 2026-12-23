@@ -25,7 +25,7 @@ from app.core.quotas import get_quota_plan
 from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
-from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size
+from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size, settlement_block_references
 from app.services.organization_export_service import import_store, inventory
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
 from app.services.quota_service import lock_quota, require_counts
@@ -675,6 +675,12 @@ async def import_organization(db, auth, source):
             for item in row['result']:
                 need('dunning_notice', item['notice_id'])
                 need('lease_agreement', item['lease_agreement_id'])
+        for row in entities.get('settlement_run', []):
+            try:
+                for kind, identity in settlement_block_references(row):
+                    need(kind, identity)
+            except ValueError:
+                refuse('Ein eingefrorener Abrechnungsblock ist ungültig.', entity='settlement_run', source_ids=[row['id']])
         if missing:
             details = [{'entity': name, 'source_ids': sorted(ids), 'count': len(ids)} for name, ids in sorted(missing.items())]
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))

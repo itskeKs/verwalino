@@ -89,7 +89,7 @@ const DialogContent = React.forwardRef<
       {...props}
       onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);
-        if (document.activeElement?.matches(".ui-select-trigger[aria-expanded=true]")) event.preventDefault();
+        if (document.activeElement?.closest(".ui-select-trigger[aria-expanded=true], .ui-date-calendar")) event.preventDefault();
       }}
       onOpenAutoFocus={event => {
         const active = document.activeElement;

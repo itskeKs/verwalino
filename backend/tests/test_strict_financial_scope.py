@@ -341,6 +341,9 @@ async def test_financial_scope_migration_preserves_rows_and_function_identity(mi
                 before = hashes()
                 oid = db.scalar(text("SELECT 'financial_scope_access(uuid,text,uuid,text)'::regprocedure::oid"))
                 # Restore the original predicate bodies before testing this older revision.
+                block = importlib.import_module('migrations.versions.0251_settlement_line_unit')
+                sig, old, new = next(patch for patch in block.PATCHES if 'property_financial_contact_access_at_mode' in patch[0])
+                db.execute(text(block._replace(block._definition(sig), new, old)))
                 importlib.import_module('migrations.versions.0086_combined_authority_projection').downgrade()
                 migration.downgrade()
                 migration.upgrade()

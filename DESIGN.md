@@ -1362,6 +1362,60 @@ einem Eigentümer.”
 | Before (generic error) | [Desktop](docs/assets/design/payment-counterparty/before-1280.png) | [Phone](docs/assets/design/payment-counterparty/before-360.png) |
 | After (rent counterparty error) | [Desktop](docs/assets/design/payment-counterparty/after-1280.png) | [Phone](docs/assets/design/payment-counterparty/after-360.png) |
 
+### Shared date field (#1476)
+
+Use `DateField` for a calendar date and `DateTimeField` for a local date and
+time. The first placements are Tasks, Mietkonto, meeting creation, ending
+ownership, Hausgeld booking and Teamrechte. Other native fields remain on
+the counted migration lists. The labelled textbox receives the focus ref.
+Use the same opt-in stacked captions as the shared select, with an 8 px gap.
+Inline captions keep their fields in the text flow, and stacked captions and
+block-styled fields keep their block layout. Pass `inputClassName` in kit dialogs.
+The calendar icon sits at the text inset and fills the end of the field, with a
+hit width of at least 44 px on narrow screens and coarse pointers. Read-only fields omit it.
+
+Type or paste a German date with dots or commas, four, six or eight digits,
+or an ISO date. Missing years use the current Berlin year. Two-digit years
+span 79 years back through 20 years ahead. Valid dates with four-digit years
+and clears update the hidden native carrier immediately. Blur, Enter and
+opening the calendar commit shorter forms and normalize the display.
+Invalid text stays editable. The carrier owns form submission, constraints
+and change events. A separate numeric text field accepts local time as
+`14:05`, `14.05`, `1405`, `9:05` or `14`. Both parts are needed once entry starts.
+
+The field has one Tab stop. Tap the text for numeric entry or use the icon
+or Alt+↓ for „Datum wählen“. The calendar uses the shared popup surface,
+8 px gap and viewport margins. It flips above or shifts over the field
+when necessary. The six Monday-first rows use 40 px cells (44 px on coarse
+pointers), empty adjacent-month cells, muted disabled dates, an inset line
+for today and primary fill for the selection. Hover fills the cell; pressed darkens the
+hover tone on days, arrows, month, year and the calendar icon. The
+3 px keyboard outline sits inside it and uses the selected ink on primary.
+The calendar is 298 px wide, or 326 px on coarse pointers. Its height is limited
+to the viewport minus the 8 px margins. On short screens it scrolls internally
+and reveals the keyboard-focused day or header control without scrolling the page.
+
+Arrow keys move a day or week, Home and End go to Monday and Sunday,
+Page Up and Page Down move a month (Shift for a year). Navigation stops
+at the bounds. Tab cycles through the header controls and grid. Enter or
+Space chooses the day. Escape returns to the field without changing the
+date and leaves the parent dialog open.
+
+Captures of the running product with synthetic data in Chromium, the
+browser clock set to 22 March 2027. The phone viewport uses touch emulation.
+
+| State | Desktop | Phone |
+|---|---|---|
+| Closed, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/closed-1280.png) | [360](docs/assets/design/date-field/closed-360.png) |
+| Keyboard focus, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/focus-1280.png) | [360](docs/assets/design/date-field/focus-360.png) |
+| „Bereich anlegen“, „Gültig bis“: chosen date, today, hover, keyboard focus and dates before „Gültig ab“ disabled | [1280](docs/assets/design/date-field/open-1280.png) | [360](docs/assets/design/date-field/open-360.png) |
+| Invalid entry, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/invalid-1280.png) | [360](docs/assets/design/date-field/invalid-360.png) |
+| Required on submit, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/required-1280.png) | [360](docs/assets/design/date-field/required-360.png) |
+| Task dialog „Aufgabe anlegen“ | [1280](docs/assets/design/date-field/task-1280.png) | [360](docs/assets/design/date-field/task-360.png) |
+| „Hausgeld buchen“ table, value date of one month | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
+| Mietkonto in the green look | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
+| „Teamfreigabe erteilen“, date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
+
 ### Payment account type warning (#1347)
 
 Successful draft creation on an unexpected account shows „Zahlung als Entwurf gespeichert.“
@@ -2168,7 +2222,8 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `badge.tsx` | `Badge`, `BadgeTone` | tone `default`, `primary`, `success`, `warning`, `destructive`, `info`, `outline` | A short status or type label. `primary` = category/type (WEG), `success` = done/confirmed, `warning` = needs attention/due, `destructive` = overdue/rejected, `info` = neutral note, `default` = neutral, `outline` = unmapped raw value. Legacy twin: `.badge` + modifier. |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | none; compose | Every panel. A table card uses `CardContent className="p-0"` with edge cells `pl-5`/`pr-5`. Legacy twin: `.card` with an `h2`. |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (+ `DialogPortal`, `DialogOverlay`) | none | Short focused tasks and confirmations on Radix: focus trap, Esc, built-in close "Schließen". Max width 32 rem, full width on phones. |
-| `input.tsx` | `Input` (forwardRef) | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
+| `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection. |
+| `input.tsx` | `Input` (forwardRef), `inputClassName` | none; `h-10`, `text-sm`, ring on focus | Inside kit dialogs and cards, always with a `Label`. In `.form-grid` forms the native input is styled by the grid instead. |
 | `label.tsx` | `Label` (forwardRef) | none; `text-sm font-medium` | `Label htmlFor` + `Input id` in a `grid gap-2`. |
 
 Kit adoption today, counted as non-test files with runtime imports (excluding type-only
@@ -2279,7 +2334,8 @@ imports and on a design token nothing reads.
   click are blocked while the request runs), `AttachmentsPanel.tsx` (archive with reason), `Topbar.tsx`
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
-  `DunningBatch.tsx`), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
+  `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
+  and focus restoration), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
   New code uses `ui/dialog.tsx`.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
@@ -2292,8 +2348,8 @@ imports and on a design token nothing reads.
   outcomes in `role="status"` lines. `DeclarationImportPage.tsx` shows the form for a draft only; a started
   import has its own status page without a progress bar (see "Declaration import: status page of a
   started import").
-- **Money and date fields.** Date: `<input type="date">` (63 uses), value ISO `YYYY-MM-DD`, the browser
-  shows its locale format. Money: `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
+- **Money and date fields.** Use the [shared date field](#shared-date-field-1476) for German display and ISO values.
+  Use `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
   user types `1234,56`, `1.234,56` or `1234.56` and `parseGermanAmount` in `lib/germanAmount.ts` turns it into
   the decimal string `1234.56` (see "German amounts in the money forms"). The API carries money as decimal
   strings: no floats.
@@ -2350,6 +2406,18 @@ Hide write actions for `READ_ONLY`. Admin-only pages say "Zugriff nur für Inhab
 admin-only nav group.
 
 ## Copy and formats
+
+### Date field feedback
+
+Link the alert under the field with `aria-describedby`. Show the required
+message on refused submission and format or range errors on commit. Insert
+the actual bounds in the two range messages.
+
+- „Bitte geben Sie ein Datum ein.“
+- „Bitte geben Sie ein gültiges Datum im Format TT.MM.JJJJ ein.“
+- „Bitte geben Sie ein Datum ab dem 15.01.2026 ein.“
+- „Bitte geben Sie ein Datum bis zum 31.12.2026 ein.“
+- „Bitte geben Sie eine Uhrzeit im Format HH:MM ein.“
 
 ### Tone and wording
 
@@ -2508,6 +2576,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
+| Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms

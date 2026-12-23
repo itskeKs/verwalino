@@ -6,6 +6,7 @@ from playwright.async_api import expect
 from pytest_bdd import given, then, when
 
 from tests.bdd.steps.browser_common import (
+    fill_date,
     button,
     choose,
     expect_reply_replay,
@@ -48,7 +49,7 @@ def create_scope(browser_world):
         await browser_world.select("Objekt", home["id"])
         await field(page, "Bezeichnung").fill(browser_world.world.data["scope_label"])
         await choose(page.get_by_role("combobox", name="Verwaltungsart", exact=True), "MIET")
-        await field(page, "Gültig ab").fill("2025-01-01")
+        await fill_date(field(page, "Gültig ab"), "2025-01-01")
         state = {"count": 0}
         handler = lose_first_committed_reply(page, state, "/api/accounting-scopes", "Gespeichert, Antwort unterbrochen")
         await page.route("**/api/accounting-scopes", handler)

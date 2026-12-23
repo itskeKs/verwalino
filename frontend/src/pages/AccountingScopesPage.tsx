@@ -1,3 +1,4 @@
+import { DateField, DateTimeField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useHistoryPagedList } from "../lib/useHistoryPagedList";
@@ -79,8 +80,8 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
       <label>Bezeichnung<input required maxLength={255} value={label} onChange={e => setLabel(e.target.value)} /></label>
       <label>Verwaltungsart<Select aria-label="Verwaltungsart" value={kind} onChange={e => { setKind(e.target.value); setUnits([]); if (e.target.value === "SEV") setWhole(false); }}><option>WEG</option><option>MIET</option><option>SEV</option></Select></label>
       <SearchChoice endpoint="/api/mandates/page" value={mandate} onChange={setMandate} label="Mandat (optional)" display={item => `${item.label} (${item.mandate_type})`} />
-      <label>Gültig ab<input required type="date" value={start} onChange={e => setStart(e.target.value)} /></label>
-      <label>Gültig bis (optional)<input type="date" min={start} value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <label>Gültig ab<DateField required value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>Gültig bis (optional)<DateField min={start} value={end} onChange={e => setEnd(e.target.value)} /></label>
       <label className="scope-check"><input type="checkbox" checked={whole} disabled={kind === "SEV"} onChange={e => { setWhole(e.target.checked); setUnits([]); }} /> Gesamtes Objekt</label>
       {!whole && property && <UnitSelection key={property + kind} propertyId={property} selections={units} onChange={setUnits} sev={kind === "SEV"} />}
       <button className="btn btn--primary" type="submit" disabled={!property || (!whole && !units.length)}>{busy ? "Speichert…" : "Bereich verbindlich anlegen"}</button>
@@ -141,7 +142,7 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
         <SearchChoice endpoint="/api/users/page?eligible_for_scope=true" value={user} onChange={setUser} label="Teammitglied" display={item => `${item.display_name} (${item.email})`} required />
         <div className="scope-capabilities">{Object.entries(caps).map(([value, caption]) => <label className="scope-check" key={value}><input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}</label>)}</div>
         <label>Begründung<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-        <label>Ablauf (optional, Ortszeit)<input type="datetime-local" value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
+        <label>Ablauf (optional, Ortszeit)<DateTimeField value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
         <button className="btn btn--primary" type="submit">Freigabe erteilen</button>
       </fieldset>
     </form>

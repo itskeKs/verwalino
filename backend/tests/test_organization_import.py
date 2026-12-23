@@ -3636,3 +3636,52 @@ async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, re
     assert unit != w['unit']
     for key in ('payment_record', 'payment_record_blocks'):
         assert [(r['unit_id'], r['since']) for r in payload['inputs'][key]] == [(unit, '2020-01-01')]
+
+
+async def test_finalized_block_line_and_frozen_owner_ids_survive_archive_round_trip(rent_world, import_target, rent_db, export_store):
+    from app.engine.canonical import canonical_sha256
+
+    w = {**rent_world, 'property': uuid.uuid4(), 'unit': uuid.uuid4()}
+    await rent_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Synthetic WEG','WEG')"), w)
+    await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+        VALUES (:unit,:org,:property,'2','WOHNUNG',100,100,1000)"""), w)
+    await rent_db.commit()
+    async with api_client(w) as api:
+        person = await api.post('/api/persons', json={'first_name': 'Carla', 'last_name': 'Brandt'})
+        assert person.status_code == 201, person.text
+        owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+        assert owner.status_code == 201, owner.text
+        owner_id = owner.json()['id']
+    payload = {'display_names': {'schema_version': 1, 'values': {}}, 'result': {'blocks': [
+        {'unit_id': str(w['unit']), 'since': '2020-01-01', 'owner_profile_ids': [owner_id]}]}}
+    run = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,
+        period_start,period_end,status,engine_version,snapshot_payload,snapshot_sha256,finalized_at,finalized_by)
+        VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2025-01-01','2025-12-31','finalized','m4.20.0',
+            CAST(:payload AS jsonb),:sha,now(),:admin) RETURNING id'''),
+        {**w, 'payload': json.dumps(payload), 'sha': canonical_sha256(payload)})
+    line = await rent_db.scalar(text('''INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,
+        addressee_unit_id,addressee_since) VALUES (:org,:run,'SUBTOTAL','Unit amount',99,:unit,'2020-01-01') RETURNING id'''),
+        {**w, 'run': run})
+    await rent_db.commit()
+    archive = await exported(w)
+    files = unpack(archive)
+    rows = [json.loads(row) for row in files['entities/settlement_line.jsonl'].splitlines()]
+    archived = next(row for row in rows if row['id'] == str(line))
+    assert archived['addressee_unit_id'] == str(w['unit']) and archived['addressee_since'] == '2020-01-01'
+    await source_organization_deleted(rent_db, w['org'], w['admin'], import_target)
+    async with api_client(import_target) as api:
+        result = await api.post('/api/organizations/import', files={'file': ('block.tar.gz', archive)})
+        assert result.status_code == 200, result.text
+        ids = result.json()['id_map']
+    restored = ids['settlement_run'][str(run)]
+    unit = ids['unit'][str(w['unit'])]
+    row = (await rent_db.execute(text('''SELECT addressee_unit_id::text,addressee_since,addressee_owner_profile_id,amount
+        FROM settlement_line WHERE organization_id=:org AND settlement_run_id=CAST(:run AS uuid)'''),
+        {**import_target, 'run': restored})).one()
+    assert tuple(row) == (unit, date(2020, 1, 1), None, Decimal('99.00'))
+    snapshot, sha = (await rent_db.execute(text('SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:id AS uuid)'),
+                                         {'id': restored})).one()
+    assert snapshot['result']['blocks'] == [{'unit_id': unit, 'since': '2020-01-01',
+                                             'owner_profile_ids': [ids['owner_profile'][owner_id]]}]
+    assert canonical_sha256(snapshot) == sha
+    await rent_db.rollback()

@@ -428,6 +428,8 @@ class Rehearsal:
         self.migration = importlib.import_module(MODULE)
         self.connection.execute(text("SET LOCAL row_security=off"))
         # Rehearse 0235 with its own date order and the original source deadline propagation.
+        block_migration = importlib.import_module("migrations.versions.0251_settlement_line_unit")
+        self.connection.execute(text(block_migration.patched(block_migration._definition('public.organization_retention_plan(uuid)'), reverse=True)))
         importlib.import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").downgrade()
         importlib.import_module("migrations.versions.0248_retention_snapshot_rows").downgrade()
         importlib.import_module("migrations.versions.0247_retention_statement_content").downgrade()

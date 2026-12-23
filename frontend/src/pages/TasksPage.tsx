@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatDate, formatTaskLeaseLabel } from "../lib/format";
@@ -181,7 +182,7 @@ function TasksContent() {
         <form onSubmit={submit} className="min-w-0"><fieldset disabled={pending} className="min-w-0 space-y-3">
           <label className="select-caption-stack min-w-0 [&>*]:w-full">Titel *<input required maxLength={255} value={form.title} onChange={e => field("title", e.target.value)} /></label>
           <label className="select-caption-stack min-w-0 [&>*]:w-full">Notiz<textarea maxLength={10000} value={form.note} onChange={e => field("note", e.target.value)} /></label>
-          <label className="select-caption-stack min-w-0 [&>*]:w-full">Fällig am<input type="date" value={form.due} onChange={e => field("due", e.target.value)} /></label>
+          <label className="select-caption-stack min-w-0 [&>*]:w-full">Fällig am<DateField value={form.due} onChange={e => field("due", e.target.value)} /></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Zuständig<Select aria-label="Zuständig" required value={form.assigned} onChange={e => field("assigned", e.target.value)}><option value="">Bitte wählen</option>{choices?.users.map(u => <option key={u.id} value={u.id}>{u.display_name || u.email}</option>)}{editTask && !choices?.users.some(u => u.id === editTask.assigned_user_id) && <option value={editTask.assigned_user_id}>{editTask.assigned_user_name || "Bisher zuständig"} (bisherige Zuordnung)</option>}</Select></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Objekt<Select aria-label="Objekt" disabled={hasContext} value={form.property} onChange={e => setForm(f => ({ ...f, property: e.target.value, unit: "", lease: "" }))}><option value="">Ohne Objektbindung</option>{choices?.properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
           <label className="select-caption-stack min-w-0 [&>.ui-select]:w-full">Einheit<Select aria-label="Einheit" disabled={!!(fixedUnit || fixedLease)} value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value, lease: "" }))}><option value="">Keine Einheit</option>{choices?.units.filter(u => u.property_id === form.property).map(u => <option key={u.id} value={u.id}>Einheit {u.number}{u.location ? ` · ${u.location}` : ""}</option>)}</Select></label>
