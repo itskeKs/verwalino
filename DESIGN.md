@@ -1370,6 +1370,13 @@ browser clock set to 22 March 2027. The phone viewport uses touch emulation.
 | „Hausgeld buchen“ table, value date of one month | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
 | Mietkonto in the green look | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
 | „Teamfreigabe erteilen“, date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
+| „Abrechnungen“ › „+ Neue Abrechnung“, period chosen, both date fields prefilled | [1280](docs/assets/design/date-field/settlement-period-1280.png) | [360](docs/assets/design/date-field/settlement-period-360.png) |
+| „Fristenmonitor“, „Stichtag“ calendar open at the right edge | [1280](docs/assets/design/date-field/deadline-header-1280.png) | [360](docs/assets/design/date-field/deadline-header-360.png) |
+| „Indexmiete berechnen“ dialog, „Zugang der Erklärung“ beside its sibling fields | [1280](docs/assets/design/date-field/unit-dialog-1280.png) | [360](docs/assets/design/date-field/unit-dialog-360.png) |
+| „Mahnungen“ › „+ Neue Mahnung“, „Empfängertyp“ „Eigentümer“, the three date fields | [1280](docs/assets/design/date-field/dunning-owner-1280.png) | [360](docs/assets/design/date-field/dunning-owner-360.png) |
+| SEPA mandate form, „Tatsächlicher vorheriger Einzug (neues Mandat)“ disabled | [1280](docs/assets/design/date-field/disabled-1280.png) | [360](docs/assets/design/date-field/disabled-360.png) |
+| „Berechtigungen“ › „Bestand prüfen“, access proposal with „Ablaufdatum (optional)“, local date and time | [1280](docs/assets/design/date-field/access-proposal-1280.png) | [360](docs/assets/design/date-field/access-proposal-360.png) |
+| „Mahngebühren für Eigentümer“, read-only „Beschluss vom (Stufe 1)“ to „(Stufe 3)“ | [1280](docs/assets/design/date-field/readonly-resolution-1280.png) | [360](docs/assets/design/date-field/readonly-resolution-360.png) |
 
 ### Payment account type warning (#1347)
 
