@@ -522,6 +522,12 @@ legend { margin-bottom: 8px; }
   margin-block-start: 8px;
 }
 
+main details:where([open]) > * + * {
+  margin-block-start: 8px;
+
+  &:where(code) { display: block; }
+}
+
 /* --- Forms --- */
 
 :where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date))) {

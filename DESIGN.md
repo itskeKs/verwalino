@@ -156,8 +156,10 @@ A stacked caption leaves 6 px to its own field border. In forms, fieldsets and o
 stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
 to the first field and above an `.actions` group following a sibling. The zero-specificity
 base supplies these defaults. Keep at least 8 px between consecutive visible blocks,
-including paragraphs, captions of different fields and action groups. Action groups wrap
-with 8 px gaps. The synthetic „Zähler anlegen“ example shows the same 16 px gap
+including paragraphs, captions of different fields and action groups.
+In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
+Action groups wrap with 8 px gaps.
+The synthetic „Zähler anlegen“ example shows the same 16 px gap
 above the actions at [1280 px](docs/assets/design/foundation/meter-1280.png)
 and [360 px](docs/assets/design/foundation/meter-360.png).
 
