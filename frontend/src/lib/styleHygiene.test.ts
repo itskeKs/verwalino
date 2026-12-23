@@ -194,21 +194,13 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Use the contrasting selected-day ink on the primary fill.',
     declarations: { 'outline-color': 'hsl(var(--primary-foreground))' },
   },
-  '../pages/DashboardPage.css | .today-search:focus-within': {
-    reason: 'Draw the visible ring on the compound search control instead of its input.',
-    declarations: { outline: '2px solid hsl(var(--primary))', 'outline-offset': '-2px' },
-  },
-  '../pages/DashboardPage.css | .today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier))': {
-    reason: 'The enclosing search control has the focus-within ring.',
-    declarations: { outline: '0' },
-  },
-  '../pages/WegSettlementJourney.css | .today.weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus': {
+  '../pages/WegSettlementJourney.css | .weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus': {
     reason: 'Show focus after the journey moves it to a heading, including pointer interaction.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
-  '../pages/WegSettlementJourney.css | .today.weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus': {
+  '../pages/WegSettlementJourney.css | .weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus': {
     reason: 'Show focus on the resolution or error that receives programmatic focus.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
   '../components/PublicAuthLayout.css | .public-auth-message:focus': {
     reason: 'Show the focused feedback message even after a pointer submission.',

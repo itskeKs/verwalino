@@ -58,7 +58,7 @@
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
   }
-  button { min-height: 44px; }
+  button, summary { min-height: 44px; }
 }
 
 .app-layout {
@@ -1113,22 +1113,6 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .reserve-ledger-table th:first-child { width: 6.5rem; }
 .reserve-ledger-table th:last-child { width: 8rem; }
 .reserve-ledger-table td { overflow-wrap: anywhere; }
-.reserve-correction-dialog {
-  display: flex;
-  flex-direction: column;
-  width: calc(100% - 2rem);
-  max-height: calc(100dvh - 2rem);
-  overflow: hidden;
-}
-.reserve-correction-dialog > h2 { padding-right: 2rem; }
-.reserve-correction-dialog > button {
-  top: 0.5rem;
-  right: 0.5rem;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-}
 .reserve-correction-dialog form { display: flex; flex-direction: column; min-height: 0; }
 .reserve-correction-dialog fieldset { min-height: 0; overflow-y: auto; padding: 0.5rem; margin: 0; border: 0; }
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
