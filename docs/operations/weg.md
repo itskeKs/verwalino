@@ -399,10 +399,13 @@ Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturen
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
-After a reduction of the Kostenbeleg, „Korrektur zurücknehmen“ on a positive Sonstige Korrektur fails if funding
-would exceed the new gross amount, for example „Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg
-noch höchstens 0,00 € als Rücklagenentnahme zuordnen.“ If the entries block each other, finalize them as a
-separate correction or raise the gross amount by a cost correction, take the entries back and lower it again.
+„Korrektur zurücknehmen“ on a positive Sonstige Korrektur can restore at most the funding of the
+Kostenbeleg chain immediately before that adjustment. A later change of the gross amount leaves this
+limit unchanged. If a later withdrawal used up the room, the message reads „Die Rücknahme ist nicht
+möglich: Sie können diesem Kostenbeleg noch höchstens 0,00 € als Rücklagenentnahme zuordnen.“
+Take back that later withdrawal first. With a withdrawal of 100,00 € and an adjustment of +30,00 €,
+even after a reduction of the Kostenbeleg to 80,00 €, take back the adjustment to restore 100,00 €
+and then the withdrawal to return to 0,00 €.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 

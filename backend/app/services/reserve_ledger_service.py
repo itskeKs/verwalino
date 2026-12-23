@@ -787,9 +787,8 @@ class ReserveLedgerService:
     async def take_back_refusal(self, original, amount):
         """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
-        Funding across all runs and scopes must stay nonnegative. Only a rise (taking back
-        a positive adjustment) must also end at or below the last confirmed gross amount.
-        After a cost reduction, a decrease may leave funding above that amount.
+        Only undoing a positive adjustment raises funding. It may restore the amount
+        held just before that entry, even after a reduction of the cost.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -797,11 +796,13 @@ class ReserveLedgerService:
             return {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS',
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
-        gross = await self.repo.take_back_gross_limit(original.cost_entry_id) if delta > ZERO else None
-        if gross is not None and funded + delta > gross:
-            return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
-                'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(gross - funded)} '
-                    'als Rücklagenentnahme zuordnen.'}
+        if delta > ZERO:
+            limit = await self.repo.take_back_funding_limit(original.id)
+            if limit is None or funded + delta > limit:
+                room = ZERO if limit is None else limit - funded
+                return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+                    'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(room)} '
+                        'als Rücklagenentnahme zuordnen.'}
         return None
 
     async def invalidate_computation(self, run):

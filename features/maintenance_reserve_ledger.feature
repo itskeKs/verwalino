@@ -99,7 +99,7 @@ Feature: Maintenance reserve ledger
     When I take back the adjustment and then the withdrawal correction with a reason
     Then each is reversed by one counter-entry and the correction draft closes like the finalized statement
 
-  Scenario: A take-back cannot lift the funding above a lowered Kostenbeleg
+  Scenario: A take-back cannot exceed the funding held just before the adjustment
     Given a finalized annual statement closing at zero and a correction draft with a confirmed receipt of 1000 euros
     When I record withdrawal corrections of 500 and 400 euros with a positive adjustment of 400 euros between them
     And I correct and confirm the receipt at 100 euros
