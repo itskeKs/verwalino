@@ -7,6 +7,7 @@
  * Author verification: node --check only. Browser always closes in finally.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require(process.env.HV_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -42,11 +43,11 @@ async function json(response, status = 200) {
   return response.json();
 }
 async function selectId(scope, name, id) {
-  // PropertySelector wraps a search box and native select: getByLabel is ambiguous.
+  // PropertySelector wraps a search box and shared select: getByLabel is ambiguous.
   const select = scope.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: observed option ${id} required`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function freshBankReload(page) {
   // Ignore stale responses from requests initiated before the replacement document.

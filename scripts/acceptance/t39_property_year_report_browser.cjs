@@ -13,6 +13,7 @@
  * Only node --check was run by the author; browser PASS requires Root execution.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -60,14 +61,13 @@ async function successfulJson(response, status = 200) {
 }
 async function selectLabel(page, name, label) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await select.getByRole('option', { name: label, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label });
+  await choose(select, { label });
 }
 async function selectId(page, name, id) {
   const select = page.getByRole('combobox', { name, exact: true });
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${name}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -284,8 +284,8 @@ let browser;
 
   async function selectScope() {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scope.id);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · MIET · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scope.id);
   }
   async function readDetail(pathname, uiPath) {
     await page.goto(base + uiPath);
@@ -397,7 +397,7 @@ let browser;
     await button(page, 'Kostenposition erstellen').click();
     await selectLabel(page, 'Objekt *', propertyName);
     await eventually(async () => {
-      const labels = (await field(page, 'Kategorie *').getByRole('option').allTextContents()).map(label => label.trim());
+      const labels = (await carrier(field(page, 'Kategorie *')).locator('option').allTextContents()).map(label => label.trim());
       const matches = labels.filter(label => /\bGrundsteuer\b/.test(label));
       assert.equal(matches.length, 1, `Exactly one canonical Grundsteuer category required: ${JSON.stringify(matches)}`);
       await selectLabel(page, 'Kategorie *', matches[0]);
@@ -563,7 +563,7 @@ let browser;
   await checkCleared();
   assert.deepEqual(await successfulJson(await reportRead('/api/reports/property-year', () => show.click())), report);
   await checkReportUI(report);
-  await field(page, 'Abrechnungskreis').selectOption('');
+  await choose(field(page, 'Abrechnungskreis'), '');
   await checkCleared();
   assert.equal(reportRequests.length, 2, 'Scope change must clear, not auto-fetch');
   await selectScope();

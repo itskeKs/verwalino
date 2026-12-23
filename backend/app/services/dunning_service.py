@@ -325,9 +325,9 @@ class DunningService:
         overdue = [item for item, _ in overdue_entries]
         owners = self._require_one_group(unit, account, overdue_entries, refuse=422)
 
-        # The fee of this property and of the level the notice gets; a level without a row holds none and is charged 0,00 EUR.
-        held = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(
-            unit.property_id)}
+        # Use only this property's fees in force on the notice's Stichtag (#1191) for both the amount and the date.
+        in_force = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(
+            unit.property_id) if row.resolved_on <= ref_date}
         await context.history(unit_id=unit.id, owner_ids=sorted(owners))
         demanded = await self._repo.highest_unit_item_demand_count(
             item_keys=[item_key(item) for item in overdue], unit_id=unit.id, owner_ids=sorted(owners),
@@ -338,13 +338,13 @@ class DunningService:
             existing_notice_count=demanded,
             issue_date=ref_date,
             override_fee=override_fee,
-            custom_fees={level: row.amount for level, row in held.items()}, rate_periods=rates, premium=STANDARD_PREMIUM,
+            custom_fees={level: row.amount for level, row in in_force.items()}, rate_periods=rates, premium=STANDARD_PREMIUM,
         )
         if dunning is None:
             raise HTTPException(status_code=422, detail="Could not assemble dunning notice")
 
         items = dunning.items_snapshot()
-        resolution = held.get(dunning.level)
+        resolution = in_force.get(dunning.level)
         if resolution is not None and override_fee is None:
             # Only the resolved fee names its resolution: a free override fee is not it.
             items[0][FEE_RESOLUTION_KEY] = resolution.resolved_on.isoformat()

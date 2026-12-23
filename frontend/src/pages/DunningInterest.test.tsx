@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -31,7 +32,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function show() { return render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease"]}><Routes><Route path="/mahnungen" element={<DunningNoticesPage />} /><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>); }
-async function ready() { await within(screen.getByLabelText("Mietvertrag *")).findByRole("option", { name: /Ada Test · Haus · Einheit 2 · Vertrag ab/ }); fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" })); }
+async function ready() { await within(nativeSelect(screen.getByLabelText("Mietvertrag *"))).findByRole("option", { hidden: true, name: /Ada Test · Haus · Einheit 2 · Vertrag ab/ }); fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" })); }
 it("reads organization settings without offering a clerk an edit", async () => {
   show(); await ready();
   expect(await screen.findByLabelText("Mahngebühr Stufe 2 (EUR)")).toHaveValue("2,50");
@@ -179,9 +180,9 @@ function deferred<T>() {
 }
 it("posts owner scope without a plan or manual interest rate", async () => {
   show(); await ready();
-  fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "property" } });
-  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
+  chooseOption(screen.getByLabelText("Empfängertyp *"), "owner");
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "property");
+  chooseOption(screen.getByLabelText("Einheit *"), "unit");
   fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" }));
   const button = screen.getByRole("button", { name: "Entwurf anlegen" });
   await waitFor(() => expect(button).toBeEnabled());

@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -26,7 +27,11 @@ function show(role = "OWNER_ADMIN") {
     <MemoryRouter initialEntries={["/abrechnungen/run-1"]}><Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes></MemoryRouter>
   </AuthCtx.Provider>);
 }
-function change(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
+function change(label: string, value: string) {
+  const field = screen.getByLabelText(label);
+  if (field.getAttribute("role") === "combobox") chooseOption(field, value);
+  else fireEvent.change(field, { target: { value } });
+}
 async function activate() {
   fireEvent.click(await screen.findByLabelText("Intern nach HeizkostenV abrechnen: Heizung"));
   change("Verbrauchsanteil (0,50–0,70)", "0,65"); change("Zählertyp", "HEIZUNG");

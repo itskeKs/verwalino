@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -152,13 +153,13 @@ it("leads an owner without a unit to the ownership form of the chosen unit", asy
   const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
   expect(await within(card).findByText(NOTHING_VISIBLE)).toBeVisible();
   const unit = within(card).getByRole("combobox", { name: "Einheit *" });
-  expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1", "Einheit 2"]);
-  const groups = within(unit).getAllByRole("group");
+  expect(within(nativeSelect(unit)).getAllByRole("option", { hidden: true }).map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1", "Einheit 2"]);
+  const groups = within(nativeSelect(unit)).getAllByRole("group", { hidden: true });
   expect(groups.map(group => group.getAttribute("label"))).toEqual(["Sonnenhof"]);
-  expect(within(groups[0]).getAllByRole("option")).toHaveLength(2);
+  expect(within(groups[0]).getAllByRole("option", { hidden: true })).toHaveLength(2);
   fireEvent.click(within(card).getByRole("button", { name: "Eigentum zuordnen" }));
   expect(screen.queryByTestId("where")).not.toBeInTheDocument();
-  fireEvent.change(unit, { target: { value: "unit-2" } });
+  chooseOption(unit, "unit-2");
   fireEvent.click(within(card).getByRole("button", { name: "Eigentum zuordnen" }));
   expect(await screen.findByTestId("where")).toHaveTextContent("/objekte/property/einheiten/unit-2?eigentum=neu&eigentuemer=owner-one");
 });

@@ -1,4 +1,6 @@
 .ui-select {
+  /* Keep the absolutely positioned live region in the field's scrollport. */
+  position: relative;
   display: inline-grid;
   min-width: 0;
   max-width: 100%;
@@ -14,11 +16,19 @@ td > .ui-select {
 .ui-select > select {
   grid-area: 1 / 1;
   visibility: hidden;
+  justify-self: stretch;
   pointer-events: none;
-  /* The carrier sizes the field. Browsers reserve different room for their own arrow, so the
-     field gets a fixed cushion: the widest option never touches the app's arrow. */
-  margin-inline-end: 16px;
+  appearance: none;
+  align-self: start;
+  /* The carrier contributes width only, even inside a field-height override. */
+  height: 0 !important;
+  min-height: 0 !important;
+  /* Measure the widest option at the selected row's weight. The app's 1em arrow/check,
+     8px gap and up to 12px for the list's scrollbar and border fit outside that width. */
+  margin-inline-end: calc(1em + 8px + 12px);
 }
+
+.ui-select > .ui-select-carrier { font-weight: 600 !important; }
 
 .ui-select-trigger {
   grid-area: 1 / 1;
@@ -53,6 +63,8 @@ td > .ui-select {
 }
 
 .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled) {
+  /* The list reads the opened field's border immediately. */
+  transition-property: box-shadow;
   border-color: hsl(var(--ring));
   background: hsl(var(--accent));
 }
@@ -64,7 +76,7 @@ td > .ui-select {
 /* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
 .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
   outline: 3px solid hsl(var(--ring));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 /* Without a top layer, a transformed dialog would establish the fixed list's
@@ -83,7 +95,7 @@ td > .ui-select {
   inset: auto;
   margin: 0;
   z-index: 60;
-  width: max-content;
+  box-sizing: border-box;
   max-width: calc(100vw - 16px);
   max-height: 20rem;
   overflow-y: auto;
@@ -104,9 +116,10 @@ td > .ui-select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .5rem;
+  gap: 8px;
   min-height: 42px;
-  padding: .6rem .75rem;
+  padding-block: .6rem;
+  padding-inline: var(--select-padding-start) var(--select-padding-end);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -131,15 +144,13 @@ td > .ui-select {
   box-shadow: inset 3px 0 hsl(var(--ring));
 }
 
-.ui-select-option[data-active="true"],
-.ui-select-option:not([aria-disabled="true"]):hover {
+.ui-select-option[data-active="true"] {
   background: hsl(var(--accent));
 }
 
 .today .ui-select > button.ui-select-trigger:not(:disabled):hover,
 .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
-.today .ui-select-option[data-active="true"],
-.today .ui-select-option:not([aria-disabled="true"]):hover {
+.today .ui-select-option[data-active="true"] {
   background: var(--today-selection);
 }
 
@@ -174,7 +185,26 @@ td > .ui-select {
 }
 
 @media (pointer: coarse) {
-  .ui-select-trigger, .ui-select-option {
+  .ui-select-option {
     min-height: 44px;
   }
+}
+
+/* Full-width fields may shrink below the longest option in a grid. */
+.select-tight, .select-padded, .select-small { grid-template-columns: minmax(0, 1fr); }
+.select-small > :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { height: 2.5rem; }
+
+/* Phone filters fill their row. The Costs list keeps its two filters together. */
+@media (max-width: 767px) {
+  .compact-filter { flex: 1 1 100%; }
+  .cost-entry-filters .compact-filter { flex: 1 1 min(100%, 10rem); }
+  .planned-cost-category.ui-select { min-width: 0; width: calc(100vw - 3.5rem); max-width: none; }
+}
+
+@media (min-width: 768px) {
+  .compact-filter { font-size: .82rem; }
+}
+
+@media (min-width: 768px) and (pointer: fine) {
+  .compact-filter > :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 42px; }
 }

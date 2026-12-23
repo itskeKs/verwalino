@@ -13,7 +13,7 @@ from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
 from tests.ai_settings_support import configure_ai
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, choose, native
 from tests.bdd.steps.browser_invoice import DESKTOP, PHONE, READING_MODEL, EXTRACTION_MODEL, _fits_the_width
 from tests.bdd.steps.inbox_model_processing import (
     INSURANCE, INSURANCE_PROPOSAL, WATER_BILL, Extractor, _retry)
@@ -82,8 +82,8 @@ async def _open_source(browser_world, first=None, last=None):
     await browser_world.visit(f"/posteingang/belege/{browser_world.world.data['ref']['id']}")
     await expect(page.get_by_role("heading", name="Belege und Vorschläge")).to_be_visible()
     if first is not None:
-        option = page.locator("#logical-source option").filter(has_text=f"Seiten {first}–{last}")
-        await page.locator("#logical-source").select_option(await option.get_attribute("value"))
+        option = (await native(page.locator("#logical-source"))).locator("option").filter(has_text=f"Seiten {first}–{last}")
+        await choose(page.locator("#logical-source"), await option.get_attribute("value"))
     await expect(page.get_by_text("Lade Verarbeitungsstand und Fundstellen…")).to_have_count(0)
     return page.get_by_role("region", name="Extraktionsvorschläge")
 
@@ -204,8 +204,8 @@ async def inspect_both_documents(browser_world):
     inspect = page.get_by_role("button", name="Originalseiten ansehen")
     original = page.get_by_role("region", name="Originalseiten")
     for pages, members in (("Seiten 1–2", (1, 2)), ("Seiten 3–4", (3, 4))):
-        option = page.locator("#logical-source option").filter(has_text=pages)
-        await page.locator("#logical-source").select_option(await option.get_attribute("value"))
+        option = (await native(page.locator("#logical-source"))).locator("option").filter(has_text=pages)
+        await choose(page.locator("#logical-source"), await option.get_attribute("value"))
         await inspect.press("Enter")
         await expect(original.get_by_role("heading", name="Originalseiten", exact=True)).to_be_focused()
         await expect(original).to_contain_text(pages)

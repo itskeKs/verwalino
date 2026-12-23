@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -40,9 +41,9 @@ it("creates an asset report for a WEG property and navigates to its detail", asy
 
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Vermögensbericht" }));
   const select = screen.getByRole("combobox", { name: "WEG-Objekt *" });
-  expect(select).toHaveTextContent("WEG Musterhaus (WEG)");
-  expect(select).not.toHaveTextContent("Mietshaus");
-  fireEvent.change(select, { target: { value: "prop-weg" } });
+  expect(nativeSelect(select)).toHaveTextContent("WEG Musterhaus (WEG)");
+  expect(nativeSelect(select)).not.toHaveTextContent("Mietshaus");
+  chooseOption(select, "prop-weg");
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2025-01-01" } });
   fireEvent.change(screen.getByLabelText("Stichtag (bis) *"), { target: { value: "2025-12-31" } });
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
@@ -60,7 +61,7 @@ it("shows the server error and stays on the page when creating fails", async () 
   await screen.findByText("Keine Vermögensberichte vorhanden.");
 
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Vermögensbericht" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "prop-weg" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "prop-weg");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
 
   expect(await screen.findByText("Der Zeitraum überschneidet sich mit einem bestehenden Bericht.")).toBeVisible();

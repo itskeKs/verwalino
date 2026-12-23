@@ -13,6 +13,7 @@
  * Missing labels fail explicitly; no CSS/index upload or native-select fallback.
  */
 'use strict';
+const { choose, carrier } = require('./choose.cjs');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -67,14 +68,13 @@ async function eventually(check) {
 }
 async function selectLabel(page, label, optionLabel) {
   const select = field(page, label);
-  await select.getByRole('option', { name: optionLabel, exact: true }).waitFor({ state: 'attached' });
-  await select.selectOption({ label: optionLabel });
+  await choose(select, { label: optionLabel });
 }
 async function chooseId(page, label, id) {
   const select = field(page, label);
-  await eventually(async () => assert.ok((await select.getByRole('option').evaluateAll(
+  await eventually(async () => assert.ok((await carrier(select).locator('option').evaluateAll(
     options => options.map(option => option.value))).includes(id), `${label}: missing observed ID ${id}`));
-  await select.selectOption(id);
+  await choose(select, id);
 }
 async function searchList(page, label) {
   await field(page, label).fill(prefix);
@@ -179,8 +179,8 @@ function receiptPdf() {
   }
   async function selectScope(scopeId) {
     await field(page, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · WEG · 2026-01-01 – offen`);
-    assert.equal(await field(page, 'Abrechnungskreis').inputValue(), scopeId);
+    await selectLabel(page, 'Abrechnungskreis', `${scopeName} · WEG · 01.01.2026 – offen`);
+    assert.equal(await carrier(field(page, 'Abrechnungskreis')).inputValue(), scopeId);
   }
   async function confirmAction(message, action) {
     const dialogPromise = page.waitForEvent('dialog');
@@ -227,7 +227,7 @@ function receiptPdf() {
   await page.goto(base + '/objekte');
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
-  await field(page, 'Verwaltungsart *').selectOption({ label: 'WEG' });
+  await choose(field(page, 'Verwaltungsart *'), { label: 'WEG' });
   await field(page, 'Straße').fill('Synthetischer Eigentumsweg 26');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
@@ -339,7 +339,7 @@ function receiptPdf() {
   await page.goto(base + '/berechtigungen/teamrechte');
   await selectProperty('Objekt');
   await field(page, 'Bezeichnung').fill(scopeName);
-  await field(page, 'Verwaltungsart').selectOption({ label: 'WEG' });
+  await choose(field(page, 'Verwaltungsart'), { label: 'WEG' });
   await field(page, 'Gültig ab').fill('2026-01-01');
   await field(page, 'Gültig bis (optional)').fill('');
   await field(page, 'Gesamtes Objekt').check();
@@ -353,7 +353,7 @@ function receiptPdf() {
   const grantForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Teamfreigabe erteilen', exact: true }) });
   await field(page, 'Teammitglied suchen').fill('test@example.de');
   await chooseId(page, 'Teammitglied', principal.user_id);
-  const member = await field(page, 'Teammitglied').getByRole('option', { selected: true }).textContent();
+  const member = await carrier(field(page, 'Teammitglied')).locator('option:checked').textContent();
   assert.ok(member.includes('test@example.de'));
   for (const label of ['Lesen', 'Vorbereiten', 'Bestätigen', 'Freigeben', 'Exportieren']) await field(grantForm, label).check();
   await field(grantForm, 'Versenden').uncheck();

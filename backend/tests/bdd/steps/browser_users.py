@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import expect
 from pytest_bdd import parsers, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button
+from tests.bdd.steps.browser_common import browser_step, button, native
 
 EMAIL = "team-audit@example.invalid"
 NAME = "Katharina Muster-Beispielhausen"
@@ -20,11 +20,13 @@ async def fill_form(form):
     await form.locator('input[type="text"]').fill(NAME)
     await form.locator('input[type="password"]').fill(PASSWORD)
     await form.locator('input[type="email"]').focus()
-    for control in ('input[type="text"]', 'input[type="password"]', "select"):
+    for control in ('input[type="text"]', 'input[type="password"]', '[role=combobox]'):
         await form.page.keyboard.press("Tab")
         await expect(form.locator(control)).to_be_focused()
-    await form.locator("select").press("l")
-    await expect(form.locator("select")).to_have_value("READ_ONLY")
+    role = form.get_by_role('combobox', name='Rolle', exact=True)
+    await role.press('l')
+    await role.press('Enter')
+    await expect(await native(role)).to_have_value("READ_ONLY")
 
 
 @when("the administrator fills the new-user form on desktop and phone")
@@ -39,10 +41,11 @@ def fill_responsive_form(browser_world, tmp_path):
             await page.set_viewport_size({"width": width, "height": 900})
             if width == 360:
                 await page.wait_for_function("() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 0; }")
-            await form.locator("select").focus()
+            await form.locator('[role=combobox]').focus()
             for selector, value in (("input[type=email]", EMAIL), ("input[type=text]", NAME),
-                                    ("input[type=password]", PASSWORD), ("select", "READ_ONLY")):
-                await expect(form.locator(selector)).to_have_value(value)
+                                    ("input[type=password]", PASSWORD), ('[role=combobox]', "READ_ONLY")):
+                control = form.locator(selector)
+                await expect(await native(control) if selector == '[role=combobox]' else control).to_have_value(value)
             await expect(form.get_by_role("button", name="Benutzer anlegen", exact=True)).to_be_enabled()
             await form.scroll_into_view_if_needed()
             await page.screenshot(path=str(tmp_path / f"user-creation-{width}.png"))
@@ -50,9 +53,9 @@ def fill_responsive_form(browser_world, tmp_path):
             if geometry["content"] != geometry["width"]:
                 failures.append(f"{width}px main overflows: {geometry}")
             for selector, label in (("input[type=email]", "E-Mail *"), ("input[type=text]", "Name"),
-                                    ("input[type=password]", "Startpasswort *"), ("select", "Rolle")):
+                                    ("input[type=password]", "Startpasswort *"), ('[role=combobox]', "Rolle")):
                 control = form.locator(selector)
-                named_control = (form.get_by_role("combobox", name=label, exact=True) if selector == "select"
+                named_control = (form.get_by_role("combobox", name=label, exact=True) if selector == '[role=combobox]'
                                  else form.get_by_label(label, exact=True))
                 if await named_control.count() != 1:
                     failures.append(f"{width}px missing accessible name: {label}")
@@ -111,8 +114,9 @@ def duplicate_retains_inputs(browser_world):
         assert answer.status == 409, await answer.text()
         await expect(form.get_by_role("alert")).to_be_visible()
         for selector, value in (("input[type=email]", EMAIL), ("input[type=text]", NAME),
-                                ("input[type=password]", PASSWORD), ("select", "READ_ONLY")):
-            await expect(form.locator(selector)).to_have_value(value)
+                                ("input[type=password]", PASSWORD), ('[role=combobox]', "READ_ONLY")):
+            control = form.locator(selector)
+            await expect(await native(control) if selector == '[role=combobox]' else control).to_have_value(value)
         await expect(form.get_by_role("button", name="Benutzer anlegen", exact=True)).to_be_enabled()
     browser_world.run(run())
 

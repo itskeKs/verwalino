@@ -4,7 +4,7 @@ import re
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
-from tests.bdd.steps.browser_common import assert_fits_mobile, button, field, resize_window
+from tests.bdd.steps.browser_common import assert_fits_mobile, button, choose, field, native, resize_window
 from tests.bdd.steps.browser_setup import create
 
 SHARED_NAME = "Paging-selector-acceptance"
@@ -126,14 +126,14 @@ def fits_mobile(browser_world):
 def open_bank_accounts(browser_world):
     async def run():
         await browser_world.visit("/bankkonten")
-        await browser_world.page.get_by_label("Nach Objekt filtern", exact=True).locator("option").nth(1).wait_for(state="attached")
+        await (await native(browser_world.page.get_by_role("combobox", name="Nach Objekt filtern", exact=True))).locator("option").nth(1).wait_for(state="attached")
     browser_world.run(run())
 
 
 @then("the property filter offers at most 51 entries")
 def bounded_filter(browser_world):
     async def run():
-        options = await browser_world.page.get_by_label("Nach Objekt filtern", exact=True).locator("option").count()
+        options = await (await native(browser_world.page.get_by_role("combobox", name="Nach Objekt filtern", exact=True))).locator("option").count()
         assert options <= 51, f"unbounded filter with {options} entries"
     browser_world.run(run())
 
@@ -142,11 +142,11 @@ def bounded_filter(browser_world):
 def select_first_property(browser_world):
     async def run():
         page = browser_world.page
-        selector = page.get_by_label("Nach Objekt filtern", exact=True)
-        chosen = await selector.locator("option").nth(1).get_attribute("value")
+        selector = page.get_by_role("combobox", name="Nach Objekt filtern", exact=True)
+        chosen = await (await native(selector)).locator("option").nth(1).get_attribute("value")
         assert chosen
         browser_world.world.data["filter_property"] = chosen
-        await selector.select_option(chosen)
+        await choose(selector, chosen)
     browser_world.run(run())
 
 
@@ -161,10 +161,9 @@ def search_property_filter(browser_world, text):
 def filter_retains_selection(browser_world):
     async def run():
         page = browser_world.page
-        selector = page.get_by_label("Nach Objekt filtern", exact=True)
-        await page.wait_for_function(
-            "() => document.querySelectorAll('select[aria-label=\"Nach Objekt filtern\"] option').length <= 2")
-        await expect(selector).to_have_value(browser_world.world.data["filter_property"])
+        selector = page.get_by_role("combobox", name="Nach Objekt filtern", exact=True)
+        await (await native(selector)).locator("option").nth(2).wait_for(state="detached")
+        await expect(await native(selector)).to_have_value(browser_world.world.data["filter_property"])
     browser_world.run(run())
 
 

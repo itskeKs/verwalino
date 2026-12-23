@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 /**
  * Properties list -- shows all Objekte (properties) with inline creation.
  */
@@ -178,7 +179,7 @@ export function PropertiesPage() {
       {isWrite && showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>{editId ? "Objekt bearbeiten" : "Neues Objekt anlegen"}</h2>
-          <form onSubmit={handleSubmit} className="form-grid">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <fieldset disabled={saving} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
             <label>
               Name *
@@ -191,7 +192,7 @@ export function PropertiesPage() {
             </label>
             <label>
               Verwaltungsart *
-              <select
+              <Select
                 aria-label="Verwaltungsart *"
                 value={form.management_type}
                 onChange={(e) => setForm({ ...form, management_type: e.target.value as ManagementType })}
@@ -199,7 +200,7 @@ export function PropertiesPage() {
                 {MANAGEMENT_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               Straße
@@ -235,16 +236,16 @@ export function PropertiesPage() {
             </label>
             <label className="min-w-0">
               Bundesland
-              <select className="w-full min-w-0" aria-label="Bundesland" value={form.federal_state ?? ""}
+              <Select className="w-full min-w-0" aria-label="Bundesland" value={form.federal_state ?? ""}
                 onChange={event => setForm({ ...form, federal_state: event.target.value || null })}>
                 <option value="">Nicht festgelegt – bundesweite Feiertage</option>
                 {FEDERAL_STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
+              </Select>
             </label>
             <p className="text-sm text-muted-foreground">Für die Mietfälligkeit gelten die landesweiten Feiertage. Örtliche Feiertage werden nicht berücksichtigt.</p>
             <label>
               Beginn des Abrechnungszeitraums
-              <select
+              <Select
                 aria-label="Beginn des Abrechnungszeitraums"
                 value={form.fiscal_year_start_month ?? 1}
                 onChange={(e) => setForm({ ...form, fiscal_year_start_month: Number(e.target.value) })}
@@ -252,7 +253,7 @@ export function PropertiesPage() {
                 {Array.from({ length: 12 }, (_, i) => (
                   <option key={i + 1} value={i + 1}>{i + 1}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             <p className="text-sm text-muted-foreground">{settlementPeriodPattern(form.fiscal_year_start_month ?? 1)}</p>
             <label>Baujahr

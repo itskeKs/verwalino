@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
@@ -46,7 +47,7 @@ it("preserves and displays the open-items scope, retains it after an error, and 
   vi.mocked(endpoints.createDunningForTenant).mockRejectedValue(new ApiError(409, "Review history"));
   render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease&period_start=2025-01-01&period_end=2025-12-31&accounting_scope_id=scope"]}><DunningNoticesPage /></MemoryRouter>);
   const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
-  await waitFor(() => expect(selector).toHaveValue("scope"));
+  await waitFor(() => expect(nativeSelect(selector)).toHaveValue("scope"));
   await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
   for (const invalid of ["abc", "2.500"]) {
     fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: invalid } });
@@ -59,9 +60,9 @@ it("preserves and displays the open-items scope, retains it after an error, and 
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Review history");
   expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", lease_agreement_id: "lease", period_start: "2025-01-01", override_fee: "0.00" }));
-  expect(selector).toHaveValue("scope");
-  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
+  expect(nativeSelect(selector)).toHaveValue("scope");
+  chooseOption(screen.getByLabelText("Mietvertrag *"), "other");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("");
 });
 
 it("keeps a tenant creation refusal clear of the viewport edge", async () => {
@@ -87,8 +88,8 @@ it("returns focus to Neue Mahnung when a standalone form is cancelled", async ()
 it("shows the complete selected tenant option below the selector without changing its accessible name", async () => {
   render(<MemoryRouter initialEntries={["/mahnungen?create=tenant&tenant_profile_id=tenant&lease_agreement_id=lease"]}><DunningNoticesPage /></MemoryRouter>);
   const tenantSelect = await screen.findByRole("combobox", { name: "Mieter *" });
-  await waitFor(() => expect(tenantSelect).toHaveValue("tenant"));
-  const option = within(tenantSelect).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ });
+  await waitFor(() => expect(nativeSelect(tenantSelect)).toHaveValue("tenant"));
+  const option = within(nativeSelect(tenantSelect)).getByRole("option", { hidden: true, name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ });
   expect(option).toHaveTextContent("01.01.2025 / Sonnenhof · Einheit 1 · Vertrag ab 01.02.2025");
   expect(within(tenantSelect.closest("label")!.parentElement!).getByText(option.textContent!, { selector: "p" })).toBeVisible();
 });
@@ -133,9 +134,9 @@ it.each([
 
 it("drops the open-items context when only the lease changes for the same tenant", async () => {
   await renderOpenItemsDraft();
-  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
-  await screen.findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByLabelText("Mietvertrag *"), "other");
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   await createWithoutReturnLink({ tenant_profile_id: "tenant", lease_agreement_id: "other", accounting_scope_id: "scope" });
 });
 
@@ -147,16 +148,16 @@ it("drops the open-items context when only the saved tenant differs from the pre
 
 it("drops the open-items context when only the scope changes", async () => {
   await renderOpenItemsDraft(openItems, "tenant", null);
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "" } });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "");
   await createWithoutReturnLink({ accounting_scope_id: null });
 });
 
 it("keeps the open-items card hidden after switching to owner and back", async () => {
   await renderOpenItemsDraft();
   const recipient = screen.getByLabelText("Empfängertyp *");
-  fireEvent.change(recipient, { target: { value: "owner" } });
+  chooseOption(recipient, "owner");
   expectNoContextCard();
-  fireEvent.change(recipient, { target: { value: "tenant" } });
+  chooseOption(recipient, "tenant");
   expectNoContextCard();
 });
 
@@ -164,7 +165,7 @@ it("hides the open-items card for an owner even if history matches the reset ten
   // Switching recipient resets every tenant field. Only synthetic history can match that empty form.
   const year = new Date().getFullYear();
   await renderOpenItemsDraft({ ...openItems, tenantId: "", leaseId: "", scopeId: null, periodStart: `${year}-01-01`, periodEnd: `${year}-12-31` });
-  fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
+  chooseOption(screen.getByLabelText("Empfängertyp *"), "owner");
   expectNoContextCard();
 });
 
@@ -173,10 +174,10 @@ it("drops the original open-items return link when a different tenant's draft is
   vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "person", first_name: "Test", last_name: "Person" }, { id: "person-2", first_name: "Andere", last_name: "Person" }] as never);
   vi.mocked(endpoints.listLeases).mockResolvedValue([{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2025-01-01" }, { id: "other", tenant_profile_id: "tenant-2", unit_id: "unit-2", valid_from: "2025-01-01" }] as never);
   await renderOpenItemsDraft(openItems, "tenant-2");
-  fireEvent.change(screen.getByLabelText("Mieter *"), { target: { value: "tenant-2" } });
-  fireEvent.change(screen.getByLabelText("Mietvertrag *"), { target: { value: "other" } });
-  await screen.findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByLabelText("Mieter *"), "tenant-2");
+  chooseOption(screen.getByLabelText("Mietvertrag *"), "other");
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   await createWithoutReturnLink({ tenant_profile_id: "tenant-2", lease_agreement_id: "other" });
 });
 
@@ -214,16 +215,16 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
-  fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "property" } });
-  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
-  fireEvent.change(screen.getByLabelText("Wirtschaftsplan"), { target: { value: "plan" } });
-  await screen.findByRole("option", { name: /Mietkreis · WEG/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByLabelText("Empfängertyp *"), "owner");
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "property");
+  chooseOption(screen.getByLabelText("Einheit *"), "unit");
+  chooseOption(screen.getByLabelText("Wirtschaftsplan"), "plan");
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis · WEG/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: "0,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Plan not finalized");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", economic_plan_id: "plan", unit_id: "unit", override_fee: "0.00" }));
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ owner_profile_id: expect.anything() }));
 });
@@ -258,8 +259,8 @@ it("blocks delayed mismatched prefill and failed scope hydration without silentl
   expect(submit).toBeDisabled();
   await act(async () => finishUnits([{ id: "unit", property_id: "different-property", number: "1" }] as never));
   expect(await screen.findByRole("alert")).toHaveTextContent("passt nicht zur Auswahl");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
-  expect(screen.getByRole("option", { name: /Übernommener Kreis nicht verfügbar/ })).toBeInTheDocument();
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
+  expect(screen.getByRole("option", { hidden: true, name: /Übernommener Kreis nicht verfügbar/ })).toBeInTheDocument();
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
   expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
@@ -273,7 +274,7 @@ it("blocks a read-only inherited scope lacking preparation access and keeps its 
   expect(await screen.findByRole("alert")).toHaveTextContent("Abrechnungskreis nicht verfügbar");
   const submit = screen.getByRole("button", { name: "Entwurf anlegen" });
   expect(submit).toBeDisabled();
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.submit(submit.closest("form")!);
   expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
 });
@@ -285,16 +286,16 @@ it("creates owner dunning for frozen special levies without an economic plan", a
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit" } });
-  await screen.findByRole("option", { name: /Mietkreis · WEG/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByRole("combobox", { name: "Empfängertyp *" }), "owner");
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "property");
+  chooseOption(screen.getByRole("combobox", { name: "Einheit *" }), "unit");
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis · WEG/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   await screen.findByText("Prüfung behalten");
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ unit_id: "unit", accounting_scope_id: "scope", economic_plan_id: null }));
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ property_id: expect.anything() }));
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "");
   expect(screen.queryByRole("combobox", { name: "Abrechnungskreis" })).toBeNull();
 });
 
@@ -302,19 +303,19 @@ it("offers the units of the chosen WEG-Objekt in natural order, disabled until o
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
+  chooseOption(screen.getByRole("combobox", { name: "Empfängertyp *" }), "owner");
   const unit = screen.getByRole("combobox", { name: "Einheit *" });
   expect(unit).toBeDisabled();
   expect(screen.queryByRole("combobox", { name: "Eigentümer *" })).toBeNull();
-  const options = () => Array.from(unit.querySelectorAll("option")).map(option => option.textContent);
+  const options = () => Array.from(nativeSelect(unit).querySelectorAll("option")).map(option => option.textContent);
   expect(options()).toEqual(["-- Einheit wählen --"]);
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "property");
   expect(unit).toBeEnabled();
   expect(options()).toEqual(["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 10 · 2. OG links"]);
-  fireEvent.change(unit, { target: { value: "unit-2" } });
-  expect(unit).toHaveValue("unit-2");
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "other" } });
-  expect(unit).toHaveValue("");
+  chooseOption(unit, "unit-2");
+  expect(nativeSelect(unit)).toHaveValue("unit-2");
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "other");
+  expect(nativeSelect(unit)).toHaveValue("");
   expect(options()).toEqual(["-- Einheit wählen --", "Einheit 7"]);
 });
 
@@ -340,14 +341,14 @@ it("shows the sentence of a refused unit notice at creation and at issue verbati
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit-2" } });
-  await screen.findByRole("option", { name: /Mietkreis · WEG/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  chooseOption(screen.getByRole("combobox", { name: "Empfängertyp *" }), "owner");
+  chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "property");
+  chooseOption(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis · WEG/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(changed);
-  expect(screen.getByRole("combobox", { name: "Einheit *" })).toHaveValue("unit-2");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Einheit *" }))).toHaveValue("unit-2");
   cleanup();
   const sentence = "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.";
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue({ ...notice, tenant_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt" } as never);
@@ -386,8 +387,8 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/offene-posten"]}><Journey /></MemoryRouter></AuthCtx.Provider>);
   fireEvent.change(await screen.findByLabelText("Zeitraum von *"), { target: { value: "2026-04-01" } });
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-04-30" } });
-  await screen.findByRole("option", { name: /Mietkreis/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  await screen.findByRole("option", { hidden: true, name: /Mietkreis/ });
+  chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   const row = (await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement;
   expect(row).toHaveTextContent("Einheit 1");
@@ -395,20 +396,20 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   fireEvent.click(prepare);
   const submit = await screen.findByRole("button", { name: "Entwurf anlegen" });
   await waitFor(() => expect(submit).toBeEnabled());
-  expect(screen.getByLabelText("Mieter *")).toHaveValue("tenant");
-  expect(within(screen.getByLabelText("Mieter *")).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ })).toHaveValue("tenant");
-  expect(within(screen.getByLabelText("Mieter *")).getByRole("option", { name: /Test Person · Sonnenhof · Einheit 2 · Vertrag ab/ })).toHaveValue("tenant-2");
-  expect(screen.getByLabelText("Mietvertrag *")).toHaveValue("lease");
+  expect(nativeSelect(screen.getByLabelText("Mieter *"))).toHaveValue("tenant");
+  expect(within(nativeSelect(screen.getByLabelText("Mieter *"))).getByRole("option", { hidden: true, name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ })).toHaveValue("tenant");
+  expect(within(nativeSelect(screen.getByLabelText("Mieter *"))).getByRole("option", { hidden: true, name: /Test Person · Sonnenhof · Einheit 2 · Vertrag ab/ })).toHaveValue("tenant-2");
+  expect(nativeSelect(screen.getByLabelText("Mietvertrag *"))).toHaveValue("lease");
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
   expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
   expect(screen.getByText(/Zeitraumsaldo.*100,00 €/)).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   const restored = async () => within((await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement).getByRole("link", { name: "Mahnentwurf vorbereiten" });
   const returnLink = await restored();
   await waitFor(() => expect(returnLink).toHaveFocus());
   expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
   fireEvent.click(returnLink);
   await screen.findByRole("button", { name: "Entwurf anlegen" });
@@ -417,7 +418,7 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
-  expect(screen.getByLabelText("Mietvertrag *")).toHaveValue("lease");
+  expect(nativeSelect(screen.getByLabelText("Mietvertrag *"))).toHaveValue("lease");
   fireEvent.change(screen.getByLabelText("Stichtag"), { target: { value: "2026-11-01" } });
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByText("Hauptforderung (Rückstand)")).toBeVisible();
@@ -440,7 +441,7 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   const mayLink = await restored();
   expect.soft(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-05-01");
   expect.soft(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-05-31");
-  expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
+  expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect.soft(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
   expect.soft(mayLink).not.toHaveFocus();
   expect.soft(screen.getByText(/Der Zeitraumsaldo umfasst auch noch nicht fällige Beträge/)).toHaveClass("my-4");

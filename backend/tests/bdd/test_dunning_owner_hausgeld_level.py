@@ -7,13 +7,14 @@ from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
-MARCH = {"March": 3}
+MONTHS = {"January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+          "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12}
 
 
 def iso_date(text):
-    """'12 March 2026' as 2026-03-12; the feature only names March."""
+    """'12 March 2026' as 2026-03-12."""
     day, month, year = text.split()
-    return f"{int(year):04d}-{MARCH[month]:02d}-{int(day):02d}"
+    return f"{int(year):04d}-{MONTHS[month]:02d}-{int(day):02d}"
 
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features" / "dunning_owner_hausgeld_level.feature"))
@@ -48,27 +49,30 @@ def two_wegs(world, period_data_cleanup, first, second):
     world.data["hausgeld_wegs"] = {"owner": owner, "plans": plans, "properties": properties, "units": units}
 
 
-def create_notice(world, name, day):
+def create_notice(world, name, reference_date):
     data = world.data["hausgeld_wegs"]
     response = world.act("POST", "/api/dunning/owner", json={
         "unit_id": data["units"][name], "economic_plan_id": data["plans"][name],
-        "period_start": "2026-03-01", "period_end": "2026-03-31", "reference_date": f"2026-03-{day:02d}"})
+        "period_start": "2026-03-01", "period_end": "2026-03-31", "reference_date": reference_date})
     assert response.status_code == 201, world.describe_response()
     return response.json()
 
 
+def hold_fee(world, name, amount, level, resolved):
+    data = world.data["hausgeld_wegs"]
+    return world.act("PUT", f"/api/properties/{data['properties'][name]}/dunning-fees", json={
+        "fees": [{"level": level, "amount": amount, "resolved_on": iso_date(resolved)}]})
+
+
 @given(parsers.parse("the owners of {name} resolved a fee of {amount} euros for level {level:d} on {resolved}"))
 def resolved_fee(world, name, amount, level, resolved):
-    data = world.data["hausgeld_wegs"]
-    day = iso_date(resolved)
-    answer = world.act("PUT", f"/api/properties/{data['properties'][name]}/dunning-fees", json={
-        "fees": [{"level": level, "amount": amount, "resolved_on": day}]})
+    answer = hold_fee(world, name, amount, level, resolved)
     assert answer.status_code == 200, world.describe_response()
 
 
-@given(parsers.parse("Anna's unit in {name} was reminded about the Hausgeld of March 2026 as of {day:d} March 2026"))
-def reminded(world, name, day):
-    notice = create_notice(world, name, day)
+@given(parsers.parse("Anna's unit in {name} was reminded about the Hausgeld of March 2026 as of {reference}"))
+def reminded(world, name, reference):
+    notice = create_notice(world, name, iso_date(reference))
     issued = world.act("POST", f"/api/dunning/{notice['id']}/issue")
     assert issued.status_code == 200, world.describe_response()
 
@@ -86,9 +90,32 @@ def paid(world, name, amount):
     assert booked.status_code == 200, world.describe_response()
 
 
-@when(parsers.parse("the manager creates a notice for Anna's unit in {name} for the Hausgeld of March 2026 as of {day:d} March 2026"))
-def create_march_notice(world, name, day):
-    world.data["notice"] = create_notice(world, name, day)
+@when(parsers.parse("the manager creates a notice for Anna's unit in {name} for the Hausgeld of March 2026 as of {reference}"))
+def create_march_notice(world, name, reference):
+    world.data["notice"] = create_notice(world, name, iso_date(reference))
+
+
+@when(parsers.parse("the administrator holds a fee of {amount} euros for level {level:d} of {name} resolved on {resolved}"))
+def hold_future_fee(world, name, amount, level, resolved):
+    world.data["fee_response"] = hold_fee(world, name, amount, level, resolved)
+
+
+@then(parsers.parse('the held fee is refused with "{message}"'))
+def resolution_date_refused(world, message):
+    response = world.data["fee_response"]
+    assert response.status_code == 422, world.describe_response()
+    assert response.json()["detail"] == {
+        "code": "weg_dunning_fee_resolved_on",
+        "message": message,
+    }
+
+
+@then(parsers.parse("{name} holds no reminder fee"))
+def no_held_fee(world, name):
+    property_id = world.data["hausgeld_wegs"]["properties"][name]
+    response = world.act("GET", f"/api/properties/{property_id}/dunning-fees")
+    assert response.status_code == 200, world.describe_response()
+    assert response.json() == []
 
 
 @then(parsers.parse("the notice is a level {level:d} {kind} with {fee} fee and {total} total"))

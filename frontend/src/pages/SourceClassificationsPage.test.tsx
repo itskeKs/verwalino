@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -42,8 +43,8 @@ it("retains exact classification, digest and key after an unconfirmed response",
 it("offers only quarantine and no original link for unknown custody", async () => {
   mockSources([{ ...source, can_admit: false, can_preview: false, source_uploaded_by: null }]);
   show(); await screen.findByRole("combobox");
-  expect(screen.getByRole("combobox")).toHaveValue("QUARANTINED");
-  expect(screen.getByRole("option", { name: "Quelle freigeben" })).toBeDisabled();
+  expect(nativeSelect(screen.getByRole("combobox"))).toHaveValue("QUARANTINED");
+  expect(screen.getByRole("option", { hidden: true, name: "Quelle freigeben" })).toBeDisabled();
   expect(screen.queryByRole("link", { name: "Eigenes Original prüfen" })).not.toBeInTheDocument();
   expect(screen.getByText(/Herkunft umzuschreiben/)).toBeVisible();
 });
@@ -52,7 +53,7 @@ it("requires renewed confirmation after changing the decision", async () => {
   mockSources();
   show(); await screen.findByRole("checkbox"); confirm();
   expect(screen.getByRole("button", { name: "Einstufung speichern" })).toBeEnabled();
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "QUARANTINED" } });
+  chooseOption(screen.getByRole("combobox"), "QUARANTINED");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Einstufung speichern" })).toBeDisabled();
 });

@@ -1,3 +1,4 @@
+import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -109,15 +110,15 @@ function ExceptionDetail({ id }: { id: string }) {
           {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie den aktuellen Fallstand, bevor Sie Ihre Aktion darauf anwenden.</p>
             <button className="btn" disabled={blocked} onClick={() => { setDraft({ ...draft, expected: view.item.revision_id }); setConflict(false); setError(null); }}>Aktuellen Fallstand übernehmen</button></div>}
           <fieldset disabled={blocked || submitted} className="space-y-3 min-w-0">
-            <label className="block" htmlFor="exception-action">Aktion</label>
-            <select id="exception-action" className={inputClass} value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value as ExceptionAction })}>
+            <div className="select-caption-stack"><label htmlFor="exception-action">Aktion</label>
+            <Select id="exception-action" className="w-full select-padded" value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value as ExceptionAction })}>
               <option value="claim">Für mich beanspruchen</option><option value="release" disabled={!ownClaim}>Meinen Anspruch freigeben</option>
               <option value="snooze" disabled={view.item.workflow_state === 'completed'}>Zurückstellen</option><option value="reopen">Zur Bearbeitung wieder öffnen</option>
-            </select>
-            {draft.action === 'snooze' && <><label className="block" htmlFor="exception-until">Zurückstellen bis (Ortszeit)</label>
-              <input id="exception-until" className={inputClass} type="datetime-local" value={draft.until} onChange={event => setDraft({ ...draft, until: event.target.value })} /></>}
-            <label className="block" htmlFor="exception-reason">Begründung der Aktion</label>
-            <textarea id="exception-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
+            </Select></div>
+            {draft.action === 'snooze' && <div className="select-caption-stack"><label htmlFor="exception-until">Zurückstellen bis (Ortszeit)</label>
+              <input id="exception-until" className={inputClass} type="datetime-local" value={draft.until} onChange={event => setDraft({ ...draft, until: event.target.value })} /></div>}
+            <div className="select-caption-stack"><label htmlFor="exception-reason">Begründung der Aktion</label>
+            <textarea id="exception-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
           </fieldset>
           <button className="btn" disabled={blocked || (!submitted && (stale || !draft.reason.trim() || (draft.action === 'release' && !ownClaim)))} onClick={() => void save()}>
             {submitted ? 'Denselben Auftrag wiederholen' : 'Aktion speichern'}</button>

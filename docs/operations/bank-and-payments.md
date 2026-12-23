@@ -384,9 +384,11 @@ The fees apply to **tenant** notices only. A notice's fee override still applies
 The fee of an **owner** notice is the one that the owners of its WEG resolved for its level, with the
 date of the resolution (#1054). An administrator enters it on the property page of a WEG or mixed
 (MISCH) property under **Mahngebühren für Eigentümer**: one amount and one date for each of the three
-levels. Where nothing is held for the property and the level, the notice carries no fee (0,00 EUR), and
-where a fee is held its fee line reads „Mahngebühr (Beschluss vom 12.03.2026)“, also for a held fee of
-0,00 EUR. The fee of another property or level never applies. A later change of a held fee changes no
+levels. A held fee applies from the resolution date inclusive, so an earlier Stichtag has the same
+effect as a missing fee for that level (0,00 EUR and no resolution). The form refuses a resolution
+date after today in Germany and names the affected level. When the fee applies, its line reads
+„Mahngebühr (Beschluss vom 12.03.2026)“, also for a held fee of 0,00 EUR.
+The fee of another property or level never applies. A later change of a held fee changes no
 draft and no issued notice; they keep the amounts they were made with. See
 [reminder fees of owner notices](../m6-zahlungen-mietkonto.md#reminder-fees-of-owner-notices-held-per-weg-property-with-the-resolution-date-1054).
 

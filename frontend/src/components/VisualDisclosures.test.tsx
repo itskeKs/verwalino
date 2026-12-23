@@ -1,3 +1,4 @@
+import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -25,8 +26,8 @@ function reads(url: string) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 async function prepare() {
-  await screen.findByRole('option', { name: 'Selected destination · WEG' });
-  fireEvent.change(screen.getByLabelText('Zielbereich der Freigabe'), { target: { value: 'scope' } });
+  await screen.findByRole('option', { hidden: true, name: 'Selected destination · WEG' });
+  chooseOption(screen.getByLabelText('Zielbereich der Freigabe'), 'scope');
   fireEvent.click(await screen.findByRole('link', { name: 'Genau diesen Auszug für den Zielbereich öffnen' }));
   fireEvent.change(screen.getByLabelText('Begründung der Offenlegung'), { target: { value: 'Visible content reviewed for chosen audience' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Inhalte dieses Auszugs/));
@@ -116,7 +117,7 @@ it.each([404, 409, 503])('handles an uncertain publication followed by target st
   await screen.findByText(/Freigabegrundlage nicht verfügbar/);
   if (status === 404) {
     expect(screen.queryByRole('button', { name: 'Dieselbe Freigabe erneut senden' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Zielbereich der Freigabe')).toHaveValue('');
+    expect(nativeSelect(screen.getByLabelText('Zielbereich der Freigabe'))).toHaveValue('');
     expect(screen.getByLabelText('Begründung der Offenlegung')).toHaveValue('');
   } else expect(screen.getByRole('button', { name: 'Dieselbe Freigabe erneut senden' })).toBeEnabled();
 });

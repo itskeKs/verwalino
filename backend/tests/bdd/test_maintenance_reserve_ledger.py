@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
-from tests.bdd.steps.browser_common import capture_amount_form
+from tests.bdd.steps.browser_common import capture_amount_form, choose, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -317,7 +317,7 @@ def opening_correction_viewport(world, reserve_scenario, browser_world, tmp_path
                 await browser_world.visit(route)
                 assert page.url.endswith(route) and await page.title()
                 await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-                await page.get_by_label('Art', exact=True).select_option('OPENING')
+                await choose(page.get_by_label('Art', exact=True), 'OPENING')
                 amount = page.get_by_role('dialog').locator('input')
                 await expect(amount).to_have_value('5.000,00')
                 await amount.fill('5500,00')
@@ -340,7 +340,7 @@ def opening_correction_viewport(world, reserve_scenario, browser_world, tmp_path
                 assert await page.locator('vite-error-overlay').count() == 0
                 await page.get_by_role('button', name='Abbrechen', exact=True).click()
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('WITHDRAWAL')
+        await choose(page.get_by_label('Art', exact=True), 'WITHDRAWAL')
         await page.get_by_label('Betrag *', exact=True).fill('1200,00')
         await page.get_by_label('Begründung *').fill('Belegte Entnahmekorrektur anhand vollständiger Bankunterlagen geprüft')
         await page.get_by_role('button', name='Speichern', exact=True).click()
@@ -542,7 +542,7 @@ def draft_reserve_wording(world, reserve_scenario, browser_world, tmp_path):
         page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
         await browser_world.visit(f"/weg-abrechnungen/{w['run']}")
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('OPENING')
+        await choose(page.get_by_label('Art', exact=True), 'OPENING')
         for width in (1280, 360):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await page.screenshot(path=str(tmp_path / f'round13c-opening-{width}.png'), animations='disabled')
@@ -856,19 +856,20 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await browser_world.visit(f"/weg-abrechnungen/{w['run']}")
             await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-            await page.get_by_label('Art', exact=True).select_option('WITHDRAWAL')
+            await choose(page.get_by_label('Art', exact=True), 'WITHDRAWAL')
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('required', '')
+            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('aria-required', 'true')
+            await expect(await native(page.get_by_label('Beschluss-Sammlung *', exact=True))).to_have_attribute('required', '')
             await page.get_by_label('Betrag *', exact=True).fill('-1.200,00')
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Begründung *', exact=True).fill('Belegte Entnahmekorrektur für die Gartenreparatur')
             await capture('correction', width)
             await page.get_by_role('button', name='Abbrechen', exact=True).click()
             await browser_world.visit('/zahlungen')
             await page.get_by_role('button', name='+ Neue Zahlung', exact=True).click()
-            await page.get_by_label('Bankkonto *', exact=True).select_option(w['bank_giro'])
-            await page.get_by_label('Zahlungstyp *', exact=True).select_option('RUECKLAGENENTNAHME')
+            await choose(page.get_by_label('Bankkonto *', exact=True), w['bank_giro'])
+            await choose(page.get_by_label('Zahlungstyp *', exact=True), 'RUECKLAGENENTNAHME')
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
             await page.get_by_label('Betrag *', exact=True).fill('1200.00')
             await page.get_by_role('button', name='Anlegen', exact=True).click()
@@ -876,9 +877,10 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await expect(refusal).to_contain_text('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.')
             await refusal.scroll_into_view_if_needed()
             await capture('round13c-payout-refusal', width)
-            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('required', '')
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await expect(page.get_by_label('Beschluss-Sammlung *', exact=True)).to_have_attribute('aria-required', 'true')
+            await expect(await native(page.get_by_label('Beschluss-Sammlung *', exact=True))).to_have_attribute('required', '')
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).scroll_into_view_if_needed()
             await capture('payment-capture', width)
             await browser_world.visit(f'/zahlungen/{payout}')
@@ -886,16 +888,16 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
             await expect(page.get_by_role('button', name='Entwurf verwerfen', exact=True)).to_have_count(0)
             await page.get_by_role('button', name='Bearbeiten', exact=True).click()
             await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-            await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-            await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+            await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+            await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
             await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).scroll_into_view_if_needed()
             await capture('imported-payment-edit', width)
             await page.get_by_role('button', name='Abbrechen', exact=True).click()
             await browser_world.visit(f"/bankkonten/{w['bank_giro']}/umsaetze")
             await page.get_by_role('button', name='Umsatz prüfen', exact=False).first.click()
             await page.get_by_role('button', name='Aufteilen', exact=True).click()
-            await page.get_by_label('Zuordnen als', exact=True).select_option('payment')
-            await page.get_by_label('Zahlungstyp', exact=True).select_option('RUECKLAGENENTNAHME')
+            await choose(page.get_by_label('Zuordnen als', exact=True), 'payment')
+            await choose(page.get_by_label('Zahlungstyp', exact=True), 'RUECKLAGENENTNAHME')
             await page.get_by_label('Betrag (EUR)', exact=True).fill('100,00')
             await expect(page.get_by_role('button', name='Als Entwurf übernehmen', exact=True)).to_be_enabled()
             await capture('bank-payout-draft', width)
@@ -907,8 +909,8 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         await browser_world.visit(f'/zahlungen/{payout}')
         await page.get_by_role('button', name='Bearbeiten', exact=True).click()
         await expect(page.get_by_label('Bestätigter Kostenbeleg *', exact=True)).to_be_enabled()
-        await page.get_by_label('Bestätigter Kostenbeleg *', exact=True).select_option(cost['id'])
-        await page.get_by_label('Beschluss-Sammlung *', exact=True).select_option(register['id'])
+        await choose(page.get_by_label('Bestätigter Kostenbeleg *', exact=True), cost['id'])
+        await choose(page.get_by_label('Beschluss-Sammlung *', exact=True), register['id'])
         await page.get_by_role('button', name='Speichern', exact=True).click()
         await expect(page.get_by_role('button', name='Buchen', exact=True)).to_be_visible()
         page.once('dialog', lambda dialog: dialog.accept())
@@ -930,7 +932,7 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         assert await page.locator('[data-reserve-evidence]').evaluate_all("""groups => groups.every(group => {
           const box = group.getBoundingClientRect();
           return box.left >= 0 && box.right <= window.innerWidth && group.scrollWidth <= group.clientWidth
-            && [...group.querySelectorAll('p, label, select')].every(element => {
+            && [...group.querySelectorAll('p, label, [role=combobox]')].every(element => {
               const rect = element.getBoundingClientRect();
               return rect.left >= box.left && rect.right <= box.right;
             });
@@ -1110,13 +1112,13 @@ def unit_correction_form(world, reserve_scenario, browser_world, tmp_path):
                 assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 await page.screenshot(path=str(directory / f'round13b-{kind}-after-{width}.png'))
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
-        await page.get_by_label('Art', exact=True).select_option('CONTRIBUTION')
+        await choose(page.get_by_label('Art', exact=True), 'CONTRIBUTION')
         for width in (1280, 360):
             await page.set_viewport_size({'width': width, 'height': 1000})
             await page.screenshot(path=str(directory / f'round13b-contribution-after-{width}.png'))
         unit = page.get_by_role('combobox', name='Einheit *', exact=True)
         await expect(unit).to_be_visible()
-        await unit.select_option(w['u1'])
+        await choose(unit, w['u1'])
         await expect(page.get_by_text('Noch zuordenbar:', exact=False)).to_contain_text('500,00')
         await expect(page.get_by_text('Allgemeine Zuführungskorrektur', exact=True)).to_have_count(0)
         await page.get_by_label('Betrag *', exact=True).fill('500,01')
@@ -1134,7 +1136,7 @@ def unit_correction_form(world, reserve_scenario, browser_world, tmp_path):
         await expect(page.get_by_text('Einheit: Wohnung 1 · Vorderhaus Südflügel · Aufgang Änne', exact=True).last).to_be_visible()
         await page.get_by_role('button', name='Korrektur erfassen', exact=True).click()
         await expect(page.get_by_role('combobox', name='Einheit *', exact=True)).to_be_visible()
-        await page.get_by_role('combobox', name='Einheit *', exact=True).select_option(w['u1'])
+        await choose(page.get_by_role('combobox', name='Einheit *', exact=True), w['u1'])
         await expect(page.get_by_text('Noch zuordenbar:', exact=False)).to_contain_text('200,00')
     browser_world.run(inspect())
 
@@ -1248,7 +1250,7 @@ def correction_reason_privacy_hint(world, reserve_scenario, browser_world, tmp_p
                     await panel.get_by_role('button', name=action, exact=True).click()
                     dialog = page.get_by_role('dialog')
                     if name == 'create':
-                        await dialog.get_by_label('Art', exact=True).select_option('CONTRIBUTION')
+                        await choose(dialog.get_by_label('Art', exact=True), 'CONTRIBUTION')
                     reason = dialog.get_by_role('textbox', name='Begründung *', exact=True)
                     await reason.scroll_into_view_if_needed()
                     await reason.fill('Hausgeld anhand der Bankunterlagen abgeglichen')

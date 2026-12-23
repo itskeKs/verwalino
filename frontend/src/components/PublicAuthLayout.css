@@ -99,11 +99,11 @@
   gap: 8px;
   min-width: 0;
 }
-.public-auth input {
+.public-auth :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {
   height: 46px;
   font-size: 16px;
 }
-.public-auth button {
+.public-auth button:not(:where(.ui-select-trigger)) {
   min-height: 46px;
   height: auto;
   padding-block: 12px;

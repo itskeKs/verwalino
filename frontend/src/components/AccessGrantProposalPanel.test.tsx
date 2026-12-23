@@ -1,3 +1,4 @@
+import { chooseOption } from "../test/select";
 import { afterEach,expect,it,vi } from "vitest";
 import { cleanup,fireEvent,render,screen,waitFor } from "@testing-library/react";
 import { api,ApiError } from "../api/client";
@@ -16,8 +17,8 @@ it("gates drafts on reviewed complete evidence and preserves the request after r
   const view=render(panel(false,false));
   const select=await screen.findByLabelText("Datenbereich");
   expect(select).toBeDisabled();view.rerender(panel());
-  fireEvent.change(select,{target:{value:"scope:s"}});
-  fireEvent.change(screen.getByLabelText("Teammitglied"),{target:{value:"u"}});
+  chooseOption(select, "scope:s");
+  chooseOption(screen.getByLabelText("Teammitglied"), "u");
   fireEvent.click(screen.getByLabelText("Exportieren"));
   fireEvent.click(screen.getByRole("button",{name:"Änderung vormerken"}));
   fireEvent.click(screen.getByRole("button",{name:"Vorschlag zur Prüfung speichern"}));

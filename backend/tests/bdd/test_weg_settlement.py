@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
-from tests.bdd.steps.browser_common import capture_amount_form, resize_window
+from tests.bdd.steps.browser_common import capture_amount_form, choose, native, resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -505,6 +505,9 @@ async def assert_weg_review_layout(page, width):
     await assert_statement_badge(page)
     assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
+        .filter(el => !el.matches('.ui-select-carrier') || getComputedStyle(el).visibility !== 'hidden')
+        .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
+            || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
         .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
     assert not overflow, overflow
@@ -1098,7 +1101,7 @@ def recipients_on_the_page(browser_world, dated_soll):
         await b.visit(f"/weg-abrechnungen/{w['run']}")
         section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
         choice = section.get_by_label('Beschluss einmalig zuordnen')
-        await choice.select_option(value=w['accepted'])
+        await choose(choice, value=w['accepted'])
         await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
         await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
         if phase == 'before':
@@ -1540,9 +1543,9 @@ def declare_in_browser(browser_world, cross_year_weg):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             await capture(card, 'declaration-open')
         await b.page.set_viewport_size({'width': 1280, 'height': 1000})
-        await card.get_by_role('combobox', name=re.compile('^Zahlung · Gartenpflege')).select_option('paid')
+        await choose(card.get_by_role('combobox', name=re.compile('^Zahlung · Gartenpflege')), 'paid')
         await card.get_by_label(re.compile('^Zahlungsdatum · Gartenpflege')).fill('2024-12-30')
-        await card.get_by_role('combobox', name=re.compile('^Gemeinschaftskonto · Gartenpflege')).select_option(label='Girokonto')
+        await choose(card.get_by_role('combobox', name=re.compile('^Gemeinschaftskonto · Gartenpflege')), label='Girokonto')
         await save_coverage()
         await b.page.get_by_role('button', name='Berechnen', exact=True).click()
         await expect(b.page.get_by_text('laut Erklärung gezahlt am 30.12.2024')).to_be_visible()
@@ -2200,10 +2203,10 @@ def link_resolution_on_the_page(browser_world, weg_balance):
         await expect(b.page.get_by_text('Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.', exact=True).first).to_be_visible()
         choice = section.get_by_label('Beschluss einmalig zuordnen')
         # Only the accepted resolution of this property is offered, with the day of the resolution.
-        await expect(choice.locator('option')).to_have_count(2)
-        offered = await choice.locator('option').nth(1).inner_text()
+        await expect((await native(choice)).locator('option')).to_have_count(2)
+        offered = await (await native(choice)).locator('option').nth(1).inner_text()
         assert offered.startswith('20.04.2027 · ') and 'Die Jahresabrechnung 2026 und die Abrechnungsspitzen' in offered
-        await choice.select_option(value=w['accepted'])
+        await choose(choice, value=w['accepted'])
         await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
         await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
         await expect(section.get_by_role('button', name='Beschluss zuordnen')).to_have_count(0)
