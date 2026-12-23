@@ -1,3 +1,4 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -457,7 +458,7 @@ export function CostEntryDetailPage() {
                 </tr>
                 <tr>
                   <td>Umlagefähigkeit</td>
-                  <td>{entry.tenant_apportionable}</td>
+                  <td>{APPORTIONABILITY_LABELS[fromDbApportionability(entry.tenant_apportionable)] ?? entry.tenant_apportionable}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
                   <tr>
@@ -699,11 +700,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>
@@ -916,11 +913,7 @@ export function CostEntryDetailPage() {
                   })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>
