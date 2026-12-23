@@ -1,6 +1,6 @@
 .settlement-journey { min-width: 0; padding-block: 16px 24px; overflow-wrap: anywhere; }
-.settlement-journey .card { min-width: 0; border-color: var(--today-line); border-radius: 0; background: var(--today-base); }
-.settlement-journey .settlement-context { background: var(--today-panel); }
+.settlement-journey .card { min-width: 0; border-color: hsl(var(--ui-border)); border-radius: 0; background: hsl(var(--background)); }
+.settlement-journey .settlement-context { background: hsl(var(--muted)); }
 .settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 12px; margin: 0; align-items: start; }
 .settlement-context dd { font-weight: 600; margin: 0; }
 .settlement-context dd a { align-items: flex-start; }
@@ -41,10 +41,10 @@
   .settlement-context dd + dt { margin-top: 8px; }
   .settlement-journey :is(.data-table, .info-table), .settlement-journey :is(.data-table, .info-table) :is(tbody, tr, td) { display: block; width: 100%; }
   .settlement-journey .data-table thead { display: none; }
-  .settlement-journey .data-table tr { padding-block: 8px; border-bottom: 1px solid var(--today-line); }
+  .settlement-journey .data-table tr { padding-block: 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
   .settlement-journey .data-table tr:last-child { border-bottom: 0; }
   .settlement-journey .data-table td { padding: 4px 0; border: 0; text-align: left !important; }
-  .settlement-journey .data-table:not(.settlement-summary-table) td[data-label]::before { content: attr(data-label); display: block; font-family: var(--sans); font-size: .82rem; font-weight: 600; color: var(--today-muted-ink); }
+  .settlement-journey .data-table:not(.settlement-summary-table) td[data-label]::before { content: attr(data-label); display: block; font-family: var(--sans); font-size: .82rem; font-weight: 600; color: hsl(var(--muted-foreground)); }
   .settlement-journey .info-table td:first-child { width: 100%; padding-bottom: 0; border: 0; }
   .settlement-journey .info-table td + td { padding-top: 0.15rem; }
   .settlement-journey .settlement-summary-table tr { display: flex; justify-content: space-between; gap: 8px; }
@@ -59,7 +59,7 @@
   overflow-y: auto;
   grid-template-columns: minmax(0, 1fr) 44px;
   padding: clamp(16px, 3vw, 28px);
-  background: var(--today-base);
+  background: hsl(var(--background));
 }
 .correction-group > * { grid-column: 1 / -1; }
 .correction-group h2 { grid-area: 1 / 1; align-self: center; margin: 0; line-height: 1.25; }
@@ -79,7 +79,7 @@
   gap: 12px;
   align-items: end;
   border: 0;
-  border-bottom: 1px solid var(--today-line);
+  border-bottom: 1px solid hsl(var(--ui-border));
   padding: 0 0 16px;
   margin: 0;
 }
@@ -87,21 +87,21 @@
 .correction-group legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .correction-group fieldset > div { display: contents; }
 .correction-group fieldset :is(label, p) { grid-column: 1; }
-.correction-group .error-text { color: var(--today-red); }
+.correction-group .error-text { color: hsl(var(--destructive)); }
 .correction-group fieldset .btn { grid-column: 2; grid-row: 1; }
 .correction-group label { display: grid; gap: 6px; min-width: 0; }
 .correction-group :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
-.today.correction-group fieldset :is(input, :where(.ui-select-trigger, .ui-select-carrier))[aria-invalid="true"] { border-color: var(--today-red); }
+.today.correction-group fieldset :is(input, :where(.ui-select-trigger, .ui-select-carrier))[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
 .correction-group .form-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 0; }
 .correction-group table { width: 100%; font-variant-numeric: tabular-nums; }
-.correction-group :is(th, td) { padding: 8px; border-bottom: 1px solid var(--today-line); text-align: left; vertical-align: top; }
+.correction-group :is(th, td) { padding: 8px; border-bottom: 1px solid hsl(var(--ui-border)); text-align: left; vertical-align: top; }
 .correction-group :is(th, td):first-child { padding-left: 0; }
 .correction-group td:not(:first-child) { white-space: nowrap; }
-.correction-group :is(th, td):last-child { background: var(--today-panel); }
+.correction-group :is(th, td):last-child { background: hsl(var(--muted)); }
 .correction-group td:last-child { font-weight: 600; }
 .today.correction-group .btn:disabled:not(.btn--primary, .btn--danger) { background: hsl(var(--card)); }
-.today.correction-group .btn--primary:disabled { background: var(--today-forest); }
-.today.correction-group :is(.btn:not(.btn--primary, .btn--danger), .dialog-close):enabled:hover { background: var(--today-panel); }
+.today.correction-group .btn--primary:disabled { background: hsl(var(--primary)); }
+.today.correction-group :is(.btn:not(.btn--primary, .btn--danger), .dialog-close):enabled:hover { background: hsl(var(--muted)); }
 .today.correction-group button:enabled:active { filter: brightness(.86); }
 @media (max-width: 680px) {
   .correction-group fieldset, .correction-group .correction-removed { grid-template-columns: minmax(0, 1fr); }
@@ -110,6 +110,6 @@
   .correction-group thead { position: absolute; clip-path: inset(50%); }
   .correction-group td { padding-left: 0; }
   .correction-group td:last-child { margin-left: -8px; padding-left: 8px; }
-  .correction-group td::before { content: attr(data-label); display: block; color: var(--today-muted-ink); font-weight: 400; }
+  .correction-group td::before { content: attr(data-label); display: block; color: hsl(var(--muted-foreground)); font-weight: 400; }
   .correction-group .form-actions .btn { width: 100%; }
 }

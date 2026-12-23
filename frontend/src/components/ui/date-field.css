@@ -57,7 +57,7 @@
   background-color: hsl(var(--accent));
 }
 .today .ui-date button.ui-date-icon:not(:disabled):is(:hover, :active),
-.today .ui-date[data-open="true"] button.ui-date-icon { background-color: var(--today-selection); }
+.today .ui-date[data-open="true"] button.ui-date-icon { background-color: hsl(var(--accent)); }
 .ui-date[data-open="true"] .ui-date-icon { color: hsl(var(--ring)); }
 .ui-date button.ui-date-icon:disabled { opacity: .5; cursor: not-allowed; }
 .ui-date[data-open="true"] .ui-date-entry > input { border-color: hsl(var(--ring)); transition-property: box-shadow; }
@@ -103,7 +103,7 @@
   border-radius: 4px;
 }
 .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: hsl(var(--accent)); }
-.today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: var(--today-selection); }
+.today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: hsl(var(--accent)); }
 .ui-date-calendar button.ui-date-nav:disabled { opacity: .5; cursor: not-allowed; }
 .today .ui-date-calendar button.ui-date-nav { border-radius: 0; }
 
@@ -127,7 +127,7 @@
 }
 .ui-date-day { cursor: pointer; }
 .ui-date-day:not([aria-disabled="true"]):is(:hover, :active) { background: hsl(var(--accent)); }
-.today .ui-date-day:not([aria-disabled="true"]):is(:hover, :active) { background: var(--today-selection); }
+.today .ui-date-day:not([aria-disabled="true"]):is(:hover, :active) { background: hsl(var(--accent)); }
 .ui-date-day[aria-current="date"] { box-shadow: inset 0 0 0 1px hsl(var(--foreground)); }
 .ui-date-day[aria-selected="true"],
 .ui-date-day[aria-selected="true"]:is(:hover, :active),

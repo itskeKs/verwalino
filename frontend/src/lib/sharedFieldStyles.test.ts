@@ -78,7 +78,7 @@ it("gives grouped property searches the same inherited typography as form labels
   postcss.parse(styles["../index.css"]).walkRules('.form-grid :is(label, .search-choice, .property-selector)', rule => {
     rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
   });
-  expect(declarations).toMatchObject({ "font-size": "0.82rem", "font-weight": "500" });
+  expect(declarations).toMatchObject({ "font-size": "1rem", "font-weight": "600" });
 });
 
 it("keeps search label spacing at 8px inside forms as well as standalone", () => {

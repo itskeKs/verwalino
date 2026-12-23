@@ -104,9 +104,9 @@ td > .ui-select {
   border: 1px solid hsl(var(--ui-input));
   border-radius: calc(var(--radius) - 4px);
   padding: 0;
-  background: hsl(var(--card));
-  color: hsl(var(--foreground));
-  box-shadow: 0 6px 12px hsl(var(--foreground) / .16);
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 6px 12px hsl(var(--popover-foreground) / .16);
   font: inherit;
   font-weight: 400;
   pointer-events: auto;
@@ -151,7 +151,7 @@ td > .ui-select {
 .today .ui-select > button.ui-select-trigger:not(:disabled):hover,
 .today .ui-select > button.ui-select-trigger[aria-expanded="true"]:not(:disabled),
 .today .ui-select-option[data-active="true"] {
-  background: var(--today-selection);
+  background: hsl(var(--accent));
 }
 
 .ui-select-option[aria-disabled="true"] {
@@ -162,12 +162,12 @@ td > .ui-select {
 /* A list that scrolls says so at rest: its own scrollbar is always drawn, in the field's boundary colour. */
 .ui-select-list::-webkit-scrollbar { width: 10px; }
 .ui-select-list::-webkit-scrollbar-thumb {
-  border: 3px solid hsl(var(--card));
+  border: 3px solid hsl(var(--popover));
   border-radius: 5px;
   background: hsl(var(--ui-input));
 }
 @supports not selector(::-webkit-scrollbar) {
-  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--card)); }
+  .ui-select-list { scrollbar-width: thin; scrollbar-color: hsl(var(--ui-input)) hsl(var(--popover)); }
 }
 
 .ui-select-group {

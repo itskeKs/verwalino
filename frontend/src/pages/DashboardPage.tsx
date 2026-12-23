@@ -1,4 +1,3 @@
-import "@fontsource-variable/source-sans-3";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../api/client";
 import { formatDate } from "../lib/format";

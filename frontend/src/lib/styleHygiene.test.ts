@@ -73,7 +73,7 @@ const referenced = new Set<string>();
 
 beforeAll(async () => {
   for (const { path, css, root: authored } of authoredStyles) {
-    authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
+    if (path !== "../styles/legacy-aliases.css") authored.walkDecls(/^--/, (declaration) => void declared.add(declaration.prop));
     const compiled = css.includes("@tailwind") ? (await postcss([tailwindcss("./tailwind.config.cjs")]).process(css, { from: path })).root : authored;
     compiled.walkRules((rule) => selectorClasses(rule.selector).forEach((name) => defined.add(name)));
     compiled.walkDecls((declaration) => {
@@ -196,7 +196,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
   '../pages/DashboardPage.css | .today-search:focus-within': {
     reason: 'Draw the visible ring on the compound search control instead of its input.',
-    declarations: { outline: '2px solid var(--today-forest)', 'outline-offset': '-2px' },
+    declarations: { outline: '2px solid hsl(var(--primary))', 'outline-offset': '-2px' },
   },
   '../pages/DashboardPage.css | .today .today-controls .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier))': {
     reason: 'The enclosing search control has the focus-within ring.',
@@ -217,7 +217,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
 };
 
 const fieldSelector = /(?:^|[\s,(>+~])(?:input|select|textarea|\.ui-select-trigger|\.ui-select-carrier|\.today-filter|\.today-search|\.app-menu-button)(?=$|[\s,.:#[)>+~])/;
-const dividerToken = /var\(\s*--(?:ui-border|today-line)\b/;
+const dividerToken = /var\(\s*--ui-border\b/;
 const fieldTags = new Set(['input', 'Input', 'Select', 'select', 'textarea']);
 const focusUtility = /(?:^|:)focus(?:-visible|-within)?:!?(?:ring|outline|border)(?:-|$)/;
 

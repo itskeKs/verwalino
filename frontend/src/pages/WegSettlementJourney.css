@@ -13,7 +13,7 @@
 .weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; width: 100%; }
 .today.weg-settlement-journey .weg-unit-list .btn { overflow-wrap: break-word; }
 .weg-unit-list .btn .weg-user-text { overflow-wrap: break-word; }
-.today.weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: var(--today-panel); border-color: hsl(var(--ring)); }
+.today.weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: hsl(var(--muted)); border-color: hsl(var(--ring)); }
 .weg-review-heading { margin-block: 8px 12px; }
 .weg-owner-balance dl { margin: 0; }
 .weg-owner-balance dd { max-width: 100%; }
