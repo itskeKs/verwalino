@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
-from tests.bdd.steps.browser_common import capture_amount_form, choose, native, resize_window
+from tests.bdd.steps.browser_common import capture_amount_form, choose, fill_date, native, resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -85,7 +85,7 @@ def saved_details_browser(browser_world, world, weg_balance):
             await b.select('Zahlungstyp *', 'HAUSGELD_VORSCHUSS')
             await b.select('Eigentümer', w['owners'][0])
             await b.page.get_by_label('Betrag *', exact=True).fill('600.00')
-            await b.page.get_by_label('Wertstellungsdatum *', exact=True).fill('2026-01-05')
+            await fill_date(b.page.get_by_label('Wertstellungsdatum *', exact=True), '2026-01-05')
             await save_and_read('/api/payments')
             await expect(b.page.get_by_role('button', name='Buchen', exact=True)).to_be_visible()
             await expect(b.page.get_by_role('heading', name='Zahlung Entwurf')).to_be_visible()
@@ -96,8 +96,8 @@ def saved_details_browser(browser_world, world, weg_balance):
         await b.select('WEG-Objekt *', w['property'])
         await b.page.get_by_label('Wirtschaftsjahr *', exact=True).fill('2026')
         await b.select('Abrechnungskreis', w['scope'])
-        await b.page.get_by_label('Zeitraum von *', exact=True).fill('2026-01-01')
-        await b.page.get_by_label('Zeitraum bis *', exact=True).fill('2026-12-31')
+        await fill_date(b.page.get_by_label('Zeitraum von *', exact=True), '2026-01-01')
+        await fill_date(b.page.get_by_label('Zeitraum bis *', exact=True), '2026-12-31')
         plan = await save_and_read('/api/economic-plans')
         await expect(b.page.get_by_role('heading', name='Wirtschaftsplan 2026 Entwurf')).to_be_visible()
         return plan
@@ -505,7 +505,7 @@ async def assert_weg_review_layout(page, width):
     await assert_statement_badge(page)
     assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
-        .filter(el => !el.matches('.ui-select-carrier') || getComputedStyle(el).visibility !== 'hidden')
+        .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
@@ -1544,7 +1544,7 @@ def declare_in_browser(browser_world, cross_year_weg):
             await capture(card, 'declaration-open')
         await b.page.set_viewport_size({'width': 1280, 'height': 1000})
         await choose(card.get_by_role('combobox', name=re.compile('^Zahlung · Gartenpflege')), 'paid')
-        await card.get_by_label(re.compile('^Zahlungsdatum · Gartenpflege')).fill('2024-12-30')
+        await fill_date(card.get_by_label(re.compile('^Zahlungsdatum · Gartenpflege')), '2024-12-30')
         await choose(card.get_by_role('combobox', name=re.compile('^Gemeinschaftskonto · Gartenpflege')), label='Girokonto')
         await save_coverage()
         await b.page.get_by_role('button', name='Berechnen', exact=True).click()

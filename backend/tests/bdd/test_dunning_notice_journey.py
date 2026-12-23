@@ -6,7 +6,7 @@ import re
 from playwright.async_api import expect
 from pytest_bdd import scenarios, given, when, then, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, expect_date, field, fill_date, native, submit
 from tests.bdd.steps.browser_setup import bank_account, create, rental, sparkasse_rental
 from tests.bdd.test_weg_settlement import create_balance_world
 from tests.bdd.test_weg_settlement import dated_owners as create_dated_owners
@@ -47,7 +47,7 @@ def create_dated_owner_drafts(browser_world, dated_owners):
             await b.select('Einheit *', w['units'][1])
             await b.select('Wirtschaftsplan', w['plan'])
             for label, value in [('Zeitraum von *', start), ('Zeitraum bis *', end), ('Stichtag', '2027-01-15')]:
-                await field(b.page, label).fill(value)
+                await fill_date(field(b.page, label), value)
             await b.page.get_by_label('Abrechnungskreis suchen', exact=True).fill('WEG Gartenstraße')
             await b.select('Abrechnungskreis', w['scope'])
             notice = await create_and_open(b, 'owner')
@@ -102,7 +102,7 @@ def submit_early_owner_notice(browser_world, july_plan, width):
             if label in {'Einheit *', 'WEG-Objekt *', 'Wirtschaftsplan'}:
                 await b.select(label, value)
             else:
-                await field(b.page, label).fill(value)
+                await fill_date(field(b.page, label), value)
         await b.page.get_by_label('Abrechnungskreis suchen', exact=True).fill('WEG Gartenstraße')
         await b.select('Abrechnungskreis', w['scope'])
         await button(b.page, 'Entwurf anlegen').scroll_into_view_if_needed()
@@ -123,9 +123,10 @@ def early_owner_notice_is_refused(browser_world, world, july_plan):
         await expect(await native(b.page.get_by_role('combobox', name='Empfängertyp *', exact=True))).to_have_value('owner')
         await expect(await native(b.page.get_by_role('combobox', name='Abrechnungskreis', exact=True))).to_have_value(w['scope'])
         for label, value in w['selections'].items():
-            control = (await native(b.page.get_by_role('combobox', name=label, exact=True))
-                       if label in {'Einheit *', 'WEG-Objekt *', 'Wirtschaftsplan'} else field(b.page, label))
-            await expect(control).to_have_value(value)
+            if label in {'Einheit *', 'WEG-Objekt *', 'Wirtschaftsplan'}:
+                await expect(await native(b.page.get_by_role('combobox', name=label, exact=True))).to_have_value(value)
+            else:
+                await expect_date(field(b.page, label), value)
 
     rows = world.act('GET', '/api/dunning')
     assert rows.status_code == 200 and [row for row in rows.json() if row['unit_id'] == w['units'][0]] == [], rows.text
@@ -137,7 +138,7 @@ def retry_owner_notice(browser_world, july_plan):
     b = browser_world
 
     async def retry():
-        await field(b.page, 'Stichtag').fill('2026-07-04')
+        await fill_date(field(b.page, 'Stichtag'), '2026-07-04')
         return await create_and_open(b, 'owner')
 
     july_plan['draft'] = b.run(retry())
@@ -167,7 +168,7 @@ def create_ordinary_tenant(browser_world):
         await b.select('Mieter *', b.world.data['tenants'][0]['id'])
         await b.select('Mietvertrag *', b.world.data['leases'][0]['id'])
         for label, value in [('Zeitraum von *', '2026-01-01'), ('Zeitraum bis *', '2026-01-31'), ('Stichtag', '2026-03-02')]:
-            await field(b.page, label).fill(value)
+            await fill_date(field(b.page, label), value)
         await b.scope()
         return await create_and_open(b, 'tenant')
 
@@ -196,7 +197,7 @@ async def submit_without_scope(browser_world, width):
     await b.select('Mietvertrag *', data['leases'][0]['id'])
     dates = {'Zeitraum von *': '2026-06-01', 'Zeitraum bis *': '2026-06-30', 'Stichtag': '2026-07-15'}
     for label, value in dates.items():
-        await field(b.page, label).fill(value)
+        await fill_date(field(b.page, label), value)
     data['dunning_fields'] = {
         'Empfängertyp *': 'tenant',
         'Mieter *': data['tenants'][0]['id'],
@@ -230,12 +231,12 @@ async def visible_scope_refusal(browser_world):
     b = browser_world
     await expect(scope_refusal(b.page)).to_be_in_viewport(ratio=1)
     for label, value in b.world.data['dunning_fields'].items():
-        control = (
-            await native(b.page.get_by_role('combobox', name=label, exact=True))
-            if label in {'Empfängertyp *', 'Mieter *', 'Mietvertrag *', 'Abrechnungskreis'}
-            else field(b.page, label)
-        )
-        await expect(control).to_have_value(value)
+        if label in {'Empfängertyp *', 'Mieter *', 'Mietvertrag *', 'Abrechnungskreis'}:
+            await expect(await native(b.page.get_by_role('combobox', name=label, exact=True))).to_have_value(value)
+        elif label in {'Zeitraum von *', 'Zeitraum bis *', 'Stichtag'}:
+            await expect_date(field(b.page, label), value)
+        else:
+            await expect(field(b.page, label)).to_have_value(value)
 
 
 @when('the manager selects the first accounting scope and submits the same notice')
@@ -258,7 +259,7 @@ def june_is_paid(browser_world, world):
 @browser_step
 async def retry_for_july(browser_world):
     for label, value in (('Zeitraum von *', '2026-07-01'), ('Zeitraum bis *', '2026-07-31')):
-        await field(browser_world.page, label).fill(value)
+        await fill_date(field(browser_world.page, label), value)
     browser_world.world.data['scoped_tenant_draft'] = await create_and_open(browser_world, 'tenant')
 
 
@@ -311,7 +312,7 @@ async def zero_fee_tenant(browser_world, fee, width, tmp_path):
     await b.select("Mieter *", b.world.data["tenants"][0]["id"])
     await b.select("Mietvertrag *", b.world.data["leases"][0]["id"])
     for label, value in [("Zeitraum von *", "2026-01-01"), ("Zeitraum bis *", "2026-01-31"), ("Stichtag", "2026-03-02")]:
-        await field(b.page, label).fill(value)
+        await fill_date(field(b.page, label), value)
     await b.scope()
     await submit_fee(b, "tenant", fee, tmp_path)
 
@@ -326,7 +327,7 @@ async def zero_fee_owner(browser_world, july_plan, fee, width, tmp_path):
     await b.select("Einheit *", w["units"][0])
     await b.select("Wirtschaftsplan", w["plan"])
     for label, value in [("Zeitraum von *", "2026-07-01"), ("Zeitraum bis *", "2026-07-31"), ("Stichtag", "2026-07-04")]:
-        await field(b.page, label).fill(value)
+        await fill_date(field(b.page, label), value)
     await field(b.page, "Abrechnungskreis suchen").fill("WEG Gartenstraße")
     await b.select("Abrechnungskreis", w["scope"])
     await submit_fee(b, "owner", fee, tmp_path)
@@ -452,8 +453,8 @@ async def review_april(browser_world, width):
     page = browser_world.page
     await page.set_viewport_size({"width": width, "height": 900})
     await browser_world.visit("/offene-posten")
-    await field(page, "Zeitraum von *").fill("2026-04-01")
-    await field(page, "Zeitraum bis *").fill("2026-04-30")
+    await fill_date(field(page, "Zeitraum von *"), "2026-04-01")
+    await fill_date(field(page, "Zeitraum bis *"), "2026-04-30")
     await browser_world.scope()
     await button(page, "Offene Posten laden").click()
 
@@ -462,8 +463,8 @@ async def april_item(browser, *, returned=False):
     page = browser.page
     await expect(page.get_by_text("Zeitraumsaldo: 100,00 €", exact=True)).to_be_visible()
     await expect(page.get_by_role("heading", name=re.compile("Anna Beispiel.*Musterhaus.*Wohnung 1"))).to_be_visible()
-    await expect(field(page, "Zeitraum von *")).to_have_value("2026-04-01")
-    await expect(field(page, "Zeitraum bis *")).to_have_value("2026-04-30")
+    await expect_date(field(page, "Zeitraum von *"), "2026-04-01")
+    await expect_date(field(page, "Zeitraum bis *"), "2026-04-30")
     await expect(await native(page.get_by_role("combobox", name="Abrechnungskreis", exact=True))).to_have_value(browser.world.data["scope"]["id"])
     link = page.get_by_role("link", name="Mahnentwurf vorbereiten")
     if returned:
@@ -485,7 +486,7 @@ async def cancel_april(browser_world):
     await browser_world.page.go_back()
     await april_item(browser_world, returned=True)
     await browser_world.page.keyboard.press("Enter")
-    await field(browser_world.page, "Stichtag").fill("2026-11-01")
+    await fill_date(field(browser_world.page, "Stichtag"), "2026-11-01")
     await button(browser_world.page, "Abbrechen").click()
     await april_item(browser_world, returned=True)
 
@@ -499,8 +500,8 @@ async def draft_april(browser_world):
     await expect(await native(page.get_by_role("combobox", name="Mieter *", exact=True))).to_have_value(data["tenants"][0]["id"])
     await expect(await native(page.get_by_role("combobox", name="Mietvertrag *", exact=True))).to_have_value(data["leases"][0]["id"])
     await expect(await native(page.get_by_role("combobox", name="Abrechnungskreis", exact=True))).to_have_value(data["scope"]["id"])
-    await expect(field(page, "Zeitraum von *")).to_have_value("2026-04-01")
-    await expect(field(page, "Zeitraum bis *")).to_have_value("2026-04-30")
+    await expect_date(field(page, "Zeitraum von *"), "2026-04-01")
+    await expect_date(field(page, "Zeitraum bis *"), "2026-04-30")
     recipient = await page.get_by_role("combobox", name="Empfängertyp *", exact=True).bounding_box()
     tenant = await page.get_by_role("combobox", name="Mieter *", exact=True).bounding_box()
     assert recipient and tenant
@@ -508,7 +509,7 @@ async def draft_april(browser_world):
         assert recipient["y"] == tenant["y"] and recipient["x"] < tenant["x"], (recipient, tenant)
     else:
         assert recipient["x"] == tenant["x"] and recipient["y"] < tenant["y"], (recipient, tenant)
-    await field(page, "Stichtag").fill("2026-11-01")
+    await fill_date(field(page, "Stichtag"), "2026-11-01")
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     notice = await create_and_open(browser_world, "tenant")
     assert notice["tenant_profile_id"] == data["tenants"][0]["id"]

@@ -1,15 +1,24 @@
 import { fireEvent, within } from "@testing-library/react";
 import { chooseOption } from "./select";
 
-export function dateValue(field: HTMLElement): string {
+export function nativeDate(field: HTMLElement): HTMLInputElement {
   const carrier = field.closest(".ui-date")?.querySelector<HTMLInputElement>(".ui-date-carrier");
   if (!carrier) throw new Error("Missing date carrier");
-  return carrier.value;
+  return carrier;
+}
+
+export function dateValue(field: HTMLElement): string {
+  return nativeDate(field).value;
 }
 
 export function typeDate(field: HTMLElement, text: string) {
   fireEvent.change(field, { target: { value: text } });
   fireEvent.blur(field);
+}
+
+export function typeDateTime(field: HTMLElement, date: string, time: string) {
+  typeDate(field, date);
+  typeDate(within(field.closest<HTMLElement>(".ui-date")!).getByLabelText("Uhrzeit"), time);
 }
 
 export function pickDate(field: HTMLElement, iso: string) {

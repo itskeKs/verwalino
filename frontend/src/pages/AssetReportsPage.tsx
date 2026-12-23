@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Vermoegensbericht (§28 IV WEG) list + create (M4).
@@ -80,10 +81,10 @@ export function AssetReportsPage() {
               </Select>
             </label>
             <label>Zeitraum von *
-              <input type="date" required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />
+              <DateField required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />
             </label>
             <label>Stichtag (bis) *
-              <input type="date" required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
+              <DateField required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
             <div className="form-actions">

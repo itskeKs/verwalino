@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * WEG-Jahresabrechnung list + create (M4). Requires a linked Wirtschaftsplan
@@ -117,11 +118,11 @@ function WegList({ session }: { session: LoginResponse | null }) {
             </label>
             <label>
               Zeitraum von *
-              <input type="date" required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />
+              <DateField required value={form.period_start} onChange={(e) => setForm({ ...form, period_start: e.target.value })} />
             </label>
             <label>
               Zeitraum bis *
-              <input type="date" required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
+              <DateField required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
             </label>
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>

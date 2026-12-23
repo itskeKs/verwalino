@@ -188,7 +188,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         <CardContent>
           {session?.role === "OWNER_ADMIN" && <MasterDataEditor title="Mandat bearbeiten"
             initial={{ label: mandate.label, mandate_type: mandate.mandate_type, start_date: mandate.start_date, end_date: mandate.end_date }}
-            fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", type: "date" }, { key: "end_date", label: "Ende", type: "date", nullable: true }]}
+            fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", date: true }, { key: "end_date", label: "Ende", date: true, nullable: true }]}
             save={changes => updateMandate(mandate.id, changes)} onSaved={reload}
             confirmChanges={changes => changes.end_date ? "Mandat zum angegebenen Datum beenden? Historische Daten bleiben erhalten." : null}
             description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." />}

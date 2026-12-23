@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -163,7 +164,7 @@ it("retains inputs after a network failure", async () => {
   vi.mocked(api.post).mockRejectedValueOnce(new Error("Netzwerk unterbrochen"));
   show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Netzwerk unterbrochen");
-  expect(screen.getByLabelText("Fällig am *")).toHaveValue("2026-06-15");
+  expect(dateValue(screen.getByLabelText("Fällig am *"))).toBe("2026-06-15");
   expect(screen.getByRole("button", { name: "Sonderumlage anlegen" })).toBeEnabled();
 });
 it("rejects an invalid due date without imposing a future-only restriction", async () => {
@@ -209,7 +210,7 @@ it("requires an adopted resolution and retains financial inputs when missing", a
   expect(await screen.findByRole("alert")).toHaveTextContent("Eine Sonderumlage braucht einen Beschluss.");
   expect(api.post).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("10000,00");
-  expect(screen.getByLabelText("Fällig am *")).toHaveValue("2026-06-15");
+  expect(dateValue(screen.getByLabelText("Fällig am *"))).toBe("2026-06-15");
   expect(nativeSelect(screen.getByLabelText("Beschluss *"))).toBeRequired();
   expect(screen.queryByRole("option", { hidden: true, name: /Abgelehnte Maßnahme/ })).toBeNull();
 });

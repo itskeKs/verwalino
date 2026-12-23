@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { formatDate, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
@@ -131,7 +132,7 @@ export function LettersPage() {
         <label>Vorlage *<Select aria-label="Vorlage *" value={templateId} disabled={!!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
           <option value="">-- Vorlage wählen --</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></label>
-        <label>Stichtag *<input type="date" aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
+        <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
       {!loading && !loadError && templates.length === 0 && <p>Noch keine Vorlagen vorhanden.</p>}
       {canWrite ? <div className="actions" style={{ marginTop: "1rem" }}>
@@ -188,7 +189,7 @@ export function LettersPage() {
     <Dialog open={confirming} onOpenChange={open => { if (!lock.current) setConfirming(open); }}>
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogHeader><DialogTitle>Briefe verbindlich erstellen?</DialogTitle><DialogDescription>Für alle am Stichtag aktuellen Mieter wird je Person ein unveränderliches PDF gespeichert. Es wird nichts versendet.</DialogDescription></DialogHeader>
-        <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {asOf}</p>
+        <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {formatDate(asOf)}</p>
         <DialogFooter><button className="btn" disabled={!!busy} onClick={() => { if (!lock.current) setConfirming(false); }}>Abbrechen</button><button className="btn btn--primary" disabled={!ready} onClick={() => void issue()}>{busy === "issue" ? "Erstellt…" : "Jetzt erstellen"}</button></DialogFooter>
       </DialogContent>
     </Dialog>

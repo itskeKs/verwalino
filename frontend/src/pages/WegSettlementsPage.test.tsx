@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -57,8 +58,8 @@ it("adopts the selected plan's April period", async () => {
   fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
   chooseOption(screen.getByRole("combobox", { name: "WEG-Objekt *" }), "april");
   chooseOption(screen.getByRole("combobox", { name: "Wirtschaftsplan (Soll) *" }), "plan");
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01");
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-03-31");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2025-04-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-03-31");
 });
 
 it.each([

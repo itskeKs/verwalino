@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -232,7 +233,7 @@ export default function SpecialLeviesPage() {
         onInvalid={event => { event.preventDefault(); setError({ message: missingResolutionMessage }); }}
         onChange={event => setResolutionId(event.target.value)}>{resolutionOptions()}</Select></label>
       <label className="select-caption-stack">Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
-      <label className="select-caption-stack">Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
+      <label className="select-caption-stack">Fällig am *<DateField aria-label="Fällig am *" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
       <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       {pending && <p role="status">Sonderumlage wird angelegt…</p>}
       {saved && <p role="status">Sonderumlage gespeichert.</p>}

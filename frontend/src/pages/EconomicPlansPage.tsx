@@ -1,9 +1,10 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Wirtschaftsplan list + create (M4). WEG/Misch properties only.
  */
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
-import { Input } from "../components/ui/input";
+import { inputClassName } from "../components/ui/input";
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listEconomicPlans, listProperties, createEconomicPlan } from "../api/endpoints";
@@ -156,11 +157,11 @@ export function EconomicPlansPage() {
               onSelect={period => setForm(current => ({ ...current, plan_year: period.year, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
               Zeitraum von *
-              <Input type="date" required value={form.period_start} onChange={event => setForm({ ...form, period_start: event.target.value })} />
+              <DateField className={inputClassName} required value={form.period_start} onChange={event => setForm({ ...form, period_start: event.target.value })} />
             </label>
             <label>
               Zeitraum bis *
-              <Input type="date" required value={form.period_end} onChange={event => setForm({ ...form, period_end: event.target.value })} />
+              <DateField className={inputClassName} required value={form.period_end} onChange={event => setForm({ ...form, period_end: event.target.value })} />
             </label>
             <label>
               Rücklagenzuführung (Jahr)

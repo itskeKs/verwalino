@@ -12,7 +12,7 @@ from pytest_bdd import given, when, then, parsers
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
-from tests.bdd.steps.browser_common import browser_step, native
+from tests.bdd.steps.browser_common import browser_step, expect_date, fill_date, native
 
 
 def create_owner(world, user, first):
@@ -383,7 +383,7 @@ async def prepare_levy_form(browser, width, with_scope=True):
     if with_scope:
         await browser.scope(scope=form, label='Abrechnungskreis der Sonderumlage')
     await form.get_by_label('Betrag (EUR) *', exact=True).fill('1200,00')
-    await form.get_by_label('Fällig am *', exact=True).fill('2026-07-01')
+    await fill_date(form.get_by_label('Fällig am *', exact=True), '2026-07-01')
     return form
 
 
@@ -406,7 +406,7 @@ async def browser_missing_resolution_feedback(browser_world):
     await expect(browser.page.get_by_role('alert')).to_have_text('Eine Sonderumlage braucht einen Beschluss.')
     await expect(await native(browser.page.get_by_label('Beschluss *', exact=True))).to_have_value('')
     await expect(browser.page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('1200,00')
-    await expect(browser.page.get_by_label('Fällig am *', exact=True)).to_have_value('2026-07-01')
+    await expect_date(browser.page.get_by_label('Fällig am *', exact=True), '2026-07-01')
     assert browser.world.data['missing_resolution_posts'] == []
     await capture(browser, 'missing-reference')
 
@@ -431,7 +431,7 @@ async def browser_missing_scope_feedback(browser_world):
     await expect(browser.page.get_by_role('alert')).to_have_text('Bitte den Abrechnungskreis der Sonderumlage wählen.')
     await expect(await native(browser.page.get_by_label('Beschluss *', exact=True))).to_have_value(browser.world.data['levy_resolution']['id'])
     await expect(browser.page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('1200,00')
-    await expect(browser.page.get_by_label('Fällig am *', exact=True)).to_have_value('2026-07-01')
+    await expect_date(browser.page.get_by_label('Fällig am *', exact=True), '2026-07-01')
     assert browser.world.data['missing_scope_posts'] == []
     await capture(browser, 'missing-scope')
 

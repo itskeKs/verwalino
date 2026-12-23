@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 /**
  * Open items page -- overview of offene Posten across all leases.
  *
@@ -212,8 +213,7 @@ export function OpenItemsPage() {
           <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
           <label>
             Zeitraum von *
-            <input
-              type="date"
+            <DateField
               required
               value={periodStart}
               onChange={(e) => setPeriodStart(e.target.value)}
@@ -221,8 +221,7 @@ export function OpenItemsPage() {
           </label>
           <label>
             Zeitraum bis *
-            <input
-              type="date"
+            <DateField
               required
               value={periodEnd}
               onChange={(e) => setPeriodEnd(e.target.value)}

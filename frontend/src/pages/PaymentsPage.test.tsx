@@ -522,7 +522,7 @@ it("sends the chosen unit with the new payment, or none when â€žNicht angegebenâ
   const fetchMock = stubUnitPayments();
   const unit = await chooseOwnerPayment("bernd");
   fireEvent.change(screen.getByPlaceholderText("700,00"), { target: { value: "20,00" } });
-  fireEvent.change(document.querySelector("input[type=date]")!, { target: { value: "2026-03-02" } });
+  fireEvent.change(screen.getByLabelText("Wertstellungsdatum *"), { target: { value: "2026-03-02" } });
   chooseOption(unit, "u3");
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
@@ -534,7 +534,7 @@ it("sends no unit when the owner holds several and none was chosen", async () =>
   const fetchMock = stubUnitPayments();
   await chooseOwnerPayment("bernd");
   fireEvent.change(screen.getByPlaceholderText("700,00"), { target: { value: "20,00" } });
-  fireEvent.change(document.querySelector("input[type=date]")!, { target: { value: "2026-03-02" } });
+  fireEvent.change(screen.getByLabelText("Wertstellungsdatum *"), { target: { value: "2026-03-02" } });
   fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
   expect(JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === "POST")![1]!.body as string).unit_id).toBeNull();
