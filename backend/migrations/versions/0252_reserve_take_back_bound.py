@@ -1,4 +1,18 @@
-"""Limit raising take-backs to the peak funding before each adjustment (#1167)."""
+"""Limit raising take-backs to the largest of three amounts (#1167).
+
+G is the current countable gross or zero. H is the highest historical funding
+after capping each step at withdrawals, negative adjustments and payouts
+from that step or earlier that still stand. Z excludes every row of this draft.
+
+Equal times form one step. Legacy bookings fall back to creation time and
+a reversal cannot precede its payout. Transaction start and the application
+clock can order overlapping requests differently from commit order. The
+existing lock covers only the named cost item.
+
+Import replay is unchanged. For archives admitted by 0227, originals name
+the final countable item and G covers its gross. Finalized rows, superseded
+items and payouts replayed before ledger rows remain import limitations.
+"""
 
 from alembic import op
 from sqlalchemy import text
@@ -28,13 +42,13 @@ BEFORE = """          WITH RECURSIVE cost_chain AS (
           -- so that a correction of the gross amount after the entry cannot trap it (a take-back restores what it was written under).
           IF gross IS NOT NULL AND funded+delta>GREATEST(gross,cost.gross_amount) THEN
             RAISE EXCEPTION 'Reserve take-back would exceed the confirmed cost amount'"""
-AFTER = """          prior_funding:=public.reserve_funding_before(NEW.organization_id,original.id);
-          IF prior_funding IS NULL OR funded+delta>prior_funding THEN
-            RAISE EXCEPTION 'Reserve take-back would exceed peak funding before the adjustment'"""
+AFTER = """          ceiling:=public.reserve_take_back_ceiling(NEW.organization_id,NEW.cost_entry_id,original.settlement_run_id);
+          IF funded+delta>ceiling THEN
+            RAISE EXCEPTION 'Reserve take-back would exceed the funding ceiling of the cost chain'"""
 
 
 def patched(definition, reverse=False):
-    for before, after in (('delta numeric; gross numeric;', 'delta numeric; prior_funding numeric;'),
+    for before, after in (('delta numeric; gross numeric;', 'delta numeric; ceiling numeric;'),
                           (BEFORE, AFTER)):
         if reverse:
             before, after = after, before
@@ -53,55 +67,61 @@ def guard(reverse=False):
 
 def upgrade():
     definition = guard()
-    # Invoker rights preserve RLS as in reserve_funded_amount (0149). Replay
-    # original times, never archive position or UUID order. A reversal removes
-    # the payment at reversal time without erasing an earlier peak.
     op.execute("""
-    CREATE FUNCTION public.reserve_funding_before(org uuid,entry_id uuid) RETURNS numeric
+    CREATE FUNCTION public.reserve_take_back_ceiling(org uuid, cost uuid, run uuid) RETURNS numeric
     LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
-      SELECT (
-        WITH RECURSIVE cost_chain AS (
-          SELECT c.id,c.superseded_by_id FROM public.cost_entry c
-            WHERE c.organization_id=org AND c.id=original.cost_entry_id
-          UNION
-          SELECT c.id,c.superseded_by_id FROM public.cost_entry c
-            JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
-            WHERE c.organization_id=org
-        ), movements AS (
-          SELECT e.created_at AS written, CASE WHEN e.component='ADJUSTMENT' THEN -e.amount ELSE e.amount END AS amount
-          FROM public.reserve_ledger_entry e
-          WHERE e.organization_id=org AND e.cost_entry_id IN (SELECT id FROM cost_chain)
-            AND e.payment_id IS NULL AND e.component IN ('WITHDRAWAL','ADJUSTMENT') AND e.id<>original.id
-        ), payouts AS (
-          SELECT CASE WHEN p.reserve_cost_entry_id IS NULL THEN link.created_at ELSE p.booked_at END AS written,
-                 p.amount, p.reversed_by_id, reversal.booked_at AS reversed
-          FROM public.payment p
-          LEFT JOIN public.reserve_ledger_entry link ON link.organization_id=org AND link.payment_id=p.id AND link.component='FUNDING'
-          LEFT JOIN public.payment reversal ON reversal.organization_id=org AND reversal.id=p.reversed_by_id
-          WHERE p.organization_id=org AND COALESCE(p.reserve_cost_entry_id,link.cost_entry_id) IN (SELECT id FROM cost_chain)
-            AND p.status='booked' AND p.reverses_id IS NULL
-        ), history AS (
-          SELECT written,amount FROM movements
-          UNION ALL SELECT written,amount FROM payouts WHERE reversed IS NULL OR reversed>written
-          UNION ALL SELECT reversed,-amount FROM payouts WHERE reversed_by_id IS NOT NULL AND (reversed IS NULL OR reversed>written)
-        ), balances AS (
-          SELECT written, sum(amount) OVER (ORDER BY written) AS funding,
-                 count(*) OVER (PARTITION BY written) AS simultaneous
-          FROM history WHERE written IS NULL OR written<=original.created_at
-        )
-        SELECT CASE WHEN bool_or(written IS NULL OR written=original.created_at OR simultaneous>1) THEN NULL
-                    ELSE GREATEST(0,max(funding)) END FROM balances
-      )
-      FROM public.reserve_ledger_entry original
-      WHERE original.organization_id=org AND original.id=entry_id AND original.component='ADJUSTMENT'
-        AND original.amount>0 AND original.reverses_entry_id IS NULL
+      WITH RECURSIVE cost_chain AS (
+        SELECT c.id,c.superseded_by_id FROM public.cost_entry c
+        WHERE c.organization_id=org AND c.id=cost
+        UNION
+        SELECT c.id,c.superseded_by_id FROM public.cost_entry c
+        JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
+        WHERE c.organization_id=org
+      ),
+      ledger AS (   -- W and A rows incl. counter-entries; payment-linked rows excluded as in reserve_funded_amount
+        SELECT e.created_at AS at, e.settlement_run_id,
+               CASE WHEN e.component='ADJUSTMENT' THEN -e.amount ELSE e.amount END AS delta,
+               CASE WHEN e.reverses_entry_id IS NULL AND (e.component='WITHDRAWAL' OR e.amount<0)
+                     AND NOT EXISTS (SELECT 1 FROM public.reserve_ledger_entry b
+                                     WHERE b.organization_id=org AND b.reverses_entry_id=e.id)
+                    THEN CASE WHEN e.component='ADJUSTMENT' THEN -e.amount ELSE e.amount END ELSE 0 END AS standing
+        FROM public.reserve_ledger_entry e
+        WHERE e.organization_id=org AND e.cost_entry_id IN (SELECT id FROM cost_chain)
+          AND e.payment_id IS NULL AND e.component IN ('WITHDRAWAL','ADJUSTMENT')),
+      payouts AS (
+        SELECT CASE WHEN p.reserve_cost_entry_id IS NULL THEN link.created_at ELSE COALESCE(p.booked_at,p.created_at) END AS at,
+               p.amount, p.reversed_by_id, COALESCE(storno.booked_at,storno.created_at) AS reversed_at
+        FROM public.payment p
+        LEFT JOIN public.reserve_ledger_entry link ON link.organization_id=org AND link.payment_id=p.id AND link.component='FUNDING'
+        LEFT JOIN public.payment storno ON storno.organization_id=org AND storno.id=p.reversed_by_id
+        WHERE p.organization_id=org AND COALESCE(p.reserve_cost_entry_id,link.cost_entry_id) IN (SELECT id FROM cost_chain)
+          AND p.status='booked' AND p.reverses_id IS NULL),
+      movements AS (
+        SELECT at, delta, standing FROM ledger
+        UNION ALL SELECT at, amount, CASE WHEN reversed_by_id IS NULL THEN amount ELSE 0 END FROM payouts
+        UNION ALL SELECT GREATEST(at, COALESCE(reversed_at, at)), -amount, 0 FROM payouts WHERE reversed_by_id IS NOT NULL),
+      steps AS (    -- RANGE frame: rows with the same time form one step (one transaction is atomic)
+        SELECT sum(delta) OVER w AS funded, sum(standing) OVER w AS standing FROM movements
+        WINDOW w AS (ORDER BY at RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))
+      SELECT GREATEST(0,
+        COALESCE((SELECT min(c.gross_amount) FROM public.cost_entry c
+                  WHERE c.organization_id=org AND c.id IN (SELECT id FROM cost_chain) AND (c.status='confirmed' AND (c.superseded_by_id IS NULL OR NOT EXISTS (
+                    WITH RECURSIVE later(id,status,next_id) AS (
+                      SELECT n.id,n.status,n.superseded_by_id FROM public.cost_entry n
+                       WHERE n.organization_id=c.organization_id AND n.id=c.superseded_by_id
+                      UNION
+                      SELECT n.id,n.status,n.superseded_by_id FROM later JOIN public.cost_entry n
+                        ON n.organization_id=c.organization_id AND n.id=later.next_id)
+                    SELECT 1 FROM later WHERE later.status='confirmed')))),0),
+        COALESCE((SELECT max(LEAST(funded,standing)) FROM steps),0),
+        public.reserve_funded_amount(org,cost,NULL) - COALESCE((SELECT sum(delta) FROM ledger WHERE settlement_run_id=run),0))
     $$""")
-    op.execute('REVOKE ALL ON FUNCTION public.reserve_funding_before(uuid,uuid) FROM PUBLIC')
-    op.execute('GRANT EXECUTE ON FUNCTION public.reserve_funding_before(uuid,uuid) TO app_rw')
+    op.execute('REVOKE ALL ON FUNCTION public.reserve_take_back_ceiling(uuid,uuid,uuid) FROM PUBLIC')
+    op.execute('GRANT EXECUTE ON FUNCTION public.reserve_take_back_ceiling(uuid,uuid,uuid) TO app_rw')
     op.execute(definition)
 
 
 def downgrade():
     """Restore the 0227 guard before removing the historical reader."""
     op.execute(guard(reverse=True))
-    op.execute('DROP FUNCTION public.reserve_funding_before(uuid,uuid)')
+    op.execute('DROP FUNCTION public.reserve_take_back_ceiling(uuid,uuid,uuid)')

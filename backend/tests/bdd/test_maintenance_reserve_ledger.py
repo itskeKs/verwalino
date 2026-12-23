@@ -1446,4 +1446,4 @@ def take_back_positive_adjustment(world, lowered_receipt_draft):
 def lowered_receipt_refusal(world):
     assert world.response.status_code == 422, world.describe_response()
     assert world.response.json()['detail'] == {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
-        'message': 'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens 0,00 € als Rücklagenentnahme zuordnen.'}
+        'message': 'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.'}

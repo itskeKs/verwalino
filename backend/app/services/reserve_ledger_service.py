@@ -787,8 +787,10 @@ class ReserveLedgerService:
     async def take_back_refusal(self, original, amount):
         """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
-        Only undoing a positive adjustment raises funding. It may restore the highest funding
-        held at any time before that entry, even after a reduction of the cost.
+        Only undoing a positive adjustment raises funding. The ceiling is the largest of
+        the countable gross now, the highest historical funding capped at each step by
+        withdrawals, negative corrections and payouts then present that still stand,
+        and funding without any ledger row of this draft.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -797,12 +799,11 @@ class ReserveLedgerService:
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
         if delta > ZERO:
-            limit = await self.repo.take_back_funding_limit(original.id)
-            if limit is None or funded + delta > limit:
-                room = ZERO if limit is None else limit - funded
+            ceiling = await self.repo.take_back_ceiling(original.cost_entry_id, original.settlement_run_id)
+            if funded + delta > ceiling:
                 return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
-                    'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(room)} '
-                        'als Rücklagenentnahme zuordnen.'}
+                    'message': f'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um {_euro(delta)} '
+                        f'erhöhen; zulässig sind noch höchstens {_euro(ceiling - funded)}.'}
         return None
 
     async def invalidate_computation(self, run):

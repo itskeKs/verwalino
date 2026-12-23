@@ -384,10 +384,7 @@ quota lock and the storage admission of an upload). Two rows with the same bytes
 share one stored object. The insertion order is computed once from each row's
 dependencies (`insertion_order`), in time that grows with the rows and their
 dependencies, not with their square; it is the order of the former pass loop: pass
-by pass, within a pass by archive position. For each property the importer first
-sorts reserve withdrawals, adjustments and funding links by archived creation time
-and makes each depend on the preceding movement. This preserves the history seen
-by the take-back guard across runs and cost corrections. Measured on a synthetic archive at
+by pass, within a pass by archive position. Measured on a synthetic archive at
 today's limits (19,979 rows, 19 originals of 25 MiB, 475 MiB expanded): the
 import's peak traced Python allocation was 53.5 MiB (74.2 MiB before #1333, which
 held one whole original), and its 80 to 90 seconds are the database's, one insert

@@ -11,7 +11,6 @@ import tarfile
 import uuid
 import zlib
 from contextlib import contextmanager
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 
@@ -529,32 +528,6 @@ def original_records(documents, entities):
     return records
 
 
-def reserve_predecessors(rows):
-    """Replay each property's funding movements in timestamp order across runs and cost versions.
-
-    A counter's FK only orders it after its original. The guard also needs the
-    preceding withdrawals and adjustments, even when their archive IDs sort later.
-    """
-    movements = []
-    for row in rows:
-        if row.get('component') not in ('WITHDRAWAL', 'ADJUSTMENT', 'FUNDING'):
-            continue
-        try:
-            written = datetime.fromisoformat(row['created_at'])
-        except (KeyError, TypeError, ValueError):
-            refuse(IMPORT_REFUSAL, entity='reserve_ledger_entry')
-        if written.tzinfo is None or not isinstance(row.get('property_id'), str):
-            refuse(IMPORT_REFUSAL, entity='reserve_ledger_entry')
-        movements.append((written, bool(row.get('reverses_entry_id')), row))
-    last, previous = {}, {}
-    for _, _, row in sorted(movements, key=lambda item: item[:2]):
-        house = row['property_id']
-        if house in last:
-            previous[row['id']] = last[house]
-        last[house] = row['id']
-    return previous
-
-
 def insertion_order(supplies, dependencies, present=frozenset(), groups=None):
     """The order in which the import inserts its rows, computed from each row's dependencies once (#1333).
 
@@ -928,13 +901,9 @@ async def import_organization(db, auth, source):
         rules = [('commercial_preallocation', rule['id']) for rule in entities.get('commercial_preallocation', [])]
         groups = {**scope_grants, all_rules: rules}
 
-        reserve_previous = reserve_predecessors(entities.get('reserve_ledger_entry', []))
-
         def dependencies_of(position):
             name, original = pending[position]
             dependencies = list(bank_dependencies.get((name, original.get('id')), ()))
-            if name == 'reserve_ledger_entry' and original['id'] in reserve_previous:
-                dependencies.append((name, reserve_previous[original['id']]))
             if name in {'accounting_scope_binding', 'dunning_scope_context'} and scope_grants:
                 # Native binding and dunning-context admission need the archived live grants.
                 if (grants := ('scope_grant', 'of scope', original['scope_id'])) in scope_grants:

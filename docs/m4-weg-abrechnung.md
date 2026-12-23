@@ -2789,10 +2789,20 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   for example „Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die
   verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.“
 
-  Taking back a positive Sonstige Korrektur may restore at most the highest net funding the cost chain held
-  at any time before that adjustment was written. Later cost corrections leave this limit unchanged.
-  The service and guard use the same running total ordered by the original timestamps of ledger entries,
-  payment bookings, funding links and reversals. If the order is unknown, no increase is allowed.
+  For a positive Sonstige Korrektur, the service and guard use `reserve_take_back_ceiling`.
+  The owner chose the largest of three amounts as the limit for funding after the take-back (#1167).
+
+  - **G** is the gross amount of the last confirmed Kostenbeleg in the chain, or zero if none counts.
+  - **H** is what the chain held. At each earlier moment, cap the funding then at the sum of withdrawals,
+    negative corrections and payouts already present then that still stand today. Take the largest result.
+    An entry taken back or a payout reversed since then no longer supports that amount.
+  - **Z** is funding without any ledger row of this draft. It includes payouts and the rows of every other run.
+
+  Equal timestamps count as one step. The history uses ledger creation, payment booking (creation for legacy
+  payments without a booking time), funding links and reversals. Overlapping requests can appear in a different
+  order from their commits because ledger timestamps use transaction start and bookings use the application clock.
+  The cost row lock covers the named item only.
+
   For example, after a withdrawal of 100,00 € and two adjustments of +10,00 € each, either adjustment
   can go first. Funding rises from 80,00 € to 90,00 €, then to 100,00 €. Undo the withdrawal last.
   Taking back a withdrawal or a negative adjustment can lower funding to zero even if it starts above the corrected cost.
@@ -2800,16 +2810,22 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   For a Kostenbeleg of 1.000,00 €, enter an Entnahmekorrektur of 500,00 €, a Sonstige Korrektur of +400,00 €
   and another Entnahmekorrektur of 400,00 €. Confirm a reduction of the Kostenbeleg to 100,00 €. Taking back
   the +400,00 € first would raise funding from 500,00 € to 900,00 €. It fails with 422
-  `RESERVE_PAYOUT_EVIDENCE_REQUIRED` and „Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch
-  höchstens 0,00 € als Rücklagenentnahme zuordnen.“ The Endbestand stays at −500,00 € from a zero opening.
+  `RESERVE_PAYOUT_EVIDENCE_REQUIRED` and „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“ The Endbestand stays at −500,00 € from a zero opening.
   The adjustment was written against 500,00 €. Take back the second withdrawal first and funding falls
   to 100,00 €. The adjustment can then restore 500,00 € and the first withdrawal can bring funding to zero.
   Entering both withdrawals before the adjustment would instead set its limit at 900,00 €.
 
   With a withdrawal of 100,00 € and an adjustment of +30,00 €, funding is 70,00 €. After a reduction of the
   Kostenbeleg to 80,00 €, taking back the adjustment restores 100,00 € and taking back the withdrawal restores
-  0,00 €. The original entries and their counter-entries remain in the draft. The existing finalization and
-  deletion rules still apply. Taking back the withdrawal first would fall short by 30,00 €.
+  0,00 €. This also works when the +30,00 € was written against the lowered item (#1159). The draft retains
+  its entries and counter-entries. Finalize it at zero funding. Deletion still returns 409.
+
+  Class X stays blocked pending the group take-back in #1159. After an Entnahmekorrektur of 400,00 €,
+  a Sonstige Korrektur of +400,00 €, a payout of 300,00 € and a reduction of the Kostenbeleg to 100,00 €,
+  funding is 300,00 €. Undoing the withdrawal would leave −100,00 €. Undoing the adjustment would give
+  700,00 €, above the ceiling of 400,00 € (G 100,00 €, H 400,00 €, Z 300,00 €). Both actions are refused.
+
+
   A Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
   with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer

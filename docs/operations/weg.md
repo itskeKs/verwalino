@@ -399,10 +399,11 @@ Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturen
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
-„Korrektur zurücknehmen“ on a positive Sonstige Korrektur can restore at most the highest funding the
-Kostenbeleg chain held at any time before that adjustment. A later change of the gross amount leaves this
-limit unchanged. If a later withdrawal used up the room, the message reads „Die Rücknahme ist nicht
-möglich: Sie können diesem Kostenbeleg noch höchstens 0,00 € als Rücklagenentnahme zuordnen.“
+„Korrektur zurücknehmen“ on a positive Sonstige Korrektur uses the largest of three limits.
+G is the current countable gross amount of the Kostenbeleg, or zero. For H, look at funding at each
+earlier step, capped at the withdrawals, negative corrections and payouts present then that still stand
+today, and take the highest result. Z is funding without any ledger entry of this draft.
+If a later withdrawal used up the room, the message can read „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“
 Take back that later withdrawal first. With a withdrawal of 100,00 € and an adjustment of +30,00 €,
 even after a reduction of the Kostenbeleg to 80,00 €, take back the adjustment to restore 100,00 €
 and then the withdrawal to return to 0,00 €.
