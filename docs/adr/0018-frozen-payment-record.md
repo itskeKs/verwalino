@@ -589,8 +589,13 @@ records, snapshots and their hashes unchanged. The coverage roster still reads p
   whole `credit` in each block, even where its remaining cash is zero, and its Hausgeld
   `reserve` where assigned. A rounding entry has neither amount field. Within the statement's
   Abrechnungskreis, choose the payer's lowest unit ID on the first day of the period,
-  falling back to the last holding day before it, then the first after it. No holding
-  in that scope means HTTP 422 (`weg_payment_unit_unknown`).
+  falling back to the last holding day before it, then the first after it. The WEG
+  service enters the draft’s bound scope through `FinancialScopeService.enter`.
+  `PaymentService.record_blocks` reads the organization’s property units through
+  `unit_in_financial_context` in that transaction. Filter the ownership history to
+  those units before choosing a day. Whole-property and unscoped statements retain
+  the property’s units. A missing holding or block means HTTP 422
+  (`weg_payment_unit_unknown`).
 - Placement still decides which statement counts a movement. Subtract other standing
   block holdings exactly and distribute older owner holdings by absolute credit, with
   largest remainders in unit and start-date order. A reversal mirrors held amounts.

@@ -337,6 +337,7 @@ async def test_reports_only_late_hausgeld_keeps_the_reserve_cash(client_a_admin,
 @pytest.mark.no_db
 @pytest.mark.parametrize('case,code', [
     ('rounding', 'weg_payment_unit_unknown'),
+    ('missing_block', 'weg_payment_unit_unknown'),
     ('planned', 'weg_unit_owners_unknown'),
     ('remainder', 'weg_previous_year_payments_mismatch'),
 ])
@@ -354,13 +355,26 @@ async def test_block_refusal_response(monkeypatch, case, code):
     owner, unit = UUID(int=1), UUID(int=2)
     start, end = date(2026, 1, 1), date(2026, 12, 31)
     older = SimpleNamespace(id=UUID(int=3), period_start=start, period_end=end)
+
+    def missing_block(*args, **kwargs):
+        from app.engine import payment_record
+
+        credit = Mock(return_value=None)
+        monkeypatch.setattr(payment_record, 'credit_block', credit)
+        try:
+            place_rounding([OwnerPeriodInput(unit, owner, start, None)], {unit}, [owner])
+        finally:
+            credit.assert_called_once()
+            assert credit.call_args.args[1] == unit
+
     failure = {
+        'missing_block': missing_block,
         'rounding': PaymentUnitUnknown(None, owner_id=owner),
         'planned': UnitOwnersUnknown(unit, start),
         'remainder': RecordRefusal(R6, older, field='paid_advances', owner_id=owner, reason=REMAINDER),
     }[case]
     session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
-                              scalar=AsyncMock(return_value='Bernd Brandt' if case == 'rounding' else '2'))
+                              scalar=AsyncMock(return_value='Bernd Brandt' if case in ('rounding', 'missing_block') else '2'))
     years = repo.WegPaymentYearRepository(session, UUID(int=4))
     years.statements = AsyncMock(return_value=[])
     monkeypatch.setattr(repo, 'build_payment_record', Mock(side_effect=failure))
@@ -370,7 +384,7 @@ async def test_block_refusal_response(monkeypatch, case, code):
                                    scope_id=None, mandate_id=None, run_id=None, engine='m4.20.0')
     detail = exc.value.detail
     assert exc.value.status_code == 422 and detail['code'] == code
-    if case == 'rounding':
+    if case in ('rounding', 'missing_block'):
         assert detail['message'] == (
             'Der Rundungsbetrag von Bernd Brandt lässt sich keiner Einheit dieser Abrechnung zuordnen. '
             'Bitte prüfen Sie die Eigentümerhistorie der Einheiten dieses Abrechnungskreises.')
@@ -380,7 +394,7 @@ async def test_block_refusal_response(monkeypatch, case, code):
         assert detail['owner_profile_id'] == str(owner) and detail['previous_period_end'] == end.isoformat()
 
 
-def rounding_world(unit, amount):
+def rounding_world(amount):
     from tests.weg_block_rows import Blocks, F0, U2, U3
 
     w = Blocks(F0, periods={
@@ -389,38 +403,54 @@ def rounding_world(unit, amount):
     })
     # B20 with the smaller id on unit 3 (Haus B), the larger on joint unit 2 (Haus A).
     w.history = [replace(h, unit_id={U2: U3, U3: U2}.get(h.unit_id, h.unit_id)) for h in w.history]
-    w.scope = frozenset({unit})
-    for _ in range(2):
-        w.pay(amount, unit, day='2026-03-05', month=(2026, 3))
-    w.fin(2025, '2026-05-01', 'm4.10.0')
+    for unit in (U3, U2):
+        for _ in range(2):
+            w.pay(amount, unit, day='2026-03-05', month=(2026, 3))
     return w
 
 
 @pytest.mark.no_db
-@pytest.mark.parametrize('sign', [1, -1], ids=['negative_rounding', 'positive_rounding'])
+@pytest.mark.parametrize('sign', [1, -1], ids=['receipts', 'refunds'])
 async def test_rounding_in_sibling_scopes_and_corrections(sign):
     from tests.weg_block_rows import U2, U3, START, BERND
 
-    total = Decimal(0)
-    for unit in (U3, U2):
-        w = rounding_world(unit, sign * Decimal('100.01'))
-        block = ua.Block(unit, START)
-        # 200.02 less 90.33 already credited. Two carried parts of 54.85 need -0.01.
-        for statement in (w.fin(2026, '2027-05-01'), w.cor(2026, '2027-06-01')):
+    w = rounding_world(sign * Decimal('100.01'))
+    # Only the payment rows and statement chains are scope-specific. Both holdings stay visible.
+    payments = w.rows
+    chains = {U3: {}, U2: {}}
+
+    def select(unit):
+        w.scope = frozenset({unit})
+        w.rows = {k: row for k, row in payments.items() if row.unit_id == unit}
+        w.chains = chains[unit]
+
+    for unit in chains:
+        select(unit)
+        w.fin(2025, '2026-05-01', 'm4.10.0')
+    # March 1–14 takes round(200.02 * 14/31) = 90.33, leaving 200.02 - 90.33 = 109.69.
+    # March 15–31 carries round(100.01 * 17/31) = 54.85 twice. Refunds reverse every sign.
+    for compute, day in ((w.fin, '2027-05-01'), (w.cor, '2027-06-01')):
+        total = Decimal(0)
+        for unit in chains:
+            select(unit)
+            statement = compute(2026, day)
+            block = ua.Block(unit, START)
             (entry,) = [e for e in statement.entries if e.role == 'rounding']
             cent = sign * Decimal('-0.01')
             assert (entry.owner_profile_id, entry.block, entry.cash, entry.paid) == (BERND, block, cent, cent)
-            assert sum(e.paid for e in statement.entries) == sign * Decimal('109.69')
-        assert w.record.paid_by_block() == {block: sign * Decimal('109.69')}
-        total += w.record.paid_by_block()[block]
-    assert total == sign * Decimal('219.38')
+            assert w.record.paid_by_block() == {block: sign * Decimal('109.69')}
+            total += sum(e.paid for e in statement.entries)
+        assert total == sign * Decimal('219.38')
 
 
 @pytest.mark.no_db
 async def test_no_rounding_entry_when_carried_parts_add_up():
     from tests.weg_block_rows import U3
 
-    w = rounding_world(U3, '100.02')
+    w = rounding_world('100.02')
+    w.scope = frozenset({U3})
+    w.rows = {k: row for k, row in w.rows.items() if row.unit_id == U3}
+    w.fin(2025, '2026-05-01', 'm4.10.0')
     statement = w.fin(2026, '2027-05-01')
     assert [(e.role, e.paid) for e in statement.entries] == [('carried', Decimal('54.85'))] * 2
 
@@ -474,18 +504,87 @@ async def test_rounding_corrected_away_refuses_despite_sibling_holding():
 
 
 @pytest.mark.no_db
-async def test_single_scope_rounding_matches_previous_placement_on_generated_histories():
-    from itertools import product
+async def test_former_coowner_keeps_the_joint_block_despite_current_sibling_holding():
+    from tests.weg_block_rows import BERND, CARLA, START, U2, U3
 
-    from tests.weg_block_rows import BERND, START, U1, U2, U3
+    history = [
+        OwnerPeriodInput(U2, BERND, START, None),
+        OwnerPeriodInput(U3, CARLA, START, None),
+        OwnerPeriodInput(U3, BERND, START, date(2025, 12, 31)),
+    ]
+    (entry,) = place_rounding(history, {U3}, [BERND])
+    assert (entry.block, entry.paid) == (ua.Block(U3, START), Decimal('.01'))
 
-    units = (U1, U2, U3)
-    start = date(2026, 1, 1)
-    periods = [(START, None), (START, date(2025, 12, 31)), (date(2026, 2, 1), None)]
-    for spans in product(periods, repeat=len(units)):
-        history = [OwnerPeriodInput(u, BERND, *span) for u, span in zip(units, spans, strict=True)]
-        unit = min(ua._held_around(history, BERND, start), key=str)
-        previous = ua.credit_block([h for h in history if h.unit_id == unit], unit, {},
-                                   (None, None, HV), None, BERND, start)
-        (entry,) = place_rounding(history, units, [BERND])
-        assert (entry.block, entry.paid) == (previous, Decimal('.01'))
+
+async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data, migrator_session, monkeypatch, clock):
+    from uuid import uuid4
+
+    from app.services.payment_service import PaymentService
+    from tests.test_m4_weg import _statement_values
+    from tests.test_weg_payment_transition import freeze_as_assigned_month_engine
+
+    api = client_a_admin
+    clock(at('2026-03-10'))
+    prop = await create(api, 'properties', name='WEG Gartenweg', management_type='WEG', mea_denominator=1000)
+    units = sorted([await create(api, 'units', property_id=prop, number=str(i), usage_type='WOHNUNG',
+                                 area='100', mea='500') for i in (1, 2)])
+    person = await create(api, 'persons', first_name='Bernd', last_name='Brandt')
+    owner = await create(api, 'owner-profiles', person_id=person)
+    for unit in units:
+        await create(api, 'ownership', unit_id=unit, owner_profile_id=owner, valid_from=SINCE)
+    houses = [(str(uuid4()), units[1], 'Haus A'), (str(uuid4()), units[0], 'Haus B')]
+    for scope, unit, label in houses:
+        ids = dict(org=seed_data['org_a_id'], actor=seed_data['user_a_admin_id'], prop=prop,
+                   scope=scope, unit=unit, label=label)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope
+            (id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+            VALUES (:scope,:org,:prop,'WEG',:label,'2020-01-01',false,'REVIEWED',:actor)"""), ids)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id)
+            VALUES (:org,:scope,:prop,:unit)"""), ids)
+        await migrator_session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+            VALUES (:org,:scope,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    await migrator_session.commit()
+
+    async def draft(scope, start, end):
+        period = dict(property_id=prop, accounting_scope_id=scope, period_start=start, period_end=end)
+        plan = await create(api, 'economic-plans', plan_year=2026, **period)
+        await finalize_plan(api, plan, '0.00')
+        return await create(api, 'weg-settlements', economic_plan_id=plan, **period)
+
+    for scope, unit, label in houses:
+        bank = await create(api, 'bank-accounts', property_id=prop, accounting_scope_id=scope,
+                            account_type='LAUFEND', iban='DE89370400440532013000', label=label)
+        for _ in range(2):
+            await pay(api, {'bank': bank, 'B': owner, 'units': [None, unit]}, Decimal('100.01'), '03-05', unit=1,
+                      month=(2026, 3))
+    # March spans both periods in each house. 200.02 * 14/31 rounds to 90.33 in the first.
+    # 100.01 * 17/31 rounds to 54.85 twice, one cent above 200.02 - 90.33 = 109.69.
+    clock(at('2026-05-01'))
+    for scope, _, _ in houses:
+        prior = await draft(scope, '2026-01-01', '2026-03-14')
+        await _finalize_statement(api, prior)
+        freeze_as_assigned_month_engine(prior, {owner: '90.33'}, 'm4.10.0')
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    clock(at('2027-05-01'))
+    record_blocks = PaymentService.record_blocks
+    observed = []
+
+    async def observe(service, *args, **kwargs):
+        inputs = await record_blocks(service, *args, **kwargs)
+        observed.append({str(u) for u in inputs.scope_units})
+        return inputs
+
+    monkeypatch.setattr(PaymentService, 'record_blocks', observe)
+    for scope, unit, _ in houses:
+        run = await draft(scope, '2026-03-15', '2026-12-31')
+        values = await _statement_values(api, run)
+        observed.clear()
+        response = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
+        assert response.status_code == 200, response.text
+        assert observed and all(seen == {unit} for seen in observed)
+        (result,) = response.json()['owner_results']
+        assert (result['owner_profile_id'], result['paid']) == (owner, '109.69')
+        entries = _inputs(run)['payment_record']
+        (cent,) = [e for e in entries if e['role'] == 'rounding']
+        assert (cent['owner_profile_id'], cent['unit_id'], cent['paid']) == (owner, unit, '-0.01')
+        assert sum(Decimal(e['paid']) for e in entries) == Decimal('109.69')
