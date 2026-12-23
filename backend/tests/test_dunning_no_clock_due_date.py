@@ -125,8 +125,11 @@ def test_every_reader_of_yearless_positions_has_cross_year_coverage():
     """Keep the reader inventory paired with the lease, unit and deadline repayment tests (#1439)."""
     expected = {
         "_unassigned_groups": {"engine/mietkonto.py:account_statement"},
-        "_split_yearless": {"engine/dunning.py:dunning_account"},
-        "_allocate_type": {"engine/dunning.py:dunning_account"},
+        "_split_yearless": {"engine/dunning.py:_allocated"},
+        "_allocate_type": {"engine/dunning.py:_allocated"},
+        # The AST walk sees the nested state function and its enclosing history reader.
+        "_allocated": {"engine/dunning.py:dunning_account", "engine/dunning.py:_cover_history", "engine/dunning.py:state"},
+        "_cover_history": {"engine/dunning.py:dunning_account"},
         "_surplus_lots": {"engine/mietkonto.py:_set_off_surplus", "engine/dunning.py:_allocate_type"},
         "tenant_basis": {"services/dunning_service.py:create_dunning_for_tenant", "services/dunning_batch_service.py:preview"},
         "dated_positions": {"engine/dunning.py:_dunning_positions", "services/dunning_service.py:_require_unit_group_unchanged",
