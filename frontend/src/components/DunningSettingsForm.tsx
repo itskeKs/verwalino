@@ -99,7 +99,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
                   }} />
               </label>
             ))}
-            <label className="form-full-width !flex-row items-center gap-2">
+            <label className="form-full-width">
               <input type="checkbox" className="!w-auto" checked={settings.default_interest_enabled}
                 disabled={!editable}
                 onChange={event => {

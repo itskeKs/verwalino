@@ -1095,8 +1095,9 @@ widest option. Fields in stretched form labels fill the available width,
 including the Tasks create/edit dialog. Inline captions and fields share a
 wrapping center-aligned flex row with 12 px between columns and 8 px between lines.
 Use one caption arrangement throughout each form, including text, date, and number
-fields. Stacked captions use a 6 px gap and the full field width. Checkbox and
-radio captions keep their own inline choice layout. Group neighbouring inline
+fields. Stacked captions use a 6 px gap and the full field width. Labels directly containing a
+checkbox or radio in form grids, fieldsets and dialogs keep the control vertically
+centred beside its wrapping caption with an 8 px gap. Group neighbouring inline
 fields and actions in a shared row with gaps instead of individual margins.
 On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
 uses the card’s side padding for horizontal scrolling. The arrow has the same inset as the label

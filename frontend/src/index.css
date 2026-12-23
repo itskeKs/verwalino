@@ -563,6 +563,12 @@ legend { margin-bottom: 8px; }
   gap: 6px;
 }
 
+:where(:is(.form-grid, fieldset, dialog, [role="dialog"]) label):has(> :is([type="checkbox"], [type="radio"])) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Select captions opt in at a field, row, or shared grid. Keep the 6px focus ring clear. */
 .select-caption-stack,
 .select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label)) {
@@ -955,7 +961,6 @@ dialog, .dialog-content, .declaration-approval-dialog {
 }
 
 :where(.declaration-publication-audience legend) { font-weight: 600; margin-bottom: 8px; }
-.declaration-publication-choice { display: flex; align-items: baseline; gap: 0.5rem; }
 :where(.declaration-publication-choice input) { flex: none; }
 .declaration-publication-field { display: grid; gap: 0.35rem; }
 .declaration-publication-field :is(input, :where(.ui-select-trigger, .ui-select-carrier)), :where(.declaration-publication-field textarea) {
@@ -1225,7 +1230,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
 :where(.scope-setup .form-grid > button) { justify-self: start; align-self: end; }
 .scope-setup .scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; }
-.scope-setup .form-grid .scope-check { display: flex; flex-direction: row; align-items: center; gap: 0.5rem; }
+.scope-setup .form-grid .scope-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 :where(.scope-setup .form-grid input[type="checkbox"]) { width: auto; }
 
 .source-admission-review .review-decision,

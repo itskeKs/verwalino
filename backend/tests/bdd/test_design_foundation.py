@@ -32,6 +32,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("words", '<span class="badge" style="display:block;width:24px;overflow-wrap:anywhere">Entwurf</span>'),
     ("words", '<table style="width:24px;table-layout:fixed"><th style="overflow-wrap:anywhere">Ergebnis</th></table>'),
     ("captions", '<label style="display:grid;gap:4px">Comment<textarea></textarea></label>'),
+    ("captions", '<fieldset><label style="display:grid"><input type="checkbox">Interest</label></fieldset>'),
     ("bounds", '<main style="width:100px;overflow:auto"><div style="padding-left:120px"><button>Edit</button></div></main>'),
     ("bounds", '<main><button style="width:757px">Staffelmiete anlegen</button></main>'),
     ("touching", '<main><div><input></div><div><a class="btn">Apply</a></div></main>'),
@@ -77,12 +78,19 @@ def test_unclassified_form_opener_fails_closed(browser_world):
 async def check_openers(page):
     await page.set_content("""
         <form><button>Speichern</button></form>
+        <details><summary>Mahneinstellungen</summary><p style="font-size:12px">Small disclosure</p></details>
+        <details><summary>Neue Einstellungen</summary></details>
+        <a class="btn" href="/">Neuer Link</a>
+        <div role="button">Neue Aktion</div>
         <button onclick="this.remove()">Neues Formular</button>
         <button aria-label="Zähler anlegen" onclick="document.querySelector('form').innerHTML =
           '&lt;p style=font-size:12px&gt;Small hint&lt;/p&gt;'">Open</button>
     """)
     errors = await opened_checks(page, "/objekte/:propertyId", "textsize")
-    assert "unclassified button 'Neues Formular'" in errors
+    for name in ("Neues Formular", "Neue Einstellungen", "Neuer Link", "Neue Aktion"):
+        assert f"unclassified control {name!r}" in errors
+    assert await page.locator("details[open]").count() == 0
+    assert any("Mahneinstellungen" in error and "textsize" in error for error in errors)
     assert any("Zähler anlegen" in error and "textsize" in error for error in errors)
     assert await page.get_by_text("Neues Formular").count() == 1
 

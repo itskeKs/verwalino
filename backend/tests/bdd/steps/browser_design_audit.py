@@ -172,6 +172,17 @@ AUDIT = r"""names => {
       }
     },
     captions() {
+      for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
+        const label = field.parentElement, box = rect(field);
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        range.setStartAfter(field);
+        const caption = range.getBoundingClientRect();
+        const gap = caption.left - box.right;
+        const offset = (caption.top + caption.bottom - box.top - box.bottom) / 2;
+        if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
+          fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
+      }
       for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
         const wrapper = field.closest('.ui-select,.ui-date') || field;
         const label = field.labels?.[0] || wrapper.closest('label');
@@ -557,15 +568,16 @@ OPENERS = {
 
 # Navigation, retrieval, immediate mutations and confirmation prompts. Never
 # infer safety from a verb: "Korrektur erstellen" can also write a new record.
-OTHER_BUTTONS = {
+OTHER_CONTROLS = {
     "/": ["Alle", "Meine Aufgaben", "Fristen"],
+    "/abrechnungen": ["Details"],
     "/abrechnungen/:runId": ["Aus Zahlungen ableiten", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"],
     "/altquellen": ["Liste neu laden"],
     "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
-    "/bankkonten": ["Bankkonto beenden"],
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden"],
     "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
-    "/belege": ["Hochladen"],
-    "/belege/:docId": ["Integrität prüfen"],
+    "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
+    "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
     "/berechtigungen": ["Status und Bestand neu laden"],
     "/berechtigungen/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
     "/berechtigungen/bestand": [
@@ -590,24 +602,29 @@ OTHER_BUTTONS = {
         "Gespeicherte Prüfstände laden",
     ],
     "/gebaeudedaten-rechte/:domainId": ["Widerrufen"],
-    "/kautionen": ["Aktualisieren"],
+    "/kautionen": ["Zahlung erfassen", "Aktualisieren"],
     "/klaerungsfaelle": ["Fälle aktualisieren"],
     "/klaerungsfaelle/:caseId": ["Fall aktualisieren", "Abschlussprüfung aktualisieren"],
     "/kontaktdaten-rechte/:domainId": ["Widerrufen"],
-    "/kosten": ["CSV herunterladen"],
+    "/kosten": ["Details", "CSV herunterladen"],
+    "/kosten/:entryId": ["Ansehen"],
     "/mahnquarantaene": ["Quarantäne neu laden"],
+    "/mahnungen": ["Details"],
     "/mahnungen/:dunningId": ["Erneut laden"],
-    "/mandate/:mandateId": ["Unterlagen neu laden"],
+    "/mandate": ["Öffnen"],
+    "/mandate/:mandateId": ["Öffnen", "Unterlagen neu laden"],
     "/mandatsquarantaene": ["Quarantäne neu laden"],
     "/mietkonto": ["Abrufen"],
-    "/objekte/:propertyId": ["Objekt löschen"],
+    "/objekte": ["Teilungserklärung importieren", "Objekt öffnen"],
+    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen"],
     "/objekte/:propertyId/einheiten/:unitId": [
+        "Aufgabe anlegen",
         "Einheit löschen",
         "Mietvertrag löschen",
         "Vertragsdokumente anzeigen",
     ],
     "/objekte/:propertyId/wissen": ["Verlauf anzeigen"],
-    "/offene-posten": ["Offene Posten laden"],
+    "/offene-posten": ["Zum Mietkonto", "Offene Posten laden"],
     "/personen/:personId": [
         "Person löschen",
         "Als Eigentümer kennzeichnen",
@@ -615,8 +632,8 @@ OTHER_BUTTONS = {
         "Anonymisieren",
         "Daten anzeigen (Art. 15)",
     ],
-    "/posteingang": ["Liste aktualisieren"],
-    "/posteingang/:batchId": ["Stand aktualisieren"],
+    "/posteingang": ["Klärungsfälle öffnen", "Stapel öffnen", "Liste aktualisieren"],
+    "/posteingang/:batchId": ["Original herunterladen", "Belege und Vorschläge ansehen", "Stand aktualisieren"],
     "/posteingang/belege/:documentRefId": ["Belege aktualisieren"],
     "/quellenfreigaben": ["Liste neu laden"],
     "/teilungserklaerung/import/:importId": ["Import starten"],
@@ -628,38 +645,78 @@ OTHER_BUTTONS = {
         "Ablehnen",
     ],
     "/users": ["Daten exportieren", "Organisation löschen"],
+    "/vermoegensberichte": ["Details"],
     "/vermoegensberichte/:runId": ["PDF herunterladen"],
+    "/versammlungen": ["Details"],
     "/versammlungen/:meetingId": [
         "Versandhistorie neu laden",
         "In Beschluss-Sammlung",
         "Einladung als PDF",
         "Niederschrift-PDF",
     ],
+    "/weg-abrechnungen": ["Details"],
     "/weg-abrechnungen/:draft": ["Entwurf löschen", "Aus Zahlenstand übernehmen", "Berechnen", "Finalisieren"],
     "/weg-abrechnungen/:runId": ["Rücklage des Objekts", "PDF herunterladen"],
-    "/wirtschaftsplaene": ["Abbrechen"],
+    "/wirtschaftsplaene": ["Details", "Abbrechen"],
     "/wirtschaftsplaene/:planId": ["Berechnen", "Finalisieren", "PDF herunterladen", "Korrektur erstellen"],
-    "/zahlungen": ["CSV herunterladen"],
+    "/zahlungen": ["Details", "CSV herunterladen"],
     "/zahlungen/:paymentId": ["Buchen", "Entwurf verwerfen"],
     "/zuordnungen/:versionId": ["Zuordnung neu laden"],
     "/zweiter-faktor": ["Zweiten Faktor einrichten"],
 }
 
 
-async def opened_checks(page, pattern, checks):
-    buttons = page.get_by_role("button").and_(page.locator("button:enabled"))
-    candidates = buttons.filter(visible=True)
-    names = await candidates.evaluate_all("""buttons => buttons
-        .filter(b => !(b.form && b.type === 'submit'))
-        .map(b => b.getAttribute('aria-label') || b.innerText.trim() || b.title)""")
+DISCLOSURES = {
+    "Mahneinstellungen", "CSV-Kopfzeile anzeigen", "Original identifizieren",
+    "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
+    "Zuordnungen und Freigabekennungen", "Weitere Bereiche", "Übersicht", "Stammdaten",
+    "Kosten & Belege", "Abrechnungen", "WEG", "Versammlungen", "Zahlungen", "Verwaltung",
+    "Persönlich", "Erweitert",
+}
+
+
+async def disclosure_checks(page, checks, selector):
     failures = []
+    opened = []
+    names = []
+    # DOM order exposes nested summaries after their parent opens.
+    for summary in await page.locator(selector).all():
+        if not await summary.is_visible() or await summary.evaluate("s => s.parentElement.open || !!s.closest('[aria-hidden=true]')"):
+            continue
+        name = (await summary.inner_text()).strip()
+        if name not in DISCLOSURES:
+            failures.append(f"unclassified control {name!r}")
+            continue
+        await summary.click()
+        opened.append(summary)
+        names.append(name)
+    if opened:
+        context = ", ".join(names)
+        failures.extend(f"{context}: {item}" for item in await audit(page, checks))
+        for summary in reversed(opened):
+            await summary.evaluate("s => s.parentElement.open = false")
+    return failures
+
+
+async def opened_checks(page, pattern, checks):
+    # Close the navigation overlay before clicking disclosures in the page beneath it.
+    # The navigation menu uses the same checks as the foundation drawer scenario.
+    failures = await disclosure_checks(page, "font colour radius height apierror textsize", ".app-navigation details > summary")
+    failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
+    buttons = page.get_by_role("button").and_(page.locator("button:enabled, [role=button]:not(:disabled)"))
+    candidates = buttons.or_(page.locator("a.btn")).filter(visible=True)
+    names = await candidates.evaluate_all("""controls => controls
+        .filter(b => !(b.form && b.type === 'submit') && !b.matches('[aria-disabled=true]'))
+        .map(b => b.getAttribute('aria-label') || b.innerText.trim() || b.title)""")
     actions = []
     for position, name in enumerate(names):
         if name in OPENERS.get(pattern, []) or name in {"Passwort ändern", "Kalender öffnen"}:
             actions.append((name, names[:position].count(name)))
-        elif name in OTHER_BUTTONS.get(pattern, []) or name in {
+        elif name in OTHER_CONTROLS.get(pattern, []) or name in {
             "Abmelden", "Navigation umschalten",
         }:
+            continue
+        elif pattern == "/objekte/:propertyId" and name.startswith("Eigentümer zuweisen, Einheit "):
             continue
         elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
             continue
@@ -668,15 +725,17 @@ async def opened_checks(page, pattern, checks):
         elif pattern == "/weg-abrechnungen/:runId" and re.match(r"Einheit [0-9]+ · ", name):
             continue
         else:
-            failures.append(f"unclassified button {name!r}")
+            failures.append(f"unclassified control {name!r}")
     for index, (name, occurrence) in enumerate(actions):
         if index and actions[index - 1][0] not in {"Passwort ändern", "Kalender öffnen"}:
             await page.reload(wait_until="networkidle")
-        button = candidates.and_(page.get_by_role("button", name=name, exact=True)).nth(occurrence)
+        named = page.get_by_role("button", name=name, exact=True).or_(page.get_by_role("link", name=name, exact=True))
+        button = candidates.and_(named).nth(occurrence)
         assert not await button.evaluate("b => !!b.form && b.type === 'submit'")
         await button.click()
         await page.wait_for_load_state("networkidle")
         failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
+        failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
         if name in {"Passwort ändern", "Kalender öffnen"}:
             await page.keyboard.press("Escape")
             await page.get_by_role("dialog").wait_for(state="hidden")

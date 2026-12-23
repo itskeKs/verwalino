@@ -264,8 +264,8 @@ export function PropertiesPage() {
             </label>
             {!editId && session?.role === "OWNER_ADMIN" && <fieldset style={{ gridColumn: "1 / -1", minWidth: 0, display: "grid", gap: "0.65rem" }}>
               <legend>Datenfreigabe für das neue Objekt</legend>
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: "0.5rem" }}>
-                <input type="checkbox" style={{ marginTop: "0.2rem", flexShrink: 0 }} checked={withAudience} onChange={event => setWithAudience(event.target.checked)} />
+              <label>
+                <input type="checkbox" checked={withAudience} onChange={event => setWithAudience(event.target.checked)} />
                 <span>Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben</span>
               </label>
               {withAudience && <label>Begründung der Freigabe

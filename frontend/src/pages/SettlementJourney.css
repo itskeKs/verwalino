@@ -14,7 +14,7 @@
 .settlement-journey input:is([type="checkbox"], [type="radio"]) { flex-shrink: 0; width: 44px; height: 44px; vertical-align: middle; }
 .settlement-journey fieldset { min-width: 0; }
 .settlement-journey legend { max-width: 100%; }
-.settlement-journey label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; flex-direction: row; align-items: center; gap: .5rem; min-width: 0; }
+.settlement-journey label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
 .settlement-journey a { max-width: 100%; min-height: 44px; }
 .settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
 .settlement-journey .settlement-cost-table button[aria-expanded] { margin-block: 6px; }

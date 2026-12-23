@@ -158,7 +158,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     {fileName && <p>Ausgewählte Datei: {fileName}</p>}
     {session?.role === "OWNER_ADMIN" && <fieldset>
       <legend>Datenfreigabe für neue Objekte</legend>
-      <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+      <label>
         <input type="checkbox" checked={withAudience} disabled={busy === "file"} onChange={event => { invalidate(); setWithAudience(event.target.checked); }} />
         <span>Datenbereich anlegen und mir Lesen, Bearbeiten und Exportieren erlauben</span>
       </label>
