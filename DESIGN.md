@@ -983,6 +983,50 @@ Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
 here and in the confirmation after „Abrechnung für {Mieter}, {Einheit},
 {Zeitraum} finalisieren?“ The wording is „Beim Finalisieren wird die Abrechnung mit den gespeicherten Vorauszahlungen neu berechnet und unveränderbar gespeichert (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.“
 
+While a correction is in draft, the original says „Für diese Abrechnung wird eine
+Korrekturabrechnung vorbereitet.“ The first writable correction links to the other finalized
+statement when saved manual amounts identify the same flat and cost for a different lease
+in the same mandate. The muted hint takes its own full row below the actions, separated by
+the standard 0.5rem gap. Its link wraps within the sentence, keeping the final period on
+the last line. A conflicting manual amount names the amount already entered for this unit
+and service period. For the same cost version, use that amount. When the other finalized
+statement uses an earlier version, correct both via „Korrekturen gemeinsam finalisieren“.
+A missing manual allocation prompts for the amounts of the relevant units.
+
+For a writable tenant correction with another correction connected by saved direct cost
+inputs in the same property and mandate,
+„Korrekturen gemeinsam finalisieren“ opens a scrollable dialog with a 16 px minimum viewport
+inset. It says „Die Korrekturen werden zusammen geprüft und nur gemeinsam finalisiert. Die
+bisherigen Abrechnungen bleiben unverändert gespeichert. Für alle anderen Angaben gilt die
+zuletzt gespeicherte Berechnung der jeweiligen Korrektur.“ The GoBD notice above follows.
+The current tenant, unit and period come first, with up to nine other connected drafts.
+A notice reports a larger connected set. The server checks actual accounting-scope membership.
+Other rows offer „Entfernen“ and then „Rückgängig“, preserving edits and requiring a new preview.
+Direct costs use „Manueller Betrag“ or „Externe Abrechnung“ and the cost name once.
+Structured inputs distinguish „(bisher)“ and „(korrigiert)“. Joint inputs use „0,00“ as the
+format hint. The title and 44 px close control share a center line. Paragraphs, tenant labels,
+equal-width fields and comparison text start at the same left edge. Separators sit below
+each tenant. A removed statement and „Rückgängig“ share a vertical center line on desktop.
+At 360 px both removal and undo stack below their content, and all three comparison cells
+share one left edge. The „Neu“ column including
+its heading and secondary button and close hovers use the green-grey panel tint. Pressed
+buttons darken and disabled buttons retain their resting colors inside the dialog only.
+Billable direct amounts are required, including an explicit zero. External charges show their saved dates
+or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
+„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
+Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
+The group action follows the same consumption and heating readiness as „Finalisieren“.
+During a request the inputs and actions are disabled. A missing-amount refusal marks each
+blank field with its own message. Other refusals appear once above the members. The dialog uses German text selected by HTTP status and refusal code.
+For an unknown or missing code it shows „Die gemeinsame Prüfung ist nicht möglich. Bitte prüfen Sie die Angaben der einzelnen Korrekturen.“
+The dialog marks the rejected amount input when the response identifies it. Success clears earlier single-run errors and shows „{n} Korrekturen finalisiert.“ and one „Abrechnung öffnen“
+link per member.
+
+| Joint correction | 1280 px | 360 px |
+| --- | --- | --- |
+| Before, correction draft of the first tenant with its hint line and „Korrekturen gemeinsam finalisieren“ beside „Finalisieren“ (on its own line at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/before-1280.png) | [360 px](docs/assets/design/settlement-correction-group/before-360.png) |
+| Joint comparison after „Gemeinsam prüfen“: 49,59 € and 50,41 € become 39,67 € and 40,33 € (dialog scrolled to the comparison at 360 px) | [1280 px](docs/assets/design/settlement-correction-group/preview-1280.png) | [360 px](docs/assets/design/settlement-correction-group/preview-360.png) |
+
 Readers can review saved results and evidence. Creation, editing, calculation,
 preview, finalization and correction controls are hidden for them. A missing
 prerequisite can disable an available action. For an unassigned account or

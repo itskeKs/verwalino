@@ -4,6 +4,8 @@ from pathlib import Path
 
 from pytest_bdd import given, when, then, scenarios
 
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
+
 FEATURE = Path(__file__).resolve().parents[3] / "features" / "organization_isolation.feature"
 
 scenarios(str(FEATURE))
@@ -337,3 +339,36 @@ def unit_payment_records_unchanged(world, unit_payment_records):
     assert line["status"] == "NEU"
     payments = world.look(client, f"/api/payments?bank_account_id={records['account']}").json()
     assert [(row["id"], row["unit_id"]) for row in payments] == [(records["draft"], records["unit"])]
+
+
+@given("two tenant correction drafts belong to Verwaltung Alpha", target_fixture="correction_group")
+def alpha_correction_group(world, period_data_cleanup):
+    from tests.test_settlement_direct_amounts_across_statements import group_case, group_runs
+
+    _, members = world.run(group_case(world.actor))
+    return members, world.run(group_runs(world.actor, members))
+
+
+@when("Verwaltung Beta tries to preview and finalize the group of corrections", target_fixture="foreign_groups")
+def foreign_groups(world, correction_group):
+    import uuid
+
+    beta = world.administrator_of("Verwaltung Beta")
+    members, _ = correction_group
+    missing = [{"run_id": str(uuid.uuid4())} for _ in members]
+    return [
+        (world.send(beta, "POST", f"/api/settlements/correction-group/{action}", json={"members": members, **extra}),
+         world.send(beta, "POST", f"/api/settlements/correction-group/{action}", json={"members": missing, **extra}))
+        for action, extra in (("preview", {}), ("finalize", {"preview_digest": "0" * 64}))
+    ]
+
+
+@then("the corrections look missing and both Alpha drafts are unchanged")
+def foreign_groups_unchanged(world, correction_group, foreign_groups):
+    from tests.test_settlement_direct_amounts_across_statements import group_runs
+
+    for foreign, missing in foreign_groups:
+        assert foreign.status_code == missing.status_code == 404
+        assert foreign.json() == missing.json()
+    members, drafts = correction_group
+    assert world.run(group_runs(world.administrator_of("Verwaltung Alpha"), members)) == drafts

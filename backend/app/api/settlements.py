@@ -37,6 +37,8 @@ from app.services.render_names import settlement_render_names
 from app.services.settlement_pdf import render_settlement_pdf
 from app.services.settlement_service import (
     ComputeExtras,
+    CorrectionGroupMember,
+    MAX_CORRECTION_GROUP_MEMBERS,
     SettlementService,
     decode_compute_extras,
 )
@@ -219,6 +221,57 @@ class ComputeRequest(BaseModel):
     manual_amounts: list[ManualAmountIn] = []
     unit_metrics: list[UnitMetricIn] = []
     commercial_preallocations: list[CommercialPreallocationIn] | None = Field(default=None, max_length=1000)
+
+
+class CorrectionGroupMemberIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: uuid.UUID
+    manual_amounts: list[ManualAmountIn] | None = None
+    external_amounts: list[ExternalAmountIn] | None = None
+
+    def to_member(self) -> CorrectionGroupMember:
+        try:
+            extras = _to_extras(ComputeRequest(
+                manual_amounts=self.manual_amounts or [], external_amounts=self.external_amounts or []))
+        except HTTPException as exc:
+            raise HTTPException(exc.status_code, {
+                "message": str(exc.detail), "settlement_run_id": str(self.run_id),
+            }) from exc
+        assert extras is not None
+        return CorrectionGroupMember(
+            self.run_id,
+            extras.manual_amounts if self.manual_amounts is not None else None,
+            extras.external_amounts if self.external_amounts is not None else None,
+        )
+
+
+class CorrectionGroupPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    members: list[CorrectionGroupMemberIn] = Field(min_length=2, max_length=MAX_CORRECTION_GROUP_MEMBERS)
+
+    @model_validator(mode="after")
+    def unique_members(self):
+        if len({member.run_id for member in self.members}) != len(self.members):
+            raise ValueError("Bitte wählen Sie unterschiedliche Korrekturabrechnungen.")
+        return self
+
+
+class CorrectionGroupFinalizeIn(CorrectionGroupPreviewIn):
+    preview_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CorrectionGroupMemberOut(BaseModel):
+    run_id: uuid.UUID
+    total_cost: str
+    balance: str
+
+
+class CorrectionGroupFinalizeOut(BaseModel):
+    members: list[CorrectionGroupMemberOut]
+
+
+class CorrectionGroupPreviewOut(CorrectionGroupFinalizeOut):
+    preview_digest: str
 
 
 class SettlementLineOut(BaseModel):
@@ -421,6 +474,28 @@ async def create_settlement_batch(
         errors=[SettlementBatchError(lease_agreement_id=str(lease_id), code=error["code"], error=error["message"])
                 for lease_id, error in errors],
     )
+
+
+@router.post("/correction-group/preview", response_model=CorrectionGroupPreviewOut)
+async def preview_correction_group(
+    body: CorrectionGroupPreviewIn,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    await require_live_principal(db, auth, writer=True)
+    svc = SettlementService(db, auth.organization_id, auth.user_id)
+    return await svc.preview_correction_group([member.to_member() for member in body.members])
+
+
+@router.post("/correction-group/finalize", response_model=CorrectionGroupFinalizeOut)
+async def finalize_correction_group(
+    body: CorrectionGroupFinalizeIn,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    await require_live_principal(db, auth, writer=True)
+    svc = SettlementService(db, auth.organization_id, auth.user_id)
+    return await svc.finalize_correction_group([member.to_member() for member in body.members], body.preview_digest)
 
 
 @router.get("/{run_id}", response_model=SettlementRunOut)

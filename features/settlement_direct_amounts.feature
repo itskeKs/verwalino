@@ -129,3 +129,27 @@ Feature: A cost passed on by amounts per flat is never charged above the cost
     When the manager finalizes a correction of the first statement without any amounts
     Then finalization is refused because the other tenant's 50.41 euros exceed the zero tenant limit
     And the correction remains a draft and both finalized statements keep their amounts
+
+  Scenario: Linked corrections replace both tenant statements together after a cost reduction
+    Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
+    And the statement of tenant 1 is finalized with 100 euros for flat 1
+    And the statement of tenant 2 is finalized with 100 euros for flat 1
+    And the two finalized statements charge 49.59 euros and 50.41 euros for the cost
+    And the cost is corrected to 80 euros
+    And corrections of both statements are created
+    When the manager attempts to finalize each correction separately
+    Then both separate finalizations are refused and show the previous amount of 100 euros for the flat
+    When the manager reviews and finalizes both corrections together
+    Then the replacements are finalized at 39.67 euros and 40.33 euros and both originals remain frozen
+
+  Scenario: A stale linked correction preview cannot replace either tenant statement
+    Given a rental property of two flats with a cost of 100 euros on the key manueller Betrag, the first flat let to two tenants in 2025
+    And the statement of tenant 1 is finalized with 100 euros for flat 1
+    And the statement of tenant 2 is finalized with 100 euros for flat 1
+    And the cost is corrected to 80 euros
+    And corrections of both statements are created
+    And the manager reviews the group of corrections
+    When the second correction's advance payments change before confirmation
+    And the manager confirms the earlier group preview
+    Then the confirmation is refused as stale and both corrections remain drafts
+    And both originals retain their frozen amounts

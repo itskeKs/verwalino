@@ -25,6 +25,7 @@ from __future__ import annotations
 import uuid
 import json
 from calendar import monthrange
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
@@ -102,6 +103,8 @@ from app.repositories.settlement_repo import (
 )
 
 ENGINE_VERSION = "m3.10.0"
+# Bound the number of calculations and standing-set reads under one financial lock.
+MAX_CORRECTION_GROUP_MEMBERS = 10
 
 
 def _cost_position(entry: CostEntry, category: CostCategory | None, **distribution) -> CostPositionInput:
@@ -242,6 +245,83 @@ class ComputeExtras:
     unit_metrics: list[UnitMetric] = field(default_factory=list)
     heating_inputs: list[HeatingConfig] = field(default_factory=list)
     commercial_preallocations: list[CommercialPreallocationEntry] | None = None
+
+
+@dataclass
+class CorrectionGroupMember:
+    run_id: uuid.UUID
+    manual_amounts: list[ManualAmountEntry] | None = None
+    external_amounts: list[ExternalAmountEntry] | None = None
+
+
+@contextmanager
+def _engine_refusals():
+    try:
+        yield
+    except MissingHouseholdError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
+            ApportionableAmountExceedsCostError, ManualAmountDiffersAcrossStatementsError) as exc:
+        raise HTTPException(status_code=422, detail=exc.refusal()) from exc
+    except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
+        raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}") from exc
+
+
+@contextmanager
+def _group_member_refusals(run_id: uuid.UUID):
+    try:
+        yield
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise
+        detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
+        raise HTTPException(exc.status_code, {**detail, "settlement_run_id": str(run_id)}) from exc
+
+
+def _merge_group_amounts[T: (ManualAmountEntry, ExternalAmountEntry)](
+    saved: list[T], edited: list[T] | None, unit_id: uuid.UUID,
+) -> list[T]:
+    """Replace the member's amounts and any explicitly supplied other-unit amounts."""
+    if edited is None:
+        return saved
+    edited_keys = {(entry.cost_entry_id, entry.unit_id) for entry in edited}
+    return [entry for entry in saved if entry.unit_id != unit_id
+            and (entry.cost_entry_id, entry.unit_id) not in edited_keys] + edited
+
+
+def _require_group_direct_amounts(inp: SettlementInput, unit_id: uuid.UUID, result: EngineResult | None = None) -> None:
+    """A missing member amount must never silently remove a billable position."""
+    parts = (zip(result.period_inputs or (inp,), result.period_results or (result,), strict=True)
+             if result is not None else ((part, None) for part in inp.allocation_inputs or (inp,)))
+    for part, part_result in parts:
+        unit = next((unit for unit in part.units if unit.id == unit_id), None)
+        lease = next((lease for lease in part.lease_periods if lease.lease_agreement_id == part.target_lease_agreement_id), None)
+        if unit is None or lease is None:
+            continue  # The engine validates missing lease or unit data.
+        counted = {line.cost_entry_id for line in part_result.lines if line.line_type == "COST"} if part_result is not None else None
+        for position in part.cost_positions:
+            key = position.tenant_distribution_key
+            if (key not in DIRECT_KEYS or position.heating is not None
+                    or not is_billable_to_tenant(position)):
+                continue
+            if counted is None:
+                # Refuse blank input before the engine validates the amount set.
+                amounts = position.manual_amounts if key == "MANUELLER_BETRAG" else position.external_amounts
+                present = any(amount.unit_id == unit_id for amount in amounts)
+            else:
+                # The engine chooses occupancy slices and the statement window.
+                # A line for an explicitly entered zero also counts as present.
+                present = position.cost_entry_id in counted
+            if present:
+                continue
+            name = "Manueller Betrag" if key == "MANUELLER_BETRAG" else "Externe Abrechnung"
+            raise HTTPException(422, {
+                "code": "correction_group_direct_amount_required",
+                "cost_entry_id": str(position.cost_entry_id),
+                "message": f"Einheit {unit.number}, Mietbeginn {lease.valid_from:%d.%m.%Y}: "
+                           f"{name} für die Kostenposition „{position.label}“ fehlt. "
+                           "Bitte geben Sie einen Betrag ein, auch wenn dieser 0,00 € beträgt.",
+            })
 
 
 def decode_compute_extras(payload: dict) -> ComputeExtras:
@@ -895,6 +975,161 @@ class SettlementService:
         await record_computation(self._session, self._org_id, self._user_id, run, 'finalize', computation_basis)
         return run
 
+    async def _freeze_finalized_run(self, run: SettlementRun, payload: dict, *, group_audit: dict | None = None) -> None:
+        # Freeze the names needed by the PDF before hashing the immutable payload (ADR-0012).
+        payload = {**payload, DISPLAY_NAMES_KEY: freeze_block(
+            await resolve_settlement_values(self._session, self._org_id, run)
+        )}
+        sha = sha256_hex(canonical_json(payload))
+        run.snapshot_payload = payload
+        run.snapshot_sha256 = sha
+        run.status = "finalized"
+        run.finalized_at = datetime.now(timezone.utc)
+        run.finalized_by = self._user_id
+        await self._runs.update(run)
+
+        await self._audit.create(
+            AuditEvent(
+                actor_user_id=self._user_id,
+                entity_type="settlement_run",
+                entity_id=run.id,
+                action="settlement.finalized",
+                payload_diff={
+                    "snapshot_sha256": sha,
+                    "total_cost": str(run.total_cost),
+                    "balance": str(run.balance),
+                    **(group_audit or {}),
+                },
+            )
+        )
+
+    async def preview_correction_group(self, members: list[CorrectionGroupMember]) -> dict:
+        # Stage the proposed drafts for the existing standing-amount query, then
+        # roll them back. No preview lines, snapshots, receipts or audit persist.
+        point = await self._session.begin_nested()
+        try:
+            return await self._correction_group(members, preview_digest=None)
+        finally:
+            await point.rollback()
+
+    async def finalize_correction_group(self, members: list[CorrectionGroupMember], preview_digest: str) -> dict:
+        return await self._correction_group(members, preview_digest=preview_digest)
+
+    async def _correction_group(self, members: list[CorrectionGroupMember], *, preview_digest: str | None) -> dict:
+        by_id = {member.run_id: member for member in members}
+        if not 2 <= len(members) <= MAX_CORRECTION_GROUP_MEMBERS or len(by_id) != len(members):
+            raise HTTPException(422, "Bitte wählen Sie zwei bis zehn unterschiedliche Korrekturabrechnungen.")
+        # Resolve every requested ID before exposing any membership or state error.
+        for member in members:
+            if await self._runs.get_by_id(member.run_id) is None:
+                raise HTTPException(404, "Financial draft not found")
+
+        scope = FinancialScopeService(self._session, self._org_id, self._user_id)
+        locked = {}
+        context = None
+        for run_id in sorted(by_id):
+            with _group_member_refusals(run_id):
+                # Lookup each candidate with the same unselected scope context.
+                await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+                run = await self._get_draft_or_404(run_id)
+                # Draft staging and the final approval are distinct capabilities.
+                await scope.enter(run, capability=ScopeCapability.PREPARE)
+                scope_id = await scope.enter(run, capability=ScopeCapability.APPROVE)
+                original = await self._runs.corrected_run(run.id)
+                if run.run_type != "BK_MIETER" or original is None or original.status != "finalized":
+                    raise HTTPException(422, {
+                        "code": "correction_group_not_correction",
+                        "message": "Nur Korrekturabrechnungen im Entwurf können gemeinsam finalisiert werden.",
+                    })
+                current = (run.property_id, scope_id)
+                if context is not None and current != context:
+                    raise HTTPException(422, {
+                        "code": "correction_group_mixed",
+                        "message": "Gemeinsam finalisiert werden können nur Korrekturabrechnungen desselben Objekts "
+                                   "und desselben Abrechnungskreises.",
+                    })
+                context = current
+                locked[run_id] = (run, original.id)
+
+        staged = {}
+        for run_id, (run, original_id) in locked.items():
+            with _group_member_refusals(run_id):
+                await scope.enter(run, capability=ScopeCapability.APPROVE, computation=True)
+                basis = None
+                if preview_digest is not None:
+                    basis = await begin_computation(self._session, self._org_id, run, 'finalize')
+                    if await self._runs.has_conflicting_period(run):
+                        raise SettlementPeriodConflict()
+                extras = decode_compute_extras((run.snapshot_payload or {}).get("extra_inputs", {}))
+                extras.commercial_preallocations = None
+                member = by_id[run_id]
+                extras.manual_amounts = _merge_group_amounts(extras.manual_amounts, member.manual_amounts, run.unit_id)
+                extras.external_amounts = _merge_group_amounts(extras.external_amounts, member.external_amounts, run.unit_id)
+                inp, result = await self._compute_engine(run, extras, finalizing=True, across_statements=False)
+                payload = self._snapshot_with_meter_sources(inp, result)
+                payload["financial_input_coverage"] = self._coverage
+                await self._lines.delete_for_run(run.id)
+                await self._write_lines(run, result)
+                run.snapshot_payload = payload
+                run.engine_version = inp.engine_version
+                run.total_cost = result.total_cost
+                run.balance = result.balance
+                await self._runs.update(run)
+                staged[run_id] = (run, original_id, inp, result, payload, basis)
+        await self._session.flush()
+
+        # All proposed versions are now visible within this transaction. Treat
+        # them as the effective versions together, while retaining the usual
+        # alternatives for any statement outside the group.
+        links = {}
+        for run_id, (run, _original_id, inp, result, _payload, _basis) in staged.items():
+            with _group_member_refusals(run_id), _engine_refusals():
+                links[run_id] = await self._require_direct_amounts_across_statements(
+                    run, inp, result, finalizing=True, joint=frozenset(by_id) - {run_id})
+
+        connected = {next(iter(staged))}
+        while True:
+            expanded = connected | {run_id for run_id, chains in links.items()
+                                   if any(chains & links[other] for other in connected)}
+            if expanded == connected:
+                break
+            connected = expanded
+        if connected != set(by_id):
+            with _group_member_refusals(min(set(by_id) - connected)):
+                raise HTTPException(422, {
+                    "code": "correction_group_unlinked",
+                    "message": "Diese Korrekturabrechnung teilt keine Kostenposition mit manuellem Betrag oder "
+                               "externer Abrechnung mit den anderen Korrekturen. Bitte finalisieren Sie sie einzeln.",
+                })
+
+        summaries = []
+        digest_members = []
+        for run_id, (run, original_id, _inp, result, _payload, _basis) in staged.items():
+            summary = {"run_id": str(run_id), "total_cost": str(result.total_cost), "balance": str(result.balance)}
+            summaries.append(summary)
+            digest_members.append({**summary, "original_id": str(original_id), "lines": [
+                {"cost_entry_id": str(line.cost_entry_id) if line.cost_entry_id else "",
+                 "line_type": str(line.line_type), "amount": str(line.amount)} for line in result.lines]})
+        digest = sha256_hex(canonical_json({"members": digest_members}))
+        if preview_digest is None:
+            return {"members": summaries, "preview_digest": digest}
+        if digest != preview_digest:
+            raise HTTPException(409, {
+                "code": "correction_group_stale",
+                "message": "Die Vorschau ist nicht mehr aktuell. Bitte prüfen Sie die Korrekturen erneut.",
+            })
+
+        audit = {"correction_group": [str(run_id) for run_id in staged], "preview_digest": digest}
+        for run_id, (run, _original_id, _inp, _result, payload, _basis) in staged.items():
+            with _group_member_refusals(run_id):
+                await self._freeze_finalized_run(run, payload, group_audit=audit)
+        # Attest the actual persisted final state, only after every replacement
+        # has been written successfully. All writes share the outer transaction.
+        for run_id, (run, _original_id, _inp, _result, _payload, basis) in staged.items():
+            with _group_member_refusals(run_id):
+                await record_computation(self._session, self._org_id, self._user_id, run, 'finalize', basis)
+        return {"members": summaries}
+
     # ------------------------------------------------------------------
     # correction = new run (never a mutation; section 1.6)
     # ------------------------------------------------------------------
@@ -1162,7 +1397,7 @@ class SettlementService:
         return candidates
 
     async def _compute_engine(
-        self, run: SettlementRun, extras: ComputeExtras | None, *, finalizing: bool = False,
+        self, run: SettlementRun, extras: ComputeExtras | None, *, finalizing: bool = False, across_statements: bool = True,
     ) -> tuple[SettlementInput, EngineResult]:
         self._coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", rental_values(run))
         if extras is None:
@@ -1207,25 +1442,21 @@ class SettlementService:
         inp = replace(inp, uncredited_advance_payments_total=excluded + heating_excluded,
             advance_layout=layout, combined_advance_payments_total=combined,
             unallocated_advance_payments_total=unallocated)
-        try:
+        with _engine_refusals():
+            if not across_statements:
+                _require_group_direct_amounts(inp, run.unit_id)
             result = compute_bk_settlement(inp)
             # After the check of the statement itself, so that one statement's own refusal keeps its message (#1357).
-            await self._require_direct_amounts_across_statements(run, inp, result, finalizing=finalizing)
-        except MissingHouseholdError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except (DirectAmountsExceedCostError, DirectAmountsAcrossStatementsExceedCostError,
-                ApportionableAmountExceedsCostError, ManualAmountDiffersAcrossStatementsError) as exc:
-            raise HTTPException(status_code=422, detail=exc.refusal()) from exc
-        except (EngineValidationError, DistributionError, PeriodOverlapError) as exc:
-            # Escalate fail-loud as a 422 (do not persist a wrong/partial run).
-            # PeriodOverlapError: a genuine (EXCLUDE-bypassing) lease overlap is a
-            # 4xx data problem, not a 500 server fault.
-            raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}")
+            if across_statements:
+                await self._require_direct_amounts_across_statements(run, inp, result, finalizing=finalizing)
+            else:
+                _require_group_direct_amounts(inp, run.unit_id, result)
         return inp, result
 
     async def _require_direct_amounts_across_statements(
         self, run: SettlementRun, inp: SettlementInput, result: EngineResult, *, finalizing: bool,
-    ) -> None:
+        joint: frozenset[uuid.UUID] = frozenset(),
+    ) -> set[frozenset[uuid.UUID]]:
         """Check rounded charges and reserved inputs for costs with a direct version in this scope."""
         own_charges: dict[uuid.UUID, Decimal] = {}
         for line in result.lines:
@@ -1268,20 +1499,23 @@ class SettlementService:
                 for entry, category in await costs.cost_entries_with_categories(run.property_id, current_ids - available.keys()):
                     positions[entry.id] = _cost_position(entry, category)
         if not positions:
-            return
+            return set()
 
         cost_members = await costs.confirmed_chain_members(positions)
         chains = {cost_id: members for cost_id, members in cost_members.items()
                   if any(member.tenant_distribution_key in DIRECT_KEYS for member in members)}
         versions = [member for chain in chains.values() for member in chain]
         if not versions:
-            return
+            return set()
         standing = await self._runs.standing_direct_amounts(
             run.property_id, run.id,
             min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
         other_inputs: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in chains}
         other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal | None]]] = {cost_id: {} for cost_id in chains}
         uncertain_costs: set[uuid.UUID] = set()
+        standing = [replace(row, finalized=True) if row.statement_id in joint else row
+                    for row in standing if not (row.statement_id in joint and row.finalized)]
+        finalized_rows = {row.statement_id: row for row in standing if row.finalized}
         for row in standing:
             legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
             original_reservations = finalizing and row.finalized and row.statement_id == run.id and row.cost_positions is not None
@@ -1336,7 +1570,39 @@ class SettlementService:
                         continue
                     if (run.unit_id is not None and run.unit_id == row.unit_id
                             and run.lease_agreement_id != row.lease_agreement_id):
-                        require_same_manual_unit_amount(position, previous, run.unit_id)
+                        try:
+                            require_same_manual_unit_amount(position, previous, run.unit_id)
+                        except ManualAmountDiffersAcrossStatementsError as exc:
+                            if not joint and row.statement_id in finalized_rows:
+                                # A conflicting draft may precede its finalized original in the query.
+                                finalized = finalized_rows[row.statement_id]
+                                if row.finalized:
+                                    frozen_versions = {str(member.id)}
+                                elif finalized.cost_positions is not None:
+                                    frozen_versions = {old["cost_entry_id"] for old in finalized.cost_positions}
+                                elif finalized.result_lines is not None:
+                                    frozen_versions = {str(entry_id) for entry_id in _frozen_cost_charges(finalized.result_lines)}
+                                else:
+                                    frozen_versions = {amount["cost_entry_id"] for amount in
+                                                       (*finalized.manual_amounts, *finalized.external_amounts)}
+                                frozen_versions.intersection_update(str(version.id) for version in chain)
+                                if frozen_versions == {str(cost_id)}:
+                                    raise
+                                original = await self._runs.corrected_run(run.id)
+                                if original is not None and original.status == "finalized":
+                                    guidance = (
+                                        f"{exc.conflict_message} Die andere Abrechnung enthält noch die frühere Fassung "
+                                        "der Kostenposition. Erstellen oder öffnen Sie auch"
+                                        if frozen_versions and str(cost_id) not in frozen_versions else
+                                        f"{exc} Falls die Kostenposition korrigiert wurde, erstellen oder öffnen Sie auch"
+                                    )
+                                    raise HTTPException(422, {**exc.refusal(), "message": (
+                                        f"{guidance} die Korrekturabrechnung "
+                                        f"des anderen Mietvertrags für den Zeitraum {row.period_start:%d.%m.%Y} "
+                                        f"bis {row.period_end:%d.%m.%Y} und finalisieren Sie beide über "
+                                        "„Korrekturen gemeinsam finalisieren“."
+                                    )}) from exc
+                            raise
                     if legacy_reset and not manual:
                         charge = sum((entry.tenant_amount for entry in previous.external_amounts
                                       if entry.tenant_amount * direction > 0), Decimal(0))
@@ -1349,14 +1615,15 @@ class SettlementService:
                     uncertain_costs.add(cost_id)
                 other_inputs[cost_id].setdefault(row.statement_id, []).append(stated)
 
-        finalized_chains = {row.statement_id for row in standing if row.finalized}
+        checked_chains: set[frozenset[uuid.UUID]] = set()
         for cost_id in chains:
             position = positions[cost_id]
             charges, reserved = other_charges[cost_id], other_inputs[cost_id]
             if cost_id not in proposed_cost_ids and all(amount is None for amount in charges.get(run.id, ())):
                 continue  # The original did not participate in this candidate cost.
+            checked_chains.add(frozenset(member.id for member in chains[cost_id]))
             for statement_id, versions in charges.items():
-                if statement_id not in finalized_chains:
+                if statement_id not in finalized_rows:
                     # An independent draft may never be finalized. It cannot offset a committed amount.
                     versions.append(None)
                     if statement_id in reserved:
@@ -1366,6 +1633,7 @@ class SettlementService:
             require_direct_total_across_statements(
                 position, run.id, own_inputs.get(cost_id, {}), reserved,
                 finalizing=finalizing, uncertain=cost_id in uncertain_costs)
+        return checked_chains
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
         if lease is None:

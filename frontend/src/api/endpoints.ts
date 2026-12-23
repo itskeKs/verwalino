@@ -93,6 +93,7 @@ import type {
   InvoiceModelUsage,
   VerifyResult,
   SettlementRun,
+  CorrectionGroupRequest, CorrectionGroupPreview, CorrectionGroupResult,
   SettlementRunCreate,
   SettlementBatchCreate,
   SettlementBatchResult,
@@ -883,6 +884,14 @@ export function finalizeSettlement(
   body?: ComputeRequest,
 ): Promise<SettlementRun> {
   return api.post<SettlementRun>(`/api/settlements/${id}/finalize`, body ?? null);
+}
+
+export function previewSettlementCorrectionGroup(body: CorrectionGroupRequest) {
+  return api.post<CorrectionGroupPreview>("/api/settlements/correction-group/preview", body);
+}
+
+export function finalizeSettlementCorrectionGroup(body: CorrectionGroupRequest & { preview_digest: string }) {
+  return api.post<CorrectionGroupResult>("/api/settlements/correction-group/finalize", body);
 }
 
 export function createSettlementCorrection(id: string): Promise<SettlementRun> {
