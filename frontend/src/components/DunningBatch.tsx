@@ -155,7 +155,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
     </button>
     {open && <div>
       <h2>Mahnlauf vorbereiten</h2>
-      <p>Zeitraum: {periodStart} bis {periodEnd}. Der Stichtag ist ausdrücklich anzugeben.</p>
+      <p>Zeitraum: {formatDate(periodStart)} bis {formatDate(periodEnd)}. Der Stichtag ist ausdrücklich anzugeben.</p>
       <p>Es entstehen nur Mahnentwürfe. Originale bleiben unverändert; Entwürfe werden nicht ausgestellt, versendet oder als PDF erzeugt.</p>
       <p>Gebühren und Verzugszinsen richten sich nach den Mahneinstellungen der Organisation.</p>
       {policyError && <div role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button type="button" onClick={() => setPolicyRevision(value => value + 1)}>Berechtigung erneut prüfen</button></div>}

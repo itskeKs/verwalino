@@ -189,7 +189,7 @@ export function LettersPage() {
     <Dialog open={confirming} onOpenChange={open => { if (!lock.current) setConfirming(open); }}>
       <DialogContent onEscapeKeyDown={event => { if (lock.current) event.preventDefault(); }} onPointerDownOutside={event => { if (lock.current) event.preventDefault(); }}>
         <DialogHeader><DialogTitle>Briefe verbindlich erstellen?</DialogTitle><DialogDescription>Für alle am Stichtag aktuellen Mieter wird je Person ein unveränderliches PDF gespeichert. Es wird nichts versendet.</DialogDescription></DialogHeader>
-        <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {asOf}</p>
+        <p>Objekt: {property?.name} · Vorlage: {template?.name} · Stichtag: {formatDate(asOf)}</p>
         <DialogFooter><button className="btn" disabled={!!busy} onClick={() => { if (!lock.current) setConfirming(false); }}>Abbrechen</button><button className="btn btn--primary" disabled={!ready} onClick={() => void issue()}>{busy === "issue" ? "Erstellt…" : "Jetzt erstellen"}</button></DialogFooter>
       </DialogContent>
     </Dialog>
