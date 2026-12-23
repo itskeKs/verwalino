@@ -29,16 +29,19 @@ pytestmark = pytest.mark.no_db
 BUDGET = 2 * (4 if os.getenv("CI") else 1)
 
 
-def workload(years, named, refunds, patch, *, competing=False):
-    """Refund counts are per unit and year. -1 means one in the last year only."""
+SHAPES = ("annual", "twice", "quarterly-out", "monthly-out", "monthly", "five", "both")
+
+
+def workload(years, shape, patch, *, count=60, competing=False):
+    """One unnamed receipt per unit per month, with the specified outgoing payments."""
     w = Blocks()
     history, lines, units, planned, cells = [], [], [], [], []
     start, end = w.period(2026)
-    for i in range(60):
+    for i in range(count):
         unit = UUID(int=i + 1)
         owner = UUID(int=i + 101)
         w.owner_ids["b"] = owner
-        history.append(OwnerPeriodInput(unit, owner, date(2017, 1, 1), None))
+        history.append(OwnerPeriodInput(unit, owner, date(2027 - years, 1, 1), None))
         cells.append(
             dict(
                 unit_id=str(unit),
@@ -60,15 +63,24 @@ def workload(years, named, refunds, patch, *, competing=False):
                     50,
                     unit,
                     day=date(y, m, 5).isoformat(),
-                    month=(y, m) if named else None,
                 )
-                if m == 6 and refunds == 2:
+                if m == 6 and shape == "twice":
                     extra = w.pay(50, unit, day=date(y, m, 6).isoformat())
                     w.reverse(extra, None)
-                if (m == 12 and (refunds > 0 or refunds == -1 and y == 2026)) or (
-                    m == 6 and refunds == 2
+                if (
+                    (shape == "annual" and m == 12)
+                    or (shape == "twice" and m in (6, 12))
+                    or shape == "monthly"
                 ):
                     w.pay(-10, unit, day=date(y, m, 20).isoformat())
+                if shape in ("five", "both"):
+                    for day in (10, 13, 16, 19, 22):
+                        w.pay(-2, unit, day=date(y, m, day).isoformat())
+                if shape in ("monthly-out", "both") or (
+                    shape == "quarterly-out" and m % 3 == 0
+                ):
+                    day = 25 if shape == "both" else 20
+                    w.pay(-10, unit, day=date(y, m, day).isoformat(), month=(y, m))
     payments = list(w.rows.values())
     plans = [
         Row(
@@ -129,23 +141,54 @@ def workload(years, named, refunds, patch, *, competing=False):
             plan_soll=dated_plan_soll(shares),
         )
         assert record.entries
+        return sum(map(len, blocks.parts.values()))
 
     return run
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "named,refunds",
-    [(False, 0), (True, -1), (False, -1), (True, 1), (False, 1), (False, 2)],
-)
-async def test_block_cost(named, refunds, monkeypatch):
-    times = []
-    for years in (5, 10):
-        run = workload(years, named, refunds, monkeypatch)
-        gc.collect()
-        before = process_time()
-        await run()
-        times.append(process_time() - before)
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_settlement_work_is_linear(shape, monkeypatch):
+    from app.engine import unit_account as ua
+
+    build, take = ua._placements, ua._take_money
+    counts = {}
+
+    def placements(*args):
+        counts["build"] += 1
+        advance = build(*args)
+
+        def step(*args):
+            counts["advance"] += 1
+            return advance(*args)
+
+        return step
+
+    def money(*args):
+        for item in take(*args):
+            counts["take"] += 1
+            yield item
+
+    monkeypatch.setattr(ua, "_placements", placements)
+    monkeypatch.setattr(ua, "_take_money", money)
+    results = []
+    for years in (10, 20):
+        counts = dict(build=0, advance=0, take=0)
+        parts = await workload(years, shape, monkeypatch, count=6)()
+        assert counts["build"] == counts["advance"] == 6
+        results.append((parts, counts["take"]))
+    for short, long in zip(*results, strict=True):
+        assert long <= 2.2 * short
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", SHAPES[:-1])
+async def test_block_cost(shape, monkeypatch):
+    run = workload(10, shape, monkeypatch)
+    gc.collect()
+    before = process_time()
+    await run()
+    elapsed = process_time() - before
     gc.collect()
     tracemalloc.start()
     try:
@@ -153,9 +196,9 @@ async def test_block_cost(named, refunds, monkeypatch):
         peak = tracemalloc.get_traced_memory()[1] / 2**20
     finally:
         tracemalloc.stop()
-    print(named, refunds, times, peak, flush=True)
-    assert peak <= 64
-    assert times[1] <= min(BUDGET, 4 * times[0] + 0.1)
+    factor = 2 if shape == "five" else 1
+    assert peak <= 64 * factor
+    assert elapsed <= BUDGET * factor
 
 
 @pytest.mark.asyncio
@@ -167,6 +210,27 @@ async def test_competing_plans_refuse_before_either_settlement(monkeypatch):
     for reader in (payment_service.record_parts, reference):
         monkeypatch.setattr(payment_service, "record_parts", reader)
         with pytest.raises(HTTPException) as error:
-            await workload(2, False, 2, monkeypatch, competing=True)()
+            await workload(2, "twice", monkeypatch, competing=True)()
         assert error.value.status_code == 422
         assert error.value.detail["code"] == "hausgeld_plan_ambiguous"
+
+
+@pytest.mark.asyncio
+async def test_record_payment_limit(monkeypatch):
+    from app.engine import payment_blocks
+    from fastapi import HTTPException
+
+    assert payment_blocks.MAX_RECORD_PAYMENTS == 50_000
+    run = workload(1, "annual", monkeypatch, count=1)
+    monkeypatch.setattr(payment_blocks, "MAX_RECORD_PAYMENTS", 13)
+    await run()
+    monkeypatch.setattr(payment_blocks, "MAX_RECORD_PAYMENTS", 3)
+    with pytest.raises(HTTPException) as error:
+        await run()
+    assert error.value.status_code == 422
+    assert error.value.detail == {
+        "code": "weg_payment_record_too_large",
+        "message": "Für diese Liegenschaft sind 13 Eigentümerzahlungen gebucht. "
+        "Die Zahlungsübersicht der Abrechnung wird für höchstens 50.000 Zahlungen berechnet. "
+        "Bitte wenden Sie sich an den Betreiber dieser Verwalino-Installation.",
+    }

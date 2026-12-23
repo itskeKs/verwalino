@@ -10,7 +10,11 @@ from uuid import UUID
 from app.engine.mietkonto import ExpectedCharge
 from app.engine.rounding import distribute_amount
 from app.engine.types import OwnerPeriodInput
-from app.engine.unit_account import Block, CreditKey, UnitCredit, block_of, credit_input, settlement_parts
+from app.engine.unit_account import Block, CreditKey, UnitCredit, block_of, credit_input, settled_totals
+
+# Bound synchronous block computation at about 3 CPU seconds and 110 MiB
+# per request (roughly 60 µs and 2 KiB per booked owner payment).
+MAX_RECORD_PAYMENTS = 50_000
 
 
 class UnitOwnersUnknown(ValueError):
@@ -101,15 +105,14 @@ def record_parts(payments: Mapping[UUID, _Payment], credits: Mapping[UUID, Seque
             else:
                 active[share.unit_id].append(c)
     for unit, inputs in active.items():
-        unchanged, receipts, entries = settlement_parts(inputs, claims.get(unit, ()), holdings[unit], as_of=end)
+        unchanged, receipts, totals = settled_totals(inputs, claims.get(unit, ()), holdings[unit], as_of=end)
         for c in unchanged:
             append(unit, c)
-        for (pid, target), changes in entries.items():
+        for (pid, target), amount in totals.items():
             key = (*(target.claim or (None, None)), target.kind)
-            payer = receipts[pid].owner_profile_id
-            for when, amount in changes:
-                if amount:
-                    parts[pid].append(RecordPart(unit, amount, key, target.due, target.group_day, payer, when))
+            receipt = receipts[pid]
+            parts[pid].append(RecordPart(unit, amount, key, target.due, target.group_day,
+                                         receipt.owner_profile_id, receipt.value_date))
     for pid, p in payments.items():
         if p.reverses_id is not None:
             parts[pid] = [replace(s, amount=-s.amount) for s in parts[p.reverses_id]]
