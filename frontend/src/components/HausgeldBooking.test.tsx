@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -92,8 +93,8 @@ it("shows twelve months of a unit with its open amount and the due day as value 
     expect(within(row).getByRole("checkbox")).not.toBeChecked();
     expect(within(row).getByLabelText(/Betrag/)).toHaveValue("600,00");
   }
-  expect(within(rows[0]).getByLabelText(/Wertstellung/)).toHaveValue("2026-01-01");
-  expect(within(rows[1]).getByLabelText(/Wertstellung/)).toHaveValue("2026-02-01");
+  expect(dateValue(within(rows[0]).getByLabelText(/Wertstellung/))).toBe("2026-01-01");
+  expect(dateValue(within(rows[1]).getByLabelText(/Wertstellung/))).toBe("2026-02-01");
   expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
 });
 

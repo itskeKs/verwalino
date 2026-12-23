@@ -4,6 +4,8 @@ import {
 } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import "./select.css";
+import { placePopup, positionWithRetry, scrollActiveRow, useAnchoredPopup } from "./popup";
+import { firstInvalid, implicitLabelText } from "./form-control";
 
 type CarrierProps = Pick<ComponentPropsWithoutRef<"select">,
   "name" | "form" | "value" | "defaultValue" | "autoComplete" | "required" | "onChange" | "onInput" | "onInvalid">;
@@ -27,129 +29,10 @@ function readOptions(select: HTMLSelectElement) {
   });
 }
 
-const listGap = 8;
-const narrowListMin = 200;
-
-function triggerVisible(button: HTMLButtonElement, rect: DOMRect) {
-  // Intersect the trigger with its clipping ancestors and the viewport. A
-  // partially visible trigger still owns its list, a fully scrolled-away one doesn't.
-  if (!rect.width || !rect.height) return true;
-  if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight) return false;
-  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
-    const style = getComputedStyle(parent);
-    // An ancestor without a box of its own (`display: contents`) clips nothing, whatever its overflow says.
-    if (style.display === "contents") continue;
-    const bounds = parent.getBoundingClientRect();
-    if (!bounds.width && !bounds.height) continue;
-    const clips = (overflow: string) => /^(auto|scroll|hidden|clip)$/.test(overflow);
-    if (clips(style.overflowX || style.overflow) && (rect.right <= bounds.left || rect.left >= bounds.right)) return false;
-    if (clips(style.overflowY || style.overflow) && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return false;
-  }
-  return true;
-}
-
-function nearestScrollport(button: HTMLButtonElement) {
-  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
-    // The content pane may scroll, but its frame and the document must stay put.
-    if (parent.matches("html, body, .app-layout, .app-workspace") || parent === document.scrollingElement) break;
-    if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) return parent;
-  }
-  return null;
-}
-
-function labelTop(button: HTMLButtonElement, top: number, left: number, right: number) {
-  const labels: HTMLElement[] = Array.from(button.labels ?? []);
-  for (const id of button.getAttribute("aria-labelledby")?.split(/\s+/) ?? []) {
-    const label = document.getElementById(id);
-    if (label) labels.push(label);
-  }
-  const fieldset = button.closest("fieldset");
-  // In a grouped search, the legend is also the caption above the search input.
-  // Other fieldsets can contain several independently labelled fields.
-  const legend = fieldset?.querySelector<HTMLElement>(":scope > legend");
-  if (legend && (!labels.length || fieldset?.classList.contains("search-choice"))) labels.push(legend);
-  for (const label of labels) {
-    const box = label.getBoundingClientRect();
-    if (box.height && box.right > left && box.left < right) top = Math.min(top, box.top);
-  }
-  return top;
-}
-
-function scrollActiveRow(list: HTMLElement, top: number, bottom: number) {
-  const row = list.querySelector('[data-active="true"]');
-  if (!row) return;
-  const target = row.getBoundingClientRect();
-  if (target.top < top) list.scrollTop += target.top - top;
-  else if (target.bottom > bottom) list.scrollTop += target.bottom - bottom;
-}
-
 function positionList(button: HTMLButtonElement, list: HTMLElement, initial = false) {
   const rect = button.getBoundingClientRect();
-  if (!triggerVisible(button, rect)) return false;
-  const fieldStyle = getComputedStyle(button);
-  list.style.fontFamily = fieldStyle.fontFamily;
-  list.style.fontSize = fieldStyle.fontSize;
-  list.style.lineHeight = fieldStyle.lineHeight;
-  list.style.borderRadius = fieldStyle.borderRadius;
-  list.style.borderColor = fieldStyle.borderColor;
-  list.style.setProperty("--select-padding-start", fieldStyle.paddingInlineStart);
-  list.style.setProperty("--select-padding-end", fieldStyle.paddingInlineEnd);
-  // Popovers are in the top layer; the dialog's scroll box does not clip them.
-  // Include the visual viewport, which can be smaller with a mobile keyboard.
-  const viewport = window.visualViewport;
-  const viewLeft = (viewport?.offsetLeft ?? 0) + 8;
-  const viewRight = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) - 8;
-  const viewTop = (viewport?.offsetTop ?? 0) + 8;
-  const viewBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 8;
-  if (rect.width && rect.height && (rect.right < viewLeft - 8 || rect.left > viewRight + 8 || rect.bottom < viewTop - 8 || rect.top > viewBottom + 8)) return false;
-  const room = Math.max(0, viewRight - viewLeft);
   const phoneFilter = window.innerWidth < 768 && button.parentElement?.classList.contains("compact-filter");
-  const width = Math.min(phoneFilter ? rect.width : Math.max(rect.width, narrowListMin), room);
-  const left = rect.left + width > viewRight ? rect.right - width : rect.left;
-  const listLeft = Math.max(viewLeft, Math.min(left, viewRight - width));
-  list.style.width = `${width}px`;
-  list.style.left = `${listLeft}px`;
-  const scrollTop = list.scrollTop;
-  list.style.maxHeight = "20rem";
-  const bounds = list.getBoundingClientRect();
-  const below = Math.max(0, viewBottom - rect.bottom - listGap);
-  // Include wrapped names, group headings and both borders in the five-row budget.
-  const fifth = bounds.height > below && list.querySelectorAll('[role="option"]')[4];
-  const required = fifth
-    ? fifth.getBoundingClientRect().bottom - bounds.top + list.scrollTop + list.clientTop
-    : bounds.height;
-  const anchor = required > below ? labelTop(button, rect.top, listLeft, listLeft + width) : rect.top;
-  const above = Math.max(0, Math.min(viewBottom, anchor) - listGap - viewTop);
-  const flip = required > below && above > below;
-  const available = flip ? above : below;
-  const listStyle = getComputedStyle(list);
-  const padding = (parseFloat(listStyle.paddingTop) || 0) + (parseFloat(listStyle.paddingBottom) || 0);
-  const rowSpace = available - 2 * list.clientTop - padding;
-  if (available <= 0 || !Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))
-    .some(row => row.getBoundingClientRect().height <= rowSpace)) return false;
-  list.style.maxHeight = `min(20rem, ${available}px)`;
-  list.style.top = `${flip ? Math.min(viewBottom, anchor) - listGap - list.getBoundingClientRect().height : Math.max(viewTop, rect.bottom + listGap)}px`;
-  list.scrollTop = scrollTop;
-  if (initial) {
-    // Measure the rows in the initial scrollport, including the active choice
-    // when it is below the first screen of options.
-    const placed = list.getBoundingClientRect();
-    const top = placed.top + list.clientTop + (parseFloat(listStyle.paddingTop) || 0);
-    const bottom = top + Math.min(rowSpace, (placed.height || available) - 2 * list.clientTop - padding);
-    scrollActiveRow(list, top, bottom);
-    for (const row of Array.from(list.querySelectorAll('.ui-select-option, .ui-select-empty'))) {
-      const target = row.getBoundingClientRect();
-      if ((row.getAttribute("data-active") === "true" || target.bottom > top && target.top < bottom)
-          && target.height > bottom - top) return false;
-    }
-  }
-  return true;
-}
-
-function firstInvalid(select: HTMLSelectElement) {
-  return !select.form || Array.from(select.form.elements).find(control =>
-    "willValidate" in control && control.willValidate && "validity" in control
-    && !(control.validity as ValidityState).valid) === select;
+  return placePopup(button, list, { width: phoneFilter ? rect.width : Math.max(rect.width, 200), overflow: "scroll", initial });
 }
 
 function suppressTouchClick() {
@@ -270,12 +153,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     // message. Exclude the component itself from its accessible name.
     const labels = button.current?.labels;
     if (labels?.length && !ariaLabel && !labelledBy) {
-      function labelText(node: Node): string {
-        if (node === wrapper.current || (node instanceof Element && node.getAttribute("aria-hidden") === "true")) return "";
-        if (!node.contains(wrapper.current)) return node.textContent ?? "";
-        return Array.from(node.childNodes, labelText).join("");
-      }
-      setImplicitLabel(Array.from(labels, labelText).join(" ").trim());
+      setImplicitLabel(implicitLabelText(labels, wrapper.current));
     }
   }, [children, ariaLabel, labelledBy, id]);
 
@@ -366,75 +244,25 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     return press;
   }
 
-  useLayoutEffect(() => {
-    if (!open || !list.current || !button.current) return;
-    const popup = list.current;
-    const trigger = button.current;
-    if (typeof popup.showPopover === "function") popup.showPopover();
-    const request = opening.current;
-    opening.current = {};
-    let fits = positionList(trigger, popup, true);
-    const scrollport = !fits && request.scrollTrigger ? nearestScrollport(trigger) : null;
-    if (scrollport) {
-      const bounds = scrollport.getBoundingClientRect();
-      const style = getComputedStyle(scrollport);
-      const viewport = window.visualViewport;
-      const viewTop = viewport?.offsetTop ?? 0;
-      const scrollportTop = bounds.top + scrollport.clientTop;
-      const top = Math.max(viewTop, scrollportTop + (parseFloat(style.scrollPaddingTop) || 0));
-      const bottom = Math.min(viewTop + (viewport?.height ?? window.innerHeight),
-        scrollportTop + scrollport.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0));
-      // Try the center, then each edge of this scrollport only. A shallow
-      // viewport may leave too little room for a list even after centering.
-      if (bottom > top) for (const alignment of [0.5, 0, 1]) {
-        const rect = trigger.getBoundingClientRect();
-        const target = top + (bottom - top - rect.height) * alignment;
-        scrollport.scrollTop += rect.top - target;
-        popup.scrollTop = 0;
-        fits = positionList(trigger, popup, true);
-        if (fits) break;
+  useAnchoredPopup(open, button, list, wrapper, {
+    start: () => {
+      const request = opening.current;
+      opening.current = {};
+      const trigger = button.current!;
+      const popup = list.current!;
+      const fits = positionWithRetry(trigger, popup, initial => positionList(trigger, popup, initial), request.scrollTrigger);
+      if (!fits) {
+        if (request.fallback) {
+          setAnnounceSelection(true);
+          request.fallback();
+        } else close();
       }
-    }
-    if (!fits) {
-      if (request.fallback) {
-        setAnnounceSelection(true);
-        request.fallback();
-      } else close();
-      return () => { if (typeof popup.hidePopover === "function") popup.hidePopover(); };
-    }
-    listPlaced.current = true;
-    const update = () => { if (!refreshPress() && !positionList(trigger, popup)) close(); };
-    const onScroll = (event: Event) => { if (event.target !== popup) update(); };
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
-        close();
-        // Keep focus on the combobox when pressing a non-focusable surface.
-        if (!(event.target instanceof Element && event.target.closest("button, a[href], input, select, textarea, [tabindex]"))) {
-          event.preventDefault();
-          trigger.focus({ preventScroll: true });
-        }
-      }
-    };
-    document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", update);
-    const viewport = window.visualViewport;
-    viewport?.addEventListener("scroll", update);
-    viewport?.addEventListener("resize", update);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
-    observer?.observe(trigger);
-    observer?.observe(popup);
-    return () => {
-      listPlaced.current = false;
-      document.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", update);
-      viewport?.removeEventListener("scroll", update);
-      viewport?.removeEventListener("resize", update);
-      observer?.disconnect();
-      if (typeof popup.hidePopover === "function") popup.hidePopover();
-    };
-  }, [open]);
+      listPlaced.current = fits;
+      return fits;
+    },
+    place: () => !!refreshPress() || positionList(button.current!, list.current!),
+    close,
+  });
 
   useLayoutEffect(() => {
     if (!open || !list.current || !button.current || !listPlaced.current) return;

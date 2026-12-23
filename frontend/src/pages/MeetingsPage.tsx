@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Meetings list page -- Eigentümerversammlungen with property/status filter
@@ -222,8 +223,7 @@ export function MeetingsPage() {
             </label>
             <label>
               Datum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.meeting_date}
                 onChange={(e) =>

@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -75,7 +76,7 @@ it("keeps the full-year balance and labels only the selected cutoff's due part a
   chooseOption(await screen.findByRole("combobox", { name: "Mietvertrag *" }), "lease-t12");
   const today = new Date();
   const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-  expect(screen.getByLabelText("Fällig am *")).toHaveValue(localDate);
+  expect(dateValue(screen.getByLabelText("Fällig am *"))).toBe(localDate);
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-12-31" } });
   fireEvent.change(screen.getByLabelText("Fällig am *"), { target: { value: "2026-11-01" } });
@@ -128,6 +129,11 @@ it("shows no row for other accounting scopes when none of their payments counts"
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   await screen.findByText("Ist gesamt", { exact: true });
   expect(screen.queryByText(/anderen Abrechnungskreisen/)).not.toBeInTheDocument();
+  const start = screen.getByLabelText("Zeitraum von *");
+  fireEvent.keyDown(start, { key: "ArrowDown", altKey: true });
+  chooseOption(screen.getByRole("combobox", { name: "Monat" }), "Juni");
+  await user.keyboard("{Escape}");
+  expect(screen.getByText("Ist gesamt", { exact: true })).toBeVisible();
 });
 
 describe("Mietkonto saldo (Soll minus Ist)", () => {

@@ -73,6 +73,24 @@ def german_date(iso):
     return date.fromisoformat(iso).strftime("%d.%m.%Y")
 
 
+async def fill_date(field: Locator, iso: str):
+    await field.fill(german_date(iso) if iso else "")
+
+
+async def expect_date(field: Locator, iso: str):
+    await expect(field).to_have_value(german_date(iso) if iso else "")
+
+
+async def pick_date(field: Locator, iso: str):
+    day = date.fromisoformat(iso)
+    wrapper = field.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' ui-date ')][1]")
+    await wrapper.get_by_role("button", name="Kalender öffnen").click()
+    calendar = wrapper.get_by_role("dialog", name="Datum wählen")
+    await choose(calendar.get_by_role("combobox", name="Jahr"), str(day.year))
+    await choose(calendar.get_by_role("combobox", name="Monat"), index=day.month - 1)
+    await calendar.get_by_role("gridcell").filter(has_text=re.compile(f"^{day.day}$")).click()
+
+
 def browser_step(function):
     """pytest-bdd steps are synchronous; drive Playwright's own session loop."""
     @wraps(function)
@@ -348,8 +366,8 @@ async def ledger(browser, *, start="2026-01-01", end="2026-12-31"):
     await browser.visit("/mietkonto")
     await browser.select("Mietvertrag *", browser.world.data["leases"][0]["id"])
     await browser.scope()
-    await field(browser.page, "Zeitraum von *").fill(start)
-    await field(browser.page, "Zeitraum bis *").fill(end)
+    await fill_date(field(browser.page, "Zeitraum von *"), start)
+    await fill_date(field(browser.page, "Zeitraum bis *"), end)
     await button(browser.page, "Abrufen").click()
     await expect(browser.page.get_by_role("cell", name="Soll gesamt", exact=True)).to_be_visible()
 
