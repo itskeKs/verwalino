@@ -38,7 +38,7 @@
   .settlement-journey .data-table thead { display: none; }
   .settlement-journey .data-table tr { padding-block: 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
   .settlement-journey .data-table tr:last-child { border-bottom: 0; }
-  .settlement-journey .data-table td { padding: 4px 0; border: 0; text-align: left !important; }
+  .settlement-journey .data-table td { padding: 4px 0; border: 0; text-align: left; }
   .settlement-journey .data-table:not(.settlement-summary-table) td[data-label]::before { content: attr(data-label); display: block; font-weight: 600; color: hsl(var(--muted-foreground)); }
   .settlement-journey .info-table td:first-child { width: 100%; padding-bottom: 0; border: 0; }
   .settlement-journey .info-table td + td { padding-top: 0.15rem; }

@@ -172,7 +172,7 @@ export function AssetReportDetailPage() {
       </p>
       <h1 style={{ marginTop: 0 }}>
         Vermögensbericht{" "}
-        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
+        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
           {STATUS_LABELS[run.status] ?? run.status}
         </span>
       </h1>

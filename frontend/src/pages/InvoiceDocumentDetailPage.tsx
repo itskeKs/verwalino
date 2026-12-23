@@ -422,7 +422,7 @@ export function InvoiceDocumentDetailPage() {
         Beleg: {doc.original_filename ?? "Ohne Name"}{" "}
         <span
           className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
-          style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+          style={{ verticalAlign: "middle" }}
         >
           {doc.status}
         </span>
@@ -430,7 +430,6 @@ export function InvoiceDocumentDetailPage() {
           <span
             className="badge badge--weg"
             style={{
-              fontSize: "0.8rem",
               verticalAlign: "middle",
               marginLeft: "0.25rem",
             }}

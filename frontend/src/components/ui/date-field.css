@@ -109,7 +109,7 @@
 
 .ui-date-calendar table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .ui-date-calendar table th {
-  font-size: .75rem;
+  font-size: 14px;
   font-weight: 600;
   color: hsl(var(--muted-foreground));
   text-align: center;

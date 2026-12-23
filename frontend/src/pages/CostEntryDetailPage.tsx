@@ -322,7 +322,7 @@ export function CostEntryDetailPage() {
           Kostenposition{" "}
           <span
             className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[entry.status] ?? entry.status}
           </span>

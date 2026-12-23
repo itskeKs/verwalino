@@ -333,14 +333,14 @@ export function PaymentDetailPage() {
           Zahlung{" "}
           <span
             className={`badge ${STATUS_CSS[payment.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[payment.status] ?? payment.status}
           </span>
           {isStorno && (
             <span
               className="badge badge--rejected"
-              style={{ fontSize: "0.8rem", verticalAlign: "middle", marginLeft: "0.25rem" }}
+              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
             >
               Storno
             </span>
@@ -348,7 +348,7 @@ export function PaymentDetailPage() {
           {isReversed && (
             <span
               className="badge badge--superseded"
-              style={{ fontSize: "0.8rem", verticalAlign: "middle", marginLeft: "0.25rem" }}
+              style={{ verticalAlign: "middle", marginLeft: "0.25rem" }}
             >
               Storniert
             </span>

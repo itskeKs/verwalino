@@ -484,7 +484,7 @@ export function MeetingDetailPage() {
           Versammlung {formatDate(meeting.meeting_date)}{" "}
           <span
             className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[meeting.status] ?? meeting.status}
           </span>

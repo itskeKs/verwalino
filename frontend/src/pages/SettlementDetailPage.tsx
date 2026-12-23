@@ -1055,7 +1055,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           Betriebskostenabrechnung{" "}
           <span
             className={`badge ${STATUS_CSS[run.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[run.status] ?? run.status}
           </span>

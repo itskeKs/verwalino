@@ -364,7 +364,7 @@ export function DunningNoticeDetailPage() {
           {LEVEL_LABELS[notice.level] ?? `Stufe ${notice.level}`}{" "}
           <span
             className={`badge ${STATUS_CSS[notice.status] ?? ""}`}
-            style={{ fontSize: "0.8rem", verticalAlign: "middle" }}
+            style={{ verticalAlign: "middle" }}
           >
             {STATUS_LABELS[notice.status] ?? notice.status}
           </span>

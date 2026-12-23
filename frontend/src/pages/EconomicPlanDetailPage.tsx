@@ -273,7 +273,7 @@ export function EconomicPlanDetailPage() {
       </p>
       <h1 style={{ marginTop: 0 }}>
         Wirtschaftsplan {plan.plan_year}{" "}
-        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ fontSize: "0.8rem", verticalAlign: "middle" }}>
+        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
           {STATUS_LABELS[plan.status] ?? plan.status}
         </span>
       </h1>
