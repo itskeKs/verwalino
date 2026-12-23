@@ -329,3 +329,47 @@ async def test_reports_only_late_hausgeld_keeps_the_reserve_cash(client_a_admin,
         ('LATE_CASH', 'CONTRIBUTION', '10.00')]
     assert ledger['late_cash_total'] == '10.00'
     assert ledger['closing_balance'] == '10.00'
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case,code', [
+    ('rounding', 'weg_payment_unit_unknown'),
+    ('planned', 'weg_unit_owners_unknown'),
+    ('remainder', 'weg_previous_year_payments_mismatch'),
+])
+async def test_block_refusal_response(monkeypatch, case, code):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from uuid import UUID
+
+    from fastapi import HTTPException
+
+    from app.engine.payment_blocks import PaymentUnitUnknown, UnitOwnersUnknown
+    from app.engine.payment_placement import R6, REMAINDER, RecordRefusal
+    from app.repositories import weg_payment_year_repo as repo
+
+    owner, unit = UUID(int=1), UUID(int=2)
+    start, end = date(2026, 1, 1), date(2026, 12, 31)
+    older = SimpleNamespace(id=UUID(int=3), period_start=start, period_end=end)
+    failure = {
+        'rounding': PaymentUnitUnknown(None, owner_id=owner),
+        'planned': UnitOwnersUnknown(unit, start),
+        'remainder': RecordRefusal(R6, older, field='paid_advances', owner_id=owner, reason=REMAINDER),
+    }[case]
+    session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+                              scalar=AsyncMock(return_value='Bernd' if case == 'rounding' else '2'))
+    years = repo.WegPaymentYearRepository(session, UUID(int=4))
+    years.statements = AsyncMock(return_value=[])
+    monkeypatch.setattr(repo, 'build_payment_record', Mock(side_effect=failure))
+    monkeypatch.setattr(repo.ReserveLedgerRepository, 'correction_draft_id', AsyncMock(return_value=None))
+    with pytest.raises(HTTPException) as exc:
+        await years.payment_record(UUID(int=5), start, end, previous=None, unit_owners={}, plan_soll={},
+                                   scope_id=None, mandate_id=None, run_id=None, engine='m4.20.0')
+    detail = exc.value.detail
+    assert exc.value.status_code == 422 and detail['code'] == code
+    if case == 'rounding':
+        assert 'Bernd' in detail['message'] and 'Rundungsbetrag' in detail['message']
+    elif case == 'planned':
+        assert 'Einheit 2' in detail['message'] and '01.01.2026' in detail['message']
+    else:
+        assert detail['owner_profile_id'] == str(owner) and detail['previous_period_end'] == end.isoformat()

@@ -247,11 +247,14 @@ class WegPaymentYearRepository:
                 lam={m: amount for m, amount in reserve_cash.items() if amount is not None}, planned=planned or {})
             return record if blocks is not None and at_least(engine, BLOCKS_FROM) else replace(record, lam=reserve_cash)
         except PaymentUnitUnknown as error:
-            payment = next(p for p in rows if p.id == error.payment_id)
+            payment = next((p for p in rows if p.id == error.payment_id), None)
             name = await self._session.scalar(text(
                 "SELECT COALESCE(NULLIF(p.company_name,''), NULLIF(trim(concat_ws(' ',p.first_name,p.last_name)),'')) "
                 "FROM owner_profile o JOIN person p ON p.organization_id=o.organization_id AND p.id=o.person_id "
-                "WHERE o.organization_id=:org AND o.id=:owner"), {"org": self._org_id, "owner": payment.owner_profile_id})
+                "WHERE o.organization_id=:org AND o.id=:owner"), {"org": self._org_id, "owner": payment.owner_profile_id if payment else error.owner_id})
+            if payment is None:
+                raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
+                    f"Der Rundungsbetrag von {name or 'unbekannt'} lässt sich keiner Einheit dieser Abrechnung zuordnen."}) from None
             amount = format(payment.amount, ",.2f").translate(str.maketrans(",.", ".,"))
             raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
                 f"Die Zahlung vom {payment.value_date:%d.%m.%Y} über {amount} € von {name or 'unbekannt'} lässt sich keiner "

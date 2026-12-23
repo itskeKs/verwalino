@@ -20,9 +20,10 @@ class UnitOwnersUnknown(ValueError):
 
 
 class PaymentUnitUnknown(ValueError):
-    def __init__(self, payment_id: UUID):
+    def __init__(self, payment_id: UUID | None, *, owner_id: UUID | None = None):
         self.payment_id = payment_id
-        super().__init__(payment_id)
+        self.owner_id = owner_id
+        super().__init__(payment_id, owner_id)
 
 
 @dataclass(frozen=True)

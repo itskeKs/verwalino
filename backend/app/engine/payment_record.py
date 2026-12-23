@@ -1012,9 +1012,11 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
         if mid is None:
             units = _held_around(inputs.history, e.owner_profile_id, inputs.start)
             if not units or min(units, key=str) not in inputs.scope_units:
-                raise PaymentUnitUnknown(next(m.id for m in rows.values() if m.owner_profile_id == e.owner_profile_id))
+                raise PaymentUnitUnknown(None, owner_id=e.owner_profile_id)
             u = min(units, key=str)
             b = credit_block(history[u], u, days[u], (None, None, e.type), None, e.owner_profile_id, inputs.start)
+            if b is None:
+                raise PaymentUnitUnknown(None, owner_id=e.owner_profile_id)
             pools[b].append(((_TYPE_ORDER[e.type], 1), replace(e, unit_id=u, since=b.since)))
             continue
         movement = rows[mid]
@@ -1045,6 +1047,7 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
         if kept:
             facts[b] = BlockFacts(soll[b], planned[b], hs, full)
             entries.extend(kept)
+    entries.sort(key=lambda e: e.role == ROUNDING)
     return entries, facts, reserve_cash
 
 

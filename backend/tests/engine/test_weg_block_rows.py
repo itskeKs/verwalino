@@ -260,6 +260,7 @@ def test_cut(case):
     if case == "B20":
         (e,) = [e for e in x.entries if e.role == "rounding"]
         assert (e.block, e.cash, e.credit, e.reserve) == (BC, D("-.01"), None, None)
+        assert x.entries[-1] == e
     elif case == "B21":
         assert w.record.paid_by_block() == {BC: 300, B3: 300}
         w.cor(2025, "2027-06-01")
@@ -474,6 +475,7 @@ def test_b26_paid_only_take_back_of_guard_row_l01():
     ]
 
 
+
 def test_planned_rows_outside_the_period_or_scope_have_no_block():
     from app.services.reserve_ledger_service import _planned_for_blocks
     from types import SimpleNamespace
@@ -494,6 +496,20 @@ def test_planned_rows_outside_the_period_or_scope_have_no_block():
     with pytest.raises(UnitOwnersUnknown) as exc:
         w.fin()
     assert (exc.value.unit_id, exc.value.day) == (invalid.unit_id, invalid.day)
+
+
+def test_rounding_refuses_with_the_owner_when_no_movement_identifies_it():
+    from app.engine.payment_record import RecordEntry, _block_entries
+    from app.engine.payment_placement import Placement
+    from tests.weg_block_rows import BERND
+    inputs = Blocks().inputs(2026)
+    inputs = replace(inputs, history=(), soll={}, planned=(), scope_units=frozenset())
+    placement = Placement([], [], (inputs.start, inputs.end), None, reproduce=None, unreproduced=None)
+    entry = RecordEntry(BERND, None, "HAUSGELD_VORSCHUSS", "rounding", D(".01"))
+    with pytest.raises(PaymentUnitUnknown) as exc:
+        _block_entries(placement, inputs, [entry], {}, set(), {})
+    assert exc.value.payment_id is None and exc.value.owner_id == BERND
+
 
 
 def test_remainder_with_only_older_holders_names_the_older_statement():
