@@ -810,19 +810,13 @@ def _dated_parts(shares, states, refund_days):
     return entries
 
 
-def settlement_parts(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
-                     holdings: Sequence[OwnerPeriodInput], *, as_of: date):
-    """Return unchanged credits and dated reallocations for either reader.
-
-    Keep the signed deltas grouped by receipt and target so the block reader
-    can emit record parts directly without copying a payment per delta.
-    """
+def _settlement_basis(credits: Sequence[_UnitPaymentInput], holdings: Sequence[OwnerPeriodInput], *, as_of: date):
     refunds = [c for c in credits if c.direction == "OUT" and c.period_year is None
                and c.payment_type in CLAIM_TYPES and c.value_date <= as_of]
     pinned = [c for c in credits if c.period_year is not None and c.period_month is not None and not c.floating]
     points = {(c.value_date, False) for c in pinned if c.direction == "OUT"} | {(r.value_date, True) for r in refunds}
     if not points or not holdings or not any(c.floating for c in credits):
-        return credits, {}, {}
+        return None
 
     def grouped(c):
         day = _day_of_payer(holdings, c.owner_profile_id, c.value_date)
@@ -840,6 +834,30 @@ def settlement_parts(credits: Sequence[_UnitPaymentInput], claims: Sequence[Expe
             by_id[c.payment_id] = replace(prior, amount=prior.amount + c.amount) if prior else grouped(c)
     shares = sorted(by_id.values(), key=order)
     refunds = sorted(map(grouped, refunds), key=order)
+    return pinned, points, by_id, shares, refunds
+
+
+def settled_totals(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
+                   holdings: Sequence[OwnerPeriodInput], *, as_of: date):
+    """Read the final placement once per unit. Dated changes sum to this state."""
+    basis = _settlement_basis(credits, holdings, as_of=as_of)
+    if basis is None:
+        return credits, {}, {}
+    pinned, _, by_id, shares, refunds = basis
+    account = unit_account(claims, pinned, holdings, as_of=as_of, period=(as_of, as_of))
+    placement = _placements(account, shares, holdings[0].unit_id)(refunds, None)
+    totals = {(pid, target): amount for pid, parts in placement.items()
+              for target, amount in parts.items() if amount}
+    return [c for c in credits if not c.floating], by_id, totals
+
+
+def settlement_parts(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
+                     holdings: Sequence[OwnerPeriodInput], *, as_of: date):
+    """Return unchanged credits and dated reallocations for the live account."""
+    basis = _settlement_basis(credits, holdings, as_of=as_of)
+    if basis is None:
+        return credits, {}, {}
+    pinned, points, by_id, shares, refunds = basis
     refund_days = {((r.group, r.payment_type), r.value_date) for r in refunds}
 
     def states():
