@@ -17,11 +17,10 @@ import inspect
 import uuid
 from collections import Counter
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, settings, strategies as st
 
 from app.engine import dunning
 from app.engine.dunning import (
@@ -909,44 +908,6 @@ def test_other_type_cannot_cover_and_missing_rate_is_distinct_from_zero_shortfal
     assert refund_notice([PAID, REFUND], rates=()) is None
     with pytest.raises(dunning.MissingBaseInterestRate):
         refund_notice([PAID, REFUND, OUT], rates=BASES[:1])
-
-
-@settings(max_examples=2000, deadline=None, derandomize=True)
-@given(st.lists(st.tuples(st.integers(4, 25), st.sampled_from([-200, -100, 100, 200]), st.booleans()),
-                min_size=1, max_size=14), st.booleans())
-def test_refund_principal_days_match_daily_shortfall(rows, tenant):
-    # All refunds follow 3 March so a tenant's oldest claim is always rent.
-    events = [(PAID[0], 400, True)] + [(date(2026, 3, day), amount, assigned) for day, amount, assigned in rows]
-    notice = refund_notice(events, "KALTMIETE" if tenant else HAUSGELD, tenant)
-    actual = {} if notice is None else {
-        date.fromisoformat(row["due_date"]): sum(D(s["principal"]) * s["days"] for s in row["segments"])
-        for row in notice.interest_snapshot["items"]}
-    # Independent daily balances. Only claims still open at cutoff appear.
-    # A tenant's unassigned receipts pay the final rent deficit first, oldest money first.
-    net = Counter()
-    for day, amount, assigned in events:
-        if not assigned:
-            net[day] += amount
-    refunds = sorted((day, -amount) for day, amount in net.items() if amount < 0)
-    rent_due = date(2026, 3, 3)
-    reserved = max(0, 400 - sum(a for _, a, tagged in events if tagged)) if tenant else 0
-    expected = Counter()
-    for offset in range(1, (OCTOBER - rent_due).days + 1):
-        today = rent_due + timedelta(days=offset)
-        assigned = sum(a for d, a, tagged in events if tagged and d <= today)
-        receipts = sum(a for d, a in net.items() if d <= today and a > 0)
-        short = max(0, 400 - assigned - min(receipts, reserved))
-        expected[rent_due] += short
-        if today == OCTOBER and not short:
-            del expected[rent_due]
-        cash = max(0, assigned - 400) + max(0, receipts - reserved)
-        for day, amount in refunds:
-            if day < today:
-                expected[day] += max(0, amount - cash)
-                if today == OCTOBER and cash >= amount:
-                    del expected[day]
-                cash = max(0, cash - amount)
-    assert actual == dict(expected)
 
 
 def test_undated_repayment_leaves_temporary_cover_for_the_next_refund():

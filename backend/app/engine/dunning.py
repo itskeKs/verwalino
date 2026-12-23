@@ -420,62 +420,6 @@ def _split_yearless(item: OpenItem, as_of: date) -> Iterable[OpenItem]:
         yield replace(item, ist=amount, open_amount=-amount, payment_changes=tuple(receipts))
 
 
-def _temporary_surplus(items: list[OpenItem]) -> dict[date, Decimal]:
-    """Changes in assigned surplus later taken back (#1501), excluding the lots allocated to principal.
-
-    OUT consumes the newest money first. Looking backwards, the lowest surplus from a day
-    onwards is exactly the part of that day's surplus that survives all subsequent OUTs.
-    """
-    zero = Decimal("0.00")
-    changes: dict[date, Decimal] = {}
-    for item in items:
-        if item.period_year is None or item.soll <= zero:
-            continue
-        balance = item.ist - item.soll
-        surviving = max(balance, zero)
-        temporary = zero
-        for day, delta in reversed(item.payment_changes):
-            balance -= delta
-            surplus = max(balance, zero)
-            surviving = min(surviving, surplus)
-            before = surplus - surviving
-            if temporary != before:
-                changes[day] = changes.get(day, zero) + temporary - before
-            temporary = before
-        if temporary:  # undated money was there before every dated claim
-            changes[date.min] = changes.get(date.min, zero) + temporary
-    return {day: amount for day, amount in changes.items() if amount}
-
-
-def _date_refund_cover(items: list[OpenItem], refunds: list[int], available: dict[date, Decimal]) -> None:
-    """Give temporary money to the oldest outstanding refunds, without changing any final share."""
-    zero = Decimal("0.00")
-    for index in refunds:
-        if not available:
-            break
-        item = items[index]
-        receipts = dict(item.payment_changes)
-        # Work back from the final share so undated receipts already count.
-        need = item.open_amount + sum(receipts.values(), zero)
-        if not need:
-            continue
-        cash = covered = zero
-        # Permanent receipts reduce need first. Pass any unused cover on to
-        # the next refund, including money released again by a later receipt.
-        for day in sorted(available.keys() | receipts.keys() | {item.due_date}):
-            cash += available.get(day, zero)
-            need -= receipts.get(day, zero)
-            now = min(cash, need) if day >= item.due_date else zero
-            delta = now - covered
-            covered = now
-            if delta:
-                receipts[day] = receipts.get(day, zero) + delta
-                available[day] = available.get(day, zero) - delta
-                if not available[day]:
-                    del available[day]
-        items[index] = replace(item, payment_changes=tuple(sorted((d, a) for d, a in receipts.items() if a)))
-
-
 def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
     """Allocate one payment type. Positions can draw on one year, refunds on every year (#1439)."""
     zero = Decimal("0.00")
@@ -570,15 +514,100 @@ def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
                 if lot.day is not None:
                     changes[row][lot.day] = changes[row].get(lot.day, zero) + delta
 
-    refunds = [i for i in claims if items[i].period_year is None]
-    temporary = _temporary_surplus(items) if refunds else {}
     for index, delta in enumerate(moved):
         if delta:
             item = items[index]
             items[index] = replace(item, ist=item.ist + delta, open_amount=item.open_amount - delta,
                                    payment_changes=tuple(sorted((d, a) for d, a in changes[index].items() if a)))
-    _date_refund_cover(items, refunds, temporary)
     return items
+
+
+def _allocated(charges, payments, as_of, set_off_surplus):
+    """The allocation of the notice (#1439) with every item's dated payments: the principal and which money pays it."""
+    result = account_statement(charges, payments, as_of=as_of, include_payment_dates=True)
+    groups: dict[str, list[OpenItem]] = {}
+    for item in result.open_items:
+        group = groups.setdefault(item.payment_type, [])
+        if item.period_year is None:
+            group.extend(_split_yearless(item, as_of))
+        else:
+            group.append(item)
+    items = []
+    for kind, group in groups.items():
+        items.extend(_allocate_type(group, set_off_surplus and kind in TENANT_SOLL_TYPES))
+    return result, items
+
+
+def _cover_key(item):
+    return item.payment_type, item.period_year, item.period_month, item.due_date
+
+
+def _bearing(item, day):
+    """What an item of one state bears on `day`: its open amount plus the cover it receives only after that day."""
+    if item is None:
+        return Decimal("0.00")
+    return item.open_amount + sum((amount for when, amount in item.payment_changes if when > day), Decimal("0.00"))
+
+
+def _cover_history(charges, payments, as_of, set_off_surplus, items):
+    """Date the cover of the claims of a type with a refund by the take-backs (#1501).
+
+    Every booked receipt counts in every state, as in the notice; an assigned outgoing payment counts from its value
+    date. The allocation of the notice is repeated once per such value date up to the reference date (`switches`), so a
+    claim bears on each day what the state of that day leaves it, through its own dated payments and the dated money
+    that state gives it. Principal and identity stay those of `items`; only the dated changes are replaced.
+    """
+    kinds = {item.payment_type for item in account_statement(charges, payments, as_of=as_of).open_items
+             if item.period_year is None and any(net < 0 and day <= as_of for day, net in item.payment_changes)}
+    history = {index for index, p in enumerate(payments) if p.period_year is not None and p.direction == "OUT"
+               and p.value_date is not None and p.is_booked and not p.is_reversed and not p.is_reversal}
+    if not history or not any(item.payment_type in kinds and item.is_arrears and (due := due_day(item)) is not None
+                              and due < as_of for item in items):
+        return items
+    switches = sorted({payments[index].value_date for index in history if payments[index].value_date <= as_of})
+
+    def state(upto):
+        kept = [p for index, p in enumerate(payments)
+                if index not in history or (upto is not None and p.value_date <= upto)]
+        return {_cover_key(item): item for item in _allocated(charges, kept, as_of, set_off_surplus)[1]
+                if item.payment_type in kinds}
+
+    states = [state(None)] + [state(upto) for upto in switches]
+
+    def bearing(key, day):
+        index = sum(1 for upto in switches if upto <= day)
+        return _bearing(states[index].get(key), day)
+
+    dated = []
+    zero = Decimal("0.00")
+    for item in items:
+        due = due_day(item)
+        if item.payment_type not in kinds or due is None or due >= as_of:
+            dated.append(item)
+            continue
+        key = _cover_key(item)
+        first = due + timedelta(days=1)
+        days = {when for each in states if (other := each.get(key)) is not None for when, _ in other.payment_changes}
+        days |= set(switches) | {first} | {when for when, _ in item.payment_changes}
+
+        def gap(day):  # what the history bears beyond what the notice's own dated payments bear
+            return bearing(key, day) - _bearing(item, day)
+
+        merged = dict(item.payment_changes)
+        if start := gap(first):  # the cover the history adds or takes on the due date, so the corrections sum to zero
+            merged[due] = merged.get(due, zero) - start
+        for day in sorted(day for day in days if first < day <= as_of):
+            delta = gap(day - timedelta(days=1)) - gap(day)
+            if delta:
+                merged[day] = merged.get(day, zero) + delta
+        if after := gap(as_of):
+            merged[as_of + timedelta(days=1)] = merged.get(as_of + timedelta(days=1), zero) + after
+        changes = sorted((day, amount) for day, amount in merged.items() if amount)
+        if changes == sorted(item.payment_changes):
+            dated.append(item)
+            continue
+        dated.append(replace(item, payment_changes=tuple(changes)))
+    return dated
 
 
 def dunning_account(
@@ -592,21 +621,14 @@ def dunning_account(
                                    include_payment_dates=include_payment_dates)
         return replace(result, open_items=tuple(_dunning_positions(result.open_items)))
 
-    result = account_statement(charges, payments, as_of=as_of, include_payment_dates=True)
-    groups: dict[str, list[OpenItem]] = {}
-    for item in result.open_items:
-        group = groups.setdefault(item.payment_type, [])
-        if item.period_year is None:
-            group.extend(_split_yearless(item, as_of))
-        else:
-            group.append(item)
-
+    result, allocated = _allocated(charges, payments, as_of, set_off_surplus)
+    if include_payment_dates:
+        allocated = _cover_history(charges, payments, as_of, set_off_surplus, allocated)
     items = []
-    for kind, group in groups.items():
-        for item in _allocate_type(group, set_off_surplus and kind in TENANT_SOLL_TYPES):
-            if not include_payment_dates and item.period_year is not None:
-                item = replace(item, payment_changes=())
-            items.append(item)
+    for item in allocated:
+        if not include_payment_dates and item.period_year is not None:
+            item = replace(item, payment_changes=())
+        items.append(item)
     due_balance = sum((item.open_amount for item in items if item.is_due), Decimal("0.00"))
     return replace(result, open_items=tuple(items), due_balance=due_balance,
                    not_yet_due_balance=result.balance - due_balance)

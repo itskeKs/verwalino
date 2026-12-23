@@ -923,48 +923,61 @@ def _allocate_type(items):
                 moved[row] += delta
                 if lot[0] is not None:
                     changes[row][lot[0]] = changes[row].get(lot[0], ZERO) + delta
-    # #1501: independently price each refund at every event using the
-    # money actually present that day, including surplus later withdrawn.
-    charges = [it for it in items if it["soll"] > 0]
-    if claims and any(a < 0 for it in charges for _, a in it["changes"]):
-        days = {d for it in items for d, _ in it["changes"]} | {items[i]["due"] for i in claims}
-        previous = defaultdict(lambda: ZERO)
-        for day in sorted(days):
-            cash = sum((max(ZERO, sum(a for d, a in it["changes"] if d <= day) - it["soll"])
-                        for it in charges), ZERO)
-            cash += sum(a for it in items if it["year"] is None and it["due"] is None
-                        for d, a in it["changes"] if d <= day)
-            for i in claims:
-                if items[i]["due"] > day:
-                    break
-                paid = min(cash, items[i]["open"])
-                cash -= paid
-                # Preserve the dates of receipts already applied before the refund.
-                if day == items[i]["due"]:
-                    previous[i] = sum(a for d, a in changes[i].items() if d < day)
-                changes[i][day] = paid - previous[i]
-                previous[i] = paid
-    for i in set(moved) | set(claims):
-        delta = moved[i]
-        if delta or changes[i]:
+    for i, delta in moved.items():
+        if delta:
             it = items[i]
             it["open"] = it["open"] - delta
             it["changes"] = tuple(sorted((x, a) for x, a in changes[i].items() if a))
 
 
 def reader_items(st: Settled, visible=None):
+    """Date the cover using all receipts and only the assigned withdrawals through each switch (#1501)."""
+    keyed = defaultdict(list)
+    for pid, payer, key, signed, value, group in st.basis.pinned:
+        if group is not None:
+            keyed[group, key].append((value, signed))
+    for c, rows in st.claim_rows.items():
+        keyed[st.basis.debtors[c], c.key] += rows
+    items = _read(st, visible, keyed)
+    withdrawals = {day for rows in keyed.values() for day, amount in rows if amount < 0}
+    kinds = {(i.group, i.kind) for i in items if i.refund and i.due <= st.as_of}
+    if not withdrawals or not kinds:
+        return items
+    switches = sorted(d for d in withdrawals if d <= st.as_of)
+    states = {}
+    for upto in [date.min, *switches]:
+        kept = {key: [(d, a) for d, a in rows if a >= 0 or d <= upto] for key, rows in keyed.items()}
+        states[upto] = {i.ident: i for i in _read(st, visible, kept)}
+
+    def bearing(i, day):
+        return i.open + sum((a for d, a in i.changes if d > day), ZERO)
+
+    for item in items:
+        if (item.group, item.kind) not in kinds or item.due >= st.as_of:
+            continue
+        first = item.due + ONE_DAY
+        days = {d for state in states.values() for d, _ in state[item.ident].changes}
+        days.update(d for d, _ in item.changes)
+        changes = list(item.changes)
+        previous = ZERO
+        for day in sorted({first, *switches, *days}):
+            if first <= day <= st.as_of:
+                other = states[max(d for d in states if d <= day)][item.ident]
+                gap = bearing(other, day) - bearing(item, day)
+                changes.append((item.due if day == first else day, previous - gap))
+                previous = gap
+        changes.append((st.as_of + ONE_DAY, previous))
+        item.changes = _net(changes)
+    return items
+
+
+def _read(st, visible, keyed):
     """The dunning reader (`unit_account(..., for_dunning=True)` -> `dunning_account` per debtor group and type), fed with
     the rows the settlement emits. `visible`: the claims the reading call carries (None: all of C(u)). Money on a key
     whose claim the call does not carry is a credit without a charge there and takes part in nothing."""
     b = st.basis
     D = st.as_of
     vis = set(b.claims) if visible is None else set(visible) & set(b.claims)
-    keyed = defaultdict(list)
-    for pid, payer, key, signed, value, group in b.pinned:
-        if group is not None:
-            keyed[(group, key)].append((value, signed))
-    for c, rows in st.claim_rows.items():
-        keyed[(b.debtors[c], c.key)] += rows
     groups = {b.debtors[c] for c in vis if b.debtors[c]} | {
         g for g, _ in st.yearless_rows
     }
@@ -1543,7 +1556,7 @@ def check_reader_agreement(t, ledger, D, sts):
 
 
 def surplus_removed_after_refund(st: Settled) -> Decimal:
-    """Residual R-1: a surplus that a refund without a year counted and that an OUT with a period removes later. The
+    """R-1, closed by #1501: a surplus that a refund without a year counted and that an OUT with a period removes later. The
     principal uses the surviving surplus. Interest also counts the temporary cover (#1501)."""
     removed = ZERO
     for v in sorted({row[4] for row in st.basis.pinned if row[3] < 0}):
@@ -2741,7 +2754,8 @@ def new_ledgers():
         {"HG03": 400, "R20.03": 0, "~interest": "1.72"},
     )
     # N10: 200 - 100 covers the refund until 6 July. 50 survives from February.
-    # The other 50 bears 26 days at the model's flat rate: 50 x 6.27% x 26 / 365 = 0.22.
+    # The other 50 bears 26 days at the model's flat rate: 50 x 6.27% x 26 / 365 = 0.22,
+    # formerly 50 x 6.27% x 36 / 365 = 0.31. February keeps its 100 payment on 10 February.
     yield (
         "N10",
         _ledger(

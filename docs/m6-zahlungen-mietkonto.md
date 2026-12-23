@@ -338,14 +338,22 @@ owners, or 9 for a unit with usage type `GEWERBE`. Each segment accrues
 rounded running totals so they reconcile to the frozen item amount. Interest accrues on the
 overdue principal only, the principal that is left after a surplus of its calendar year and payment type was set off (§1.4): 600,00 EUR rent due 4 March 2026 and an April rent paid with 1.000,00 EUR on 10 April 2026 leave 200,00 EUR open and accrue 600,00 EUR for 36 days and 200,00 EUR for 22 days to 1 May at 6.27%, 4,47 EUR.
 
-A refund without a period keeps its value date as its due date. For both owners and tenants,
-a surplus of the same payment type covers the oldest refunds first. If an outgoing payment
-takes that cover back, the newly uncovered amount bears interest from that payment's value date.
-A later receipt stops interest on the part it covers that day. For example, 900,00 EUR paid
-against March Hausgeld of 400,00 EUR covers a refund of 500,00 EUR on 10 March 2026.
-Taking back 500,00 EUR against March on 10 September leaves 500,00 EUR open. Through 1 October
-the interest is 500,00 × 6,52 % × 22 / 365 = 1,96 EUR. Existing drafts and issued notices
-keep their stored amounts.
+For owners and tenants, a refund without a period is due on its value date. For that refund
+and the positions of the same type on the same debtor account, each day's cover follows the
+notice allocation with all assigned outgoing payments valued after that day removed.
+Every booked receipt counts in each allocation whatever its date, but covers the claim only
+from its value date (always if undated). The full ledger still decides which claims appear
+and their principal. Existing drafts and issued notices keep their stored amounts.
+
+- A payment of 900,00 EUR on 1 March 2026 against March Hausgeld of 400,00 EUR covers a
+  refund of 500,00 EUR on 10 March. Taking back 500,00 EUR against March on 10 September
+  leaves 500,00 EUR open. Through 1 October the interest is 500,00 × 6,52 % × 22 / 365 = 1,96 EUR.
+- With the same March payment and September withdrawal for rent, unpaid April rent of
+  400,00 EUR due on 3 April takes priority over a refund of 500,00 EUR on 10 April.
+  Only 100,00 EUR covers the refund until 10 September. The refund bears interest on
+  400,00 EUR for 81 days at 6,27 % and 71 days at 6,52 %, then on 500,00 EUR for 22 days
+  at 6,52 %. April rent bears interest for those last 22 days. Through 1 October the
+  amounts are 12,60 EUR and 1,57 EUR, totalling 14,17 EUR.
 
 The premium follows from the usage of the unit, not from the tenant. Decision #30 allows 9 points
 only for a debtor who is not a consumer, and the software takes a unit of usage `GEWERBE` to mean
