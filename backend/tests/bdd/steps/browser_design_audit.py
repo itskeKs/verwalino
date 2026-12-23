@@ -61,7 +61,7 @@ AUDIT = r"""names => {
       }
     },
     height() {
-      for (const e of all('.btn, button, input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]), .ui-select-trigger, .ui-date'))
+      for (const e of all('.btn, button, input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]), .ui-select-trigger, .ui-date-entry'))
         if (Math.abs(rect(e).height - 44) > .5) fail(e,'height',rect(e).height);
     },
     dialog() {
@@ -232,7 +232,11 @@ def foundation_routes():
     app = (source / "App.tsx").read_text()
     parents = [""]
     routes = []
-    for line in app.splitlines():
+    # A multiline declaration or two routes on one line must never disappear silently.
+    declarations = re.findall(r"<Route\b", app)
+    lines = app.splitlines()
+    assert len(declarations) == sum("<Route " in line for line in lines), "Unparsed Route declaration"
+    for line in lines:
         if "</Route>" in line:
             parents.pop()
         if "<Route " not in line or "<Route index " in line:

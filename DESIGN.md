@@ -141,6 +141,7 @@ the ring draws inside the boundary. The shared select also shows programmatic
 invalid focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
 pressed. Primary and destructive fills darken. Hovering a text action underlines it.
+Pressed navigation summaries use muted fill and an inset line. Hover uses accent.
 Selected rows use accent. The active navigation link adds a 2 px forest bar.
 Disabled shared buttons and fields stay opaque, with muted fill and ink, a divider
 border and the not-allowed cursor. Native choices retain their existing handling.
@@ -1066,7 +1067,7 @@ specificity of an input, including in forms and media queries. A PostCSS test
 checks every authored stylesheet for field selectors outside this pattern,
 with explicit exceptions for native choices, compound controls and select internals.
 
-Fields use 15 px text on desktop and 16 px on phones, with a 44 px minimum height.
+Fields use 15 px text on desktop and 16 px on phones, with a 44 px height.
 Phone filters fill their row. The Costs filters can share a row when two 10 rem
 columns fit. SearchChoice labels both controls and omits the duplicate group
 announcement. PropertySelector leaves 6 px between caption and field and 8 px
@@ -2091,7 +2092,7 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 
 | File | Exports | Variants | Use when |
 |---|---|---|---|
-| `button.tsx` | `Button` | primary, outline, ghost, destructive | Maps to `.btn` with the corresponding modifier. Only sm shortens padding. All sizes have a 44 px minimum. |
+| `button.tsx` | `Button` | primary, outline, ghost, destructive | Maps to `.btn` with the corresponding modifier. Only sm shortens padding. All sizes are 44 px high. |
 | `badge.tsx` | `Badge`, `BadgeTone` | default, primary, info, success, warning, destructive, outline | Short labels |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | Shared panel | Title 1.35 rem at 600 |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogPortal`, `DialogOverlay` | Modal | Focused tasks |

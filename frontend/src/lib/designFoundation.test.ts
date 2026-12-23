@@ -115,7 +115,7 @@ function declarationsFor(selector: string) {
 }
 
 it("keeps fields and actions at one height in taller tracks", () => {
-  for (const selector of [".btn", "button", ".ui-date", ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])']) {
+  for (const selector of [".btn", "button", ".ui-date-entry", ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])']) {
     expect.soft(declarationsFor(selector).get("height"), selector).toBe("44px");
   }
   expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
@@ -125,4 +125,13 @@ it("reserves icon space and leaves structural links to their components", () => 
   expect.soft(declarationsFor("a:not([class])").has("text-decoration")).toBe(false);
   expect(styles["../index.css"]).toContain("padding-inline-start: var(--field-text-start, 12px)");
   expect(styles["../pages/DashboardPage.css"]).toContain("--field-text-start: 40px");
+});
+
+it("distinguishes pressed summaries and protects legacy badges and action gaps", () => {
+  expect.soft(declarationsFor(".app-navigation summary:active").get("background")).toBeTruthy();
+  expect.soft(declarationsFor(".badge").get("font-size")).toBe("14px !important");
+  expect.soft(declarationsFor('[style*="gap: 0.5rem"]:has(> :is(button, .btn))').get("gap")).toBe("8px !important");
+  for (const selector of [".actions", ".knowledge-viewer-actions", ".declaration-decision-actions", ".gap-2:has(> :is(button, .btn))"]) {
+    expect.soft(declarationsFor(selector).get("gap"), selector).toBe("8px");
+  }
 });
