@@ -549,7 +549,7 @@ async def assert_review_focus(element):
         const top = el.closest('main').getBoundingClientRect().top;
         const edge = el.getBoundingClientRect().top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset);
         return edge >= top && style.outlineStyle === 'solid' && style.outlineWidth === '3px'
-            && style.outlineOffset === '2px' && style.outlineColor === expected;
+            && style.outlineOffset === '3px' && style.outlineColor === expected;
     }'''), 'Focus outline is clipped, missing or uses another token'
 
 

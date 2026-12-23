@@ -78,7 +78,12 @@ def split_layout(browser_world, tmp_path):
         assert await description.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
         for row in await dialog.get_by_role("group", name="Splitzeile").all():
             for control in await row.locator("input, [role=combobox]").all():
-                assert await control.evaluate("e => getComputedStyle(e.closest('label')).flexDirection === 'column'"), "label does not sit above its field"
+                assert await control.evaluate("""e => {
+                    const caption = document.createRange();
+                    caption.selectNodeContents(e.closest('label').firstChild);
+                    const text = caption.getBoundingClientRect(), box = e.getBoundingClientRect();
+                    return Math.abs(box.top - text.bottom - 6) <= .5 && Math.abs(box.left - text.left) <= .5;
+                }"""), "label does not sit above its field"
                 assert await control.evaluate("e => { const r = e.getBoundingClientRect(), d = e.closest('[role=dialog]').getBoundingClientRect(); return r.left >= d.left && r.right <= d.right; }")
             for label in ("Mietvertrag", "Notiz"):
                 assert await field(row, label).evaluate("e => Math.abs(e.getBoundingClientRect().width - e.closest('fieldset').clientWidth + parseFloat(getComputedStyle(e.closest('fieldset')).paddingLeft) + parseFloat(getComputedStyle(e.closest('fieldset')).paddingRight)) < 3"), f"{label} does not span the row"

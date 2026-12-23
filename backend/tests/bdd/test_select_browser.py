@@ -59,6 +59,7 @@ async def matching_fields(browser_world, width):
 async def clear_caption(trigger):
     await expect(trigger).to_be_visible()
     await expect(trigger).to_be_enabled()
+    await trigger.focus()
     metrics = await trigger.evaluate("""element => {
         const field = element.closest('.ui-select');
         const label = element.labels[0];
@@ -89,13 +90,15 @@ async def clear_caption(trigger):
         }
         const sameFont = getComputedStyle(label).fontSize === getComputedStyle(value).fontSize;
         return {
+            ring: parseFloat(getComputedStyle(element).outlineWidth) + parseFloat(getComputedStyle(element).outlineOffset),
             gap: beside ? control.left - captionRight : control.top - captionBottom,
             center: beside ? Math.abs((captionTop + captionBottom - control.top - control.bottom) / 2) : null,
             baseline: beside && !label.contains(field) && sameFont ? Math.abs(baseline(label) - baseline(value)) : null,
             beside,
         };
     }""")
-    assert abs(metrics['gap'] - (12 if metrics['beside'] else 8)) <= 0.5, (trigger, metrics)
+    assert metrics['ring'] <= 0, metrics
+    assert abs(metrics['gap'] - (12 if metrics['beside'] else 6)) <= 0.5, (trigger, metrics)
     if metrics['beside']:
         assert metrics['center'] <= 0.5, (trigger, metrics)
         if metrics['baseline'] is not None:
@@ -157,7 +160,7 @@ async def stacked_captions(container, expected_fields):
     }""")
     assert len(metrics) >= len(expected_fields), (expected_fields, metrics)
     for field in metrics:
-        assert abs(field['gap'] - 8) <= 0.5, field
+        assert abs(field['gap'] - 6) <= 0.5, field
         assert abs(field['width'] - field['available']) <= 0.5, field
 
 
@@ -253,12 +256,17 @@ async def document_height_stable(browser_world, width):
 @browser_step
 async def cramped_select(browser_world):
     page = browser_world.page
-    await resize_window(page, 1280, 140)
+    await resize_window(page, 1280, 900)
     await browser_world.visit("/aufgaben")
     trigger = page.get_by_role("combobox", name="Status", exact=True)
     await expect(trigger).to_be_visible()
+    top = await page.locator(".app-main").evaluate("e => e.getBoundingClientRect().top")
+    await resize_window(page, 1280, round(top) + 80)
     await trigger.evaluate(
-        "element => { element.closest('.app-main').scrollTop += element.getBoundingClientRect().top - 73; }"
+        """element => {
+            const main = element.closest('.app-main');
+            main.scrollTop += element.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
+        }"""
     )
     box = await trigger.bounding_box()
     await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
