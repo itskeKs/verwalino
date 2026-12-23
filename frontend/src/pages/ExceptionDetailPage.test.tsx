@@ -1,3 +1,4 @@
+import { typeDateTime } from "../test/date";
 import { chooseOption } from "../test/select";
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -46,7 +47,7 @@ it('preserves an uncertain frozen snooze across transient read failure and a new
     return response(url, advanced ? { ...item, revision_id: 'event-2', revision_number: 2 } : item);
   }));
   page(); chooseOption(await screen.findByLabelText('Aktion'), 'snooze');
-  fireEvent.change(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), { target: { value: '2099-01-01T12:00' } });
+  typeDateTime(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), '2099-01-01', '12:00');
   fireEvent.change(screen.getByLabelText('Begründung der Aktion'), { target: { value: 'Rückmeldung zum Original abwarten' } });
   fireEvent.click(screen.getByRole('button', { name: 'Aktion speichern' })); await screen.findByText(/Keine bestätigte Antwort/);
   offline = true; fireEvent.click(screen.getByRole('button', { name: 'Fall aktualisieren' })); await screen.findByText(/Fall derzeit nicht verfügbar/);
@@ -101,7 +102,7 @@ it('does not infer current state from a historical successful receipt', async ()
 it('rejects a past local snooze before sending and offers only read access when paused', async () => {
   const fetch = vi.fn(async (url: string) => response(url)); vi.stubGlobal('fetch', fetch); page();
   chooseOption(await screen.findByLabelText('Aktion'), 'snooze');
-  fireEvent.change(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), { target: { value: '2020-01-01T12:00' } });
+  typeDateTime(screen.getByLabelText('Zurückstellen bis (Ortszeit)'), '2020-01-01', '12:00');
   fireEvent.change(screen.getByLabelText('Begründung der Aktion'), { target: { value: 'Wait' } });
   fireEvent.click(screen.getByRole('button', { name: 'Aktion speichern' })); await screen.findByText(/zukünftigen Zeitpunkt/);
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/events'))).toBe(false);

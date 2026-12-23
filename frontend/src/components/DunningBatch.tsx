@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -161,7 +162,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
       <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 mb-3">
-        <label>Stichtag *<input type="date" value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
+        <label>Stichtag *<DateField value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>

@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as endpoints from "../api/endpoints";
@@ -32,9 +33,9 @@ it("shows the held fees with their amounts and dates, and a fee of 0,00 as a fig
     { level: 1, amount: "0.00", resolved_on: "2026-03-10" }, { level: 2, amount: "1250.50", resolved_on: "2026-03-12" }]);
   render(<WegDunningFees propertyId="property" canEdit />);
   expect(await amount2()).toHaveValue("1.250,50");
-  expect(date2()).toHaveValue("2026-03-12");
+  expect(dateValue(date2())).toBe("2026-03-12");
   expect(screen.getByLabelText("Gebühr Stufe 1 – Zahlungserinnerung (EUR)")).toHaveValue("0,00");
-  expect(screen.getByLabelText("Beschluss vom (Stufe 1)")).toHaveValue("2026-03-10");
+  expect(dateValue(screen.getByLabelText("Beschluss vom (Stufe 1)"))).toBe("2026-03-10");
   expect(screen.getByLabelText("Gebühr Stufe 3 – Letzte Mahnung (EUR)")).toHaveValue("");
 });
 
@@ -89,6 +90,8 @@ it("offers a reader the held fees without a way to change them", async () => {
   render(<WegDunningFees propertyId="property" canEdit={false} />);
   expect(await amount2()).toHaveAttribute("readonly");
   expect(date2()).toHaveAttribute("readonly");
+  expect(date2()).toHaveValue("12.03.2026");
+  expect(screen.queryByRole("button", { name: "Kalender öffnen" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Mahngebühren speichern" })).toBeNull();
 });
 

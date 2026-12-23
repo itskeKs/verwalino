@@ -1,3 +1,4 @@
+import { dateValue, typeDate } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 /**
  * Tests for SettlementDetailPage.tsx — validates that BK-Zusatzeingaben
@@ -470,7 +471,7 @@ describe('commercial preallocation inputs', () => {
 });
 let fetchProposal: ReturnType<typeof vi.fn>;
 function posts() { return fetchProposal.mock.calls.filter(([, options]) => options?.method === "POST"); }
-function date(value: string) { fireEvent.change(screen.getByLabelText("Übernehmen ab", { exact: true }), { target: { value } }); }
+function date(value: string) { typeDate(screen.getByLabelText("Übernehmen ab", { exact: true }), value); }
 function accept() { fireEvent.click(screen.getByRole("button", { name: "Vorauszahlungen übernehmen" })); }
 
 describe("T28 monthly advance proposal", () => {
@@ -600,7 +601,7 @@ describe("T28 monthly advance proposal", () => {
     await waitFor(() => expect(button).toBeEnabled());
     await act(async () => pending.resolve(new Response(JSON.stringify({ ...proposal, accept_from: "2027-02-01",
       current_heating_monthly_amount: "90.00" }))));
-    expect(screen.getByLabelText("Übernehmen ab", { exact: true })).toHaveValue("2027-03-01");
+    expect(dateValue(screen.getByLabelText("Übernehmen ab", { exact: true }))).toBe("2027-03-01");
     expect(screen.getByText(/Nur die Betriebskosten-Vorauszahlung wird geändert/)).toBeVisible();
     expect(button).toBeEnabled();
   });
@@ -614,7 +615,7 @@ describe("T28 monthly advance proposal", () => {
     expect(region).toHaveTextContent("1.200,00 €");
     expect(region).toHaveTextContent("12 Monate");
     expect(region).toHaveTextContent(/Kaltmiete.*gewählten Tag/);
-    expect(screen.getByLabelText("Übernehmen ab", { exact: true })).toHaveValue("2027-01-01");
+    expect(dateValue(screen.getByLabelText("Übernehmen ab", { exact: true }))).toBe("2027-01-01");
     accept();
     expect(await screen.findByText(/Miethistorie ergänzt/)).toBeVisible();
     expect(region).toHaveTextContent("725,00 €");
@@ -662,7 +663,7 @@ describe("T28 monthly advance proposal", () => {
     else fetchProposal.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Serverprüfung fehlgeschlagen" }), { status: Number(failure) }));
     accept();
     expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Netzwerk nicht erreichbar" : "Serverprüfung fehlgeschlagen");
-    expect(screen.getByLabelText("Übernehmen ab", { exact: true })).toHaveValue("2026-03-15");
+    expect(dateValue(screen.getByLabelText("Übernehmen ab", { exact: true }))).toBe("2026-03-15");
     expect(screen.getByText("100,00 €")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Vorauszahlungen übernehmen" })).toBeEnabled());
     accept(); await screen.findByText(/Miethistorie ergänzt/);
@@ -724,7 +725,7 @@ describe("T28 monthly advance proposal", () => {
   it.each([["2026-02-28", "2026-03-01"], ["2024-02-28", "2024-02-29"], ["9999-12-31", ""]])("defaults next day after %s when representable", async (end, expected) => {
     vi.mocked(api.getSettlement).mockResolvedValue({ ...finalized, period_end: end });
     showProposal();
-    expect(await screen.findByLabelText("Übernehmen ab", { exact: true })).toHaveValue(expected);
+    expect(dateValue(await screen.findByLabelText("Übernehmen ab", { exact: true }))).toBe(expected);
     if (expected) {
       await screen.findByText("100,00 €");
       expect(fetchProposal).toHaveBeenCalledWith(`/api/settlements/run-1/advance-proposal?accept_from=${expected}`, expect.anything());

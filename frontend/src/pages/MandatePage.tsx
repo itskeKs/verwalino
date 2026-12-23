@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Mandate -- Verwaltungsmandate (Verwalteraufträge) der Organisation.
@@ -139,8 +140,7 @@ export function MandatePage() {
               </label>
               <label>
                 Beginn *
-                <input
-                  type="date"
+                <DateField
                   required
                   value={form.start_date}
                   onChange={(e) =>
@@ -150,8 +150,7 @@ export function MandatePage() {
               </label>
               <label>
                 Ende (optional)
-                <input
-                  type="date"
+                <DateField
                   value={form.end_date ?? ""}
                   onChange={(e) =>
                     setForm({ ...form, end_date: e.target.value || null })

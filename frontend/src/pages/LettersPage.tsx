@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { formatDate, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
@@ -131,7 +132,7 @@ export function LettersPage() {
         <label>Vorlage *<Select aria-label="Vorlage *" value={templateId} disabled={!!busy || !!editor || loading || !!loadError} onChange={event => { if (!lock.current) { invalidateIssue(); setTemplateId(event.target.value); } }}>
           <option value="">-- Vorlage wählen --</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></label>
-        <label>Stichtag *<input type="date" aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
+        <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
       {!loading && !loadError && templates.length === 0 && <p>Noch keine Vorlagen vorhanden.</p>}
       {canWrite ? <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "1rem" }}>

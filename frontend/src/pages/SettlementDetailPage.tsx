@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
 import { SettlementContext } from "../components/SettlementContext";
@@ -169,6 +170,8 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
     if (!canApply || !proposal || busy.current || result) return;
     setApplyError(null);
     if (!isProposalDate(validFrom)) {
+      // A malformed draft already has inline feedback. Keep the existing empty-date message.
+      if (event.currentTarget.querySelector<HTMLInputElement>("input:invalid")?.validity.customError) return;
       setApplyError("Bitte ein gültiges Datum angeben.");
       return;
     }
@@ -209,7 +212,7 @@ function AdvanceProposalSection({ runId, periodEnd }: { runId: string; periodEnd
       </>}
       {canApply && !result && (proposal || !isProposalDate(validFrom)) && <form onSubmit={handleApply} noValidate>
         <label>Übernehmen ab
-          <input type="date" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} disabled={saving} required />
+          <DateField value={validFrom} onChange={(event) => setValidFrom(event.target.value)} disabled={saving} required />
         </label>
         <button className="btn btn--primary" type="submit" disabled={!proposal || saving || loading || !!loadError || (isProposalDate(validFrom) && proposal.accept_from !== validFrom)}>
           Vorauszahlungen übernehmen

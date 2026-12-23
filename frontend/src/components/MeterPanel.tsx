@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createMeter, createMeterReading, listMeterReadings, listMeters, updateMeter } from "../api/endpoints";
@@ -176,7 +177,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       {formError && <p role="alert">{formError}</p>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
         {form === "reading" ? <>
-          <label>Ablesedatum *<input type="date" required value={readingForm.date} onChange={event => setReadingForm({ ...readingForm, date: event.target.value })} /></label>
+          <label>Ablesedatum *<DateField required value={readingForm.date} onChange={event => setReadingForm({ ...readingForm, date: event.target.value })} /></label>
           <label>Zählerstand *<input type="text" inputMode="decimal" required value={readingForm.value} onChange={event => setReadingForm({ ...readingForm, value: event.target.value })} /></label>
           <label>Zeitraum<input type="text" maxLength={50} value={readingForm.period} onChange={event => setReadingForm({ ...readingForm, period: event.target.value })} /></label>
         </> : <>

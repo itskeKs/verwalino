@@ -1,3 +1,4 @@
+import { DateTimeField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
@@ -116,7 +117,7 @@ function ExceptionDetail({ id }: { id: string }) {
               <option value="snooze" disabled={view.item.workflow_state === 'completed'}>Zurückstellen</option><option value="reopen">Zur Bearbeitung wieder öffnen</option>
             </Select></div>
             {draft.action === 'snooze' && <div className="select-caption-stack"><label htmlFor="exception-until">Zurückstellen bis (Ortszeit)</label>
-              <input id="exception-until" className={inputClass} type="datetime-local" value={draft.until} onChange={event => setDraft({ ...draft, until: event.target.value })} /></div>}
+              <DateTimeField id="exception-until" className={`block ${inputClass}`} value={draft.until} onChange={event => setDraft({ ...draft, until: event.target.value })} /></div>}
             <div className="select-caption-stack"><label htmlFor="exception-reason">Begründung der Aktion</label>
             <textarea id="exception-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
           </fieldset>
