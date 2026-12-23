@@ -220,10 +220,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
-    async def take_back_ceiling(self, cost_id, run_id):
+    async def take_back_ceiling(self, cost_id):
         """Read the same cost-chain ceiling as the insert guard (0252)."""
-        return await self._session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost,:run)'),
-            {'org': self._org_id, 'cost': cost_id, 'run': run_id})
+        return await self._session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost)'),
+            {'org': self._org_id, 'cost': cost_id})
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,

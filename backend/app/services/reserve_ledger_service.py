@@ -790,7 +790,8 @@ class ReserveLedgerService:
         Only undoing a positive adjustment raises funding. The ceiling is the largest of
         the countable gross now, the highest historical funding capped at each step by
         withdrawals, negative corrections and payouts then present that still stand,
-        and funding without any ledger row of this draft.
+        and the funding of the settled books (no row a draft still holds) while it stays
+        within the larger of the countable gross and the gross of the named item.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -799,7 +800,7 @@ class ReserveLedgerService:
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
         if delta > ZERO:
-            ceiling = await self.repo.take_back_ceiling(original.cost_entry_id, original.settlement_run_id)
+            ceiling = await self.repo.take_back_ceiling(original.cost_entry_id)
             if funded + delta > ceiling:
                 return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
                     'message': f'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um {_euro(delta)} '

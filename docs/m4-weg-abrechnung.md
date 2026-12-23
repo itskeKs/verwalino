@@ -2796,7 +2796,20 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   - **H** is what the chain held. At each earlier moment, cap the funding then at the sum of withdrawals,
     negative corrections and payouts already present then that still stand today. Take the largest result.
     An entry taken back or a payout reversed since then no longer supports that amount.
-  - **Z** is funding without any ledger row of this draft. It includes payouts and the rows of every other run.
+  - **Z** is what the settled books hold: funding without any row that a draft still holds. A draft still holds a
+    row while its run is a draft and no finalized statement of its period lists the row; this covers every draft,
+    with its counter-entries and its funding links. Z counts the rows of finalized statements and the booked,
+    unreversed payouts that name the Kostenbeleg or that a finalized statement links. Z counts only while it does
+    not exceed the larger of G and the gross amount of the item the adjustment names; a larger Z counts as zero.
+
+  A payout that was booked on the room an adjustment freed does not raise Z: a finalized statement holds an
+  Entnahmekorrektur of 600,00 € on a Kostenbeleg of 1.000,00 €, its correction draft adds +600,00 € and a payout of
+  900,00 € is booked. Taking back the +600,00 € would give 1.500,00 €; Z would be 1.500,00 €, above 1.000,00 €, so
+  it counts as zero and the take-back fails with „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses
+  Kostenbelegs um 600,00 € erhöhen; zulässig sind noch höchstens 100,00 €.“ Another draft is not part of the
+  settled books either: after 600,00 € withdrawn in the draft of 2026, +600,00 € in the correction draft of 2025,
+  another 400,00 € in the draft of 2026 and a reduction of the Kostenbeleg to 100,00 €, take back the 400,00 €
+  first; then the +600,00 € restores 600,00 €.
 
   Equal timestamps count as one step. The history uses ledger creation, payment booking (creation for legacy
   payments without a booking time), funding links and reversals. Overlapping requests can appear in a different
@@ -2825,6 +2838,16 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   funding is 300,00 €. Undoing the withdrawal would leave −100,00 €. Undoing the adjustment would give
   700,00 €, above the ceiling of 400,00 € (G 100,00 €, H 400,00 €, Z 300,00 €). Both actions are refused.
 
+
+  Three more shapes refuse each other in the same way and wait for #1159: the same without a payout once an earlier
+  withdrawal was taken back first (withdrawals of 400,00 € and 400,00 €, +600,00 €, another 400,00 €, reduction to
+  100,00 €, then the first 400,00 € taken back: the +600,00 € would give 800,00 € above the ceiling of 600,00 €,
+  each withdrawal would leave −200,00 €; take back the last withdrawal first to avoid it); the withdrawal and the
+  adjustment in two drafts; and a payout that a draft linked after its adjustment.
+
+  These are classes Y, X′ and L respectively. Class L assumes a legacy payout without its own Kostenbeleg.
+  The validated CHECK in migration 0149 requires both references on every booked, non-reversal reserve payout,
+  so this schema cannot hold such a payout. A payout with its own Kostenbeleg stays in Z even when a draft links it.
 
   A Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,

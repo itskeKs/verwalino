@@ -5392,8 +5392,125 @@ async def reserve_payout(api, w, amount):
         evidence={'reserve_cost_entry_id': w['cost'], 'reserve_register_entry_id': w['register']})
 
 
+async def check_adjustment_bound(api, seed, w, session, migrator, entry, amount, room, expected):
+    probe = await session.begin_nested()
+    try:
+        constraint = await insert_counter(session, seed, w['draft'], entry, component='ADJUSTMENT', amount=f'-{amount}.00')
+    finally:
+        await probe.rollback()
+    refusal = funding_refusal(f'{room},00 €', f'{amount},00 €') if room is not None else None
+    await check_take_back(api, w['draft'], entry, refusal, migrator)
+    assert constraint == ('reserve_payout_evidence_required' if refusal else None)
+    assert await funding_of(session, seed, w['cost']) == Decimal(expected)
+
+
 @pytest.mark.asyncio
-async def test_the_take_back_bound_counts_the_entries_of_another_run_and_a_booked_payout(
+async def test_take_back_after_a_payout_uses_the_adjustments_room(client_a_admin, seed_data, app_rw_session, migrator_session):
+    api = client_a_admin
+    w = await inherited_world(api, seed_data, '600.00')
+    entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '600.00')
+    cash = await reserve_payout(api, w, '900.00')
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, 100, 900)
+    assert (await api.post(f'/api/payments/{cash}/reverse', json={'note': 'Payout cancelled'})).status_code == 201
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, None, 600)
+
+
+async def second_draft(api, w):
+    from tests.test_weg_finalize_previous_correction_draft import plan
+    from tests.test_weg_standing_statement import statement
+    return await statement(api, w, 2026, plan=await plan(api, w, 2026, '16000.00'), finalized=False)
+
+
+@pytest.mark.asyncio
+async def test_take_back_excludes_another_drafts_withdrawals(client_a_admin, seed_data, app_rw_session, migrator_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    other = await second_draft(api, w)
+    first = await add_entry(api, w, other, 'WITHDRAWAL', '600.00')
+    entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '600.00')
+    last = await add_entry(api, w, other, 'WITHDRAWAL', '400.00')
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='100.00')
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, 200, 400)
+    await check_take_back(api, other, last, None, migrator_session)
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, None, 600)
+    await check_take_back(api, other, first, None, migrator_session)
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('link_first', [False, True])
+async def test_take_back_keeps_a_linked_payout_with_its_own_evidence(
+        client_a_admin, seed_data, app_rw_session, migrator_session, link_first):
+    # The 0149 CHECK rules out link-only payouts (L). A payout naming the cost stays in Z in either order.
+    api = client_a_admin
+    w = await inherited_world(api, seed_data, '600.00')
+    if not link_first:
+        entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '600.00')
+    cash = await reserve_payout(api, w, '300.00')
+    linked = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides", json={
+        **evidence_body(w, 'FUNDING', '0.00'), 'payment_id': cash})
+    assert linked.status_code == 201, linked.text
+    if link_first:
+        entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '600.00')
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='100.00')
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == 300
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, None, 900)
+
+
+@pytest.mark.asyncio
+async def test_take_back_class_x_prime_across_two_drafts(client_a_admin, seed_data, app_rw_session, migrator_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    other = await second_draft(api, w)
+    withdrawal = await add_entry(api, w, other, 'WITHDRAWAL', '400.00')
+    entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '400.00')
+    await reserve_payout(api, w, '300.00')
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='100.00')
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 400, 100, 300)
+    await check_take_back(api, other, withdrawal, withdrawals_refusal('100,00 €'), migrator_session)
+
+
+@pytest.mark.asyncio
+async def test_take_back_discards_settled_funding_above_the_bound(client_a_admin, seed_data, app_rw_session, migrator_session):
+    api = client_a_admin
+    w = await inherited_world(api, seed_data, '500.00')
+    first = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '100.00')
+    await add_entry(api, w, w['draft'], 'ADJUSTMENT', '100.00')
+    await reserve_payout(api, w, '300.00')
+    await reserve_payout(api, w, '300.00')
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='100.00')
+    await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, first, 100, 0, 900)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('earliest_first', [True, False])
+async def test_take_back_class_y_depends_on_which_withdrawal_goes_first(
+        client_a_admin, seed_data, app_rw_session, migrator_session, earliest_first):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    first = await add_entry(api, w, draft, 'WITHDRAWAL', '400.00')
+    second = await add_entry(api, w, draft, 'WITHDRAWAL', '400.00')
+    entry = await add_entry(api, w, draft, 'ADJUSTMENT', '600.00')
+    last = await add_entry(api, w, draft, 'WITHDRAWAL', '400.00')
+    w['cost'] = await correct_cost(api, w['cost'], gross_amount='100.00')
+    await check_take_back(api, draft, first if earliest_first else last, None, migrator_session)
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == 200
+    if earliest_first:
+        await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, 400, 200)
+        for withdrawal in (second, last):
+            await check_take_back(api, draft, withdrawal, withdrawals_refusal('200,00 €'), migrator_session)
+    else:
+        await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, None, 800)
+        for withdrawal in (first, second):
+            await check_take_back(api, draft, withdrawal, None, migrator_session)
+        assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_take_back_bound_counts_the_entries_of_a_finalized_statement_and_a_booked_payout(
         client_a_admin, seed_data, app_rw_session, migrator_session):
     api = client_a_admin
     w = await inherited_world(api, seed_data, '50.00')
@@ -5800,15 +5917,15 @@ def run_revision_step(step, sync_session):
 @pytest.mark.asyncio
 async def test_historical_and_current_funding_both_exclude_payment_linked_corrections(migrator_session):
     # The 0149 CHECK precludes such rows, so check both installed predicates directly.
-    for signature in ('reserve_take_back_ceiling(uuid,uuid,uuid)', 'reserve_funded_amount(uuid,uuid,uuid)'):
+    for signature in ('reserve_take_back_ceiling(uuid,uuid)', 'reserve_funded_amount(uuid,uuid,uuid)'):
         body = await migrator_session.scalar(text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))'),
                                              {'signature': signature})
         assert "e.payment_id IS NULL AND e.component IN ('WITHDRAWAL','ADJUSTMENT')" in body
 
 
 async def ceiling_of(session, seed, w):
-    return await session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost,:run)'),
-        {'org': seed['org_a_id'], 'cost': uuid.UUID(w['cost']), 'run': uuid.UUID(w['draft'])})
+    return await session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost)'),
+        {'org': seed['org_a_id'], 'cost': uuid.UUID(w['cost'])})
 
 
 @pytest.mark.asyncio
@@ -5932,7 +6049,7 @@ async def test_revision_0252_puts_the_0227_guard_text_back_and_changes_neither_p
         kept = (await migrator_session.execute(properties, params)).one()
         retained = (await migrator_session.execute(catalog)).all()
         await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
-        ceiling = 'public.reserve_take_back_ceiling(uuid,uuid,uuid)'
+        ceiling = 'public.reserve_take_back_ceiling(uuid,uuid)'
         assert await migrator_session.scalar(text('SELECT to_regprocedure(:name)'), {'name': ceiling}) is None
         previous = await migrator_session.scalar(definition, params)
         assert 'IF gross IS NOT NULL AND funded+delta>GREATEST(gross,cost.gross_amount) THEN' in previous
