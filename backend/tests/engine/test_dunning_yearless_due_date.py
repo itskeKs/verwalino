@@ -828,3 +828,91 @@ def test_a_buyers_surplus_cannot_settle_the_previous_owners_refund():
     result = unit_account([], [refund, receipt], holdings, as_of=REFERENCE, period=MARCH, for_dunning=True)
     assert [(row.debtors, row.item.open_amount) for row in result.items if row.item.is_arrears] == [
         (frozenset({OWNER}), D(50))]
+
+
+OCTOBER = date(2026, 10, 1)
+REFUND_DAY = date(2026, 3, 10)
+TAKE_BACK = date(2026, 9, 10)
+BASES = ((date(2026, 1, 1), D("1.27")), (date(2026, 7, 1), D("1.52")))
+
+
+def refund_notice(events, payment_type=HAUSGELD, set_off=False, rates=BASES, extra=()):
+    charges = [replace(hausgeld(), payment_type=payment_type)]
+    payments = [booked(abs(amount), day, direction="IN" if amount > 0 else "OUT", payment_type=payment_type,
+                       year=2026 if assigned else None, month=3 if assigned else None)
+                for day, amount, assigned in events]
+    payments.extend(extra)
+    if set_off:
+        items = dunning_account(charges, payments, as_of=OCTOBER, set_off_surplus=True, include_payment_dates=True).open_items
+    else:
+        holdings = [OwnerPeriodInput(uuid.UUID(int=1), OWNER, date(2025, 1, 1), None, None)]
+        account = unit_account(charges, payments, holdings, as_of=OCTOBER, period=MARCH,
+                               include_payment_dates=True, for_dunning=True)
+        items = [entry.item for entry in account.items]
+    return assemble_dunning(find_overdue_items(list(items), OCTOBER), 0, OCTOBER, rate_periods=rates)
+
+
+PAID = (date(2026, 3, 1), 900, True)
+REFUND = (REFUND_DAY, -500, False)
+OUT = (TAKE_BACK, -500, True)
+
+
+@CROSS_YEAR_ACCOUNTS
+def test_refund_interest_starts_when_cover_ends_for_owner_and_tenant(payment_type, set_off):
+    notice = refund_notice([OUT, REFUND, PAID], payment_type, set_off)
+    tagged = refund_notice([PAID, (REFUND_DAY, -500, True), OUT], payment_type, set_off)
+    # 900 - 400 covers 500 until 10 September. 500 x 6.52% x 22 / 365 = 1.96.
+    assert notice.principal_amount == tagged.principal_amount == 500
+    assert notice.interest_amount == tagged.interest_amount == D("1.96")
+    [item] = notice.overdue_items
+    assert (item.period_year, item.period_month, item.due_date) == (None, None, REFUND_DAY)
+    assert item.payment_changes == ((REFUND_DAY, 500), (TAKE_BACK, -500))
+
+
+@CROSS_YEAR_ACCOUNTS
+def test_take_back_before_refund_keeps_both_half_years(payment_type, set_off):
+    notice = refund_notice([PAID, (date(2026, 2, 10), -500, True), REFUND], payment_type, set_off)
+    # 11 March through 30 June, then July through 1 October. Round once per item.
+    # 500 x (6.27% x 112 + 6.52% x 93) / 365 = 17.93.
+    assert (notice.principal_amount, notice.interest_amount) == (500, D("17.93"))
+    [row] = notice.interest_snapshot["items"]
+    assert [(s["days"], s["interest"]) for s in row["segments"]] == [(112, "9.62"), (93, "8.31")]
+
+
+def test_smaller_and_larger_take_backs_and_partial_cover():
+    # 200 survives, only 300 x 6.52% x 22 / 365 = 1.18.
+    small = refund_notice([PAID, REFUND, (TAKE_BACK, -300, True)])
+    assert (small.principal_amount, small.interest_amount) == (300, D("1.18"))
+    # 600 takes 500 cover and reopens 100 Hausgeld. 1.96 + 100 x 6.52% x 22 / 365 = 2.35.
+    large = refund_notice([PAID, REFUND, (TAKE_BACK, -600, True)])
+    assert (large.principal_amount, large.interest_amount) == (600, D("2.35"))
+    # 200 short from March, 500 short from September. Amounts in each rate segment before rounding.
+    partial = refund_notice([(PAID[0], 700, True), REFUND, (TAKE_BACK, -300, True)])
+    [row] = partial.interest_snapshot["items"]
+    assert [(s["days"], s["principal"]) for s in row["segments"]] == [(112, "200.00"), (71, "200.00"), (22, "500.00")]
+
+
+def test_multiple_refunds_lose_and_regain_cover_on_value_dates():
+    # 500 covers 300 + 200. Losing 400 leaves 100 on the oldest. Restoring 400
+    # stops both on 15 September. Losing 500 again on 20 September leaves 12 days.
+    notice = refund_notice([PAID, (REFUND_DAY, -300, False), (date(2026, 3, 12), -200, False),
+                            (TAKE_BACK, -400, True), (date(2026, 9, 15), 400, True), (date(2026, 9, 20), -500, True)])
+    assert notice.principal_amount == 500
+    assert [[(s["days"], s["principal"]) for s in row["segments"]] for row in notice.interest_snapshot["items"]] == [
+        [(5, "200.00"), (12, "300.00")], [(5, "200.00"), (12, "200.00")]]
+
+
+def test_other_type_cannot_cover_and_missing_rate_is_distinct_from_zero_shortfall():
+    other = booked(900, PAID[0], direction="IN", payment_type="SONDERZAHLUNG")
+    assert refund_notice([PAID, REFUND, OUT], extra=[other]).interest_amount == D("1.96")
+    assert refund_notice([PAID, REFUND], rates=()) is None
+    with pytest.raises(dunning.MissingBaseInterestRate):
+        refund_notice([PAID, REFUND, OUT], rates=BASES[:1])
+
+
+def test_undated_repayment_leaves_temporary_cover_for_the_next_refund():
+    # 500 undated settles the first refund outright. The 500 temporary surplus
+    # therefore covers the second until September (500 x 6.52% x 22 / 365).
+    receipt = booked(500, None, direction="IN", payment_type=RENT)
+    notice = refund_notice([PAID, REFUND, (date(2026, 3, 12), -500, False), OUT], RENT, True, extra=[receipt])
+    assert (notice.principal_amount, notice.interest_amount) == (500, D("1.96"))

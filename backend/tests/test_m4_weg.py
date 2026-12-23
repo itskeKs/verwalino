@@ -115,7 +115,7 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
-def _seed_weg(seed_data, paid=True):
+def _seed_weg(seed_data, paid=True, iban=None):
     import psycopg2
 
     org = str(seed_data["org_a_id"])
@@ -170,15 +170,16 @@ def _seed_weg(seed_data, paid=True):
                 (str(uuid.uuid4()), org, str(uid), str(oid), date(2000, 1, 1), None),
             )
 
-        # Bank accounts (model anchor; manual balances captured at report time).
-        for bid, atype, label in [
-            (ids["bank_giro"], "LAUFEND", "Girokonto"),
-            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto"),
+        # Bank accounts (model anchor; manual balances captured at report time). Only the Girokonto takes an `iban`: a
+        # LAUFEND account needs one in an organization import, and it cannot be given later once a bank line uses it.
+        for bid, atype, label, account_iban in [
+            (ids["bank_giro"], "LAUFEND", "Girokonto", iban),
+            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto", None),
         ]:
             cur.execute(
-                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) "
-                "VALUES (%s,%s,%s,%s,%s)",
-                (str(bid), org, str(ids["property"]), atype, label),
+                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (str(bid), org, str(ids["property"]), atype, label, account_iban),
             )
 
         # Cost entries (active chain) for 2025. Owner sphere reads

@@ -32,7 +32,7 @@ def test_block_address_is_nullable_and_revision_is_the_next_release():
     assert columns['addressee_since'].nullable
     revision = ScriptDirectory('migrations').get_revision('0251')
     assert revision.down_revision == '0250'
-    assert deployment.release_head(ScriptDirectory('migrations')) == '0251'
+    assert deployment.release_head(ScriptDirectory('migrations')) == '0252'
     assert deployment.supported_schema(('0250',)) == '0250'
 
 

@@ -16,7 +16,6 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
-from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
@@ -221,18 +220,10 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
-    async def take_back_gross_limit(self, cost_id):
-        """The gross amount a take-back may lift the funding of the cost chain `cost_id` belongs to up to; None where nothing counts.
-
-        The gross amount the entry was checked against: the larger of the item `cost_id` names, where the entry was written, and the
-        countable item of the chain (`cost_chain`, #991), the last confirmed one. A correction of the gross amount that came after the
-        entry cannot trap it. `guard_reserve_ledger()` (0227) decides the same, reading the countable item from its own frozen copy.
-        """
-        counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
-        if counted is None:
-            return None
-        return await self._session.scalar(select(func.max(CostEntry.gross_amount)).where(
-            CostEntry.organization_id == self._org_id, CostEntry.id.in_((counted, cost_id))))
+    async def take_back_ceiling(self, cost_id):
+        """Read the same cost-chain ceiling as the insert guard (0252)."""
+        return await self._session.scalar(text('SELECT reserve_take_back_ceiling(:org,:cost)'),
+            {'org': self._org_id, 'cost': cost_id})
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,
