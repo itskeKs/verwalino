@@ -1,3 +1,4 @@
+import { APPORTIONABILITY_LABELS } from "../lib/costVocabulary";
 import { chooseOption, nativeSelect } from "../test/select";
 import { AuthCtx } from "../auth/useAuth";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -41,12 +42,19 @@ const expectedBody = {
   vendor_id: null, document_number: "Synthetic water", owner_distribution_key: "WOHNFLAECHE",
   tenant_distribution_key: "VERBRAUCH", tenant_apportionable: "UMLAGEFAEHIG", apportionable_tenant_amount: null,
 };
+it("shows the German label of the saved category default", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, tenant_apportionable: "GEMISCHT_PRUEFEN" });
+  show();
+  expect(await screen.findByRole("cell", { name: "Gemischt prüfen" })).toBeVisible();
+});
 it.each(["edit", "correction"])("exposes exact native labels and canonical preselection in %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed", tenant_distribution_key: "VERBRAUCH" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
   expect(nativeSelect(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }))).toHaveValue("CONSUMPTION");
   expect(nativeSelect(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }))).toHaveValue("AREA");
-  expect(nativeSelect(screen.getByLabelText("Umlagefähigkeit", { exact: true }))).toHaveValue("full");
+  const select = nativeSelect(screen.getByLabelText("Umlagefähigkeit", { exact: true }));
+  expect(select).toHaveValue("full");
+  expect(Array.from(select.options, option => option.label)).toEqual(Object.values(APPORTIONABILITY_LABELS));
 });
 it.each(["edit", "correction"])("sends only canonical database vocabulary through %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed" });

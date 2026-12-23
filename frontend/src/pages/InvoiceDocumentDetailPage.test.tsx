@@ -1,3 +1,4 @@
+import { APPORTIONABILITY_LABELS, toDbApportionability } from "../lib/costVocabulary";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -148,12 +149,10 @@ async function fillInvoiceCostForm() {
   fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "240.00" } });
 }
 
-it.each([
-  ["Voll umlagefähig", "UMLAGEFAEHIG"],
-  ["Teilweise umlagefähig", "TEILWEISE_PRUEFEN"],
-  ["Nicht umlagefähig", "NICHT_UMLAGEFAEHIG"],
-])("submits canonical apportionability for the visible choice %s", async (label, canonical) => {
-  const create = await openInvoiceCostForPayload();
+const apportionabilities = Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => [label, toDbApportionability(value)]);
+
+it.each(apportionabilities)("submits canonical apportionability for the visible choice %s", async (label, canonical) => {
+  const create = await openInvoiceCostForPayload("GEMISCHT_PRUEFEN");
   await fillInvoiceCostForm();
   const option = screen.getByRole("option", { hidden: true, name: label }) as HTMLOptionElement;
   chooseOption(screen.getByRole("combobox", { name: "Umlagefähigkeit *" }), option.value);
@@ -170,17 +169,13 @@ it.each([
   expect(create.mock.calls[0][1]).toBeTruthy();
 });
 
-it.each([
-  ["Voll umlagefähig", "UMLAGEFAEHIG"],
-  ["Teilweise umlagefähig", "TEILWEISE_PRUEFEN"],
-  ["Nicht umlagefähig", "NICHT_UMLAGEFAEHIG"],
-])("keeps the category default %s selected and submits it without manual apportionability changes", async (label, canonical) => {
+it.each(apportionabilities)("keeps the category default %s selected and submits it without manual apportionability changes", async (label, canonical) => {
   const create = await openInvoiceCostForPayload(canonical);
   const select = screen.getByRole("combobox", { name: "Umlagefähigkeit *" });
-  expect(nativeSelect(select)).toHaveValue(canonical);
-  expect((screen.getByRole("option", { hidden: true, name: label }) as HTMLOptionElement).selected).toBe(true);
+  expect.soft(select).toHaveTextContent(label);
   await fillInvoiceCostForm();
-  expect(nativeSelect(select)).toHaveValue(canonical);
+  expect.soft(select).toHaveTextContent(label);
+  expect.soft(nativeSelect(select)).toHaveValue(canonical);
   fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
   await screen.findByText("Saved invoice cost");
   expect(create).toHaveBeenCalledTimes(1);

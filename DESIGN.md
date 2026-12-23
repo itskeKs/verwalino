@@ -1161,6 +1161,11 @@ indicators remain visible without horizontal page scrolling.
 
 The shared `Select` is the only single-choice dropdown control, including on phones.
 
+For „Umlagefähigkeit“, creating a cost manually or from a document, editing it and
+creating a correction all use the six labels in `APPORTIONABILITY_LABELS`. When creating
+a cost, the trigger shows the category default until the user changes it. The
+cost detail shows the same German label for the saved value.
+
 `components/ui/select.tsx` accepts the single-choice select props and ordinary
 `option` and `optgroup` children. A labelled button with the combobox role holds the
 selected label and `ChevronDown`; an inaccessible native select carries the value,
