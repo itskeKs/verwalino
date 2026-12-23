@@ -1,4 +1,4 @@
-import { APPORTIONABILITY_LABELS, toDbApportionability } from "../lib/costVocabulary";
+import { APPORTIONABILITY_LABELS } from "../lib/costVocabulary";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -149,7 +149,19 @@ async function fillInvoiceCostForm() {
   fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "240.00" } });
 }
 
-const apportionabilities = Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => [label, toDbApportionability(value)]);
+// Literal pairs: the stored code of each visible label, not derived from the mapping under test.
+const apportionabilities = [
+  ["Voll umlagefähig", "UMLAGEFAEHIG"],
+  ["Teilweise umlagefähig", "TEILWEISE_PRUEFEN"],
+  ["Nicht umlagefähig", "NICHT_UMLAGEFAEHIG"],
+  ["Umlagefähig extern prüfen", "UMLAGEFAEHIG_EXTERN_PRUEFEN"],
+  ["Gemischt prüfen", "GEMISCHT_PRUEFEN"],
+  ["Manuell prüfen", "MANUELL_PRUEFEN"],
+];
+
+it("lists a stored code for every label of the vocabulary", () => {
+  expect(apportionabilities.map(([label]) => label)).toEqual(Object.values(APPORTIONABILITY_LABELS));
+});
 
 it.each(apportionabilities)("submits canonical apportionability for the visible choice %s", async (label, canonical) => {
   const create = await openInvoiceCostForPayload("GEMISCHT_PRUEFEN");
