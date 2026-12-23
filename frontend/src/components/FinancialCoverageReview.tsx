@@ -56,7 +56,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
     <h2>Datengrundlage bestätigen</h2>
     <p>Fehlende Werte sind unbekannt. Auch 0,00 und leere Listen benötigen eine vollständige Prüfung für den Abrechnungszeitraum.</p>
     <label>Grundlage der Prüfung<textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Zum Beispiel: Kontoauszüge Januar bis Dezember vollständig geprüft" /></label>
-    <div className="min-w-0 space-y-2">
+    <div className="mt-2 min-w-0 space-y-2">
       <div className="actions">
         <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources()}>Freigegebene Belege auswählen</button>
       </div>

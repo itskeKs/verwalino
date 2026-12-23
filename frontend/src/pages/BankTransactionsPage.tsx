@@ -488,16 +488,16 @@ function AccountTransactions({ id }: { id: string }) {
               {!editing && errorInFile && mutationError && <p role="alert" className="error-text">{mutationError.message}</p>}
               {selectedSuggestions.length > 0 && <div>
                 <p>{directLines ? directLines.some(line => line.payment_type === "RUECKLAGENENTNAHME") ? "Rücklagenentnahmen ohne Belege werden als Entwurf übernommen." : "Zahlungen werden gebucht und der Umsatz wird zugeordnet." : "Beträge und Ziele vor dem Buchen prüfen."}</p>
-                <button className="btn btn--primary" disabled={mutating || !account} onClick={event => {
+                <button className="btn w-full btn--primary" disabled={mutating || !account} onClick={event => {
                   splitTrigger.current = event.currentTarget;
                   acceptSuggestion(selected);
                 }}>Vorschlag übernehmen</button>
               </div>}
-              <div><p>Aufteilung prüfen und Beträge bearbeiten.</p><button className="btn" disabled={mutating || !account} onClick={event => {
+              <div><p>Aufteilung prüfen und Beträge bearbeiten.</p><button className="btn w-full" disabled={mutating || !account} onClick={event => {
                 splitTrigger.current = event.currentTarget;
                 openSplit(selected);
               }}>Aufteilen</button></div>
-              <div><p>Der Umsatz wird ohne Zuordnung als ignoriert markiert.</p><button className="btn" disabled={mutating || !account} onClick={() => void mutate(selected)}>Ignorieren</button></div>
+              <div><p>Der Umsatz wird ohne Zuordnung als ignoriert markiert.</p><button className="btn w-full" disabled={mutating || !account} onClick={() => void mutate(selected)}>Ignorieren</button></div>
             </div>}
             {!canWrite && <p>Sie können den Umsatz ansehen.</p>}
           </> : selected.status === "ZUGEORDNET" ? <div>

@@ -519,7 +519,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {run.lines.length === 0 ? (
         <p className="empty-hint">{canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."}</p>
       ) : (<div className="weg-review" data-selected={!!selected}>
-        <section className="card weg-unit-list" aria-label="Einzelabrechnungen">
+        <section className="card weg-unit-list actions" aria-label="Einzelabrechnungen">
           <h2>Einzelabrechnungen</h2>
           {selections.map(item => {
             const key = wegSelectionKey(item);

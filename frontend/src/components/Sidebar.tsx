@@ -40,7 +40,7 @@ function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobil
   const activeGroup = secondaryGroups.find(group => group.items.some(item => isCurrentPath(pathname, item.to)));
   const link = (item: NavItem) => (
     <NavLink key={item.to} to={item.to} end={item.end} onClick={onClose} className="app-nav-link">
-      <item.icon aria-hidden="true" />
+      <item.icon className="navigation-icon" aria-hidden="true" />
       <span>{item.label}</span>
     </NavLink>
   );
@@ -57,11 +57,11 @@ function NavigationLinks({ isAdmin, mobile, onClose }: { isAdmin: boolean; mobil
             disclosure.querySelector("summary")?.focus();
           }
         }}>
-        <summary>Weitere Bereiche<ChevronDown aria-hidden="true" /></summary>
+        <summary className="navigation-summary">Weitere Bereiche<ChevronDown aria-hidden="true" /></summary>
         <div className="navigation-groups">
           {secondaryGroups.map(group => (
             <details className="navigation-group" key={group.label} open={group === activeGroup}>
-              <summary>{group.label}<ChevronDown aria-hidden="true" /></summary>
+              <summary className="navigation-summary">{group.label}<ChevronDown aria-hidden="true" /></summary>
               <div>{group.items.map(link)}</div>
             </details>
           ))}

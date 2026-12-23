@@ -215,7 +215,7 @@ export default function SpecialLeviesPage() {
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
     {contextError && <div role="alert">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></div>}
     {!context && !contextError && <p role="status">Lade Stammdaten…</p>}
-    <div className="card mb-4 select-caption-row">
+    <div className="card mb-4 select-caption-row actions">
       <label className="select-caption-row">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
         <option value="">-- WEG-Objekt wählen --</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}

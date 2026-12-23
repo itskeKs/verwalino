@@ -1,5 +1,6 @@
 import postcss from "postcss";
 import parseSelector, { type Selector } from "postcss-selector-parser";
+import ts from "typescript";
 import { expect, it } from "vitest";
 import config from "../../tailwind.config.cjs?raw";
 import manifest from "../../package.json?raw";
@@ -139,7 +140,6 @@ it("distinguishes pressed summaries and protects legacy badges and action gaps",
   }
 });
 
-import ts from "typescript";
 
 const group = /(?<![\w-])(?:actions|form-actions|property-actions|property-card-actions|dialog-footer|bank-review-actions|select-caption-row|select-caption-column)(?![\w-])/;
 function attribute(node: ts.JsxOpeningLikeElement, name: string) {

@@ -327,7 +327,7 @@ export function PaymentsPage() {
         </button>
       </div>
 
-      <div className="actions">
+      <div className="actions mb-2">
         <button type="button" className="btn" aria-expanded={showSepa} aria-controls="payments-sepa" onClick={() => setShowSepa(value => !value)}>
           {showSepa ? "SEPA-Lastschrift schließen" : "SEPA-Lastschrift öffnen"}
         </button>

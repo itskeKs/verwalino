@@ -9,8 +9,8 @@
 .weg-settlement-journey [aria-label="Datengrundlage bestätigen"],
 .weg-settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(> input) { margin-block: 1rem; }
 .weg-review > * { min-width: 0; }
-.weg-unit-list { display: grid; align-content: start; gap: 8px; }
-.weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; width: 100%; }
+.weg-review .weg-unit-list { display: grid; align-content: start; gap: 8px; }
+.weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; }
 .weg-settlement-journey .weg-unit-list .btn { overflow-wrap: break-word; }
 .weg-unit-list .btn .weg-user-text { overflow-wrap: break-word; }
 .weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: hsl(var(--accent)); border-color: hsl(var(--ring)); }

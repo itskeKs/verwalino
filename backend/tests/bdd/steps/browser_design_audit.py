@@ -30,6 +30,8 @@ AUDIT = r"""names => {
     if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
     const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
     const own = e && ((name === 'stretch' && property === 'width' && [...e.classList].some(c => c.startsWith('w-'))) ||
+      (name === 'textsize' && e.closest('[style]')?.style.fontSize &&
+       style(e).fontSize === style(e.closest('[style]')).fontSize) ||
       (name !== 'height' && name !== 'stretch' && e.style[property]) ||
       (name === 'stretch' && property === 'width' && e.style.width) || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
     (own ? debt : failures).push(name + ' ' + selector + ' ' + property + '=' + value);
@@ -52,6 +54,10 @@ AUDIT = r"""names => {
   const checks = {
     frame() {
       const bars = all('.app-topbar'), nav = all('.app-desktop-nav'), menu = all('.app-menu-button');
+      for (const bar of bars) for (const control of bar.querySelectorAll('a,button')) {
+        if (visible(control) && (rect(control).top < rect(bar).top || rect(control).bottom > rect(bar).bottom))
+          fail(control, 'outside top bar', rect(control).bottom);
+      }
       if (bars.length !== 1) fail(null, '.app-topbar', bars.length);
       if (document.querySelector('.mobile-shortcuts')) fail(null, '.mobile-shortcuts', 'present');
       if (menu.length !== Number(mobile)) fail(null, '.app-menu-button', menu.length);
@@ -337,11 +343,12 @@ FAMILIES = {
     "sources": {
         "/teilungserklaerung/import/:importId": "source_draft", "/gebaeudedaten-rechte/:domainId": "source_domain",
         "/berechtigungen/pruefungen/quellen/:reviewId": "source_review", "/quellenfreigaben/:reviewId": "source_review",
-        "/altquellen/:reviewId": "source_review",
     },
     "inbox": {"/posteingang/:batchId": "batch"},
 }
 EXEMPT = {
+    # Legacy classification receipts have their own IDs, distinct from admission reviews.
+    "/altquellen/:reviewId": "P1",
     "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
     "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
 }

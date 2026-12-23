@@ -93,7 +93,7 @@ export function InvoiceDocumentsPage() {
           Laden Sie eine Rechnung als PDF oder XML hoch. Das System extrahiert erkannte
           Felder für einen Entwurf. Sie prüfen und speichern die Kostenposition anschließend.
         </p>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+        <div className="actions">
           <label htmlFor="invoice-document-file">Belegdatei</label>
           <input
             id="invoice-document-file"

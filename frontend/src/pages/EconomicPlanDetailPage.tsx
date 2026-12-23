@@ -316,7 +316,7 @@ export function EconomicPlanDetailPage() {
       {isDraft && canWrite && (
         <div className="card" style={{ marginBottom: "1rem" }}>
           <h2>Geplante Kosten</h2>
-          <div className="max-sm:-mx-[1.4rem] max-sm:[&_tr>*:first-child]:pl-2" style={{ overflowX: "auto" }}>
+          <div className="max-sm:-mx-4 max-sm:[&_tr>*:first-child]:pl-2" style={{ overflowX: "auto" }}>
             <table className="data-table">
               <thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Geplant (Jahr)</th><th></th></tr></thead>
               <tbody>

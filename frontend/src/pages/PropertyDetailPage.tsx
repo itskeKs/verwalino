@@ -249,7 +249,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
       <h1>{property.name}</h1>
-      <div className="actions">
+      <div className="actions mb-2">
         <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
         {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
         {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
@@ -313,7 +313,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link>
       </section>
 
-      <div className="[&_input]:min-w-0 [&_label]:min-w-0 max-[479px]:[&_button[type=submit]]:w-full">
+      <div className="[&_input]:min-w-0 [&_label]:min-w-0">
         <AttachmentsPanel propertyId={property.id} canWrite={isWrite} />
       </div>
 

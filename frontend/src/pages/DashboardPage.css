@@ -195,7 +195,7 @@
 .today[data-layout="mobile"][data-dossier="true"] { display: flex; flex-direction: column; min-height: calc(100dvh - 62px); }
 .today[data-layout="mobile"][data-dossier="true"] .today-workspace { flex: 1; }
 [data-layout="mobile"] .today-filters { width: 100%; }
-[data-layout="mobile"] .today-filter { flex: 1; padding-inline: 4px; }
+[data-layout="mobile"] .today-filter { flex: 1 1 auto; padding-inline: 4px; }
 [data-layout="mobile"] .today-columns { display: none; }
 [data-layout="mobile"] .today-group { padding-inline: 8px; }
 [data-layout="mobile"] .today-row {

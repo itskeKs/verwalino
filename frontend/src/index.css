@@ -83,15 +83,11 @@
 .app-main { grid-row: 3; min-width: 0; overflow-y: auto; padding: var(--gutter); scroll-padding-block: 8px; }
 .app-page { width: 100%; max-width: 1540px; margin-inline: auto; min-width: 0; }
 .app-page > * { min-width: 0; }
-:where(.app-page h1) { font-size: 2.3rem; font-weight: 600; line-height: 1.15; letter-spacing: -.025em; }
-@media (max-width: 899.98px) {
-  :where(.app-page h1) { font-size: 1.85rem; }
-}
 .app-page .card, .app-page [class*="bg-card"] { box-shadow: none; }
 
 .app-topbar, .app-topbar .topbar-actions { display: flex; align-items: center; gap: 4px; }
 .app-topbar { grid-row: 1; padding-inline: var(--gutter); border-bottom: 1px solid hsl(var(--ui-border)); }
-.topbar-actions { margin-left: auto; }
+.app-topbar .topbar-actions { margin-left: auto; flex-wrap: nowrap; }
 .app-topbar :is(a, button), .navigation-close {
   display: inline-flex;
   align-items: center;
@@ -114,9 +110,9 @@
 .meldung-row:hover { border-color: hsl(var(--primary)); }
 .app-desktop-nav { grid-row: 2; min-width: 0; background: hsl(var(--muted)); border-bottom: 1px solid hsl(var(--ui-border)); }
 .app-desktop-nav .app-sidebar { width: 100%; padding-inline: var(--gutter); color: hsl(var(--muted-foreground)); }
-.app-desktop-nav .app-brand, :where(.app-desktop-nav .primary-navigation svg) { display: none; }
+.app-desktop-nav .app-brand, .app-desktop-nav .primary-navigation .navigation-icon { display: none; }
 .app-desktop-nav :is(.app-navigation, .primary-navigation) { display: flex; align-items: center; gap: clamp(2px, 1.2vw, 22px); }
-.app-nav-link, :where(.app-navigation summary) {
+.app-nav-link, .navigation-summary {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -128,10 +124,10 @@
   text-decoration: none;
 }
 :where(.app-nav-link svg), :where(.app-navigation summary svg) { width: 18px; height: 18px; flex-shrink: 0; }
-:where(.app-navigation summary) { justify-content: space-between; list-style: none; cursor: pointer; }
+.navigation-summary { justify-content: space-between; list-style: none; cursor: pointer; }
 :where(.app-navigation summary)::-webkit-details-marker { display: none; }
 :where(.app-navigation details[open] > summary svg) { transform: rotate(180deg); }
-:where(.app-desktop-nav .primary-navigation a), :where(.app-desktop-nav .navigation-more > summary) { white-space: nowrap; padding-inline: clamp(4px, .7vw, 14px); }
+.app-desktop-nav .primary-navigation .app-nav-link, .app-desktop-nav .navigation-more > .navigation-summary { white-space: nowrap; padding-inline: clamp(4px, .7vw, 14px); }
 .app-nav-link.active { background: hsl(var(--accent)); color: hsl(var(--primary)); font-weight: 600; box-shadow: inset 0 -2px hsl(var(--primary)); }
 .app-desktop-nav .navigation-more { position: relative; }
 .app-desktop-nav .navigation-groups {
@@ -159,7 +155,7 @@
   .app-topbar .app-menu-button { display: inline-flex; }
   .app-topbar .topbar-brand { font-size: min(1.5rem, 5vw); }
   .app-topbar .topbar-role, :where(.topbar-actions :is(a, button) span:not(.topbar-count)) { display: none; }
-  .app-topbar .topbar-actions :is(a, button) { padding: 0; gap: 4px; }
+  .app-topbar .topbar-actions :is(a, .btn) { width: 44px; padding: 0; gap: 4px; }
 }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 27px; }
 :where(.page-heading h1) { margin: 5px 0 8px; }
@@ -266,10 +262,14 @@ h3 { font-size: 1.1rem; font-weight: 600; }
 small { font-size: 14px; }
 
 h1 {
-  font-size: 1.5rem;
+  font-size: 2.3rem;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  line-height: 1.15;
+  letter-spacing: -.025em;
   margin: 0 0 1.25rem;
+}
+@media (max-width: 899.98px) {
+  h1 { font-size: 1.85rem; }
 }
 
 h2 {
@@ -551,7 +551,7 @@ label.select-caption-stack, label.select-caption-row,
 .property-selector > :is(label, legend) { line-height: normal; }
 /* Caption line boxes are natural; controls retain the application's 1.5 line height. */
 :is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
-:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) textarea { line-height: 1.5; }
+:where(:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) textarea) { line-height: 1.5; }
 .form-grid .select-caption-stack, .search-choice.select-caption-stack { row-gap: 6px; }
 .search-choice.select-caption-stack legend { margin-bottom: 6px; }
 .form-grid.select-caption-grid :is(label, .search-choice) { row-gap: 6px; }
@@ -580,7 +580,7 @@ label.select-caption-stack, label.select-caption-row,
     width: 100%;
   }
   .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { width: 100%; }
-  .select-caption-row > button { margin-top: 2px; }
+  .select-caption-row.actions { row-gap: 8px; }
 }
 
 :where(.form-grid textarea) {
