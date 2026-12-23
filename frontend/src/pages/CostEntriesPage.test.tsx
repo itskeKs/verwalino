@@ -480,6 +480,15 @@ describe("German cost money inputs", () => {
     fireEvent.change(screen.getByLabelText("Bruttobetrag *"), { target: { value: "60,00" } });
   }
   const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
+  it("requires the invoice date and shows German feedback before saving", async () => {
+    await form();
+    const date = screen.getByLabelText("Rechnungsdatum *");
+    fireEvent.change(date, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bitte geben Sie ein Datum ein.");
+    expect(date).toHaveFocus();
+    expect(writes()).toHaveLength(0);
+  });
   it("sends canonical strings for comma and grouped cost inputs and retains optional zeros", async () => {
     await form();
     for (const [label, value] of [["USt-Betrag", "0,00"], ["USt-Satz (%)", "19,00"], ["Umlagefähiger Betrag (Mieter)", "2.250,00"]]) {

@@ -9,6 +9,7 @@ from tests.bdd.steps.browser_common import (
     button,
     expect_reply_replay,
     field,
+    fill_date,
     lose_first_committed_reply,
     native,
 )
@@ -206,9 +207,9 @@ def cost_draft_from_invoice(browser_world):
         await button(page, "Kostenposition erstellen").click()
         await browser_world.select("Objekt *", world.data["property"]["id"])
         await browser_world.select("Kategorie *", category["id"])
-        await field(page, "Rechnungsdatum *").fill("2025-01-01")
-        await field(page, "Leistungszeitraum von *").fill("2025-01-01")
-        await field(page, "Leistungszeitraum bis *").fill("2025-12-31")
+        await fill_date(field(page, "Rechnungsdatum *"), "2025-01-01")
+        await fill_date(field(page, "Leistungszeitraum von *"), "2025-01-01")
+        await fill_date(field(page, "Leistungszeitraum bis *"), "2025-12-31")
         await field(page, "Bruttobetrag *").fill("119.00")
         await browser_world.select("Abrechnungskreis", world.data["rental"]["id"])
         state = {"count": 0}

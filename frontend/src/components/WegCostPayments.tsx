@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import type { BankAccount, CostPaymentBlocker } from "../api/types";
 import type { CostPaymentChoice } from "../lib/costPayments";
@@ -29,7 +30,7 @@ export function WegCostPayments({ costs, accounts, choices, onChange }: {
           </label>
           {choice.state === "paid" && <>
             <label>Zahlungsdatum · {name}
-              <input type="date" value={choice.date} onChange={event => onChange(cost.cost_entry_id, { ...choice, date: event.target.value })} />
+              <DateField value={choice.date} onChange={event => onChange(cost.cost_entry_id, { ...choice, date: event.target.value })} />
             </label>
             <label>Gemeinschaftskonto · {name}
               <Select value={choice.account} onChange={event => onChange(cost.cost_entry_id, { ...choice, account: event.target.value })}>

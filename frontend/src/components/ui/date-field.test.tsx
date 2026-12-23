@@ -32,6 +32,27 @@ it("names the textbox, forwards focus and commits shortened text once on blur", 
   expect(new FormData(carrier().form!).get("date")).toBe("2027-03-05");
 });
 
+it("updates the accessible name when the wrapping label changes", () => {
+  const view = render(<label>Datum<DateField defaultValue="2027-03-05" /></label>);
+  const field = date();
+  view.rerender(<label>Fällig am<DateField defaultValue="2027-03-05" /></label>);
+  expect(screen.getByRole("textbox", { name: "Fällig am" })).toBe(field);
+});
+
+it("updates the accessible name when the same field is associated with a different label", () => {
+  function Form({ corrected }: { corrected: boolean }) {
+    return <>
+      <label htmlFor={corrected ? undefined : "due"}>Datum</label>
+      <label htmlFor={corrected ? "due" : undefined}>Fällig am</label>
+      <DateField id="due" defaultValue="2027-03-05" />
+    </>;
+  }
+  const view = render(<Form corrected={false} />);
+  const field = date();
+  view.rerender(<Form corrected />);
+  expect(screen.getByRole("textbox", { name: "Fällig am" })).toBe(field);
+});
+
 it("emits full dates and empty values immediately while preserving the editing text", () => {
   const change = vi.fn();
   function Field() {

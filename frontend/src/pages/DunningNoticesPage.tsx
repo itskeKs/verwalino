@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notices list page -- Mahnungen with filters, creation form,
@@ -540,8 +541,7 @@ export function DunningNoticesPage() {
                 {selectedTenant && selectedLease && <p className="muted col-span-full">{getPersonName(selectedTenant.person_id)} · {leaseContexts.get(selectedLease.id)}</p>}
                 <label>
                   Zeitraum von *
-                  <input
-                    type="date"
+                  <DateField
                     required
                     value={tenantForm.period_start}
                     onChange={(e) =>
@@ -551,8 +551,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Zeitraum bis *
-                  <input
-                    type="date"
+                  <DateField
                     required
                     value={tenantForm.period_end}
                     onChange={(e) =>
@@ -562,8 +561,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Stichtag
-                  <input
-                    type="date"
+                  <DateField
                     value={tenantForm.reference_date ?? ""}
                     onChange={(e) =>
                       setTenantForm({
@@ -638,8 +636,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Zeitraum von *
-                  <input
-                    type="date"
+                  <DateField
                     required
                     value={ownerForm.period_start}
                     onChange={(e) =>
@@ -649,8 +646,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Zeitraum bis *
-                  <input
-                    type="date"
+                  <DateField
                     required
                     value={ownerForm.period_end}
                     onChange={(e) =>
@@ -680,8 +676,7 @@ export function DunningNoticesPage() {
                 </label>
                 <label>
                   Stichtag
-                  <input
-                    type="date"
+                  <DateField
                     value={ownerForm.reference_date ?? ""}
                     onChange={(e) =>
                       setOwnerForm({

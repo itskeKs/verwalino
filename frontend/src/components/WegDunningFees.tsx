@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError } from "../api/client";
@@ -118,7 +119,7 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
                 </label>
                 <label>
                   Beschluss vom (Stufe {level})
-                  <input type="date" readOnly={!canEdit} value={rows[level]?.resolvedOn ?? ""}
+                  <DateField readOnly={!canEdit} value={rows[level]?.resolvedOn ?? ""}
                     onChange={event => change(level, { resolvedOn: event.target.value })} />
                 </label>
               </div>

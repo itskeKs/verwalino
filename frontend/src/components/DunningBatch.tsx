@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -154,14 +155,14 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
     </button>
     {open && <div>
       <h2>Mahnlauf vorbereiten</h2>
-      <p>Zeitraum: {periodStart} bis {periodEnd}. Der Stichtag ist ausdrücklich anzugeben.</p>
+      <p>Zeitraum: {formatDate(periodStart)} bis {formatDate(periodEnd)}. Der Stichtag ist ausdrücklich anzugeben.</p>
       <p>Es entstehen nur Mahnentwürfe. Originale bleiben unverändert; Entwürfe werden nicht ausgestellt, versendet oder als PDF erzeugt.</p>
       <p>Gebühren und Verzugszinsen richten sich nach den Mahneinstellungen der Organisation.</p>
       {policyError && <div role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button type="button" onClick={() => setPolicyRevision(value => value + 1)}>Berechtigung erneut prüfen</button></div>}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
       <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 mb-3">
-        <label>Stichtag *<input type="date" value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
+        <label>Stichtag *<DateField value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>

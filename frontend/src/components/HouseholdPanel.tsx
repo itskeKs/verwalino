@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { useEffect, useRef, useState } from 'react';
 import { getUnitHousehold, replaceUnitHousehold } from '../api/endpoints';
 import type { UnitHouseholdRow } from '../api/types';
@@ -61,7 +62,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
           <legend>{row.is_vacancy ? 'Leerstand' : 'Belegung'} {index + 1}</legend>
           <div className="form-grid">
             <label>{row.is_vacancy ? 'Personen im Leerstand ab' : 'Personen im Haushalt ab'}
-              <input type="date" required value={row.valid_from} onChange={e => setDraft(previous => previous.map((r, i) => i === index ? { ...r, valid_from: e.target.value } : r))} />
+              <DateField required value={row.valid_from} onChange={e => setDraft(previous => previous.map((r, i) => i === index ? { ...r, valid_from: e.target.value } : r))} />
             </label>
             <label>Personenzahl {row.is_vacancy ? 'Leerstand' : 'Belegung'}
               <input type="number" required min="0" max="2147483647" step="1" value={row.persons} onChange={e => setDraft(previous => previous.map((r, i) => i === index ? { ...r, persons: e.target.value } : r))} />

@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Invoice document detail page -- view, verify integrity, extraction review,
@@ -787,8 +788,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Rechnungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.invoice_date}
                 onChange={(e) =>
@@ -798,8 +798,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Leistungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.service_period_from}
                 onChange={(e) =>
@@ -812,8 +811,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={costForm.service_period_to}
                 onChange={(e) =>

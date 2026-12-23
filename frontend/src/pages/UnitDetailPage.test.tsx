@@ -1,4 +1,4 @@
-import { dateValue } from "../test/date";
+import { dateValue, nativeDate } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -83,7 +83,7 @@ it.each([
   fireEvent.change(end, { target: { value: "2025-09-30" } });
   fireEvent.click(screen.getByRole("button", { name: /^Speichern$/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
-  expect(end).toHaveValue("2025-09-30");
+  expect(dateValue(end)).toBe("2025-09-30");
   expect(endpoints.patchLease).toHaveBeenCalledWith("lease", expect.objectContaining({ valid_to: "2025-09-30" }));
 });
 
@@ -574,7 +574,7 @@ it("T26 ends June 30, preserves source data, persists and requires an explicit b
   expect(within(row).queryByRole("button", { name: "Eigentum beenden" })).not.toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Korrigieren" })).toBeVisible(); // an ended entry can still be corrected (#668)
   expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
   expect(screen.getByLabelText("Gültig bis", { exact: true })).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" })); expect(posts()).toHaveLength(0);
@@ -600,7 +600,7 @@ it.each(["", "2025-12-31", "2026-02-30", "9999-12-31"])("T26 rejects missing, in
 it.each([["2026-01-01", "2026-01-02"], ["2026-02-28", "2026-03-01"], ["2026-12-31", "2027-01-01"], ["2028-02-29", "2028-03-01"]])("T26 computes the calendar day after %s as %s without today rules", async (lastDay, nextDay) => {
   ownershipSetup(); show("CLERK"); await openOwnershipEnd(); ownershipDate(lastDay); endOwnership();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue(nextDay); expect(posts()).toHaveLength(0);
+  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe(nextDay); expect(posts()).toHaveLength(0);
 });
 it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PATCH failure %s and retries", async status => {
   ownershipSetup(); failure = status; show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
@@ -608,7 +608,7 @@ it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PA
   expect(dateValue(screen.getByLabelText("Letzter Eigentumstag", { exact: true }))).toBe("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
   failure = null; endOwnership(); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()).toHaveLength(2);
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
 });
 it("T26 scopes actions and MEA to the selected open row among several owners", async () => {
   ownershipSetup([originalOwner, { ...originalOwner, id: "ownership-second", owner_profile_id: "buyer", valid_from: "2026-03-01", mea_share: "75.0000" }, { ...originalOwner, id: "ownership-ended", valid_from: "2025-01-01", valid_to: "2025-12-31" }]);
@@ -644,7 +644,7 @@ it("T26 preserves the next-day proposal through cancel and explicit + Eigentum w
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   fireEvent.click(screen.getByRole("button", { name: "+ Eigentum" }));
-  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(dateValue(screen.getByLabelText("Gültig ab *", { exact: true }))).toBe("2026-07-01");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
   expect(posts()).toHaveLength(0);
@@ -753,7 +753,7 @@ it.each([409, 422, 403, 404, "network"] as const)("T43 retains inputs and permit
   failure = status; show(); const dialog = await openStaffel(); fillStaffel(); saveStaffel();
   expect(await within(dialog).findByRole("alert")).toBeVisible();
   expect(screen.getByLabelText("Erhöhung (EUR)")).toHaveValue("25,00");
-  expect(screen.getByLabelText("Erste Erhöhung ab")).toHaveValue("2027-01-31");
+  expect(dateValue(screen.getByLabelText("Erste Erhöhung ab"))).toBe("2027-01-31");
   failure = null; saveStaffel();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(posts()).toHaveLength(2);
 });
@@ -1034,7 +1034,7 @@ it('preserves household edits after a refused save', async () => {
   fireEvent.change(screen.getByLabelText('Personen im Leerstand ab'), { target: { value: '2026-01-01' } });
   await user.click(screen.getByRole('button', { name: 'Haushalt speichern' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Speichern fehlgeschlagen');
-  expect(screen.getByLabelText('Personen im Leerstand ab')).toHaveValue('2026-01-01');
+  expect(dateValue(screen.getByLabelText('Personen im Leerstand ab'))).toBe('2026-01-01');
   expect(screen.getByLabelText('Personenzahl Leerstand')).toHaveValue(1);
 });
 
@@ -1106,7 +1106,7 @@ it("#668 corrects a share and a start date with one request and shows the histor
   });
   show(); const dialog = await openCorrection();
   expect(within(dialog).getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("30");
-  expect(within(dialog).getByLabelText("Eigentum ab", { exact: true })).toHaveValue("2026-01-01");
+  expect(dateValue(within(dialog).getByLabelText("Eigentum ab", { exact: true }))).toBe("2026-01-01");
   fireEvent.change(within(dialog).getByLabelText("MEA-Anteil", { exact: true }), { target: { value: "50" } });
   fireEvent.change(within(dialog).getByLabelText("Eigentum ab", { exact: true }), { target: { value: "2026-02-01" } });
   saveCorrection();
@@ -1175,7 +1175,7 @@ it("#668 asks for the start date before it sends anything", async () => {
 
 it("#668 limits the start of an ended entry to its last day", async () => {
   ownershipSetup([{ ...originalOwner, valid_to: "2026-06-30" }]); show(); await openCorrection();
-  expect(screen.getByLabelText("Eigentum ab", { exact: true })).toHaveAttribute("max", "2026-06-30");
+  expect(nativeDate(screen.getByLabelText("Eigentum ab", { exact: true }))).toHaveAttribute("max", "2026-06-30");
 });
 
 it.each(["READ_ONLY", "UNKNOWN", ""])("#668 offers no correction to role %s but still shows corrected entries", async role => {

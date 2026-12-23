@@ -9,7 +9,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
 from tests.bdd.steps.browser_bank import return_to_transactions, review_transaction
-from tests.bdd.steps.browser_common import button, choose, field, german_date, list_until_visible, native
+from tests.bdd.steps.browser_common import button, choose, field, fill_date, german_date, list_until_visible, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
 
@@ -138,9 +138,9 @@ def save_named_pages(browser_world, width, request):
 
         await b.visit(f'/objekte/{prop}/einheiten/{unit}')
         await button(page, 'Bearbeiten / beenden').first.click()
-        year = (await field(page, 'Vertragsbeginn *').input_value())[:4]
+        year = (await field(page, 'Vertragsbeginn *').input_value()).split('.')[-1]
         end = f'{year}-12-30'
-        await field(page, 'Vertragsende').fill(end)
+        await fill_date(field(page, 'Vertragsende'), end)
         await save(button(page, 'Speichern'), f'/api/units/{unit}', 'Mietvertrag gespeichert.', page.get_by_role('heading', name='Mietverträge', exact=True))
         await expect(page.get_by_role('cell', name=german_date(end), exact=True)).to_be_visible()
         await capture('unit')
