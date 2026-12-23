@@ -259,7 +259,9 @@ def test_snapshot_edges_raise_record_ends_without_spreading_person_deadlines():
         vacancy_case(connection, org)
         migration = import_module("migrations.versions.0248_retention_snapshot_rows")
         parent = 'pg_temp.organization_retention_plan_0247'
-        connection.execute(text(renamed(migration.patched(definition(connection), reverse=True), parent)))
+        previous = import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").patched(
+            definition(connection), reverse=True)
+        connection.execute(text(renamed(migration.patched(previous, reverse=True), parent)))
 
         def facts(function):
             plan(connection, org, function)

@@ -61,6 +61,7 @@ class Rehearsal:
         for table in ("dunning_notice", "dunning_scope_context", "dunning_quarantine_disposition"):
             self.connection.execute(text(f"ALTER TABLE public.{table} ENABLE TRIGGER USER"))
         if self.module == MIGRATION:
+            importlib.import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").downgrade()
             # Newest first: 0249 depends on unit_id and must leave the empty notice table before 0230 drops it.
             importlib.import_module("migrations.versions.0249_dunning_notice_plan").downgrade()
             # 0246 moves the edge of the owners of a unit notice into the loop, and the downgrade of 0230 looks for
