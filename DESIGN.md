@@ -1884,8 +1884,11 @@ Eigentümerbeschlusses angeben.“; a negative or three-decimal amount is refuse
 Stufe 2: Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.“ (the API
 answers the same case with „Mahngebühr Stufe 2: Bitte einen Betrag ab 0,00 € mit höchstens zwei
 Nachkommastellen eingeben.“), and a held fee cannot be emptied, only changed: „Stufe 2: Eine hinterlegte
-Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ Errors are `role="alert"` and keep
-what was typed. The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
+Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ For a future resolution date, the server
+returns a message naming the field (#1191), for example
+„Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.“
+The card shows this and other errors in its `role="alert"` line and keeps what was typed.
+The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
 on the notice page and in the PDF; every other notice keeps „Mahngebühr“ (page) and „Mahngebühr (Stufe n)“
 (PDF).
 
