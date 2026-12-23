@@ -138,6 +138,7 @@ class PaymentRecord:
     counted: frozenset[uuid.UUID] = frozenset()
     lam: Mapping = field(default_factory=dict)
     blocks: Mapping[Block, BlockFacts] = field(default_factory=dict)
+    reserve_blocks: Mapping[uuid.UUID, Mapping[Block, Decimal]] = field(default_factory=dict)
 
     def _by_block(self, part: str) -> dict[Block, Decimal]:
         totals = defaultdict(Decimal)
@@ -401,6 +402,7 @@ def build_payment_record(
     unit_owners: Mapping[uuid.UUID, bool] | None = None, lam: Mapping[uuid.UUID, Decimal] | None = None,
     planned: Mapping[uuid.UUID, Decimal] | None = None,
     engine: str = "m4.19.0", blocks: BlockInputs | None = None,
+    listed: frozenset[uuid.UUID] = frozenset(),
 ) -> PaymentRecord:
     """The record of the statement of [start, end] over the booked owner payments of its property (#1118, #1119).
 
@@ -491,17 +493,18 @@ def build_payment_record(
                        or sum((e.levy for e in mine), ZERO) != 0 or (in_full and owner_id in legacy.payers))
         if settles:
             payers.add(owner_id)
-    facts, reserve_cash = {}, {}
+    facts, reserve_cash, reserve_blocks = {}, {}, {}
     if block_inputs is not None:
-        entries, facts, reserve_cash = _block_entries(
-            placement, block_inputs, entries, movement_pins, pinned, lam)
+        entries, facts, reserve_cash, reserve_blocks = _block_entries(
+            placement, block_inputs, entries, movement_pins, pinned, lam, listed)
         credited_in_full = {b for b, f in facts.items() if f.in_full}
     placement.unread_listings(entries, pinned)
     counted = placement.counted_ids | {e.movement_id for e in entries if e.movement_id is not None}
     looked_at = counted | {by_id[m].reverses_id for m in counted if by_id[m].reverses_id in by_id}
     holders = {m: tuple(found) for m in looked_at if (found := placement.older_holders(by_id[m]))}
     return PaymentRecord(tuple(entries), frozenset(payers), frozenset(pinned), tuple(placement.counters(entries, pinned)),
-                         tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted), reserve_cash, facts)
+                         tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted), reserve_cash, facts,
+                         reserve_blocks)
 
 
 def _lies_outside(movement, start: date, end: date) -> bool:
@@ -896,7 +899,7 @@ def _decisions(statements, rows):
     return decisions
 
 
-def _block_entries(placement, inputs, movements, pins, marks, lam):
+def _block_entries(placement, inputs, movements, pins, marks, lam, listed=frozenset()):
     """Keep movement placement and pin readability, then settle the independent block pools."""
     rows = placement.rows
     history = defaultdict(list)
@@ -1031,6 +1034,24 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
             pools[b].append((key, replace(e, cash=amount, unit_id=b.unit_id, since=b.since, credit=credit,
                                           reserve=sign * reserves[b] if b in reserves else None)))
 
+    weighed = placement.counted_ids | {e.movement_id for e in movements if e.movement_id is not None} | listed
+    for mid in sorted(weighed, key=str):
+        row = rows.get(mid)
+        if row is None or not inputs.start <= row.value_date <= inputs.end:
+            continue
+        pid = row.reverses_id or mid
+        if rows[pid].payment_type == RESERVE or (rows[pid].payment_type == HAUSGELD and reserve_cash.get(pid)):
+            decide(pid)
+    reserve_blocks = {}
+    for pid, (credits, reserves) in decisions.items():
+        if pid not in rows:
+            continue
+        weights = reserves if rows[pid].payment_type == HAUSGELD else credits if rows[pid].payment_type == RESERVE else None
+        if weights:
+            reserve_blocks[pid] = dict(weights)
+            if (q := rows[pid].reversed_by_id) is not None:
+                reserve_blocks[q] = {b: -v for b, v in weights.items()}
+
     entries, facts = [], {}
     for b, keyed in sorted(pools.items()):
         keyed.sort(key=lambda pair: pair[0])
@@ -1045,7 +1066,7 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
             facts[b] = BlockFacts(soll[b], planned[b], hs, full)
             entries.extend(kept)
     entries.sort(key=lambda e: e.role == ROUNDING)
-    return entries, facts, reserve_cash
+    return entries, facts, reserve_cash, reserve_blocks
 
 
 def _block_violations(rows, standing, checked, held, reader):

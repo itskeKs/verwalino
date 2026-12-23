@@ -15,7 +15,7 @@ from app.engine.payment_blocks import Planned
 from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal, at_least, engine_version
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
-    SPLIT_RESERVE, Booked, money, planned_reserve_per_owner,
+    SPLIT_RESERVE, Booked, chain_listed, money, planned_reserve_per_owner,
     hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part,
 )
 from app.models.audit_event import AuditEvent
@@ -282,9 +282,10 @@ class ReserveLedgerService:
         assignments = {entry.payment_id: entry for entry in entries if entry.component == 'CONTRIBUTION' and entry.payment_id}
         payments = await self.repo.payments(run, start)
         payment_by_id = {p.id: p for p in payments}
-        record = await self._record(run, current_id, plan, rows, payments, assignments, history)
-        others = await self._booked(run, compatible)
         members = await self._own_members(run)
+        record = await self._record(run, current_id, plan, rows, payments, assignments, history,
+                                    listed=chain_listed(members))
+        others = await self._booked(run, compatible)
         try:
             booked, opening, opening_corrections = record_ledger(
                 start=run.period_start, end=run.period_end, entries=record.entries, pinned=record.pinned,
@@ -453,7 +454,7 @@ class ReserveLedgerService:
         planned = _planned_for_blocks(rows, blocks, plan, prop.federal_state if prop else None)
         return await self._draft_lam(run, plan, payments, assignments, history, replace(blocks, planned=planned))
 
-    async def _record(self, run, scope_id, plan, rows, payments, assignments, history):
+    async def _record(self, run, scope_id, plan, rows, payments, assignments, history, *, listed):
         """The payment record of the draft `run` (`WegPaymentYearRepository.payment_record`): the one the statement freezes, and
         for an asset report of a period without WEG statement the one a statement of its period would freeze."""
         from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
@@ -475,7 +476,7 @@ class ReserveLedgerService:
             unit_owners=await CoverageDeclarationRepository(self.session, self.org_id).unit_owners(run),
             plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=run.management_mandate_id,
             run_id=run.id if run.run_type == 'WEG_JAHRESABRECHNUNG' else None, lam=lam, planned=planned,
-            refused_type=run.run_type, engine=ENGINE_VERSION, blocks=blocks)
+            refused_type=run.run_type, engine=ENGINE_VERSION, blocks=blocks, listed=listed)
 
     async def _booked(self, run, compatible):
         """The standing statements of the other periods of the reserve as the ledger of the record reads them (`Booked`): per

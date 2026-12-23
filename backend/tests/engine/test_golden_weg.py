@@ -2424,26 +2424,41 @@ class TestGolden17Blocks:
         assert canonical_sha256(build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))) == digest
 
 
-@pytest.mark.parametrize('cash,reserves,expected', [('6.67', ('3.34', '3.33'), ('3.34', '3.33')),
-    ('-6.67', ('-3.34', '-3.33'), ('-3.34', '-3.33')), ('0.01', ('0', '0'), ('0.01', '0')),
-    ('3.33', ('6', '3'), ('2.22', '1.11')), ('-0.01', (None, None), ('0', '-0.01'))])
-def test_reserve_cash_reconciles_partial_holds_pinned_reversals_and_zero_weights(cash, reserves, expected):
-    from app.engine.payment_blocks import reserve_paid_by_block
-    from app.engine.payment_record import RecordEntry
+@pytest.mark.parametrize('case', ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'])
+def test_decided_reserve_cash(case):
+    from app.engine.payment_blocks import reserve_paid_by_block, spread
+    from tests.weg_block_rows import BC, B3
 
-    # For -0.01 both floors are -0.01. The lower id gets the spare +0.01.
-    entries = [RecordEntry(_U(1), _U(2), 'HAUSGELD_VORSCHUSS' if v else 'RUECKLAGENANTEIL',
-                           'taken_back' if cash.startswith('-') else 'received', Decimal(cash),
-                           unit_id=_U(i), since=YEAR_START, credit=Decimal(10), reserve=Decimal(v) if v else None)
-               for i, v in enumerate(reserves, 10)]
-    rows = [dict(kind='CONTRIBUTION', amount=cash, payment_id=str(_U(2))),
-            dict(kind='CONTRIBUTION', amount='-0.25', unit_id=str(_U(10)), since=str(YEAR_START), correction='SPLIT_RESERVE'),
-            dict(kind='LATE_CASH', amount='60.00', correction='PINNED'), dict(kind='OVERRIDE', amount='5.00')]
-    result = reserve_paid_by_block(rows, entries)
-    assert result == {entries[0].block: Decimal(expected[0])-Decimal('.25'), entries[1].block: Decimal(expected[1])}
-    assert sum(result.values()) == Decimal(cash) - Decimal('.25')
-    with pytest.raises(RuntimeError):
-        reserve_paid_by_block(rows, ())
+    mid = _U(2)
+    weights = {BC: Decimal(20), B3: Decimal(-10)}
+    row = dict(kind='CONTRIBUTION', amount='10.00', payment_id=str(mid))
+    if case == 'P6':
+        assert min(weights.values()) < 0 < max(weights.values())
+        with pytest.raises(ValueError):
+            spread(Decimal(10), weights)
+        return
+    if case == 'P2':
+        row['amount'] = '0.00'
+        weights = {}
+        assert not Decimal(row['amount']) and not weights
+    elif case == 'P3':
+        weights = {BC: Decimal(10)}
+        assert sum(weights.values()) == Decimal(row['amount'])
+    elif case == 'P4':
+        row['amount'] = '3.33'
+        weights = {BC: Decimal(6), B3: Decimal(3)}
+        assert sum(weights.values()) != Decimal(row['amount'])
+    elif case == 'P5':
+        del row['payment_id']
+        assert 'unit_id' not in row and 'payment_id' not in row
+    else:
+        assert sum(weights.values()) == Decimal(row['amount']) and weights[B3] < 0
+    decisions = {mid: weights} if weights else {}
+    if case in ('P4', 'P5'):
+        with pytest.raises(RuntimeError, match=str(mid) if case == 'P4' else None):
+            reserve_paid_by_block([row], decisions)
+    else:
+        assert reserve_paid_by_block([row], decisions) == weights
 
 
 def test_levy_only_unit_and_idle_unit_after_a_chain_of_ownership_changes():
@@ -2467,3 +2482,21 @@ def test_levy_only_unit_and_idle_unit_after_a_chain_of_ownership_changes():
     assert [(b.since, b.levy_soll, b.abrechnungsspitze, b.payment_amount) for b in r.blocks] == [
         (middle.since, 400, 0, 400), (buyers.since, 0, -400, -400)]
     assert [u.unit_id for u in r.units] == [unit]
+
+
+@pytest.mark.parametrize('change', [None, date(2026, 7, 1)], ids=['E1', 'E5'])
+def test_key_date_recipients(change):
+    inp = TestGolden17Blocks().scenario(change=change, paid=320 if change else 480)
+    result = compute_weg_jahresabrechnung(inp)
+    assert len(result.units) == 3
+    for unit in result.units:
+        block, = [b for b in result.blocks if (b.unit_id, b.since) == (unit.unit_id, unit.since)]
+        assert not unit.recipients
+        assert set(block.owner_profile_ids) == {h.owner_profile_id for h in inp.owner_periods
+            if h.unit_id == unit.unit_id and h.valid_from <= inp.period_end and (not h.valid_to or h.valid_to >= inp.period_end)}
+        assert block.abrechnungsspitze == unit.abrechnungsspitze
+        if unit.unit_id == inp.units[1].id:
+            assert block.owner_profile_ids == ((_U(24),) if change else (_U(22), _U(23)))
+            assert block.abrechnungsspitze == -80
+    payload = build_weg_snapshot_payload(inp, result)['result']
+    assert all('recipients' not in row for row in [*payload['units'], *payload['blocks']])

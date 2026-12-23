@@ -1009,7 +1009,7 @@ class WegSettlementService:
                     paid_reserve[oid] = paid_reserve.get(oid, Decimal('0.00')) + Decimal(row['amount'])
         else:
             soll = block_soll(inputs.history, inputs.soll)
-            reserve_paid = reserve_paid_by_block(ledger['entries'], record.entries)
+            reserve_paid = reserve_paid_by_block(ledger['entries'], record.reserve_blocks)
             recorded = frozenset(record.blocks) | frozenset(e.block for e in record.entries)
             needed = set(recorded) | set(soll) | {b for b, amount in reserve_paid.items() if amount}
             numbers = {u.id: u.number for u in units}

@@ -211,6 +211,7 @@ class WegPaymentYearRepository:
         unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal], scope_id: uuid.UUID | None,
         mandate_id: uuid.UUID | None, run_id: uuid.UUID | None, lam: dict | None = None, planned: dict | None = None,
         refused_type: str | None = None, engine: str = "m4.19.0", blocks: BlockInputs | None = None,
+        listed: frozenset[uuid.UUID] = frozenset(),
     ) -> PaymentRecord:
         """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
@@ -244,7 +245,7 @@ class WegPaymentYearRepository:
             record = build_payment_record(
                 rows, start, end, engine=engine, blocks=blocks, statements=statements, chain=chain, previous=previous, plan_soll=plan_soll,
                 unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()},
-                lam={m: amount for m, amount in reserve_cash.items() if amount is not None}, planned=planned or {})
+                lam={m: amount for m, amount in reserve_cash.items() if amount is not None}, planned=planned or {}, listed=listed)
             return record if blocks is not None and at_least(engine, BLOCKS_FROM) else replace(record, lam=reserve_cash)
         except PaymentUnitUnknown as error:
             payment = next((p for p in rows if p.id == error.payment_id), None)

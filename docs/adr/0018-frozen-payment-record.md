@@ -633,11 +633,7 @@ statement in the same reserve that names it. Refuse an unknown group with
 The record and statement assign each Hausgeld instalment to the group on its due
 date through `block_soll`. Each levy allocation follows its due date. Only the group
 at period end receives the unit's cost lines, planned reserve and Abrechnungsspitze.
-The unit result freezes that group's start instead of individual recipient amounts.
+The unit result freezes that group's start and no recipients. The key-date group with the full Abrechnungsspitze is the block of that start, because no amount is divided among co-owners (owner decision of 2026-12-01 on #1051).
 Co-owner shares still undergo validation. They divide no statement amount.
 
-For reserve paid, count only in-period `CONTRIBUTION` rows. Book split rows directly
-and distribute each signed cash row by the movement's frozen reserve amounts, falling
-back to absolute credits when all are zero or the payment is a reserve share.
-The sum must equal the ledger rows to the cent. A cash row without a record entry
-is an internal error. Earlier statements retain their per-owner snapshots and hashes.
+For reserve paid, count only in-period `CONTRIBUTION` rows. A split row belongs to the block it names. A cash row of 0,00 adds nothing. Any other cash row is the whole reserve cash of its movement, because the ledger lists a movement's reserve cash once or not at all. Each block of the movement's decided credits then receives the movement's decided reserve there: the reserve per block of a Hausgeld payment, the credit per block of a Rücklagenanteil, negated for a Storno. This holds with or without a record entry. The ledger also lists cash that a finalized member of the statement's own chain listed, and cash of a movement the record counts without an entry. Such cash lands where the movement's credits are decided, in a group that includes the payer. A movement whose credits no unit of the statement can take refuses with `weg_payment_unit_unknown`. A cash row that differs from its movement's decided reserve is an internal error. The block figures equal the ledger rows to the cent by construction. Earlier statements retain their per-owner snapshots and hashes.
