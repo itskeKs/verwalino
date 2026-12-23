@@ -1078,21 +1078,22 @@ indicators remain visible without horizontal page scrolling.
 ### Choices, disclosures and field feedback (#1508)
 
 A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
-control. In payment reconciliation and Hausgeld booking the label fills the
-entire table cell. The design selector puts focus on the whole theme card.
-Long captions wrap beside the control. A checkbox shows a tick when
+control. In payment reconciliation, Hausgeld booking and the dunning batch the label
+(`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell.
+The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
 draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
-destructive inset line. Main-content summaries have the same minimum height and
+destructive inset line; a refused choice shows its message on its own line below the
+row. Main-content summaries have the same minimum height and
 interaction surfaces. The chevron mirrors the text inset and turns up on opening. Navigation
 keeps its own disclosure icons.
 
 Number inputs keep their numeric constraints and keyboard behavior without spin
 buttons. Search inputs omit the browser clear button. „Zählertyp“ accepts free
 text and offers „HEIZUNG“ and „WARMWASSER“ in the shared select popup style.
-Down opens the suggestions, arrow keys move the highlight, Enter accepts it
-and Escape closes the list without changing the value.
+A click, typing and Down open the suggestions, arrow keys move the highlight, Enter
+accepts it and Escape closes the list without changing the value.
 
 Textareas use the field typography, square corners and 6 px stacked caption gap.
 They grow with their content where the browser supports `field-sizing: content`.

@@ -41,8 +41,13 @@ export function installValidation() {
   live.id = "field-refusal";
   let current: Field | undefined;
   let caption: HTMLElement | undefined;
+  // Watches only while a refusal is shown: a field that is unmounted without an input event
+  // (cancel, Escape, navigation) would otherwise leave the alert and its marks behind.
+  let watcher: MutationObserver | undefined;
 
   function clear() {
+    watcher?.disconnect();
+    watcher = undefined;
     if (current) {
       delete current.dataset.refusal;
       current.removeAttribute("aria-errormessage");
@@ -56,6 +61,7 @@ export function installValidation() {
   }
 
   function invalid(event: Event) {
+    if (current && !current.isConnected) clear();
     const field = event.target;
     if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
       || field.form?.noValidate || field.matches(".ui-date-carrier") || event.defaultPrevented) return;
@@ -71,11 +77,13 @@ export function installValidation() {
     caption.dataset.fieldError = message;
     document.body.append(live);
     live.textContent = message;
+    watcher = new MutationObserver(() => { if (current && !current.isConnected) clear(); });
+    watcher.observe(document.body, { childList: true, subtree: true });
     field.focus();
   }
 
   function edited(event: Event) {
-    if (current && (event.target === current || event.target === current.form || current.validity.valid)) clear();
+    if (current && (!current.isConnected || event.target === current || event.target === current.form || current.validity.valid)) clear();
   }
   document.addEventListener("invalid", invalid, true);
   document.addEventListener("input", edited, true);

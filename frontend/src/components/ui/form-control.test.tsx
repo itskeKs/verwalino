@@ -76,3 +76,54 @@ it.each([["0", "ab 0,01"], ["2", "bis 1,99"], ["0.015", "0,01"]])("formats numer
     expect(field.dataset.refusal).toContain(message);
   } finally { remove(); }
 });
+
+it("drops the refusal region and the field marks as soon as the refused field is unmounted", async () => {
+  const remove = installValidation();
+  try {
+    const view = render(<form><label>Titel<input required /></label></form>);
+    const field = screen.getByRole("textbox");
+    const caption = field.parentElement!;
+    fireEvent.invalid(field);
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte füllen Sie dieses Feld aus.");
+    // Cancelling a dialog or form unmounts the field without any later input event.
+    view.unmount();
+    await Promise.resolve();
+    expect(document.querySelector("[role=alert]")).toBeNull();
+    expect(field).not.toHaveAttribute("data-refusal");
+    expect(field).not.toHaveAttribute("aria-errormessage");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(caption).not.toHaveAttribute("data-field-error");
+  } finally { remove(); }
+});
+
+it("keeps only the region of a field refused after the first one was unmounted", async () => {
+  const remove = installValidation();
+  try {
+    const first = render(<form><input required aria-label="Alt" /></form>);
+    fireEvent.invalid(screen.getByLabelText("Alt"));
+    first.unmount();
+    const second = render(<form><input required type="email" aria-label="Neu" defaultValue="x" /></form>);
+    // The observer has not run yet: the stale region must not survive a new refusal either.
+    fireEvent.invalid(screen.getByLabelText("Neu"));
+    await Promise.resolve();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte geben Sie eine gültige E-Mail-Adresse ein.");
+    expect(screen.getByLabelText("Neu")).toHaveFocus();
+    second.unmount();
+    await Promise.resolve();
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  } finally { remove(); }
+});
+
+it("drops a stale region when a later refusal is left to another field", () => {
+  const remove = installValidation();
+  const host = document.body.appendChild(document.createElement("div"));
+  try {
+    host.innerHTML = '<form id="a"><input required aria-label="Alt"></form><form id="b" novalidate><input required aria-label="Frei"></form>';
+    fireEvent.invalid(host.querySelector("#a input")!);
+    expect(document.querySelector("[role=alert]")).not.toBeNull();
+    host.querySelector("#a")!.remove();
+    expect(fireEvent.invalid(host.querySelector("#b input")!)).toBe(true);
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  } finally { remove(); host.remove(); }
+});

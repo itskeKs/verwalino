@@ -702,6 +702,18 @@ summary:where(main details > summary) { justify-content: space-between; list-sty
   font: 400 1rem/1.5 var(--sans);
   overflow-wrap: anywhere;
 }
+/* A refused choice keeps its box and text in the first row; the message gets its own line below. */
+:where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"])) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(32px, auto) auto;
+  row-gap: 0;
+}
+:where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"]))::after {
+  grid-column: 1 / -1;
+  margin-block-start: 0;
+  padding-block-start: 4px;
+}
 
 /* Select captions opt in at a field, row, or shared grid. Keep the 6px focus ring clear. */
 .select-caption-stack,

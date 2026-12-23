@@ -295,7 +295,7 @@ async def preview_candidates(browser_world):
     for index, person in enumerate(browser_world.world.data["people"]):
         row = batch.get_by_role("row").filter(has_text=person.name)
         await expect(row.get_by_role("checkbox")).not_to_be_checked()
-        await expect(row.get_by_role("cell").nth(2)).to_have_text("850,00 €")
+        await expect(row.get_by_role("cell").nth(3)).to_have_text("850,00 €")
         await expect(row).to_contain_text("6,23 €")
     await expect(button(batch, "Auswahl bestätigen")).to_be_disabled()
 

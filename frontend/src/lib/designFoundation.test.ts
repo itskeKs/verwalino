@@ -128,6 +128,16 @@ it("keeps fields and actions at one height in taller tracks", () => {
   expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
 });
 
+it("puts the message of a refused choice on its own line below the checkbox row", () => {
+  const row = ':where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"]))';
+  const box = declarationsFor(row);
+  // A no-wrap flex row would squeeze the message beside the text.
+  expect([box.get("display"), box.get("grid-template-columns"), box.get("row-gap")]).toEqual(["grid", "auto minmax(0, 1fr)", "0"]);
+  expect(box.get("grid-template-rows")).toBe("minmax(32px, auto) auto");
+  expect(declarationsFor(row + "::after").get("grid-column")).toBe("1 / -1");
+  expect(declarationsFor("[data-field-error]::after").get("flex-basis")).toBe("100%");
+});
+
 it("reserves icon space and leaves structural links to their components", () => {
   expect.soft(declarationsFor("a:not([class])").has("text-decoration")).toBe(false);
   expect(styles["../index.css"]).toContain("padding-inline-start: var(--field-text-start, 12px)");
