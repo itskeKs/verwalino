@@ -182,7 +182,7 @@ async def open_lease_picker(browser_world):
 
 async def check_review_layout(page):
     problems = await page.locator("main").evaluate("""main => [...main.querySelectorAll('*')]
-        .filter(el => !el.matches('.ui-select-carrier') || getComputedStyle(el).visibility !== 'hidden')
+        .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 ||

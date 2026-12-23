@@ -1322,7 +1322,8 @@ einem Eigentümer.”
 
 All date inputs use `DateField` for a calendar date and `DateTimeField` for a
 local date and time. The labelled textbox receives the focus ref.
-Use the same opt-in stacked captions as the shared select, with an 8 px gap.
+Use the surrounding form's caption layout, including the shared select's
+opt-in stacked captions with an 8 px gap.
 Inline captions keep their fields in the text flow, and stacked captions and
 block-styled fields keep their block layout. Pass `inputClassName` in kit dialogs.
 The calendar icon sits at the text inset and fills the end of the field, with a

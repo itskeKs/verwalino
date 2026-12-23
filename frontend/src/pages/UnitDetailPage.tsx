@@ -839,7 +839,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
           einen Korrektur-Wirtschaftsplan angelegt und finalisiert haben.
         </DialogDescription>
         <form onSubmit={submit} noValidate>
-          <label className="select-caption-stack">Eigentum ab<DateField className={inputClassName} required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
+          <label>Eigentum ab<DateField className={inputClassName} required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
           <label>MEA-Anteil<Input type="text" inputMode="decimal" value={share} disabled={saving} onChange={event => setShare(event.target.value)} /></label>
           {error && <p role="alert" className="error-text">{error}</p>}
           <div className="form-actions">
@@ -1113,7 +1113,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         <form onSubmit={event => { void submitIndex(event); }} noValidate>
           <label>VPI alt<Input inputMode="decimal" value={indexInput.old_index} disabled={saving} onChange={event => changeIndexInput("old_index", event.target.value)} /></label>
           <label>VPI neu<Input inputMode="decimal" value={indexInput.new_index} disabled={saving} onChange={event => changeIndexInput("new_index", event.target.value)} /></label>
-          <label className="select-caption-stack">Zugang der Erklärung<DateField className={inputClassName} value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
+          <label>Zugang der Erklärung<DateField className={inputClassName} value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
           {indexPreview && <div role="status" aria-label="Indexmietvorschau">
             <p>Bisherige Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.previous_base_rent))} (seit {formatDate(indexPreview.previous_valid_from)})</p>
             <p>Neue Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.base_rent))}</p>

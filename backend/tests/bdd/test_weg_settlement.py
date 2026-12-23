@@ -505,7 +505,7 @@ async def assert_weg_review_layout(page, width):
     await assert_statement_badge(page)
     assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     overflow = await page.locator('main').evaluate("""main => [...main.querySelectorAll('*')]
-        .filter(el => !el.matches('.ui-select-carrier') || getComputedStyle(el).visibility !== 'hidden')
+        .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
