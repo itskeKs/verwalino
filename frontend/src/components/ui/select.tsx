@@ -374,7 +374,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           choose(option.index);
         }
       }}>
-      <span>{option.label}</span><Check size="1em" aria-hidden="true" />
+      <span>{option.label}</span>{enabled.length > 0 && <Check size="1em" aria-hidden="true" />}
     </span>;
   }
 

@@ -941,3 +941,9 @@ describe("shared select", () => {
     expect(field()).toHaveFocus();
   });
 });
+
+it("omits the check mark when only an unavailable placeholder remains", () => {
+  render(<Select aria-label="Haus" value=""><option disabled value="">Keine Objekte</option></Select>);
+  key("ArrowDown");
+  expect(screen.getByRole("option").querySelector("svg")).toBeNull();
+});

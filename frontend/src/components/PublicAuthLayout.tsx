@@ -1,5 +1,4 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { House } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader } from "./ui/card";
 import "./PublicAuthLayout.css";
 
@@ -12,10 +11,7 @@ export function PublicAuthLayout({ title, description, children }: {
     <main className="public-auth" aria-labelledby="public-auth-title">
       <div className="public-auth-layout">
         <header className="public-auth-brand">
-          <div className="public-auth-wordmark">
-            <span className="public-auth-mark"><House aria-hidden="true" /></span>
-            <span>verwalino</span>
-          </div>
+          <div className="public-auth-wordmark">Verwalino</div>
           <div className="public-auth-context">
             <p>Immobilienverwaltung</p>
             <p>Mietverwaltung · WEG · Sondereigentum</p>

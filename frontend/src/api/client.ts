@@ -11,6 +11,10 @@ export class ApiError extends Error {
   /** Structured error body (FastAPI `detail` object), when the API sent one. */
   payload?: unknown;
 
+  override toString() {
+    return this.message;
+  }
+
   constructor(status: number, message: string, code?: string, technicalDetails?: string, payload?: unknown) {
     super(message);
     this.name = "ApiError";
@@ -99,6 +103,9 @@ async function request<T>(
       "Content-Type": "application/json",
       ...options.headers,
     },
+  }).catch((error: unknown) => {
+    if (options.signal?.aborted || (typeof error === "object" && error !== null && "name" in error && error.name === "AbortError")) throw error;
+    throw new ApiError(0, "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   });
 
   if (!res.ok) throw await responseError(res);

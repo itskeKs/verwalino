@@ -204,7 +204,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
   '../components/PublicAuthLayout.css | .public-auth-message:focus': {
     reason: 'Show the focused feedback message even after a pointer submission.',
-    declarations: { outline: '2px solid hsl(var(--ring))', 'outline-offset': '3px' },
+    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '3px' },
   },
 };
 
