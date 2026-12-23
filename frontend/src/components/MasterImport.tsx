@@ -184,7 +184,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         <ul>{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {row.field}: {row.message}</li>)}</ul>
         <p>Bitte die CSV-Datei korrigieren und erneut auswählen. Import ist bei Zeilenfehlern gesperrt.</p>
       </section> : preview.rows.length > 0 ? <>
-        <label style={{ display: "flex", gap: "0.5rem", margin: "1rem 0" }}>
+        <label>
           <input type="checkbox" checked={confirmed} disabled={busy === "apply"} onChange={event => setConfirmed(event.target.checked)} />
           <span>Ich bestätige, dass die geprüften CSV-Zeilen als neue Stammdaten importiert werden sollen.</span>
         </label>

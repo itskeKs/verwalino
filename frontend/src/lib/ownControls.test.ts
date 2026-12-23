@@ -43,7 +43,9 @@ it("keeps file selection, suggestions and choice sizing in shared controls", () 
         const sized = choiceSizing.test(props.get("className") ?? "")
           || /width|height|size|margin|flexShrink/i.test(props.get("style") ?? "")
           || props.has("width") || props.has("height");
-        if (node.tagName.getText(source) === "datalist" || (choice && (sized || !ancestor)) || unfilled
+        // The shared choice label owns display, gap and spacing: a `style` on it is a local copy.
+        const styled = choice && ancestor && attrs(ancestor as ts.JsxElement).has("style");
+        if (node.tagName.getText(source) === "datalist" || (choice && (sized || !ancestor)) || unfilled || styled
           || (type === "file" && path !== "../components/ui/file-field.tsx")) {
           violations.push(path + ":" + (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1));
         }

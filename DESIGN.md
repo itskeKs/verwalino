@@ -1079,7 +1079,8 @@ indicators remain visible without horizontal page scrolling.
 
 A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
 control. In payment reconciliation, Hausgeld booking and the dunning batch the label
-(`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell.
+(`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
+and starts its box at the 12 px inset of the header and cell text.
 The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
@@ -1092,7 +1093,7 @@ keeps its own disclosure icons.
 Number inputs keep their numeric constraints and keyboard behavior without spin
 buttons. Search inputs omit the browser clear button. „Zählertyp“ accepts free
 text and offers „HEIZUNG“ and „WARMWASSER“ in the shared select popup style.
-A click, typing and Down open the suggestions, arrow keys move the highlight, Enter
+A click, typing, Down and Up open the suggestions, arrow keys move the highlight, Enter
 accepts it and Escape closes the list without changing the value.
 
 Textareas use the field typography, square corners and 6 px stacked caption gap.
@@ -1101,7 +1102,8 @@ Otherwise they retain their row height and scroll internally. Neither mode has a
 
 The document captures invalid events, cancels browser bubbles and focuses the
 first invalid field. A German message at the field is announced through one
-alert region present only during a refusal. Editing the field removes it. Select and calendar carriers
+alert region present only during a refusal. Editing the field removes it, and so does the field
+leaving the page (a closed form, a replaced view or a changed route). Select and calendar carriers
 keep their own feedback, as do forms with `noValidate`. Missing values show
 „Bitte füllen Sie dieses Feld aus.“, malformed email addresses show „Bitte geben
 Sie eine gültige E-Mail-Adresse ein.“ and nonnumeric input shows „Bitte eine Zahl

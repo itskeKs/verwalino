@@ -669,11 +669,13 @@ label :is([type="checkbox"], [type="radio"]):focus-visible { outline: none; }
   position: relative;
   min-width: 44px;
 }
+/* The label fills the cell; its padding puts the box at the cell's text inset (12px). */
 .choice-cell {
   position: absolute;
   inset: 0;
   height: auto;
-  justify-content: center;
+  justify-content: flex-start;
+  padding-inline: 12px;
 }
 
 summary:where(main details > summary) { justify-content: space-between; list-style: none; padding-inline: 12px; }
