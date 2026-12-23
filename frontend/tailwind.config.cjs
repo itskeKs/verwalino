@@ -2,6 +2,10 @@
 module.exports = {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
+    // Preserve the 4px spacing scale independently of the 15px type root.
+    spacing: Object.fromEntries(Object.entries(require("tailwindcss/defaultTheme").spacing).map(
+      ([key, value]) => [key, value.endsWith("rem") ? parseFloat(value) * 16 + "px" : value],
+    )),
     borderRadius: {
       none: "0", sm: "0", DEFAULT: "0", md: "0", lg: "0", xl: "0", "2xl": "0", "3xl": "0", full: "0",
     },

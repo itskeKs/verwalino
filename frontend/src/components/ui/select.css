@@ -75,8 +75,8 @@ td > .ui-select {
 
 /* A refused submit moves focus here by script, which browsers do not treat as keyboard focus. */
 .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus {
-  outline: 3px solid hsl(var(--ring));
-  outline-offset: 2px;
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
 }
 
 .ui-select-list {

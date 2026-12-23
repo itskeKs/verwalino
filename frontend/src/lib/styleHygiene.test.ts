@@ -174,7 +174,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Draw inside scrollable navigation links to avoid clipping.',
     declarations: { 'outline-offset': '-3px' },
   },
-  '../index.css | :where(.btn, button:not(:where(.ui-select-trigger)), .app-topbar a):focus-visible': {
+  '../index.css | :where(.btn, button, .app-topbar a, input:not([type=checkbox],[type=radio],[type=hidden]), textarea):focus-visible': {
     reason: 'Keep the ring inside adjoining buttons and rows, using their contrasting text colour.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },
   },
@@ -184,7 +184,7 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
   },
   '../components/ui/select.css | .ui-select > button.ui-select-trigger[aria-invalid="true"]:focus': {
     reason: 'A refused submit focuses the field by script; the shared ring must show without keyboard modality.',
-    declarations: { outline: '3px solid hsl(var(--ring))', 'outline-offset': '2px' },
+    declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
   '../components/ui/date-field.css | .ui-date-day:focus-visible': {
     reason: 'Draw inside calendar cells without clipping or crossing an adjacent day.',
