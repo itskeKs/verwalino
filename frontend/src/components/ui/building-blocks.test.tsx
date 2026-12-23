@@ -27,6 +27,11 @@ it("labels new rows from headings, respecting spans, overrides and actions", asy
   expect(screen.getAllByText("Aktion", { selector: "td" })[0]).toHaveAttribute("data-label", "");
 });
 
+it("stacks only a wide table up to 1024 px", () => {
+  const { container } = render(<><DataTable wide><tbody><tr><td>A</td></tr></tbody></DataTable><DataTable><tbody><tr><td>B</td></tr></tbody></DataTable></>);
+  expect([...container.querySelectorAll(".table-wrap")].map(wrap => wrap.classList.contains("table-wrap--wide"))).toEqual([true, false]);
+});
+
 it("resolves destructive confirmation on cancel, Escape and acceptance", async () => {
   const result = vi.fn();
   function Trigger() {

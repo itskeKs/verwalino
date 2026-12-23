@@ -754,7 +754,7 @@ export function DunningNoticesPage() {
         <p className="empty-hint">Keine Mahnungen vorhanden.</p>
       ) : (
         <div className="card">
-          <DataTable>
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Datum</th>
@@ -773,7 +773,7 @@ export function DunningNoticesPage() {
                 <tr key={n.id}>
                   <td>{formatDate(n.issue_date)}</td>
                   <td>{getRecipientName(n)}</td>
-                  <td style={{ fontSize: "14px" }}>{getRecipientType(n)}</td>
+                  <td>{getRecipientType(n)}</td>
                   <td>
                     Stufe {n.level}
                     <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
@@ -786,8 +786,8 @@ export function DunningNoticesPage() {
                   <td className="numeric">
                     {formatMoney(centsFromDecimal(n.fee_amount))}
                   </td>
-                  <td className="numeric" style={{ fontWeight: 600 }}>
-                    {formatMoney(centsFromDecimal(n.total_amount))}
+                  <td className="numeric">
+                    <span className="font-semibold">{formatMoney(centsFromDecimal(n.total_amount))}</span>
                   </td>
                   <td>
                     <span className={`badge ${STATUS_CSS[n.status] ?? ""}`}>

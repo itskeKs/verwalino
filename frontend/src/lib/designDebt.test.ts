@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}"],
   { eager: true, import: "default", query: "?raw" });
 type Counts = Record<string, number>;
-const groups = import.meta.glob<{ sites: Record<string, Counts>; tableRules?: Record<string, string[]> }>("./design-debt/p[1-6].json",
+// A site may carry a `reason` that says what remains to be done where the counts alone mislead.
+const groups = import.meta.glob<{ sites: Record<string, Counts & { reason?: string }>; tableRules?: Record<string, string[]> }>("./design-debt/p[1-6].json",
   { eager: true, import: "default" });
 
 const lines = {
@@ -37,8 +38,9 @@ it("matches every outstanding occurrence to exactly one screen group", () => {
   const expected: Record<string, Counts> = {};
   expect(Object.keys(groups)).toHaveLength(6);
   for (const group of Object.values(groups)) {
-    for (const [file, debt] of Object.entries(group.sites ?? {})) {
+    for (const [file, { reason, ...debt }] of Object.entries(group.sites ?? {})) {
       expect(expected[file], file).toBeUndefined();
+      if (reason !== undefined) expect(reason, file).toMatch(/\S/);
       expected[file] = debt;
     }
   }

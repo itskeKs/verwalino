@@ -32,6 +32,10 @@ export function managementLabel(value: string) {
   return Object.hasOwn(managementLabels, value) ? managementLabels[value as ManagementType] : "Unbekannte Verwaltungsart";
 }
 
+export function usageLabel(value: string) {
+  return Object.hasOwn(usageLabels, value) ? usageLabels[value as UsageType] : "Unbekannte Nutzungsart";
+}
+
 export function originLabel(value: string) {
   return Object.hasOwn(originLabels, value) ? originLabels[value] : "Unbekannte Quelle";
 }

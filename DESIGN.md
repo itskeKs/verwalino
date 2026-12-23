@@ -1353,8 +1353,9 @@ The result uses `role="status"` and a warning Notice headed „Hinweis“ with o
 `RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
 On the expected account, the action follows its usual success flow.
 
-The booking result shows the shared Notice with a simulated booking response on the test database.
-The historical payment form and bank assignment captures predate the shared Notice. They use a synthetic lease with a 1,500.00 EUR deposit and a current account. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
+The captures predate the shared Notice and show the earlier amber „Hinweis“ badge. They use a
+synthetic lease with a 1,500.00 EUR deposit and a current account on the shared test database. The
+split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
 
 | Screen | 1280 px | 360 px |
 | --- | --- | --- |
@@ -2239,13 +2240,19 @@ imports and on a design token nothing reads.
   inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
   align right on desktop, then align to the start when stacked. The row tint covers the
   full row on hover, focus within and press. Cells retain 12 px of horizontal padding.
+  Every stacked cell has the same distance between label and value: a link keeps its 44 px
+  target without growing its cell. A cell with a blank heading holds the row's actions, and each
+  button fills the row. An empty cell without a label disappears. Headings and button labels
+  never break inside a word; values may. A table whose columns do not fit before 1024 px
+  (`<DataTable wide>`: the reminder and unit lists) stacks below 1024 px instead of 900 px.
+  Never put a `style` attribute or a text utility class on a cell: it would change the value
+  but not the generated label, so format inside the cell with a `span`.
   Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
   reminder breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
   `lib/design-debt/p*.json` files until their screen groups switch.
-- **Status badges.** Keep tones with the domain. Use `lib/domainLabels.ts` for shared display
-  names and `formatDecimal` for quantities with German separators and the original precision.
-  The full property list uses German numeric collation. The paged property and accounting
-  scope selectors retain server ordering across pages pending a backend change.
+- **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
+  shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
+  (German separators, original precision).
   Heute groups records under “Überfällig” and “Fällig”. A positive overdue-open-item count
   appears under “Überfällig” and uses the destructive “Überfällig” badge in the Fristenmonitor.
   Mandate types in `MandatePage.tsx`
@@ -2292,7 +2299,9 @@ imports and on a design token nothing reads.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
-  searches, errors as `role="alert"`, "Weitere laden" for more pages.
+  searches, errors as `role="alert"`, "Weitere laden" for more pages. The full property list
+  uses German numeric collation; the paged property and accounting scope selectors retain server
+  ordering across pages pending a backend change.
 - **Upload.** Native `<input type="file">` (the browser's own button text is visible) in a `.form-grid`
   form: `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
   preview table and row errors), the mandate upload in `MandateDetailPage.tsx`. These forms have no drag
@@ -2314,14 +2323,8 @@ An empty list reads „Keine Personen vorhanden.“ and a search miss reads „K
 diese Suche gefunden.“ An optional action follows the empty sentence. Retrying preserves
 the search. The older page-specific states below remain during conversion.
 
-The following examples use synthetic data. The notice gallery shows all four tones together.
-
-| Shared state | Desktop | Phone |
-| --- | --- | --- |
-| Dispatch history | [1280 px](docs/assets/design/building-blocks/history-1280.png) | [360 px](docs/assets/design/building-blocks/history-360.png) |
-| Dispatch confirmation | [1280 px](docs/assets/design/building-blocks/confirm-1280.png) | [360 px](docs/assets/design/building-blocks/confirm-360.png) |
-| Notice tones | [1280 px](docs/assets/design/building-blocks/notices-1280.png) | [360 px](docs/assets/design/building-blocks/notices-360.png) |
-| People search offline | [1280 px](docs/assets/design/building-blocks/error-1280.png) | [360 px](docs/assets/design/building-blocks/error-360.png) |
+Captures of the shared states (dispatch history, dispatch confirmation, the four notice tones and
+the offline people search) are taken once at the full walk of #1401, not per change.
 
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
@@ -2370,7 +2373,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
-| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
+| Confirm | `useConfirm` (`ui/confirm-dialog.tsx`) | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
 "everything OK" when there is nothing to report. Unavailable data shows `—` or "Nicht verfügbar", not zero.

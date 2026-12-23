@@ -144,7 +144,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         state={{
           loading: loading && !persons.length,
           error: page.error,
-          retry: page.nextCursor ? page.loadMore : page.reload,
+          retry: page.retry,
           empty: persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden.",
         }} />
       {error && <p className="error-text">{error}</p>}

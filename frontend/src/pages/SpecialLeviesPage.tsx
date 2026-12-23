@@ -8,6 +8,7 @@ import type { SpecialLevy, Property, Unit, OwnerProfile, Person } from "../api/t
 import { useAuth } from "../auth/useAuth";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
+import { formatMeaNumber } from "../lib/mea";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 
 function validDate(value: string): boolean {
@@ -248,7 +249,7 @@ export default function SpecialLeviesPage() {
       <h2>Sonderumlage · {formatMoney(centsFromDecimal(row.amount))}</h2><p>Fällig am {formatDate(row.due_date)}</p>
       {resolutionLink(row)}
       <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th>Anteil</th></tr></thead>
-        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{item.mea}</td><td>{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
+        <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{formatMeaNumber(item.mea)}</td><td>{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
       </table></div>
     </section>)}
   </div>;

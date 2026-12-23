@@ -31,7 +31,7 @@ import type {
   OwnerProfile,
   Person,
 } from "../api/types";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../lib/format";
 import { api, ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -521,8 +521,8 @@ export function DunningNoticeDetailPage() {
             {notice.interest_snapshot.premium_rule === "unit_usage" && <p>{premiumRule(notice.interest_snapshot.premium)}</p>}
           </>
           : <>
-            <p>Basiszinssatz: {notice.interest_snapshot.base_interest_rate} %</p>
-            <p>Jahreszinssatz: {notice.interest_snapshot.annual_rate} % (Basiszinssatz + 5 Prozentpunkte)</p>
+            <p>Basiszinssatz: {formatDecimal(notice.interest_snapshot.base_interest_rate)} %</p>
+            <p>Jahreszinssatz: {formatDecimal(notice.interest_snapshot.annual_rate)} % (Basiszinssatz + 5 Prozentpunkte)</p>
           </>}
         <p>Stichtag: <span>{formatDate(notice.interest_snapshot.reference_date)}</span></p>
         <p className="muted">Gespeicherte Werte dieser Mahnung; keine Neuberechnung mit heutigen Zinssätzen.</p>
@@ -576,31 +576,22 @@ export function DunningNoticeDetailPage() {
                   const hasOpenAmount = /[1-9]/.test(item.open_amount);
                   return (
                     <tr key={idx}>
-                      <td
-                        className="numeric"
-                        style={{
-                          fontFamily: "var(--mono)",
-                          fontWeight: 600,
-                          color: !hasOpenAmount ? undefined : item.open_amount.startsWith("-") ? "#2e7d32" : "#b71c1c",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.open_amount))}
+                      <td className="numeric">
+                        <span
+                          style={{
+                            fontFamily: "var(--mono)",
+                            fontWeight: 600,
+                            color: !hasOpenAmount ? undefined : item.open_amount.startsWith("-") ? "#2e7d32" : "#b71c1c",
+                          }}
+                        >
+                          {formatMoney(centsFromDecimal(item.open_amount))}
+                        </span>
                       </td>
-                      <td
-                        className="numeric"
-                        style={{
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.soll))}
+                      <td className="numeric">
+                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.soll))}</span>
                       </td>
-                      <td
-                        className="numeric"
-                        style={{
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.ist))}
+                      <td className="numeric">
+                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td>
                         {item.period_year

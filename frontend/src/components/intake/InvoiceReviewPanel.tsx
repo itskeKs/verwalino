@@ -1,6 +1,6 @@
 import { DateField } from "../ui/date-field";
 import { Select } from "../ui/select";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../../lib/format";
+import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ContextDecisionPanel } from './ContextDecisionPanel';
 import { DuplicateComparisonPanel } from './DuplicateComparisonPanel';
@@ -95,7 +95,7 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
       {history.items.map((review, index) => <details key={review.id} open={index === 0} className="min-w-0 space-y-2">
         <summary className="cursor-pointer">Menschlicher Prüfstand · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary>
         <p className="break-words">{review.seller_name} · {review.document_number} · {review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'}</p>
-        <p>Brutto: {formatMoney(centsFromDecimal(review.gross_amount))} · Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate === null ? 'unbekannt' : review.vat_rate + ' %'}</p>
+        <p>Brutto: {formatMoney(centsFromDecimal(review.gross_amount))} · Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate === null ? 'unbekannt' : formatDecimal(review.vat_rate) + ' %'}</p>
         <p>Rechnungsdatum: {formatDate(review.invoice_date)} · Leistungszeitraum: {formatDate(review.service_period_from)} bis {formatDate(review.service_period_to)}</p>
         <p className="break-words">{review.reason}</p>
         {review.assignment_state === 'blocked' && <p>Der zugrunde liegende Zuordnungsvorschlag bleibt gesperrt.</p>}

@@ -1,4 +1,4 @@
-import { managementLabel, usageLabels } from "../lib/domainLabels";
+import { managementLabel, usageLabel, usageLabels } from "../lib/domainLabels";
 import { formatDecimal } from "../lib/format";
 import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
@@ -433,7 +433,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <p className="empty-hint">Keine Einheiten vorhanden.</p>
       ) : (
         <div className="card">
-          <DataTable>
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Nr.</th>
@@ -455,7 +455,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                     </Link>
                   </td>
                   <td>{u.location || "—"}</td>
-                  <td>{usageLabels[u.usage_type]}</td>
+                  <td>{usageLabel(u.usage_type)}</td>
                   <td className="numeric">{formatDecimal(u.area)}</td>
                   <td className="numeric">{formatDecimal(u.heated_area)}</td>
                   <td>{u.building_part || "—"}</td>

@@ -1,4 +1,4 @@
-import { usageLabels } from "../lib/domainLabels";
+import { usageLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -369,7 +369,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <tbody>
             <tr><td>Nummer</td><td>{unit.number}</td></tr>
             <tr><td>Lage</td><td>{unit.location || "—"}</td></tr>
-            <tr><td>Nutzungsart</td><td>{usageLabels[unit.usage_type]}</td></tr>
+            <tr><td>Nutzungsart</td><td>{usageLabel(unit.usage_type)}</td></tr>
             <tr><td>Gebäudeteil</td><td>{unit.building_part || "—"}</td></tr>
             <tr><td>Fläche</td><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
             <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>

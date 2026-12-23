@@ -77,6 +77,7 @@ import { useAuth } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { fromDbDistributionKey } from "../lib/costVocabulary";
+import { formatMeaFraction } from "../lib/mea";
 import {
   needsExternalInput,
   needsManualInput,
@@ -504,15 +505,14 @@ function SettlementDetail({ runId }: { runId?: string }) {
     return categoryLabel(cat);
   }
 
-  function costLabels(id: string) {
+  function costLabel(id: string) {
     const entry = costEntries.find((e) => e.id === id);
-    if (!entry) return { structured: "Kostenposition", joint: "Kostenposition" };
+    if (!entry) return "Kostenposition";
     const cat = categories.find((c) => c.id === entry.cost_category_id);
     const name = cat?.label ?? (entry.document_number || "Kostenposition");
     const version = entry.counted_entry_id && entry.counted_entry_id !== id ? " (bisher)"
       : costEntries.some(other => other.id !== id && other.counted_entry_id === id) ? " (korrigiert)" : "";
-    const joint = name + version;
-    return { joint, structured: joint };
+    return name + version;
   }
 
   /** The external and manual amounts that were entered, as decimals; `amounts.refusal` names the first one that is no amount. */
@@ -520,9 +520,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
     const entered = (id: string) => !heatingConfigs.some(config => config.cost_entry_id === id);
     return {
       external_amounts: externalAmounts.filter((e) => e.tenant_amount !== "" && entered(e.cost_entry_id))
-        .map(e => ({ ...e, tenant_amount: amounts.required(costLabels(e.cost_entry_id).structured, e.tenant_amount) })),
+        .map(e => ({ ...e, tenant_amount: amounts.required(costLabel(e.cost_entry_id), e.tenant_amount) })),
       manual_amounts: manualAmounts.filter((m) => m.amount !== "" && entered(m.cost_entry_id))
-        .map(m => ({ ...m, amount: amounts.required(costLabels(m.cost_entry_id).structured, m.amount) })),
+        .map(m => ({ ...m, amount: amounts.required(costLabel(m.cost_entry_id), m.amount) })),
     };
   }
 
@@ -803,7 +803,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                     <td data-label="Anteilsbasis" style={{ fontFamily: "var(--mono)" }}>
                       {ln.distribution_base_share != null &&
                       ln.distribution_base_total != null
-                        ? `${ln.distribution_base_share} / ${ln.distribution_base_total}`
+                        ? formatMeaFraction(ln.distribution_base_share, ln.distribution_base_total)
                         : "—"}
                     </td>
                     <td data-label="Zeitanteil" style={{ fontFamily: "var(--mono)" }}>
@@ -903,7 +903,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             <div className="form-grid">
               {visibleExternals.map((ext, idx) => (
                 <label key={`ext-${idx}`}>
-                  {costLabels(ext.cost_entry_id).structured}
+                  {costLabel(ext.cost_entry_id)}
                   <input
                     type="text"
                     inputMode="decimal"
@@ -927,7 +927,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             <div className="form-grid">
               {manualAmounts.map((man, idx) => (
                 <label key={`man-${idx}`}>
-                  {costLabels(man.cost_entry_id).structured}
+                  {costLabel(man.cost_entry_id)}
                   <input
                     type="text"
                     inputMode="decimal"
@@ -1341,7 +1341,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
               Finalisieren
             </button>
             {run.run_type === "BK_MIETER" && <SettlementCorrectionGroup key={run.id} run={run} disabled={actionLoading || deleting || consumptionBlocked || heatingBlocked}
-              label={correctionLabel} leases={leases} costs={costEntries} costLabel={id => costLabels(id).joint} notice={FINALIZATION_NOTICE}
+              label={correctionLabel} leases={leases} costs={costEntries} costLabel={id => costLabel(id)} notice={FINALIZATION_NOTICE}
               manual={manualAmounts} external={externalAmounts} onSuccess={items => { clearActionError(); setCorrected(items); reload(); }} />}
             {canDelete && (
               <button className="btn btn--danger" onClick={handleDelete} disabled={actionLoading || deleting}>

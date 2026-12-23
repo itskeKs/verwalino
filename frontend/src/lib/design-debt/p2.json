@@ -38,7 +38,8 @@
     },
     "components/SepaExport.tsx": {
       "tables": 1,
-      "months": 1
+      "months": 1,
+      "reason": "The picker already shows month names from a local list. What remains: use the shared MonthSelect once it offers the explicit empty choice „Bitte ausdrücklich wählen“ and the caption-row layout of this form."
     },
     "pages/BankAccountsPage.tsx": {
       "tables": 1,
