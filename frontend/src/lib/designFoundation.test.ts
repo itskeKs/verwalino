@@ -196,7 +196,7 @@ it("keeps structural defaults weak and the text floor global", () => {
           !/\.theme-mini-/.test(rule.selector)) issues.push(key);
     });
     if (file === "../index.css") for (const selector of rule.selectors) {
-      if (/^:where\(.*\)(?:::?[\w-]+)?$|\.select-caption-|^\.theme-option:has/.test(selector)) continue;
+      if (/^:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
       const nodes = parseSelector().astSync(selector).first.nodes;
       if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
         issues.push(selector);

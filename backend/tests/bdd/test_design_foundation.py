@@ -21,7 +21,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("stretch", '<main><style>button {width:980px}</style><button>Ändern</button></main>'),
     ("stretch", '<main><style>button {height:90px}</style><button>Ändern</button></main>'),
     ("fits", '<main><button style="width:25px;white-space:nowrap">Long label</button></main>'),
-    ("equal", '<main style="display:flex"><button>One</button><button style="height:60px">Two</button></main>'),
+    ("equal", '<main style="display:flex;align-items:start"><button>One</button><button style="height:60px">Two</button></main>'),
     ("height", '<main><style>button {height:32px}</style><button>OK</button></main>'),
     ("dialog", '<div role="dialog">Title</div>'),
     ("apierror", '<p>ApiError: failure</p>'),

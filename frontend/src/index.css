@@ -498,7 +498,7 @@ label, legend, .search-choice :is(label, legend) {
   font-weight: 600;
   color: hsl(var(--foreground));
 }
-label:where(:not(.select-caption-row)):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)) {
+:where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date))) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -573,13 +573,14 @@ label.select-caption-stack, label.select-caption-row,
 .select-caption-column > button { justify-self: start; }
 @media (max-width: 899.98px) {
   .select-caption-row {
+    row-gap: 6px;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
     width: 100%;
   }
-  .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier)), button),
-  .select-caption-column > button { width: 100%; }
+  .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { width: 100%; }
+  .select-caption-row > button { margin-top: 2px; }
 }
 
 :where(.form-grid textarea) {
@@ -594,7 +595,7 @@ label.select-caption-stack, label.select-caption-row,
   padding: 0;
   min-width: 0;
 }
-.property-selector, .form-grid .property-selector { gap: 6px; }
+.property-selector, .form-grid .property-selector { gap: 8px; }
 :where(.property-selector > label), :where(.form-grid .property-selector > label) { display: grid; gap: 6px; }
 .form-full-width {
   grid-column: 1 / -1;
@@ -897,7 +898,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 }
 .dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
 .dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 6px; }
-.dialog-body { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .dialog-footer { flex: none; background: hsl(var(--background)); }
 .dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }
 .dialog-close:hover { background: hsl(var(--accent)); }
