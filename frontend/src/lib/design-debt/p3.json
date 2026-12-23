@@ -22,5 +22,15 @@
       "colours": 1,
       "aliases": 1
     }
+  },
+  "tableRules": {
+    "index.css": [
+      ":where(.pinned-actions tr > :last-child)",
+      ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",
+      ":where(.action-table td .actions)",
+      ":where(.action-table > thead)",
+      ".data-table.action-table > :where(tbody) > :where(tr) > :where(td)",
+      ":where(.action-table td[data-label])::before"
+    ]
   }
 }

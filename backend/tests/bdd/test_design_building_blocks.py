@@ -39,6 +39,10 @@ async def blocks(browser_world):
     await check("month")
     await page.get_by_role("option", name="Januar").click()
     await expect(month).to_have_text("Januar")
+    # Force an order that differs from German numeric collation on every run.
+    properties = [{**data["property"], "id": str(i), "name": name}
+                  for i, name in enumerate(["Zentrum", "Ährenweg 10", "Ährenweg 2"])]
+    await page.route("**/api/properties", lambda route: route.fulfill(json=properties))
     for path, label in [("/briefe", "Objekt *"), ("/versammlungen", "Objektfilter")]:
         await browser_world.visit(path)
         picker = page.get_by_role("combobox", name=label, exact=True)
@@ -46,11 +50,10 @@ async def blocks(browser_world):
         await picker.click()
         await page.get_by_role("listbox").wait_for()
         names = await page.locator(".ui-select-option").all_text_contents()
-        assert len(names) >= 2
-        assert await page.evaluate("""values => values.every((value, i) => !i ||
-          value.localeCompare(values[i-1], 'de', {numeric: true}) >= 0)""", names[1:])
+        assert names[1:] == ["Ährenweg 2", "Ährenweg 10", "Zentrum"]
         await check(path[1:])
         await page.keyboard.press("Escape")
+    await page.unroute("**/api/properties")
     ready = asyncio.Event()
 
     async def empty(route):
@@ -87,6 +90,10 @@ async def blocks(browser_world):
     await page.get_by_role("link", name="Wohnung 1").first.wait_for()
     await page.get_by_role("link", name="Wohnung 1").first.scroll_into_view_if_needed()
     await check("units")
+    await page.get_by_role("link", name="Wohnung 1").first.click()
+    await page.get_by_text("Fläche", exact=True).first.wait_for()
+    await expect(page.get_by_text("Fläche", exact=True).first.locator("..")).to_contain_text("70,00 m²")
+    await check("unit detail", "decimals")
     # Replay the booking response without posting a payment to the ledger.
     payment = {
         "id": "deposit", "property_id": data["property"]["id"], "bank_account_id": data["account"]["id"],
@@ -114,6 +121,26 @@ async def blocks(browser_world):
 
     await page.route("**/api/mail/dunning/*", mail)
     await browser_world.visit("/mahnungen/" + data["notice"])
+    arrears = page.get_by_role("heading", name="Rückstandsaufstellung").locator("..")
+    amounts = arrears.locator("tbody tr").first.locator("td")
+    await amounts.first.scroll_into_view_if_needed()
+    await check("arrears")
+    width = page.viewport_size["width"]
+    for i in range(3):
+        cell = amounts.nth(i)
+        await expect(cell).to_have_css("text-align", "start" if width < 900 else "right")
+        await expect(cell).to_have_css("padding-left", "12px")
+        await expect(cell).to_have_css("white-space", "nowrap")
+    if width == 1280:
+        segments = page.get_by_role("heading", name="Zinsabschnitte").locator("..")
+        await segments.locator("tbody td").first.wait_for()
+        for i in range(1, 6):
+            await expect(segments.locator("tbody tr").first.locator("td").nth(i)).to_have_css("white-space", "nowrap")
+        original = page.viewport_size
+        for size in (900, 1000, 1100):
+            await page.set_viewport_size({**original, "width": size})
+            await check(f"interest at {size}", "overflow tablefit")
+        await page.set_viewport_size(original)
     await choose(page.get_by_role("combobox", name="E-Mail-Empfänger"), person)
     send = page.get_by_role("button", name="E-Mail-Versand bestätigen")
     await send.scroll_into_view_if_needed()
@@ -129,6 +156,7 @@ async def blocks(browser_world):
     await page.mouse.up()
     await page.get_by_role("dialog").wait_for()
     await check("confirm")
+    await check("confirmation footer", "footer")
     await page.mouse.click(3, 3)
     await expect(page.get_by_role("dialog")).to_be_hidden()
     assert not sent

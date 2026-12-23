@@ -1,4 +1,4 @@
-import { managementLabels, usageLabels } from "../lib/domainLabels";
+import { managementLabel, usageLabels } from "../lib/domainLabels";
 import { formatDecimal } from "../lib/format";
 import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
@@ -260,7 +260,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         <h2>Objektdaten</h2>
         <table className="info-table">
           <tbody>
-            <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabels[property.management_type]}</span></td></tr>
+            <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></td></tr>
             <tr><td>Straße</td><td>{property.street || "—"}</td></tr>
             <tr><td>PLZ / Stadt</td><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
             <tr><td>Baujahr</td><td>{property.construction_year ?? "—"}</td></tr>
@@ -439,10 +439,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <th>Nr.</th>
                 <th>Lage</th>
                 <th>Typ</th>
-                <th>Fläche</th>
-                <th>Beh. Fl.</th>
+                <th className="numeric">Fläche</th>
+                <th className="numeric">Beh. Fl.</th>
                 <th>Gebäudeteil</th>
-                <th>MEA</th>
+                <th className="numeric">MEA</th>
                 <th></th>
               </tr>
             </thead>
@@ -456,10 +456,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   </td>
                   <td>{u.location || "—"}</td>
                   <td>{usageLabels[u.usage_type]}</td>
-                  <td>{formatDecimal(u.area)}</td>
-                  <td>{formatDecimal(u.heated_area)}</td>
+                  <td className="numeric">{formatDecimal(u.area)}</td>
+                  <td className="numeric">{formatDecimal(u.heated_area)}</td>
                   <td>{u.building_part || "—"}</td>
-                  <td>{formatLegalMea(u.mea, property)}</td>
+                  <td className="numeric">{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="actions">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
                     {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} state={listReturnState} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}

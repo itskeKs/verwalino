@@ -27,3 +27,15 @@ export function distributionLabel(value: string | null) {
 export function categoryLabel(category: { label: string } | undefined) {
   return category?.label ?? "Unbekannte Kostenart";
 }
+
+export function managementLabel(value: string) {
+  return Object.hasOwn(managementLabels, value) ? managementLabels[value as ManagementType] : "Unbekannte Verwaltungsart";
+}
+
+export function originLabel(value: string) {
+  return Object.hasOwn(originLabels, value) ? originLabels[value] : "Unbekannte Quelle";
+}
+
+export function runLabel(value: string) {
+  return Object.hasOwn(runLabels, value) ? runLabels[value] : "Unbekannter Abrechnungstyp";
+}

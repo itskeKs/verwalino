@@ -1,4 +1,4 @@
-import { originLabels, runLabels, categoryLabel } from "../lib/domainLabels";
+import { originLabel, runLabel, categoryLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
@@ -1125,7 +1125,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
           <tbody>
             <tr>
               <td>Abrechnungstyp</td>
-              <td>{runLabels[run.run_type]}</td>
+              <td>{runLabel(run.run_type)}</td>
             </tr>
             <tr>
               <td>{advanceSummaryLabel}</td>
@@ -1140,7 +1140,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                     marginLeft: "0.5rem",
                   }}
                 >
-                  ({originLabels[run.advance_payments_source]})
+                  ({originLabel(run.advance_payments_source)})
                 </span>
                 {isDraft && canWrite && !editingAdvance && (
                   <div className="actions">
@@ -1164,7 +1164,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
             </tr>
             {!singleAdvanceBlock && <tr><td>Heizkosten-Vorauszahlungen</td><td>
               <span className="settlement-money" style={{ fontFamily: "var(--mono)" }}>{run.heating_advance_payments_total != null ? formatMoney(centsFromDecimal(run.heating_advance_payments_total)) : "—"}</span>
-              <span style={{ marginLeft: "0.5rem" }}>({originLabels[run.heating_advance_payments_source]})</span>
+              <span style={{ marginLeft: "0.5rem" }}>({originLabel(run.heating_advance_payments_source)})</span>
             </td></tr>}
             {run.total_cost != null && (
               <tr>

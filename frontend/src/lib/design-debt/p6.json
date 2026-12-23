@@ -35,5 +35,41 @@
     "pages/UsersPage.tsx": {
       "tables": 2
     }
+  },
+  "tableRules": {
+    "components/ui/date-field.css": [
+      ".ui-date-calendar table",
+      ".ui-date-calendar table th",
+      ".ui-date-calendar table tbody tr:hover",
+      ".ui-date-calendar table td",
+      ".ui-date-calendar table td"
+    ],
+    "components/ui/select.css": [
+      "td > .ui-select"
+    ],
+    "index.css": [
+      ".amount, td",
+      ":where(button, .btn, .badge, th, [role=\"tab\"], nav a, summary, .app-nav-link)",
+      ".info-table",
+      ":where(.info-table td)",
+      ":where(.info-table tr:last-child td)",
+      ":where(.info-table td:first-child)",
+      ".data-table",
+      ".data-table :is(th, td)",
+      ":where(.data-table th)",
+      ":where(.data-table tbody tr:is(:hover, [aria-selected=\"true\"], [data-selected=\"true\"]))",
+      ":where(.data-table td a)",
+      ":where(.data-table td a)",
+      ":where(td .actions, td .form-actions)",
+      ":where(.pinned-actions tr > :last-child)",
+      ".data-table :is(td[data-label])",
+      ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",
+      ":where(.action-table td .actions)",
+      ":where(.action-table > thead)",
+      ".data-table.action-table > :where(tbody) > :where(tr) > :where(td)",
+      ":where(.action-table td[data-label])::before",
+      ".data-table",
+      ".paged-list .paged-table"
+    ]
   }
 }

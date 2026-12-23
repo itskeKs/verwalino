@@ -10,15 +10,21 @@ import { chooseOption } from "../../test/select";
 
 it("labels new rows from headings, respecting spans, overrides and actions", async () => {
   const view = (count: number) => <DataTable>
-    <thead><tr><th>Name</th><th>Ort</th><th>Tag</th><th /></tr></thead>
+    <thead><tr><th colSpan={2}>Kontakt</th><th>Tag</th><th rowSpan={2}>Aktion</th><th /></tr>
+      <tr><th>Name</th><th>Ort</th><th>Datum des Eintrags</th><th /></tr></thead>
     <tbody>{Array.from({ length: count }, (_, i) => <tr key={i}>
-      <td colSpan={2}>Ada</td><td data-label={i ? undefined : "Datum"}>Heute</td><td>Aktion</td>
+      <td colSpan={2}>Ada</td><td data-label={i ? undefined : "Datum"}>Heute</td><td data-label="">Aktion</td><td>Mehr</td>
     </tr>)}</tbody>
   </DataTable>;
   const { rerender } = render(view(1));
   rerender(view(2));
   await Promise.resolve();
-  expect(screen.getAllByRole("cell").map(cell => cell.dataset.label ?? cell.dataset.header)).toEqual(["Name", "Datum", undefined, "Name", "Tag", undefined]);
+  expect(screen.getAllByRole("cell").map(cell => cell.dataset.header)).toEqual([
+    undefined, undefined, undefined, undefined,
+    undefined, "Datum des Eintrags", undefined, undefined,
+  ]);
+  expect(screen.getAllByText("Heute")[0]).toHaveAttribute("data-label", "Datum");
+  expect(screen.getAllByText("Aktion", { selector: "td" })[0]).toHaveAttribute("data-label", "");
 });
 
 it("resolves destructive confirmation on cancel, Escape and acceptance", async () => {
@@ -31,6 +37,10 @@ it("resolves destructive confirmation on cancel, Escape and acceptance", async (
   for (const action of ["Abbrechen", "Escape", "Löschen"]) {
     fireEvent.click(screen.getByText("Start"));
     const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelector(".dialog-heading")).toHaveTextContent("Der Eintrag entfällt.");
+    const first = dialog.querySelector(".dialog-footer button");
+    expect(first).toHaveClass("btn--primary");
+    expect(first).toHaveTextContent("Abbrechen");
     expect(within(dialog).getByText("Löschen")).toHaveClass("btn--danger");
     if (action === "Escape") fireEvent.keyDown(document, { key: action });
     else fireEvent.click(within(dialog).getByText(action));

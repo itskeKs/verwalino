@@ -1,4 +1,4 @@
-import { managementLabels } from "../lib/domainLabels";
+import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -104,7 +104,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
               WEG-Objekt *
               <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>
                 <option value="">-- Objekt wählen --</option>
-                {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({managementLabels[p.management_type]})</option>)}
+                {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>)}
               </Select>
             </label>
             <label>

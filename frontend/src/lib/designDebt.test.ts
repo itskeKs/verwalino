@@ -26,7 +26,6 @@ function counts(file: string, source: string) {
     values.dialogs--;
   }
   if (file === "components/ui/table.tsx") values.tables--;
-  if (file === "components/SepaExport.tsx") values.months--; // Already shows names.
   for (const [name, pattern] of Object.entries(lines)) {
     values[name] = source.split("\n").filter(line => !/^\s*(?:\/\/|\/\*|\*)/.test(line) && pattern.test(line)).length;
   }
@@ -56,23 +55,39 @@ it.each(["bg-black/40", "hover:text-white/80", "border-red-500"])("rejects %s", 
   expect(counts("page.tsx", value)).toEqual({ palette: 1 });
 });
 
-// Foundation already checks local stacking. Track the remaining global and
-// scrolling exceptions here until the settlement and dashboard conversions.
+it("tracks month pickers even when they already show names", () => {
+  expect(counts("components/SepaExport.tsx", "<Select value={month} />")).toEqual({ months: 1 });
+});
+
 it("retires the legacy table layouts with their groups", () => {
-  const styles = import.meta.glob<string>(["../index.css", "../pages/DashboardPage.css"],
+  const styles = import.meta.glob<string>(["../**/*.css", "!../components/ui/table.css"],
     { eager: true, import: "default", query: "?raw" });
-  const expected = Object.values(groups).flatMap(group =>
-    Object.entries(group.tableRules ?? {}).flatMap(([file, selectors]) =>
-      selectors.map(selector => file + " " + selector)));
-  const found: string[] = [];
+  const expected: Counts = {};
+  for (const group of Object.values(groups)) {
+    const local: Counts = {};
+    for (const [file, selectors] of Object.entries(group.tableRules ?? {})) {
+      for (const selector of selectors) {
+        const key = file + " " + selector;
+        local[key] = (local[key] ?? 0) + 1;
+        // A shared selector survives until its last screen group has migrated.
+        expected[key] = Math.max(expected[key] ?? 0, local[key]);
+      }
+    }
+  }
+  const found: Counts = {};
   for (const [path, css] of Object.entries(styles)) {
     postcss.parse(css).walkRules(rule => {
-      if (/reserve-ledger-table|settlement-detail .*table|\.paged-list \.paged-table|^\.today-amounts$/.test(rule.selector)) {
-        found.push(path.slice(3) + " " + rule.selector);
+      if (/\b(?:table|thead|tbody|tfoot|tr|th|td|(?<!-)(?:caption|colgroup|col)(?!-)|data-label|data-header|today-amounts)\b/i.test(rule.selector) ||
+          rule.nodes.some(node => node.type === "decl" && (
+            /^(table-layout|border-collapse|border-spacing|caption-side)$/.test(node.prop) ||
+            (node.prop === "display" && /^(inline-)?table\b/.test(node.value))
+          ))) {
+        const key = path.slice(3) + " " + rule.selector;
+        found[key] = (found[key] ?? 0) + 1;
       }
     });
   }
-  expect(found.sort()).toEqual(expected.sort());
+  expect(found).toEqual(expected);
 });
 
 it.each(['<dialog>', '<div role="dialog">', '<div role={"alertdialog"}>', "{ role: 'dialog' }"])("counts %s", source => {

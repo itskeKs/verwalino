@@ -80,6 +80,12 @@
   },
   "tableRules": {
     "index.css": [
+      ":where(.pinned-actions tr > :last-child)",
+      ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",
+      ":where(.action-table td .actions)",
+      ":where(.action-table > thead)",
+      ".data-table.action-table > :where(tbody) > :where(tr) > :where(td)",
+      ":where(.action-table td[data-label])::before",
       ".reserve-ledger-table",
       ":where(.reserve-ledger-table th:first-child)",
       ":where(.reserve-ledger-table th:last-child)",
@@ -89,6 +95,15 @@
       ":where(.reserve-ledger-table th),\n  :where(.reserve-ledger-table td)",
       ".settlement-detail .weg-statement-table",
       ":where(.settlement-detail .weg-statement-table th),\n  :where(.settlement-detail .weg-statement-table td)"
+    ],
+    "pages/WegSettlementJourney.css": [
+      ".weg-settlement-journey :is(.weg-user-text, .settlement-context dd, .weg-owner-balance dt, .data-table td, .info-table td, p, li, label)",
+      ".weg-settlement-journey :is(.weg-user-text, .data-table td, .info-table td, p, li, label)",
+      ".weg-settlement-journey :is(.data-table .whitespace-nowrap, .weg-money, .weg-owner-balance dd)",
+      ".weg-settlement-journey .reserve-ledger-table td",
+      ".weg-settlement-journey .data-table th",
+      ".weg-settlement-journey .data-table td[data-label]",
+      ".weg-settlement-journey .data-table .whitespace-nowrap"
     ]
   }
 }

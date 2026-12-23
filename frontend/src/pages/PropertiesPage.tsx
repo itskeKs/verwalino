@@ -1,4 +1,4 @@
-import { managementLabels } from "../lib/domainLabels";
+import { managementLabel, managementLabels } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
 /**
  * Properties list -- shows all Objekte (properties) with inline creation.
@@ -308,7 +308,7 @@ export function PropertiesPage() {
                   </td>
                   <td>
                     <span className={`badge badge--${p.management_type.toLowerCase()}`}>
-                      {managementLabels[p.management_type]}
+                      {managementLabel(p.management_type)}
                     </span>
                   </td>
                   <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</td>
@@ -321,7 +321,7 @@ export function PropertiesPage() {
         </div>
         <div className="property-cards">
           {properties.map(property => <article className="property-card" key={property.id}>
-            <div className="property-card-heading"><Building2 aria-hidden="true" /><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabels[property.management_type]}</span></div>
+            <div className="property-card-heading"><Building2 aria-hidden="true" /><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></div>
             <h2><Link className="link" to={`/objekte/${property.id}`} state={listReturnState}>{property.name}</Link></h2>
             <p className="property-card-address">{[property.street, property.zip_code, property.city].filter(Boolean).join(", ") || "Keine Adresse hinterlegt"}</p>
             <dl><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>

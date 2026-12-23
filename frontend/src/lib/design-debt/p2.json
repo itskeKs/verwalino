@@ -37,7 +37,8 @@
       "dialogs": 1
     },
     "components/SepaExport.tsx": {
-      "tables": 1
+      "tables": 1,
+      "months": 1
     },
     "pages/BankAccountsPage.tsx": {
       "tables": 1,
@@ -89,5 +90,37 @@
       "colours": 2,
       "aliases": 1
     }
+  },
+  "tableRules": {
+    "index.css": [
+      ":where(.pinned-actions tr > :last-child)",
+      ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",
+      ":where(.action-table td .actions)",
+      ":where(.action-table > thead)",
+      ".data-table.action-table > :where(tbody) > :where(tr) > :where(td)",
+      ":where(.action-table td[data-label])::before",
+      ".paged-list .paged-table"
+    ],
+    "pages/BankTransactionsPage.css": [
+      ".bank-review .bank-review-table",
+      ".bank-review .bank-review-table th, .bank-review .bank-review-table td",
+      ".bank-review .bank-review-table td",
+      ".bank-review .bank-review-table th:last-child",
+      ".bank-review .bank-review-table th:nth-child(3)",
+      ".bank-review .bank-review-table tr[data-selected=\"true\"]",
+      ".bank-review .bank-review-table button[aria-current=\"true\"]",
+      ".bank-review[data-layout=\"mobile\"] .bank-review-table thead",
+      ".bank-review[data-layout=\"mobile\"] .bank-review-table tbody",
+      ".bank-review[data-layout=\"mobile\"] .bank-review-table tr",
+      ".bank-review[data-layout=\"mobile\"] .bank-review-table td",
+      ".bank-review[data-layout=\"mobile\"] .bank-review-table td:last-child"
+    ],
+    "pages/DunningJourney.css": [
+      ".dunning-journey .info-table",
+      ".dunning-journey .info-table td",
+      ".dunning-journey .info-table, .dunning-journey .info-table :is(tbody, tr, td)",
+      ".dunning-journey .info-table td:first-child",
+      ".dunning-journey .info-table td + td"
+    ]
   }
 }

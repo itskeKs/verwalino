@@ -2234,7 +2234,11 @@ imports and on a design token nothing reads.
 - **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows.
   Below 900 px `ui/table.css` stacks each row and places its heading 6 px above the value.
   Blank headings leave actions unlabelled. A cell can override the heading with `data-label`
-  or suppress it with an empty label. Spans advance the column index. New rows inherit labels.
+  or suppress it with an empty label. The last header covering a column supplies its label.
+  Spanning body cells occupy the full stacked width without an inferred label. New rows
+  inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
+  align right on desktop, then align to the start when stacked. The row tint covers the
+  full row on hover, focus within and press. Cells retain 12 px of horizontal padding.
   Key-value `.info-table` rows stack their two cells. The people and unit lists, reminder
   breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
   `lib/design-debt/p*.json` files until their screen groups switch.
@@ -2281,7 +2285,9 @@ imports and on a design token nothing reads.
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
   and focus restoration), and legacy browser confirmations recorded by group.
   For a single decision, await `useConfirm()` from the shell provider. Name the consequence
-  and action („E-Mail versenden“). Destructive actions use the danger button. Focus starts on
+  and action („E-Mail versenden“). Keep the description in the dialog heading. For destructive
+  decisions put primary „Abbrechen“ before the danger button. Otherwise put the primary
+  action before outline „Abbrechen“. Focus starts on
   „Abbrechen“. Escape, closing and outside clicks also resolve to false.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared

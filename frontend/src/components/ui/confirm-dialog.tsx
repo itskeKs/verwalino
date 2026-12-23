@@ -23,15 +23,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     setOptions(null);
   }
 
+  const cancelButton = <Button type="button" variant={options?.destructive ? "primary" : "outline"}
+    ref={cancel} onClick={() => finish(false)}>Abbrechen</Button>;
+
   return <Confirm.Provider value={confirm}>
     {children}
     {options && <Dialog open onOpenChange={open => { if (!open) finish(false); }}>
       <DialogContent onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus(); }}>
         <DialogTitle>{options.title}</DialogTitle>
-        <div className="break-words"><DialogDescription>{options.description}</DialogDescription></div>
+        <DialogDescription className="break-words">{options.description}</DialogDescription>
         <DialogFooter>
+          {options.destructive && cancelButton}
           <Button type="button" variant={options.destructive ? "destructive" : "primary"} onClick={() => finish(true)}>{options.action}</Button>
-          <Button type="button" variant="outline" ref={cancel} onClick={() => finish(false)}>Abbrechen</Button>
+          {!options.destructive && cancelButton}
         </DialogFooter>
       </DialogContent>
     </Dialog>}

@@ -1,6 +1,9 @@
 .table-wrap { min-width: 0; max-width: 100%; }
 .table-wrap > .data-table { width: 100%; overflow-wrap: anywhere; }
-.table-wrap :is(th, td) { white-space: normal; }
+.table-wrap .numeric { text-align: right; }
+.table-wrap td.numeric { white-space: nowrap; }
+.table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
+.table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
 .table-wrap .btn { max-width: 100%; }
 .paged-list .paged-table:has(> .table-wrap) { overflow: visible; }
 
@@ -27,10 +30,11 @@
   }
   :is(.table-wrap > table, .info-table) > tbody > tr:last-child { border-bottom: 0; }
   :is(.table-wrap > table, .info-table) > tbody > tr > :is(td, th) {
-    padding: 6px 0;
+    padding-block: 6px;
     border: 0;
     text-align: start;
   }
+  .table-wrap > table > tbody > tr > .numeric { text-align: start; }
   .info-table > tbody > tr > td:first-child { padding-bottom: 0; }
   .table-wrap td:is([data-header], [data-label]:not([data-label=""]))::before {
     content: attr(data-header);
