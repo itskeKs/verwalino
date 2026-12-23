@@ -1400,3 +1400,50 @@ def reversed_by_counter_entries(world, reserve_scenario):
     for component, amount, counter in (('ADJUSTMENT', '50.00', w['counters'][0]), ('WITHDRAWAL', '-100.00', w['counters'][1])):
         assert (rows[counter]['component'], rows[counter]['amount'], rows[counter]['reverses_entry_id']) == (
             component, amount, w['entries'][component])
+
+@given('a finalized annual statement closing at zero and a correction draft with a confirmed receipt of 1000 euros',
+       target_fixture='lowered_receipt_draft')
+def lowered_receipt_draft(world, seed_data):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import (
+        finalized_2025, open_plain_correction_draft, kostenbeleg_and_beschluss, draft_closing)
+    w = finalized_2025(world, seed_data, 11000, 1000, 12000)
+    open_plain_correction_draft(world, w)
+    kostenbeleg_and_beschluss(world, w, 1000)
+    draft_closing(world, w, 0)
+    return w
+
+
+@when('I record withdrawal corrections of 500 and 400 euros with a positive adjustment of 400 euros between them')
+def record_out_of_order_corrections(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import record
+    w = lowered_receipt_draft
+    for component, amount in (('WITHDRAWAL', 500), ('ADJUSTMENT', 400), ('WITHDRAWAL', 400)):
+        record(world, w, component, amount)
+
+
+@when('I correct and confirm the receipt at 100 euros')
+def lower_receipt(world, lowered_receipt_draft):
+    w = lowered_receipt_draft
+    response = world.act('POST', f"/api/cost-entries/{w['evidence']['cost_entry_id']}/correction",
+                         json={'gross_amount': '100.00'})
+    assert response.status_code == 201, world.describe_response()
+    assert world.act('POST', f"/api/cost-entries/{response.json()['id']}/confirm").status_code == 200
+
+
+@then('the correction draft closes at minus 500 euros')
+def lowered_receipt_closing(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import draft_closing
+    draft_closing(world, lowered_receipt_draft, -500)
+
+
+@when('I take back the positive adjustment of 400 euros with a reason')
+def take_back_positive_adjustment(world, lowered_receipt_draft):
+    from tests.bdd.test_weg_finalize_prior_correction_draft import take_back
+    take_back(world, lowered_receipt_draft, 'ADJUSTMENT', 400)
+
+
+@then('the take-back is refused because the remaining amount for the receipt is 0,00 €')
+def lowered_receipt_refusal(world):
+    assert world.response.status_code == 422, world.describe_response()
+    assert world.response.json()['detail'] == {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+        'message': 'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens 0,00 € als Rücklagenentnahme zuordnen.'}

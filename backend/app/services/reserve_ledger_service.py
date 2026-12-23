@@ -711,12 +711,11 @@ class ReserveLedgerService:
         return entry
 
     async def take_back_refusal(self, original, amount):
-        """The refusal of a counter-entry of `amount` for an Entnahme- or Sonstige Korrektur, None where it keeps the funding in bounds.
+        """Return the refusal for this counter-entry, or None if the guard (0251) allows its funding effect.
 
-        The net funding of the cost chain (`reserve_funded_amount`, which counts the entries of every run) does not fall below
-        0,00 EUR, so that a positive Sonstige Korrektur that relies on an Entnahmekorrektur or a negative one is taken back
-        first, and does not rise above the gross amount the entry was checked against (`take_back_gross_limit`: the larger of the
-        item it names and the item that counts now). `guard_reserve_ledger()` decides the same with the same codes.
+        Funding across all runs and scopes must stay nonnegative. Only a rise (taking back
+        a positive adjustment) must also end at or below the last confirmed gross amount.
+        After a cost reduction, a decrease may leave funding above that amount.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount

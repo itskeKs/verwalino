@@ -2744,25 +2744,32 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   that period is still a draft is not the draft's to take back either.
   `POST .../reserve-ledger/overrides/{entry_id}/delete` (reason required, 201 `{id}`, shape unchanged) takes back an
   Entnahmekorrektur or a Sonstige Korrektur by one counter-entry: the same component, the negated remainder, `reverses_entry_id`
-  naming the entry, and its Kostenbeleg and Beschluss. The evidence the original passed is not asked again (a cost entry that was
-  corrected since must not trap the entry), but the funding of the cost chain stays inside its limits, through
-  `reserve_funded_amount`, which counts the entries of every run: the net funding of the chain does not fall below 0,00 €
-  (422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`: “Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €)
-  übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.”, so a positive Sonstige Korrektur
-  or a negative one that relies on an Entnahmekorrektur of the same Kostenbeleg, also of another run, is taken back first) and does
-  not rise above the gross amount the entry was checked against, the larger of the gross amount of the Kostenbeleg item the entry
-  names and that of the chain's countable cost entry, its last confirmed item (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
-  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”); a
-  correction of the Kostenbeleg's gross amount that comes after the entries, which retains the existing bookings, does not trap
-  them. One case stays open: a positive Sonstige Korrektur that is written after the gross amount was lowered, against the
-  lowered item, while the funding already exceeds that item's gross amount, names the lowered item and so keeps the lower bound
-  for its own take-back (Kostenbeleg 1.000,00 €, Entnahmekorrektur 100,00 €, Kostenbeleg corrected to 80,00 €, Sonstige
-  Korrektur +30,00 € against the corrected item: the funding is 70,00 €; the take-back of the +30,00 € is refused with „noch
-  höchstens 10,00 €“, that of the Entnahmekorrektur with „(30,00 €)“, and both rows still show `can_take_back`). Telling this
-  from an out-of-order take-back needs the funding the entry was written on top of, which the table does not keep. The two ways
-  out today: finalize the entries as a correction of their own, or raise the Kostenbeleg's gross amount by a cost correction to
-  100,00 €, take both entries back, and correct the invoice down again, which puts a gross amount that was never invoiced into the
-  cost record's correction chain. A
+  naming the entry, and its Kostenbeleg and Beschluss. The counter-entry keeps the original evidence.
+  The service and `guard_reserve_ledger()` (revision 0251, #1167) check net funding across all runs and scopes.
+  `reserve_funded_amount` counts booked, unreversed payouts and withdrawal corrections less adjustments.
+  A take-back that would leave funding below 0,00 € fails with 422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`,
+  for example „Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die
+  verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.“
+
+  Only taking back a positive Sonstige Korrektur raises funding. It may raise it up to and including the gross
+  amount of the chain's last confirmed item. Open and rejected corrections leave this limit unchanged.
+  A lowering take-back has no upper bound, even if funding still exceeds the corrected gross amount.
+
+  For a Kostenbeleg of 1.000,00 €, enter an Entnahmekorrektur of 500,00 €, a Sonstige Korrektur of +400,00 €
+  and another Entnahmekorrektur of 400,00 €. Confirm a reduction of the Kostenbeleg to 100,00 €. Taking back
+  the +400,00 € first would raise funding from 500,00 € to 900,00 €. It fails with 422
+  `RESERVE_PAYOUT_EVIDENCE_REQUIRED` and „Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch
+  höchstens 0,00 € als Rücklagenentnahme zuordnen.“ The Endbestand stays at −500,00 € from a zero opening.
+  Entering both withdrawals before the adjustment would have reached 900,00 € earlier. Both orders leave
+  the same entries and get the same decision. The owner chose group take-backs without funding history
+  on 2026-12-08 (#1159).
+
+  A withdrawal of 100,00 € and an adjustment of +30,00 € can therefore block each other after a reduction to
+  80,00 €. At 70,00 € funding the adjustment fails with „noch höchstens 10,00 €“ and the withdrawal with
+  „(30,00 €)“. Both rows still show `can_take_back`. Checking a group on its final funding remains open (#1159).
+  Today, finalize the entries as a correction of their own or raise the gross amount to 100,00 € by a cost
+  correction, take both entries back and lower it again. The latter records an intermediate amount in the cost history.
+  A
   Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
   with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer

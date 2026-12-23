@@ -99,6 +99,15 @@ Feature: Maintenance reserve ledger
     When I take back the adjustment and then the withdrawal correction with a reason
     Then each is reversed by one counter-entry and the correction draft closes like the finalized statement
 
+  Scenario: A take-back cannot lift the funding above a lowered Kostenbeleg
+    Given a finalized annual statement closing at zero and a correction draft with a confirmed receipt of 1000 euros
+    When I record withdrawal corrections of 500 and 400 euros with a positive adjustment of 400 euros between them
+    And I correct and confirm the receipt at 100 euros
+    Then the correction draft closes at minus 500 euros
+    When I take back the positive adjustment of 400 euros with a reason
+    Then the take-back is refused because the remaining amount for the receipt is 0,00 €
+    And the correction draft closes at minus 500 euros
+
   Scenario: A positive adjustment only reduces existing receipt withdrawals
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     When I correct a receipt without withdrawals by plus one euro
