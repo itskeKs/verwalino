@@ -67,7 +67,7 @@ async def world(api, case, *, create_run=True):
         await finalize_plan(api, prior, '300.00')
     w['plan'] = await create(api, 'economic-plans', property_id=prop, plan_year=2026,
                              period_start='2026-01-01', period_end='2026-12-31')
-    await finalize_plan(api, w['plan'], '0.00' if case in ('B9', 'B14', 'B28') else '300.00')
+    await finalize_plan(api, w['plan'], '0.00' if case in ('B9', 'B11', 'B14', 'B28') else '300.00')
     if create_run:
         w['run'] = await _draft_run(api, w, w['plan'], 2026)
     if case == 'B14':
@@ -584,9 +584,146 @@ async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data,
         response = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
         assert response.status_code == 200, response.text
         assert observed and all(seen == {unit} for seen in observed)
-        (result,) = response.json()['owner_results']
-        assert (result['owner_profile_id'], result['paid']) == (owner, '109.69')
+        from tests.test_m4_weg import SYNC_URL
+        import psycopg2
+        with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT snapshot_payload->'result'->'blocks' FROM settlement_run WHERE id=%s", (run,))
+            (result,) = cursor.fetchone()[0]
+        assert (result['unit_id'], result['owner_profile_ids'], result['paid']) == (unit, [owner], '109.69')
         entries = _inputs(run)['payment_record']
         (cent,) = [e for e in entries if e['role'] == 'rounding']
         assert (cent['owner_profile_id'], cent['unit_id'], cent['paid']) == (owner, unit, '-0.01')
         assert sum(Decimal(e['paid']) for e in entries) == Decimal('109.69')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case', ['C1', 'C2', 'C3', 'C4', 'C5', 'C12', 'R7'])
+async def test_chain_listed_cash(monkeypatch, case):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.engine.payment_blocks import reserve_paid_by_block
+    from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from app.services.reserve_ledger_service import ReserveLedgerService
+    from tests.weg_block_rows import A1, BC, B3, BERND, CARLA, DORA, NEW, U1, U2, Blocks
+
+    w = Blocks()
+    bd = ua.Block(U2, date(2026, 6, 11))
+    if case in ('C12', 'R7'):
+        w.scope = frozenset((U1, U2))
+    if case in ('C2', 'C4'):
+        w.history = [replace(h, valid_to=date(2026, 6, 10)) if h.owner_profile_id == CARLA else h for h in w.history]
+        w.history.append(OwnerPeriodInput(U2, DORA, bd.since, None, Decimal(50)))
+        w.soll[2026].update(c=150, d=150)
+        for month in range(1, 13):
+            if month != 6 or case == 'C4':
+                w.pay(50, owner='b' if month < 6 else 'c' if month == 6 else 'd',
+                      day=f'2026-{month:02}-01', month=(2026, month))
+    if case in ('C1', 'C5'):
+        for month in range(1, 13):
+            w.pay(50, U1, 'a', day=f'2026-{month:02}-01', month=(2026, month))
+    engine = 'm4.19.0' if case == 'R7' else 'm4.18.0'
+    root = w.fin(engine=engine)
+    w.tick('2027-01-20')
+    unnamed = case in ('C3', 'C12', 'R7')
+    name = w.pay(50, None if unnamed else U2, 'c' if case == 'C4' else 'b',
+                 day={'C2': '2026-06-20', 'C4': '2026-07-20'}.get(case, '2026-12-20'),
+                 month=(2026, 12) if unnamed else None)
+    pid = w.rows[name].id
+    w.correct(2026)
+    if case != 'R7':
+        older = w.fin(when='2027-02-02', engine=engine)
+        assert older.ledger.cash[pid] == 10
+        w.correct(2026)
+    if case == 'C5':
+        w.reverse(name)
+        w.rows[name + "'"].value_date = date(2027, 2, 10)
+
+    # Establish the placement and continuity independently, even for the refused scope.
+    assert all(e.movement_id != pid for e in w.compute(2026).entries)
+    legacy = w.compute_ledger(2026)[1]
+    assert [r['amount'] for r in legacy if r['kind'] == 'CONTRIBUTION' and r.get('payment_id') == str(pid)] == (
+        [] if case == 'R7' else ['10.00'])
+    if case != 'R7':
+        totals = {owner: sum(Decimal(r['amount']) for r in legacy if r.get('owner_profile_id') == str(owner)
+                             and r['kind'] == 'CONTRIBUTION') for owner in (BERND, CARLA, DORA)}
+        assert totals == dict(zip((BERND, CARLA, DORA), {
+            'C2': (60, 0, 60), 'C4': (50, 20, 60)}.get(case, (10, 0, 0)), strict=True))
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', NEW)
+    payments = list(w.rows.values())
+    for p in payments:
+        p.bank_account_id = U1
+    session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: payments)),
+                              scalar=AsyncMock(side_effect=[root.chain, 'Bernd Brandt']))
+    monkeypatch.setattr(WegPaymentYearRepository, 'statements', AsyncMock(return_value=w.statements()))
+    monkeypatch.setattr(WegPaymentYearRepository, 'previous_statement', AsyncMock(return_value=None))
+    monkeypatch.setattr(CoverageDeclarationRepository, 'unit_owners', AsyncMock(return_value={}))
+    service = ReserveLedgerService(session, None, None)
+    service._history = AsyncMock(return_value=([], [], None))
+    service._own_members = AsyncMock(return_value=[s.ledger for s in w.statements()])
+    service._booked = AsyncMock(return_value=[])
+    service.repo.plans = AsyncMock(return_value=[])
+    service.repo.entries = AsyncMock(return_value=[])
+    service.repo.payments = AsyncMock(return_value=payments)
+    service.record_amounts = AsyncMock(return_value=({}, w.inputs(2026)))
+    run = SimpleNamespace(id=U1, property_id=U1, status='draft', run_type='WEG_JAHRESABRECHNUNG',
+                          management_mandate_id=None, economic_plan_id=None, period_start=root.period_start,
+                          period_end=root.period_end)
+    if case == 'C12':
+        with pytest.raises(HTTPException) as error:
+            await service.read_with_record(run)
+        assert error.value.status_code == 422
+        assert error.value.detail == {'code': 'weg_payment_unit_unknown', 'message':
+            'Die Zahlung vom 20.12.2026 über 50,00 € von Bernd Brandt lässt sich keiner Einheit dieser Abrechnung '
+            'zuordnen. Bitte stornieren Sie die Zahlung und buchen Sie sie mit ihrer Einheit neu.'}
+        return
+    ledger, record = await service.read_with_record(run)
+    assert all(e.movement_id != pid for e in record.entries)
+    rows = [r for r in ledger['entries'] if r['kind'] == 'CONTRIBUTION']
+    if case == 'R7':
+        assert pid not in record.counted and not rows
+        return
+    assert [r['amount'] for r in rows if r.get('payment_id') == str(pid)] == ['10.00']
+    paid = reserve_paid_by_block(rows, record.reserve_blocks)
+    assert paid == {'C2': {BC: 60, bd: 60}, 'C3': {BC: 5, B3: 5}, 'C4': {BC: 70, bd: 60}}.get(case, {A1: 120, BC: 10})
+    assert sum(paid.values()) == sum(Decimal(r['amount']) for r in rows)
+    if case in ('C1', 'C5'):
+        assert record.paid_by_block().get(BC, 0) == 0
+    if case == 'C5':
+        w.fin(when='2027-03-01')
+        w.fin(2027)
+        assert [r['amount'] for r in w.lines if r.get('payment_id') == str(w.rows[name + "'"].id)] == ['-10.00']
+        assert reserve_paid_by_block(w.lines, w.record.reserve_blocks) == {BC: -10}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case', ['B4', 'B5', 'B2'])
+async def test_reserve_export(case):
+    from app.engine.payment_blocks import reserve_paid_by_block
+    from tests.weg_block_rows import BC, B3, Blocks
+
+    w = Blocks()
+    if case == 'B2':
+        p = w.pay(480)
+        share = w.pay(120, owner='c', kind='R')
+        w.fin()
+        assert sorted(Decimal(r['amount']) for r in w.lines if r.get('payment_id')) == [96, 120]
+        assert w.record.reserve_blocks[w.rows[p].id] == {BC: 96}
+        assert w.record.reserve_blocks[w.rows[share].id] == {BC: 120}
+        assert reserve_paid_by_block(w.lines, w.record.reserve_blocks) == {BC: 120}
+        return
+    p = w.pay('33.33', None, month=(2026, 3))
+    w.fin()
+    sign = 1
+    if case == 'B5':
+        w.reverse(p)
+        w.fin(2027)
+        p += "'"
+        sign = -1
+    mid = w.rows[p].id
+    assert w.record.lam[mid] == sign * Decimal('6.67')
+    assert w.record.reserve_blocks[mid] == {BC: sign * Decimal('3.34'), B3: sign * Decimal('3.33')}

@@ -332,7 +332,16 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 ### 2.4 Origin of Expected Advances, Booked Hausgeld and the Payment Amount
 
-Engine `m4.20.0` (activated by part E3 of #1128) keys payment record entries by unit and
+The block calculation in #1128 E3a is dormant. The service still runs `m4.19.0`.
+With block inputs, each continuous ownership group has one account per unit.
+Its payment amount is its Abrechnungsspitze plus Hausgeld Soll less paid Hausgeld
+plus levy Soll less paid levies. Missing payments count as zero. Only the group
+at period end receives the unit's costs and planned reserve, less the whole unit's
+Hausgeld and levy Soll, as its Abrechnungsspitze. Other groups receive zero Spitze.
+The record and statement share the instalment calculation. See
+[ADR 0018](adr/0018-frozen-payment-record.md) for frozen groups and reserve payments.
+
+Engine `m4.20.0` (activation planned for part E3c2 of #1128) keys payment record entries by unit and
 the first day of a continuous ownership group. The payer stays on each entry. Earlier
 versions keep their per-owner records. A rounding cent after an assigned-month year goes
 to the payer’s lowest unit ID within the statement’s Abrechnungskreis at period start,

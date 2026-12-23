@@ -475,7 +475,8 @@ def build_weg_snapshot_payload(
         "computation": [
             {
                 "cost_entry_id": str(c.cost_entry_id),
-                "owner_profile_id": str(c.owner_profile_id),
+                **({"unit_id": str(c.unit_id), "since": c.since.isoformat()} if c.unit_id is not None
+                   else {"owner_profile_id": str(c.owner_profile_id)}),
                 "category_code": c.category_code,
                 "distribution_key": c.distribution_key,
                 "cost_group": c.cost_group,
@@ -491,16 +492,18 @@ def build_weg_snapshot_payload(
             for c in sorted(
                 result.computation,
                 key=lambda c: (
-                    str(c.owner_profile_id),
+                    (str(c.unit_id), c.since) if c.unit_id is not None else str(c.owner_profile_id),
                     c.category_code,
                     str(c.cost_entry_id),
                 ),
             )
         ],
         "result": {
-            "owners": [
+            ("blocks" if inp.blocks is not None else "owners"): [
                 {
-                    "owner_profile_id": str(o.owner_profile_id),
+                    **({"unit_id": str(o.unit_id), "unit_number": o.unit_number, "since": o.since.isoformat(),
+                        "owner_profile_ids": [str(owner) for owner in o.owner_profile_ids]}
+                       if inp.blocks is not None else {"owner_profile_id": str(o.owner_profile_id)}),
                     "subtotal_umlagefaehig": _m(o.subtotal_umlagefaehig),
                     "subtotal_nicht_umlagefaehig": _m(o.subtotal_nicht_umlagefaehig),
                     "subtotal_reserve": _m(o.subtotal_reserve),
@@ -540,7 +543,7 @@ def build_weg_snapshot_payload(
                         for ln in o.cost_lines
                     ],
                 }
-                for o in sorted(result.owners, key=lambda o: str(o.owner_profile_id))
+                for o in (result.blocks if inp.blocks is not None else sorted(result.owners, key=lambda o: str(o.owner_profile_id)))
             ],
             "reserve_development": {
                 "opening_balance": _m(result.reserve.opening_balance),
@@ -562,10 +565,10 @@ def build_weg_snapshot_payload(
                     "plan_advance": _m(u.plan_advance),
                     "levy_soll": _m(u.levy_soll),
                     "abrechnungsspitze": _m(u.abrechnungsspitze),
-                    "recipients": [
+                    **({"since": u.since.isoformat()} if u.since is not None else {"recipients": [
                         {"owner_profile_id": str(r.owner_profile_id), "amount": _m(r.amount)}
                         for r in u.recipients
-                    ],
+                    ]}),
                 }
                 for u in sorted(result.units, key=lambda u: (u.unit_number, str(u.unit_id)))
             ],

@@ -62,7 +62,9 @@ from app.engine.rounding import (
     distribute_amount,
     round_money as _money,
 )
+from app.engine.unit_account import block_of
 from app.engine.types import (
+    BlockResult,
     ALL_KEYS,
     CHARGE_PAYMENT_YEAR,
     CHARGE_SERVICE_PERIOD,
@@ -758,7 +760,13 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
     _require_levy_owners(inp, units, owner_periods)
 
     # The owners of every unit on the key date (#899): they receive the unit's costs and its Spitze.
-    recipients = {
+    history = {u.id: [] for u in units}
+    if inp.blocks is not None:
+        for period in owner_periods:
+            if period.unit_id in history:
+                history[period.unit_id].append(period)
+    keys = {u.id: block_of(history[u.id], u.id, key_date) for u in units} if inp.blocks is not None else {}
+    recipients = {} if inp.blocks is not None else {
         unit.id: _key_date_recipients(unit, owner_covers[unit.id], owner_spans[unit.id], key_date)
         for unit in units
     }
@@ -769,7 +777,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         inp.cost_positions, key=lambda p: (p.category_code, str(p.cost_entry_id))
     )
 
-    # Accumulators per owner and per unit.
+    # On the block path the cost addressee is the unit itself. Only its key-date block receives lines.
     owner_cost_lines: dict[uuid.UUID, list[ResultLine]] = {}
     owner_umlagefaehig: dict[uuid.UUID, Decimal] = {}
     owner_nicht: dict[uuid.UUID, Decimal] = {}
@@ -799,6 +807,9 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
             units_with_cells.add(unit_id)
             if not pos.reserve_relevant:
                 unit_cost[unit_id] = unit_cost.get(unit_id, Decimal("0.00")) + unit_amount
+            if inp.blocks is not None:
+                per_owner[unit_id] = (unit_amount, base_share, base_total, billed, sp_total)
+                continue
             for (owner_id, _fraction), amount in zip(
                 recipients[unit_id], _split(unit_amount, recipients[unit_id])
             ):
@@ -864,7 +875,9 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
             computation.append(
                 OwnerCostStep(
                     cost_entry_id=pos.cost_entry_id,
-                    owner_profile_id=owner_id,
+                    owner_profile_id=None if inp.blocks is not None else owner_id,
+                    unit_id=owner_id if inp.blocks is not None else None,
+                    since=keys[owner_id].since if inp.blocks is not None else None,
                     category_code=pos.category_code,
                     distribution_key=pos.owner_distribution_key or "",
                     cost_group=pos.cost_group,
@@ -880,6 +893,24 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
                 )
             )
         sort_order += 1
+
+    # Reserve development (m4 section 3.3) -- fail-loud invariant.
+    opening = _money(inp.reserve.opening_balance)
+    withdrawals = _money(inp.reserve.withdrawals_total)
+    contributions = _money(inp.reserve.contributions_total if inp.reserve.contributions_total is not None else reserve_contrib_total)
+    closing = _money(opening + contributions - withdrawals + inp.reserve.overrides_total + inp.reserve.late_cash_total)
+    reserve_dev = ReserveDevelopment(
+        opening_balance=opening,
+        contributions_total=contributions,
+        withdrawals_total=withdrawals,
+        closing_balance=closing,
+        overrides_total=inp.reserve.overrides_total,
+        late_cash_total=inp.reserve.late_cash_total,
+    )
+
+    if inp.blocks is not None:
+        return _block_results(inp, keys, history, owner_cost_lines, owner_umlagefaehig, owner_nicht,
+                              computation, reserve_dev, cost_total)
 
     # Soll per owner (the owner's own Hausgeld block, ADR-0007) and per unit (the Spitze subtrahend, #899).
     plan_by_owner = {a.owner_profile_id: _money(a.plan_advance_total) for a in inp.plan_advances}
@@ -984,20 +1015,6 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
             )
         )
 
-    # Reserve development (m4 section 3.3) -- fail-loud invariant.
-    opening = _money(inp.reserve.opening_balance)
-    withdrawals = _money(inp.reserve.withdrawals_total)
-    contributions = _money(inp.reserve.contributions_total if inp.reserve.contributions_total is not None else reserve_contrib_total)
-    closing = _money(opening + contributions - withdrawals + inp.reserve.overrides_total + inp.reserve.late_cash_total)
-    reserve_dev = ReserveDevelopment(
-        opening_balance=opening,
-        contributions_total=contributions,
-        withdrawals_total=withdrawals,
-        closing_balance=closing,
-        overrides_total=inp.reserve.overrides_total,
-        late_cash_total=inp.reserve.late_cash_total,
-    )
-
     return WegResult(
         owners=tuple(owners),
         computation=tuple(computation),
@@ -1008,6 +1025,63 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         abrechnungsspitze_total=_money(abr_total),
         units=tuple(unit_results),
     )
+
+
+def _block_results(inp, keys, history, lines, umlage, other, computation, reserve, cost_total) -> WegResult:
+    """Subtract the whole unit's obligations once, settle each group's own account separately."""
+    from collections import defaultdict
+
+    data = inp.blocks
+    zero = Decimal("0.00")
+    numbers = {u.id: u.number for u in inp.units}
+    planned = {u.unit_id: u.plan_reserve_total for u in inp.plan_units}
+    advances, levies, due = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
+    for block, amount in data.hausgeld_soll.items():
+        advances[block.unit_id] += amount
+    for levy in inp.special_levies:
+        block = block_of(history[levy.unit_id], levy.unit_id, levy.due_date)
+        due[block] += levy.amount
+        levies[levy.unit_id] += levy.amount
+
+    included = set(data.record_blocks) | set(data.hausgeld_soll) | set(due)
+    included.update(b for b, value in data.reserve_paid.items() if value)
+    units = []
+    spitzen = {}
+    for u in sorted(numbers, key=lambda u: (numbers[u], u)):
+        advance, contribution, levy = advances[u], planned.get(u, zero), levies[u]
+        if not (u in lines or advance or contribution or levy):
+            continue
+        key = keys[u]
+        included.add(key)
+        costs = umlage.get(u, zero) + other.get(u, zero)
+        spitzen[key] = costs + contribution - advance - levy
+        units.append(UnitResult(unit_id=u, unit_number=numbers[u], key_date=inp.period_end, since=key.since,
+                                cost_total=costs, plan_reserve_soll=contribution, plan_advance=advance,
+                                levy_soll=levy, abrechnungsspitze=spitzen[key], recipients=()))
+
+    results = []
+    for b in sorted(included, key=lambda b: (numbers[b.unit_id], b.unit_id, b.since)):
+        u = b.unit_id
+        key_date = keys[u] == b
+        uml = umlage.get(u, zero) if key_date else zero
+        nicht = other.get(u, zero) if key_date else zero
+        paid_reserve = data.reserve_paid.get(b, zero)
+        advance, paid = data.hausgeld_soll.get(b, zero), data.paid.get(b, zero)
+        levy, levy_paid = due.get(b, zero), data.levy_paid.get(b, zero)
+        balance, levy_balance = advance - paid, levy - levy_paid
+        spitze = spitzen.get(b, zero)
+        results.append(BlockResult(
+            unit_id=u, unit_number=numbers[u], since=b.since, owner_profile_ids=tuple(sorted(data.owners[b])),
+            cost_lines=tuple(lines.get(u, ())) if key_date else (), subtotal_umlagefaehig=uml,
+            subtotal_nicht_umlagefaehig=nicht, owner_cost_total=uml + nicht, subtotal_reserve=paid_reserve,
+            plan_advance=advance, paid_advances=paid, plan_reserve_soll=planned.get(u, zero) if key_date else zero,
+            levy_soll=levy, levy_paid=levy_paid, levy_balance=levy_balance, account_balance=balance,
+            abrechnungsspitze=spitze, payment_amount=spitze + balance + levy_balance,
+            reserve_notice='Rücklagenzahlung ohne Kosten- oder Planposition. Bitte prüfen Sie die Eigentümerzuordnung.'
+                if paid_reserve and not (key_date or advance or levy) else None))
+    return WegResult(owners=(), blocks=tuple(results), units=tuple(units), computation=tuple(computation),
+                     reserve=reserve, reserve_contributions_total=reserve.contributions_total, cost_total=_money(cost_total),
+                     plan_advances_total=sum(advances.values(), zero), abrechnungsspitze_total=sum(spitzen.values(), zero))
 
 
 def _german_date(day: date) -> str:

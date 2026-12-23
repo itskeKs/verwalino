@@ -17,9 +17,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Mapping
 
 if TYPE_CHECKING:
+    from app.engine.unit_account import Block
     from app.engine.payment_record import RecordEntry
 
 
@@ -433,6 +434,17 @@ class ReserveInput:
 
 
 @dataclass(frozen=True)
+class WegBlockInput:
+    """The unit accounts and groups of a block-keyed statement."""
+    hausgeld_soll: Mapping[Block, Decimal]
+    paid: Mapping[Block, Decimal]
+    levy_paid: Mapping[Block, Decimal]
+    reserve_paid: Mapping[Block, Decimal]
+    record_blocks: frozenset[Block]
+    owners: Mapping[Block, tuple[uuid.UUID, ...]]
+
+
+@dataclass(frozen=True)
 class WegSettlementInput:
     """The complete, frozen input for ONE objektweite WEG-Jahresabrechnung.
 
@@ -476,6 +488,7 @@ class WegSettlementInput:
     # that `paid_advances` and `levy_paid` are sums of. Always frozen, an empty tuple when it counted none.
     payment_record: tuple[RecordEntry, ...] = ()
     payment_record_blocks: tuple[dict, ...] = ()
+    blocks: WegBlockInput | None = None
 
 
 @dataclass(frozen=True)
@@ -579,7 +592,7 @@ class OwnerCostStep:
     """
 
     cost_entry_id: uuid.UUID
-    owner_profile_id: uuid.UUID
+    owner_profile_id: uuid.UUID | None
     category_code: str
     distribution_key: str
     cost_group: str
@@ -592,6 +605,8 @@ class OwnerCostStep:
     exact_share: Decimal
     rounded_amount: Decimal
     note: str = ""
+    unit_id: uuid.UUID | None = None
+    since: date | None = None
 
 @dataclass(frozen=True)
 class OwnerResult:
@@ -631,6 +646,30 @@ class OwnerResult:
     levy_soll: Decimal = Decimal("0.00")
     levy_paid: Decimal = Decimal("0.00")
     levy_balance: Decimal = Decimal("0.00")
+
+
+@dataclass(frozen=True)
+class BlockResult:
+    """One unit and one continuous stretch of its owners."""
+    unit_id: uuid.UUID
+    unit_number: str
+    since: date
+    owner_profile_ids: tuple[uuid.UUID, ...]
+    cost_lines: tuple[ResultLine, ...]
+    subtotal_umlagefaehig: Decimal
+    subtotal_nicht_umlagefaehig: Decimal
+    subtotal_reserve: Decimal
+    owner_cost_total: Decimal
+    plan_advance: Decimal
+    plan_reserve_soll: Decimal
+    abrechnungsspitze: Decimal
+    paid_advances: Decimal
+    account_balance: Decimal
+    payment_amount: Decimal
+    levy_soll: Decimal
+    levy_paid: Decimal
+    levy_balance: Decimal
+    reserve_notice: str | None
 
 
 @dataclass(frozen=True)
@@ -675,6 +714,7 @@ class UnitResult:
     levy_soll: Decimal
     abrechnungsspitze: Decimal
     recipients: tuple[UnitRecipient, ...]
+    since: date | None = None
 
 
 @dataclass(frozen=True)
@@ -693,6 +733,7 @@ class WegResult:
     abrechnungsspitze_total: Decimal
     # One entry per unit with costs, Soll or levies (#899), ordered by unit number.
     units: tuple[UnitResult, ...] = ()
+    blocks: tuple[BlockResult, ...] = ()
 
 
 @dataclass(frozen=True)

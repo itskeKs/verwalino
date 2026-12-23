@@ -258,6 +258,10 @@ def standing_opening(earlier: Sequence[Booked]) -> tuple[Decimal, Decimal]:
     return opening, money(opening - earlier[-1].ledger.closing)
 
 
+def chain_listed(members) -> frozenset[uuid.UUID]:
+    return frozenset(m for member in members for m, amount in member.cash.items() if amount)
+
+
 def record_ledger(
     *, start: date, end: date, entries: Iterable, pinned: Iterable[uuid.UUID], in_full: Iterable[uuid.UUID | Block],
     counters: Iterable, kept: Iterable, holders: Mapping, lam: Mapping[uuid.UUID, Decimal | None], movements: Iterable,
@@ -305,7 +309,7 @@ def record_ledger(
     by_id = {m.id: m for m in movements}
     entries = list(entries)
     counted = set(counted) | {e.movement_id for e in entries if e.movement_id is not None}
-    listed_by_members = {m for member in members for m, amount in member.cash.items() if amount}
+    listed_by_members = chain_listed(members)
 
     def lam_of(movement) -> Decimal | None:
         if movement.payment_type in (RESERVE, WITHDRAWAL):
