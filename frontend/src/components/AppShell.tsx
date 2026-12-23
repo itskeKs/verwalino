@@ -79,7 +79,7 @@ function AppFrame({ children }: Props) {
         ) : (
           <Dialog.Portal>
             <Dialog.Overlay
-              className="fixed inset-0 z-30 bg-black/40"
+              className="fixed inset-0 z-30 dialog-overlay"
               onClick={(event) => {
                 // The backdrop can receive a click before Radix registers its outside-pointer listener.
                 if (event.button === 0 && !event.ctrlKey) setSidebarOpen(false);

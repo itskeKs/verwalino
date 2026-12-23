@@ -148,7 +148,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
           )}
 
           <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="old-password">Aktuelles Passwort</Label>
               <Input
                 id="old-password"
@@ -158,7 +158,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
                 autoComplete="current-password"
               />
             </div>
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="new-password">Neues Passwort</Label>
               <Input
                 id="new-password"
@@ -168,7 +168,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
                 autoComplete="new-password"
               />
             </div>
-            <div className="grid gap-2">
+            <div className="grid gap-[6px]">
               <Label htmlFor="confirm-password">Neues Passwort bestätigen</Label>
               <Input
                 id="confirm-password"
@@ -181,11 +181,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={resetDialog}>
-              Abbrechen
-            </Button>
             <Button onClick={handlePasswordChange} disabled={loading}>
               {loading ? "Speichern…" : "Passwort ändern"}
+            </Button>
+            <Button variant="outline" onClick={resetDialog}>
+              Abbrechen
             </Button>
           </DialogFooter>
         </DialogContent>

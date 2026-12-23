@@ -863,15 +863,33 @@ label.select-caption-stack, label.select-caption-row,
   padding: 0.5rem 0.6rem;
 }
 
-.declaration-approval-dialog {
-  border: 1px solid hsl(var(--ui-border));
-  border-radius: 0;
-  box-shadow: 0 12px 36px rgba(16, 24, 40, 0.2);
+/* Keep the top edge fixed while validation changes the body height. */
+.dialog-overlay, dialog::backdrop { background: hsl(var(--foreground) / .45); }
+dialog, .dialog-content, .declaration-approval-dialog {
+  --dialog-inset: clamp(8px, 10vh, 96px);
+  position: fixed;
+  inset: var(--dialog-inset) 0 auto;
+  margin: 0 auto;
+  width: min(560px, 100vw - 16px);
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--dialog-inset));
+  background: hsl(var(--background));
   color: hsl(var(--foreground));
-  max-width: min(620px, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-  padding: 1.25rem;
+  border: 1px solid hsl(var(--ui-border));
+  border-top: 3px solid hsl(var(--primary));
+  border-radius: 0;
+  box-shadow: none;
+  padding: 20px;
+}
+.dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+.dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 6px; }
+.dialog-body { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.dialog-footer { flex: none; background: hsl(var(--background)); }
+.dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }
+.dialog-close:hover { background: hsl(var(--accent)); }
+@media (max-width: 899.98px) {
+  dialog, .dialog-content, .declaration-approval-dialog { --dialog-inset: 8px; width: calc(100vw - 16px); padding: 16px; }
+  .dialog-close { top: 8px; right: 4px; }
 }
 
 .declaration-publication-audience {
@@ -898,9 +916,6 @@ label.select-caption-stack, label.select-caption-row,
   font: inherit;
 }
 .declaration-publication-field textarea { min-height: 5rem; resize: vertical; }
-.declaration-approval-dialog::backdrop {
-  background: rgb(15 23 42 / 0.35);
-}
 
 .declaration-approval-summary {
   display: grid;
@@ -1035,8 +1050,7 @@ label.select-caption-stack, label.select-caption-row,
 .knowledge-question-form textarea { min-height: 5.5rem; resize: vertical; }
 .knowledge-answer-meta { color: hsl(var(--muted-foreground)); font-size: 14px; }
 
-.knowledge-viewer { background: hsl(var(--card)); border: 1px solid hsl(var(--ui-border)); border-radius: 0; box-shadow: 0 12px 36px rgb(16 24 40 / 0.25); display: grid; gap: 0.8rem; max-height: calc(100vh - 2rem); max-width: 70rem; overflow: auto; padding: 1rem; width: min(70rem, calc(100vw - 2rem)); }
-.knowledge-viewer::backdrop { background: rgb(15 23 42 / 0.45); }
+.knowledge-viewer[open] { display: grid; gap: 16px; overflow: auto; }
 .knowledge-viewer iframe { border: 1px solid hsl(var(--ui-border)); height: min(65vh, 52rem); width: 100%; }
 .knowledge-viewer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
