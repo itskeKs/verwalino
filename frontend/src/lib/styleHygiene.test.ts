@@ -166,6 +166,18 @@ function tint(colour: RGB, background: RGB, alpha: number): RGB {
 // Each focus override has an explicit purpose and an exact declaration contract.
 // This also rejects new local rings, alpha colours, removed outlines and shadow-only rings.
 const focusExceptions: Record<string, { reason: string; declarations: Record<string, string> }> = {
+  '../components/ui/file-field.css | .ui-file-input:focus-visible + .btn': {
+    reason: 'Draw the real file input focus on its visible button.',
+    declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
+  },
+  '../index.css | :where(label):has(> :is([type="checkbox"], [type="radio"]):focus-visible),\n:where(main details > summary):focus-visible': {
+    reason: 'Show focus inside the entire choice or disclosure row.',
+    declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
+  },
+  '../index.css | label > :is([type="checkbox"], [type="radio"]):focus-visible': {
+    reason: 'The label already draws the focus ring for this input.',
+    declarations: { outline: 'none' },
+  },
   '../index.css | :is(.dialog-body, .today-dossier, [data-scroll-region]) :focus-visible': {
     reason: 'Scroll boundaries clip outside outlines.',
     declarations: { 'outline-offset': '-3px', 'outline-color': 'currentColor' },

@@ -1,3 +1,4 @@
+import { FileField } from "../components/ui/file-field";
 import { Select } from "../components/ui/select";
 import { ListBackLink } from "../components/ListBackLink";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -376,7 +377,7 @@ function AccountTransactions({ id }: { id: string }) {
       {showImport && <section className="card" style={{ marginBottom: "1rem" }} aria-label="Kontoauszug importieren">
         <h2>Kontoauszug importieren</h2>
         <p>Datei auswählen, Vorschau prüfen und anschließend ausdrücklich übernehmen.</p>
-        <label>Kontoauszug<input type="file" accept=".csv,text/csv,.xml,application/xml,text/xml,.zip,application/zip" disabled={busy && preview !== null} onChange={event => changeFile(event.target.files?.[0] ?? null)} /></label>
+        <FileField caption="Kontoauszug" accept=".csv,text/csv,.xml,application/xml,text/xml,.zip,application/zip" disabled={busy && preview !== null} onChange={event => changeFile(event.target.files?.[0] ?? null)} />
         <button type="button" className="btn mt-4" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
         {importError && <p role="alert" className="error-text">{importError}</p>}
         {preview && <div>

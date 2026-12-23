@@ -53,6 +53,19 @@ AUDIT = r"""names => {
     return range.getBoundingClientRect();
   }
   const checks = {
+    ownControls() {
+      for (const e of all('input[type=checkbox],input[type=radio]'))
+        if (style(e).appearance !== 'none') fail(e,'native choice',style(e).appearance);
+      for (const e of all('input[type=number]'))
+        if (style(e).appearance !== 'textfield') fail(e,'spinner',style(e).appearance);
+      for (const e of all('textarea'))
+        if (style(e).resize !== 'none') fail(e,'resize',style(e).resize);
+      for (const e of all('main details > summary'))
+        if (style(e).listStyleType !== 'none' || getComputedStyle(e,'::after').content === 'none')
+          fail(e,'marker',style(e).listStyleType);
+      for (const e of all('input[list],input[type=file]:not(.ui-file-input)'))
+        fail(e,'native control',e.type);
+    },
     frame() {
       const bars = all('.app-topbar'), nav = all('.app-desktop-nav'), menu = all('.app-menu-button');
       for (const bar of bars) for (const control of bar.querySelectorAll('a,button')) {

@@ -1,3 +1,5 @@
+import { clearFileInput } from "./ui/form-control";
+import { FileField } from "./ui/file-field";
 import { Select } from "./ui/select";
 import { formatDate } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from "../lib/uploads";
@@ -125,7 +127,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       await uploadAttachment(file, { property_id: uploadProperty, title, ...(unitId ? { unit_id: unitId } : {}), ...(personId ? { person_id: personId } : {}) });
       if (!alive.current) return;
       setFile(null); setTitle("");
-      if (fileInput.current) fileInput.current.value = "";
+      clearFileInput(fileInput.current);
       setStatus("Dokument hochgeladen.");
       void load();
     } catch (error) {
@@ -178,10 +180,10 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
         {propertiesError && <div role="alert">{propertiesError} <button type="button" className="btn" onClick={() => void loadProperties()} disabled={pending}>Objekte erneut laden</button></div>}
         {!propertiesLoading && !propertiesError && properties.length === 0 && <p>Keine zugänglichen Objekte für den Upload vorhanden.</p>}
       </>}
-      <label>Dokumentdatei<input ref={fileInput} type="file" required disabled={pending} onChange={(e) => {
+      <FileField caption="Dokumentdatei" ref={fileInput} required disabled={pending} onChange={(e) => {
         if (mutationLock.current) return;
         setFile(e.target.files?.[0] ?? null); setUploadError(null); setStatus(null);
-      }} /></label>
+      }} />
       <label>Dokumenttitel<input type="text" maxLength={255} value={title} disabled={pending} onChange={(e) => {
         if (mutationLock.current) return;
         setTitle(e.target.value); setUploadError(null); setStatus(null);

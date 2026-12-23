@@ -1,3 +1,4 @@
+import { FileField } from "../components/ui/file-field";
 import { Select } from "../components/ui/select";
 import { DeclarationImportStatus, DeclarationImportTarget } from "../components/declarations/DeclarationImportStatus";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
@@ -442,8 +443,7 @@ export function DeclarationImportPage() {
         <h2 id="declaration-documents-heading">2. Dokumente</h2>
         <fieldset disabled={!activeImportId || creating || !draftEditable}>
           <legend>PDF-Dateien auswählen</legend>
-          <label htmlFor="declaration-files">PDF-Dateien auswählen</label>
-          <input id="declaration-files" aria-label="PDF-Dateien auswählen" type="file" accept="application/pdf,.pdf" multiple onChange={selectFiles} />
+          <FileField id="declaration-files" caption="PDF-Dateien auswählen" aria-label="PDF-Dateien auswählen" accept="application/pdf,.pdf" multiple onChange={selectFiles} />
           <p className="empty-hint">Erlaubt sind PDFs bis maximal {formatUploadLimit(maxUploadBytes)} pro Datei. Die serverseitige Prüfung bleibt maßgeblich.</p>
         </fieldset>
         {selectionError && <p className="error-text" role="alert">{selectionError}</p>}

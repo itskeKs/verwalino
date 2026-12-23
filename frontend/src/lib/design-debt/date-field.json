@@ -19,12 +19,6 @@
       "reason": "Date control geometry belongs to the protected shared date field."
     },
     {
-      "file": "pages/SettlementJourney.css",
-      "selector": ".settlement-journey input:is([type=\"checkbox\"], [type=\"radio\"])",
-      "check": "control:height",
-      "reason": "Preserve native choice targets until F2."
-    },
-    {
       "file": "components/ui/date-field.css",
       "selector": ".today .ui-date button.ui-date-icon:not(:disabled):is(:hover, :active)",
       "check": "today",

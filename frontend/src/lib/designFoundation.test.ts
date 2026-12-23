@@ -66,8 +66,10 @@ function violations() {
           if (file !== "index.css" && prop === "font-family") fail(selector, "family");
           if (prop === "border-radius" && value !== "0") fail(selector, "radius");
           const small = prop === "font-size" && parseFloat(value) < (value.endsWith("px") ? 15 : 1);
+          if (local && /^(?:-webkit-|-moz-)?(?:appearance|accent-color|resize)$/.test(prop))
+            fail(selector, "control:" + prop);
           if (local && subject.some(name => shared.test(name)) &&
-            (small || /^(border-radius|outline.*|font-family|(?:min-)?height|appearance|resize|box-shadow)$/.test(prop)))
+            (small || /^(border-radius|outline.*|font-family|(?:min-)?height|box-shadow)$/.test(prop)))
             fail(selector, "control:" + prop);
           if (local && /td\[data-label\]/.test(selector) && prop === "white-space" && value === "normal") fail(selector, "stack");
           if (local && subject.some(name => ["table", "thead", "tbody", "tr", "td", "th", ".info-table", ".data-table"].includes(name))

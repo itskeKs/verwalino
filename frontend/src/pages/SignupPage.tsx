@@ -85,14 +85,14 @@ export function SignupPage() {
           {([["terms", termsAccepted, setTermsAccepted, "Nutzungsbedingungen", "die", "diese", "signup-terms"],
              ["av_vertrag", avAccepted, setAvAccepted, "Auftragsverarbeitungsvertrag", "den", "diesen", "signup-av"]] as const).map(([key, checked, setChecked, label, article, pronoun, id]) => (
             <div key={key}>
-              <div className="flex items-start gap-2">
-                <input id={id} type="checkbox" className="mt-1 h-4 w-4 shrink-0"
+              <label htmlFor={id} className="text-sm leading-snug">
+                <input id={id} type="checkbox"
                        checked={checked} onChange={(e) => { setAssentError(null); setChecked(e.target.checked); }} />
-                <label htmlFor={id} className="text-sm leading-snug">
+                <span>
                   Ich habe {article} <a className="link" href={legalDocuments[key].url} target="_blank" rel="noreferrer">{label}</a>{" "}
                   (Version {legalDocuments[key].version}) gelesen und akzeptiere {pronoun}.
-                </label>
-              </div>
+                </span>
+              </label>
               {assentError?.field === (key === "terms" ? "terms" : "av") &&
                 <p role="alert" className="mt-1 text-sm text-destructive">{assentError.message}</p>}
             </div>

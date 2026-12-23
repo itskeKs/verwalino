@@ -1,3 +1,4 @@
+import { FileField } from "./ui/file-field";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
@@ -19,7 +20,6 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   const { session } = useAuth();
   const isWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const [csvText, setCsvText] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
   const [withAudience, setWithAudience] = useState(false);
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<MasterImportPreview | null>(null);
@@ -60,7 +60,6 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   async function selectFile(file: File | undefined) {
     const current = invalidate();
     setCsvText(null);
-    setFileName(file?.name ?? "");
     if (!file) return;
     busyRef.current = true;
     setBusy("file");
@@ -152,10 +151,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       Flächen als einfache Dezimalzahlen mit Komma oder Punkt, ohne Tausendertrennzeichen.</p>
     <details><summary>CSV-Kopfzeile anzeigen</summary><code style={{ overflowWrap: "anywhere" }}>{CSV_HEADER}</code></details>
     <p><a className="btn" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
-    <label>CSV-Datei
-      <input type="file" accept=".csv,text/csv" onChange={event => void selectFile(event.target.files?.[0])} />
-    </label>
-    {fileName && <p>Ausgewählte Datei: {fileName}</p>}
+    <FileField caption="CSV-Datei" accept=".csv,text/csv" onChange={event => void selectFile(event.target.files?.[0])} />
     {session?.role === "OWNER_ADMIN" && <fieldset>
       <legend>Datenfreigabe für neue Objekte</legend>
       <label>

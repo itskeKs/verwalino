@@ -49,7 +49,7 @@ function ReviewForm({ source }: { source: PendingSource }) {
     <details><summary>Original identifizieren</summary><p className="break-all">SHA-256: {source.content_sha256}</p></details>
     <div className="review-reason"><label htmlFor={`reason-${source.id}`}>Begründung der Quellenfreigabe</label>
       <textarea id={`reason-${source.id}`} className="w-full" required maxLength={2000} rows={3} value={reason} disabled={busy || submitted} onChange={e => setReason(e.target.value)} /></div>
-    <label className="review-confirmation"><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
+    <label><input type="checkbox" checked={confirmed} disabled={busy || submitted} onChange={e => setConfirmed(e.target.checked)} />
       Ich habe Original und Zielobjekt geprüft und gebe diese Quelle für den vorbereiteten Datenbereich des Objekts frei.</label>
     {error && <p role="alert" className="error-text">{error}</p>}
     <button className="btn btn--primary" disabled={busy || !confirmed || !reason.trim()} type="submit">{busy ? "Speichere…" : submitted ? "Denselben Auftrag wiederholen" : "Quelle freigeben"}</button>

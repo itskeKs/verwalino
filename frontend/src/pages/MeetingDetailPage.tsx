@@ -590,7 +590,7 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={5}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
+              style={{ width: "100%" }}
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
@@ -646,7 +646,7 @@ export function MeetingDetailPage() {
           <div>
             <textarea
               rows={8}
-              style={{ width: "100%", padding: "0.5rem", fontFamily: "var(--sans)", fontSize: "14px" }}
+              style={{ width: "100%" }}
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
