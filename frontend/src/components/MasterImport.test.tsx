@@ -86,12 +86,15 @@ it.each([401, 403])("shows a %s API error and permits explicit preview retry", a
   fireEvent.click(screen.getByRole("button", { name: "Vorschau prüfen" }));
   await screen.findByRole("table", { name: "CSV-Vorschau" }); expect(post).toHaveBeenCalledTimes(2);
 });
-it.each([new Error("Antwort verloren"), new ApiError(503, "Unbekannter Ausgang")])("retains the exact apply body/UUID for an uncertain retry: %s", async failure => {
+it.each([new TypeError("Antwort verloren"), new ApiError(503, "Unbekannter Ausgang")])("retains the exact apply body/UUID for an uncertain retry: %s", async failure => {
   vi.spyOn(imports, "previewMasterImport").mockResolvedValue(preview);
-  const apply = vi.spyOn(imports, "applyMasterImport").mockRejectedValueOnce(failure).mockResolvedValue(result);
+  const apply = vi.spyOn(imports, "applyMasterImport");
+  if (failure instanceof ApiError) apply.mockRejectedValueOnce(failure).mockResolvedValue(result);
+  else vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(failure).mockResolvedValue(Response.json(result));
   const reload = show(); await cleanPreview(); confirm();
   fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));
   await screen.findByRole("alert"); expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByText(/Der Importausgang ist unklar/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Import erneut versuchen" }));
   await screen.findByRole("region", { name: "Importergebnis" });
   expect(apply).toHaveBeenCalledTimes(2); expect(apply.mock.calls[0][0]).toEqual(apply.mock.calls[1][0]);

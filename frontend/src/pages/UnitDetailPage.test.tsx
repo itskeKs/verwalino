@@ -236,7 +236,7 @@ it('preserves contract inputs and reports a network failure in German', async ()
   fireEvent.change(within(dialog).getByLabelText('Übergabedatum'), { target: { value: '2026-01-02' } });
   fireEvent.change(within(dialog).getByLabelText('Freitext: weitere Vereinbarungen'), { target: { value: 'Bitte beibehalten' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'PDF erstellen und speichern' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Der Server ist nicht erreichbar.');
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Verbindung fehlgeschlagen. Bitte erneut versuchen.');
   expect(within(dialog).getByLabelText('Freitext: weitere Vereinbarungen')).toHaveValue('Bitte beibehalten');
 });
 

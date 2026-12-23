@@ -41,7 +41,7 @@ it.each([403, 404, 409, 422])("preserves CSV HTTP status %s and backend detail",
 });
 it("does not turn a network error into a successful blob", async () => {
   vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
-  await expect(getPropertyYearReportCsv({ property_id: "p", year: 2026 })).rejects.toMatchObject({ status: 0, message: expect.stringContaining("Der Server ist nicht erreichbar.") });
+  await expect(getPropertyYearReportCsv({ property_id: "p", year: 2026 })).rejects.toThrow("Failed to fetch");
 });
 it("preserves safe structured-error handling and non-JSON status text", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ detail: [{ msg: "invalid" }] }), { status: 422 })).mockResolvedValueOnce(new Response("no access", { status: 403, statusText: "Forbidden" }));

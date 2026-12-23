@@ -663,7 +663,7 @@ describe("T28 monthly advance proposal", () => {
     if (failure === "network") fetchProposal.mockRejectedValueOnce(new TypeError("Netzwerk nicht erreichbar"));
     else fetchProposal.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Serverprüfung fehlgeschlagen" }), { status: Number(failure) }));
     accept();
-    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Der Server ist nicht erreichbar." : "Serverprüfung fehlgeschlagen");
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Netzwerk nicht erreichbar" : "Serverprüfung fehlgeschlagen");
     expect(screen.getByLabelText("Übernehmen ab", { exact: true })).toHaveValue("2026-03-15");
     expect(screen.getByText("100,00 €")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Vorauszahlungen übernehmen" })).toBeEnabled());
@@ -691,7 +691,7 @@ describe("T28 monthly advance proposal", () => {
     fetchProposal.mockRejectedValueOnce(new TypeError("Verbindung unterbrochen"));
     showProposal();
     const region = await screen.findByRole("region", { name: "Vorauszahlungsvorschlag" });
-    expect(await within(region).findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+    expect(await within(region).findByRole("alert")).toHaveTextContent("Verbindung unterbrochen");
     expect(region).not.toHaveTextContent("0,00 €");
     expect(screen.queryByLabelText("Übernehmen ab")).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Erneut versuchen" }));

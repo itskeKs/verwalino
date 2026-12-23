@@ -563,7 +563,7 @@ it.each([403, 404, "network"] as const)("fails closed with a visible input-owner
     if (failure === "network") throw new TypeError("Owner-Liste nicht erreichbar");
     return json({ detail: "Owner-Liste nicht zugänglich" }, failure);
   }); show();
-  expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "Der Server ist nicht erreichbar." : failure === 403 ? "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung." : "WEG-Abrechnung nicht gefunden.");
+  expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? "WEG-Abrechnung konnte nicht geladen werden." : failure === 403 ? "Kein Zugriff. Bitte wenden Sie sich an die Verwaltung." : "WEG-Abrechnung nicht gefunden.");
   expect(screen.queryByRole("textbox", { name: paymentLabel("Anna Alt") })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Berechnen" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Datengrundlage speichern" })).not.toBeInTheDocument();

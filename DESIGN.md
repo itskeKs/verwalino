@@ -2229,8 +2229,8 @@ imports and on a design token nothing reads.
 ## States
 
 Shared disabled controls use the opaque muted palette described under Interaction.
-Stringifying an API refusal returns its message without a type prefix. A rejected
-request becomes a status-zero error with „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
+Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
+The shared errorMessage helper displays „Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.“
 Cancellation passes through unchanged.
 
 

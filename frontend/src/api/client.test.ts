@@ -17,14 +17,13 @@ describe("api client", () => {
     expect(String(new ApiError(500, "Interner Serverfehler"))).toBe("Interner Serverfehler");
   });
 
-  it("reports unreachable servers with status zero", async () => {
-    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
-    const failure = api.get("/api/properties");
-    await expect(failure).rejects.toBeInstanceOf(ApiError);
-    await expect(failure).rejects.toMatchObject({
-      status: 0,
-      message: "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.",
-    });
+  it("preserves a lost reply as a transport failure and localizes its display", async () => {
+    const offline = new TypeError("Failed to fetch");
+    vi.mocked(fetch).mockRejectedValue(offline);
+    await expect(api.get("/api/properties")).rejects.toBe(offline);
+    expect(offline).not.toBeInstanceOf(ApiError);
+    expect(offline).not.toHaveProperty("status");
+    expect(errorMessage(offline)).toBe("Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
   });
 
   it("preserves cancellation", async () => {

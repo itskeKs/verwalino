@@ -77,12 +77,14 @@ it("reloads persistent history from the server on remount", async () => {
   expect(letters.listLetterDocuments).toHaveBeenCalledTimes(2); expect(letters.issueLetters).not.toHaveBeenCalled();
 });
 it("preserves request ID on uncertain failure and replaces it after inputs change", async () => {
-  vi.mocked(letters.issueLetters).mockRejectedValue(new TypeError("offline"));
+  vi.mocked(letters.issueLetters).mockRestore();
+  vi.spyOn(letters, "issueLetters");
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
   show(); await selectInputs();
   async function issue() {
     fireEvent.click(screen.getByRole("button", { name: "Briefe erstellen" }));
     fireEvent.click(screen.getByRole("button", { name: "Jetzt erstellen" }));
-    await screen.findByText(/offline/);
+    await screen.findByText(/Ergebnis unklar/);
   }
   await issue(); const first = vi.mocked(letters.issueLetters).mock.calls[0][0].request_id;
   fireEvent.click(screen.getByRole("button", { name: "Vorlage bearbeiten" }));

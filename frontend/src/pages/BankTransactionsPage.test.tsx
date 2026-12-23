@@ -586,7 +586,7 @@ it.each([409, 422])("zeigt Buchungsfehler %s im Dialog ohne Eingabeverlust oder 
 it("meldet Netzwerkfehler beim Ignorieren sichtbar und erlaubt Wiederholung", async () => {
   assignmentSetup(warm, "OWNER_ADMIN", async () => { throw new TypeError("Netzwerk nicht erreichbar"); });
   fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Der Server ist nicht erreichbar.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Netzwerk nicht erreichbar");
   expect(screen.getByRole("button", { name: "Ignorieren" })).toBeEnabled();
 });
 

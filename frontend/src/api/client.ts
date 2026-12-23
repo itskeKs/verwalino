@@ -28,7 +28,11 @@ export class ApiError extends Error {
 // Track explicit API details separately from HTTP status text without changing ApiError.
 const errorsWithDetail = new WeakSet<ApiError>();
 
+// A lost reply is not an HTTP refusal. Preserve the rejection for retry decisions.
+const networkFailures = new WeakSet<object>();
+
 export function errorMessage(error: unknown, serverFallback?: string): string {
+  if (error instanceof Error && networkFailures.has(error)) return "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.";
   if (serverFallback && error instanceof ApiError && error.status >= 500 && !errorsWithDetail.has(error)) return serverFallback;
   return error instanceof Error ? error.message : String(error);
 }
@@ -107,8 +111,8 @@ async function request<T>(
       },
     });
   } catch (error) {
-    if (options.signal?.aborted || (typeof error === "object" && error !== null && "name" in error && error.name === "AbortError")) throw error;
-    throw new ApiError(0, "Der Server ist nicht erreichbar. Bitte prüfen Sie die Verbindung und versuchen Sie es erneut.");
+    if (error instanceof Error && error.name !== "AbortError" && !options.signal?.aborted) networkFailures.add(error);
+    throw error;
   }
 
   if (!res.ok) throw await responseError(res);
