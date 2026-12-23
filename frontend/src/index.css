@@ -51,13 +51,14 @@
     padding: 0 12px;
     font: 400 1rem/1.5 var(--sans);
   }
-  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { min-height: 44px; }
+  :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { height: 44px; min-height: 44px; }
   textarea { min-height: 88px; padding-block: 8px; }
   input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
   }
+  button, .btn, .ui-date { height: 44px; }
   button, summary { min-height: 44px; }
 }
 
@@ -447,7 +448,14 @@ a:not([class]) { color: hsl(var(--primary)); text-decoration: underline; }
   cursor: pointer;
 }
 .btn svg, button:not([class]) svg { width: 18px; height: 18px; flex-shrink: 0; }
-.btn--wrap { white-space: normal; }
+/* Let action rows wrap between controls, including consecutive table actions. */
+.btn, button:not([class]) { white-space: nowrap; flex-shrink: 0; }
+.btn--wrap { white-space: normal; line-height: 1.2; }
+td:has(> button + button) > button { display: flex; width: 100%; min-width: max-content; }
+td > button + button { margin-top: 8px; }
+@media (max-width: 899.98px) {
+  :is(.actions, .form-actions, .property-actions, .property-card-actions) > :is(button, .btn) { width: 100%; }
+}
 .btn--small { padding-inline: 12px; }
 .btn--ghost { border: 0; color: hsl(var(--primary)); }
 .btn--primary { background: hsl(var(--primary)); color: white; border-color: hsl(var(--primary)); }
@@ -492,6 +500,7 @@ label, legend, .search-choice :is(label, legend) {
 label:where(:not(.select-caption-row)):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 6px;
 }
 legend { margin-bottom: 6px; }
@@ -518,6 +527,7 @@ legend { margin-bottom: 6px; }
 .form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 6px;
 }
 

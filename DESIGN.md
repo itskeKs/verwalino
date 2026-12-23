@@ -116,8 +116,8 @@ Table cells and `.amount` use tabular figures. Amounts stay on one line.
 
 ### Spacing, radius, elevation
 
-The page gutter is `clamp(16px, 2.8vw, 40px)`. Shared controls have a 44 px minimum
-height. A stacked label or legend leaves 6 px to its field. Grid rows have a 16 px
+The page gutter is `clamp(16px, 2.8vw, 40px)`. Single-line fields and buttons have a fixed 44 px
+height even in taller grid or flex rows. Phone action groups stack full-width buttons. A stacked label or legend leaves 6 px to its field. Grid rows have a 16 px
 gap and action groups wrap with 8 px gaps. Cards use 20 px padding, 16 px below
 900 px. Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.

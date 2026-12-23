@@ -58,3 +58,13 @@ Feature: One frame and one look
     When the foundation is opened at 360 pixels
     And the foundation screen "drawer" is displayed
     Then the page passes the design checks "font colour radius height apierror textsize"
+
+  Scenario Outline: Controls keep their height on every router path
+    Given a rental bank account ready for a statement
+    When the foundation is opened at <width> pixels
+    Then controls on every router path have the shared height
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

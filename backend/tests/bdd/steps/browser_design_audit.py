@@ -55,7 +55,7 @@ AUDIT = r"""names => {
       }
     },
     height() {
-      for (const e of all('.btn, button, input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]), .ui-select-trigger'))
+      for (const e of all('.btn, button, input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]), .ui-select-trigger, .ui-date'))
         if (Math.abs(rect(e).height - 44) > .5) fail(e,'height',rect(e).height);
     },
     dialog() {
@@ -218,3 +218,63 @@ async def foundation_screen(browser_world, screen):
             await page.locator('button[type="submit"]').click()
             await page.locator(".public-auth-message--alert").wait_for()
     await capture(page, re.sub(r"[^\w-]+", "-", screen.lower()).strip("-") or "heute")
+
+
+def foundation_routes():
+    """Follow the router's path literals, including relative children and public flows."""
+    source = Path(__file__).resolve().parents[4] / "frontend/src"
+    app = (source / "App.tsx").read_text()
+    parents = [""]
+    routes = []
+    for line in app.splitlines():
+        if "</Route>" in line:
+            parents.pop()
+        if "<Route " not in line or "<Route index " in line:
+            continue
+        match = re.search(r'<Route path="([^"]+)"', line)
+        assert match, f"Unparsed route: {line}"
+        path = match[1]
+        if path == "*":
+            continue  # Redirect to another audited screen.
+        path = path if path.startswith("/") else f"{parents[-1]}/{path}"
+        routes.append(path)
+        if not line.rstrip().endswith("/>"):
+            parents.append(path)
+    assert parents == [""] and "/" in routes
+    public = (source / "auth/publicAuthPaths.ts").read_text()
+    return routes + ["/login", *re.findall(r'pathname === "([^"]+)"', public)]
+
+
+@then("controls on every router path have the shared height")
+@browser_step
+async def route_heights(browser_world):
+    page = browser_world.page
+    data = browser_world.world.data
+    failures = []
+    # Only the entry gates need special sessions. Keep the seeded admin for work screens.
+    gates = {
+        "/setup": ("setup", {"required": True}),
+        "/zweiter-faktor": ("auth/session", {"second_factor_enrolment_required": True}),
+        "/login": ("auth/session", None),
+        "/signup": ("meta", {"deployment_mode": "hosted"}),
+        "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
+    }
+    for pattern in foundation_routes():
+        path = pattern.replace(":propertyId", data["property"]["id"])
+        if path.startswith("/bankkonten/"):
+            path = path.replace(":id", data["account"]["id"])
+        path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
+        if pattern in gates:
+            endpoint, body = gates[pattern]
+            await page.route(f"**/api/{endpoint}", lambda route: route.fulfill(
+                status=200 if body else 401, json=body or {},
+            ))
+        try:
+            await browser_world.visit(path)
+            await page.wait_for_load_state("networkidle")
+            await page.locator(".app-topbar, main h1").first.wait_for()
+            failures.extend(f"{pattern}: {item}" for item in await audit(page, "height"))
+        finally:
+            if pattern in gates:
+                await page.unroute(f"**/api/{endpoint}")
+    assert not failures, "\n".join(failures)

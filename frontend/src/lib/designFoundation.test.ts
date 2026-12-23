@@ -105,3 +105,18 @@ it("retires Inter", () => {
 it("keeps the alias stylesheet only while application code needs it", () => {
   expect(aliases in styles).toBe(Object.values(sources).some(source => legacy.test(source)));
 });
+
+function declarationsFor(selector: string) {
+  const values = new Map<string, string>();
+  postcss.parse(styles["../index.css"]).walkRules(rule => {
+    if (rule.selectors.includes(selector)) rule.walkDecls(d => { values.set(d.prop, d.value + (d.important ? " !important" : "")); });
+  });
+  return values;
+}
+
+it("keeps fields and actions at one height in taller tracks", () => {
+  for (const selector of [".btn", "button", ".ui-date", ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])']) {
+    expect.soft(declarationsFor(selector).get("height"), selector).toBe("44px");
+  }
+  expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
+});
