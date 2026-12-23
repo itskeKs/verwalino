@@ -334,7 +334,14 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 Engine `m4.20.0` (activated by part E3 of #1128) keys payment record entries by unit and
 the first day of a continuous ownership group. The payer stays on each entry. Earlier
-versions keep their per-owner records. The block record and reserve ledger use the final
+versions keep their per-owner records. A rounding cent after an assigned-month year goes
+to the payer’s lowest unit ID within the statement’s Abrechnungskreis at period start,
+otherwise on the last day of ownership before it or the first day after it. A holding
+in Haus B cannot receive the cent from Haus A’s statement. This placement leaves the
+payer’s total in each statement unchanged. If the payer has no holding in that scope
+or the unit has no matching ownership block, computation stops with HTTP 422
+(`weg_payment_unit_unknown`).
+The block record and reserve ledger use the final
 net amount per receipt, unit and settlement target at the cutoff. The live account keeps
 the dated changes. After allocation, more than 50,000 booked owner payments in the
 property credit basis stop block computation with HTTP 422 (`weg_payment_record_too_large`).
