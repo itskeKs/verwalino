@@ -428,7 +428,8 @@ async def test_rounding_in_sibling_scopes_and_corrections(sign):
         select(unit)
         w.fin(2025, '2026-05-01', 'm4.10.0')
     # March 1–14 takes round(200.02 * 14/31) = 90.33, leaving 200.02 - 90.33 = 109.69.
-    # March 15–31 carries round(100.01 * 17/31) = 54.85 twice. Refunds reverse every sign.
+    # Each payment of 100.01 carries 54.85 into March 15–31 (the per-payment split of the documented example in
+    # docs/m4-weg-abrechnung.md), 2 * 54.85 = 109.70, one cent above 109.69. Refunds reverse every sign.
     for compute, day in ((w.fin, '2027-05-01'), (w.cor, '2027-06-01')):
         total = Decimal(0)
         for unit in chains:
@@ -558,7 +559,8 @@ async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data,
             await pay(api, {'bank': bank, 'B': owner, 'units': [None, unit]}, Decimal('100.01'), '03-05', unit=1,
                       month=(2026, 3))
     # March spans both periods in each house. 200.02 * 14/31 rounds to 90.33 in the first.
-    # 100.01 * 17/31 rounds to 54.85 twice, one cent above 200.02 - 90.33 = 109.69.
+    # Each payment of 100.01 carries 54.85 (the documented per-payment split), 2 * 54.85 = 109.70, one cent above
+    # 200.02 - 90.33 = 109.69.
     clock(at('2026-05-01'))
     for scope, _, _ in houses:
         prior = await draft(scope, '2026-01-01', '2026-03-14')

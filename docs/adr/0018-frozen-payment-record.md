@@ -590,7 +590,8 @@ records, snapshots and their hashes unchanged. The coverage roster still reads p
   `reserve` where assigned. A rounding entry has neither amount field. Within the statement's
   Abrechnungskreis, choose the payer's lowest unit ID on the first day of the period,
   falling back to the last holding day before it, then the first after it. The WEG
-  service enters the draft’s bound scope through `FinancialScopeService.enter`.
+  service enters the bound scope of the draft, or of the plan where advances are derived from a plan, through
+  `FinancialScopeService.enter`.
   `PaymentService.record_blocks` reads the organization’s property units through
   `unit_in_financial_context` in that transaction. Filter the ownership history to
   those units before choosing a day. Whole-property and unscoped statements retain
