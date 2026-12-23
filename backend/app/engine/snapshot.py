@@ -463,6 +463,7 @@ def build_weg_snapshot_payload(
             # `levy_paid` are the sums of their `paid` and `levy`. Always present, `[]` when it counted none; absent in
             # the payload of every statement of an older engine, which is never rewritten.
             "payment_record": entries_payload(inp.payment_record),
+            **({"payment_record_blocks": list(inp.payment_record_blocks)} if inp.payment_record_blocks else {}),
             "reserve": {
                 "opening_balance": _m(inp.reserve.opening_balance),
                 "withdrawals_total": _m(inp.reserve.withdrawals_total),

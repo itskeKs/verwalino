@@ -40,6 +40,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.payment_blocks import BlockInputs, UnitOwnersUnknown, block_of_month, record_parts
+from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.engine.booking_day import booking_date
 from app.engine.dunning import dunning_account, overlay_frozen_charges, select_dunning_period
 from app.engine.types import OwnerPeriodInput
@@ -329,6 +331,10 @@ class PaymentService:
         self._plan_lines = EconomicPlanLineRepository(session, org_id)
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
+        self._record_inputs = {}
+        self._record_totals = {}
+        self._record_plans = None
+        self._record_covering_plans = {}
         self._credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None], PropertyCredits] = {}
         self._shared_credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None], PropertyCredits] = {}
 
@@ -932,6 +938,8 @@ class PaymentService:
 
     async def _owner_plan_inputs(self, plan: EconomicPlan):
         """Frozen owner advances, dated ownership and the property of a plan's Hausgeld Soll."""
+        if self._record_plans is not None and plan.id in self._record_plans:
+            return self._record_plans[plan.id]
         lines = await self._plan_lines.list_for_plan(plan.id)
         advance_lines = [
             OwnerAdvanceChargeInput(
@@ -950,6 +958,8 @@ class PaymentService:
         prop = await PropertyRepository(self._session, self._org_id).get_by_id(plan.property_id)
         if prop is None:
             raise HTTPException(404, 'Property not found')
+        if self._record_plans is not None:
+            self._record_plans[plan.id] = advance_lines, history, prop
         return advance_lines, history, prop
 
     def _owner_charges(self, plan, prop, advance_lines, history, owner_profile_id, period_start, period_end):
@@ -1016,6 +1026,9 @@ class PaymentService:
         instalments. A history the ledger refuses raises its 422 here exactly
         as in the owner account.
         """
+        key = (plan.id, period_start, period_end) if self._record_plans is not None else None
+        if key in self._record_totals:
+            return self._record_totals[key]
         advance_lines, history, prop = await self._owner_plan_inputs(plan)
         start, end = max(period_start, plan.period_start), min(period_end, plan.period_end)
         totals: dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]] = {}
@@ -1031,6 +1044,8 @@ class PaymentService:
                                    if ln.owner_profile_id == owner_id), Decimal('0.00'))
                 totals[(unit_id, owner_id)] = (line_amount,
                     sum((c.amount for c in charges), Decimal('0.00')))
+        if key is not None:
+            self._record_totals[key] = totals
         return totals
 
     async def hausgeld_drafts(self, plan: EconomicPlan) -> list[HausgeldDraft]:
@@ -1244,6 +1259,86 @@ class PaymentService:
                 due.year, due.month, 'SONDERZAHLUNG', amount, due_date=due))
         return claims
 
+    async def record_blocks(self, property_id, sphere, plan, start, end) -> BlockInputs | None:
+        """Read the unit accounts at the statement cutoff, sharing each plan with the owner totals."""
+        from app.services.weg_settlement_service import ENGINE_VERSION
+
+        if not at_least(ENGINE_VERSION, BLOCKS_FROM):
+            return None
+        key = (property_id, sphere.id if sphere else None, plan.id if plan else None, start, end)
+        if key in self._record_inputs:
+            return self._record_inputs[key]
+        if self._record_plans is None:
+            self._record_plans = {}
+        units = frozenset((await self._session.scalars(text(
+            'SELECT id FROM unit WHERE organization_id=:org AND property_id=:property '
+            'AND unit_in_financial_context(:org,id)'), {'org': self._org_id, 'property': property_id})).all())
+        soll = {}
+        if plan is not None:
+            lines, history, prop = await self._owner_plan_inputs(plan)
+            # The owner walk for an unnamed receipt would otherwise mask the missing due-day owner.
+            for unit in sorted(units, key=str):
+                soll[unit] = self._unit_charges_of(plan, lines, prop, unit, start, end)
+                holdings = [h for h in history if h.unit_id == unit]
+                try:
+                    for charge in soll[unit]:
+                        block_of_month(holdings, unit, charge)
+                except UnitOwnersUnknown as error:
+                    raise HTTPException(422, {'code': 'weg_unit_owners_unknown', 'message':
+                        f'Für Einheit {self._unit_numbers[unit]} sind die Eigentümer am {error.day:%d.%m.%Y} nicht bekannt.'}) from None
+        try:
+            basis = await self._property_credits(property_id, sphere, plan)
+        except HTTPException as error:
+            if error.status_code == 409 and isinstance(error.detail, dict) and error.detail.get('code') == 'hausgeld_plan_ambiguous':
+                raise HTTPException(422, error.detail) from error
+            raise
+        claims = {unit: list(rows) for unit, rows in basis.claims.items()}
+        missing = set()
+        for pid, shares in basis.credits.items():
+            payment = basis.payments[pid]
+            if payment.payment_type == HAUSGELD and payment.period_year and payment.period_month:
+                missing.update((share.unit_id, payment.period_year, payment.period_month)
+                               for share in shares if share.unit_id in units)
+        missing.difference_update((u, c.period_year, c.period_month) for u, rows in claims.items()
+                                  for c in rows if c.payment_type == HAUSGELD)
+        if missing:
+            plans = await self._current_plans(property_id)
+            needed = {}
+            for unit, year, month in sorted(missing):
+                covering, _ = self._covering(plans, (year, month), plan)
+                # A competing claim already reached by the allocation would
+                # have refused in _property_credits; a named booked month can
+                # still stay with its payer when neither plan is preferred.
+                if len(covering) == 1:
+                    source = covering[0]
+                    needed.setdefault((source.id, unit), (source, set()))[1].add((year, month))
+            for (_, unit), (source, months) in needed.items():
+                lines, _, prop = await self._owner_plan_inputs(source)
+                charges = self._unit_charges_of(source, lines, prop, unit, source.period_start, source.period_end)
+                claims.setdefault(unit, []).extend(c for c in charges if (c.period_year, c.period_month) in months)
+        parts = record_parts(basis.payments, basis.credits, claims, basis.history, end=end)
+        result = BlockInputs(basis.history, parts, claims, soll, (), {}, units, start, end)
+        self._record_inputs[key] = result
+        return result
+
+    async def _current_plans(self, property_id):
+        if property_id in self._record_covering_plans:
+            return self._record_covering_plans[property_id]
+        plans = [plan for plan in await self._plans.list_by_property(property_id)
+                 if plan.status == 'finalized' and plan.superseded_by_id is None]
+        if self._record_plans is not None:
+            self._record_covering_plans[property_id] = plans
+        return plans
+
+    @staticmethod
+    def _covering(plans, month, preferred):
+        covering = [plan for plan in plans if (plan.period_start.year, plan.period_start.month) <= month
+                    <= (plan.period_end.year, plan.period_end.month)]
+        competing = len(covering) > 1
+        if competing and preferred is not None and preferred.id in {plan.id for plan in covering}:
+            return [preferred], True
+        return covering, competing
+
     async def _property_credits(self, property_id: uuid.UUID, sphere, plan=None) -> PropertyCredits:
         """The credits of every booked owner payment of the property, read once per property, accounting scope and plan (#1125).
 
@@ -1307,18 +1402,13 @@ class PaymentService:
         weighted = [p for p in rows if p.unit_id is None and p.reverses_id is None and p.payment_type != 'SONDERZAHLUNG']
         if not weighted and not allocate:
             return [], claims, alternatives, competing
-        plans = [plan for plan in await self._plans.list_by_property(property_id)
-                 if plan.status == 'finalized' and plan.superseded_by_id is None]
+        plans = await self._current_plans(property_id)
 
         @cache
         def plans_of(month):
             nonlocal competing
-            covering = [plan for plan in plans if (plan.period_start.year, plan.period_start.month) <= month
-                        <= (plan.period_end.year, plan.period_end.month)]
-            if len(covering) > 1:
-                competing = True
-                if preferred is not None and preferred.id in {plan.id for plan in covering}:
-                    return [preferred]
+            covering, multiple = self._covering(plans, month, preferred)
+            competing |= multiple
             return covering
 
         wanted: dict[uuid.UUID, set[uuid.UUID]] = {}
