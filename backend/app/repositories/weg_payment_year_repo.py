@@ -25,6 +25,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.payment_placement import BY_VALUE_DATE_FROM, PLACED_FROM, Ledger, RecordRefusal, Statement, engine_version
+from app.engine.payment_blocks import BlockFacts
+from app.engine.unit_account import Block
 from app.engine.payment_record import PaymentRecord, RecordEntry, build_payment_record
 from app.engine.payment_refusals import refusal_detail
 from app.engine.payment_transition import TYPES
@@ -40,13 +42,30 @@ def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
     return {uuid.UUID(row["owner_profile_id"]): Decimal(row[key]) for row in rows or []}
 
 
+def _block(row) -> Block:
+    return Block(uuid.UUID(row["unit_id"]), date.fromisoformat(row["since"]))
+
+
+def _blocks(rows) -> dict[Block, BlockFacts]:
+    return {_block(row): BlockFacts(Decimal(row["plan_soll"]), Decimal(row["planned_reserve"]),
+                                    Decimal(row["hausgeld_share"]), row["in_full"]) for row in rows}
+
+
 def _entries(rows) -> tuple[RecordEntry, ...]:
     """The entries of a frozen `payment_record` (#1062): ids and amounts are strings; a record of m4.18.0 that froze no `out`
     (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees."""
     return tuple(RecordEntry(
         uuid.UUID(row["owner_profile_id"]), uuid.UUID(row["movement_id"]) if row["movement_id"] else None, row["type"],
         row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"]),
-        Decimal(row["out"]) if row.get("out") is not None else None) for row in rows or [])
+        Decimal(row["out"]) if row.get("out") is not None else None,
+        unit_id=uuid.UUID(row["unit_id"]) if "unit_id" in row else None,
+        since=date.fromisoformat(row["since"]) if "since" in row else None,
+        credit=Decimal(row["credit"]) if "credit" in row else None,
+        reserve=Decimal(row["reserve"]) if "reserve" in row else None,
+        **(dict(credited_by=tuple(map(uuid.UUID, row.get("credited_by", ()))),
+                charged_by=tuple(map(uuid.UUID, row.get("charged_by", ()))),
+                closed_by=uuid.UUID(row["closed_by"]) if row.get("closed_by") else None)
+           if "unit_id" in row else {})) for row in rows or [])
 
 
 # The rows of a frozen reserve ledger that the parts of a record read (#1119): the planned contribution, the cash rows of the
@@ -75,6 +94,7 @@ def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.
     late: list[tuple[uuid.UUID, date, Decimal]] = []
     listed: set[uuid.UUID] = set()
     cash: dict[uuid.UUID, Decimal] = {}
+    block_split, block_pinned = {}, {}
     pinned: dict[uuid.UUID, Decimal] = {}
     countered: set[tuple[uuid.UUID, date, uuid.UUID, date]] = set()
     kept: list[tuple[uuid.UUID, date, uuid.UUID, Decimal]] = []
@@ -96,11 +116,17 @@ def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.
         elif row.get("correction") in (PINNED, COUNTER, KEPT) and owner is not None and row.get("movement_id"):
             movement, day = uuid.UUID(row["movement_id"]), date.fromisoformat(row["date"])
             if row["correction"] == PINNED:
+                if row.get("unit_id"):
+                    key = movement, _block(row)
+                    block_pinned[key] = block_pinned.get(key, Decimal(0)) - amount
                 pinned[movement] = pinned.get(movement, Decimal("0.00")) - amount
             elif row["correction"] == COUNTER:
                 countered.add((owner, day, movement, date.fromisoformat(row["row_period_end"])))
             else:
                 kept.append((owner, day, movement, -amount))
+        elif row.get("correction") == "SPLIT_RESERVE" and row.get("since"):
+            block = _block(row)
+            block_split[block] = block_split.get(block, Decimal(0)) - amount
         elif row.get("correction") == "SPLIT_RESERVE" and owner is not None:
             day = date.fromisoformat(row["date"])
             if start <= day <= end:
@@ -108,7 +134,7 @@ def ledger_facts(rows, start: date, end: date, *, opening: Decimal = Decimal("0.
             elif day < start and kind == "LATE_CASH":
                 late.append((owner, day, -amount))
     return Ledger(lam, planned, split, tuple(late), frozenset(listed), cash, pinned, frozenset(countered), tuple(kept),
-                  opening, closing)
+                  opening, closing, block_split, block_pinned)
 
 
 def reserve_cash_of(rows, statements, draft: dict) -> dict:

@@ -54,3 +54,25 @@ def test_march_split(amount, credit2, credit3, total, reserve2, reserve3):
              (U3, BERND, *(line if amount == '33.33' else ('240', '0', '20')))]
     payment = pay(BERND, 'HAUSGELD_VORSCHUSS', amount, MARCH, year=2026, month=3)
     assert calculate(payment, lines) == ({BC: D(credit2), B3: D(credit3)}, (D(total), {BC: D(reserve2), B3: D(reserve3)}))
+
+
+def test_g1_split():
+    from copy import deepcopy
+    from fractions import Fraction
+    from tests.weg_block_rows import Blocks
+    w = Blocks()
+    w.annual[U2], w.reserve[U2] = D("433.23"), D("99.90")
+    w.pay(300)
+    w.pay(100, U2, "c", "R")
+    x = w.fin()
+    assert w.record.paid_by_block() == {BC: 400}
+    assert x.ledger.block_split == {BC: D("69.28")}
+    assert x.ledger.closing == D("99.90")
+    old = Blocks()
+    old.soll[2026].update(b="216.62", c="216.61")
+    old.plan[2026] = Fraction(9990, 43323)
+    old.rows = deepcopy(w.rows)
+    old.cash = dict(w.cash)
+    ledger = old.fin(engine="m4.19.0").ledger
+    assert ledger.split[CARLA] == D("50.05")
+    assert ledger.closing == D("119.13")

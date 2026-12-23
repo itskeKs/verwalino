@@ -53,8 +53,8 @@ statements from it, and the new record takes from it the cent a month cut by the
   full (#917) every share is its own `paid`, with its sign.
 
 `cash` is the signed amount counted here. `paid` goes into the paid Hausgeld of the statement (`paid_advances`), `levy`
-into the paid levies (`levy_paid`); the rest of a reserve share is its reserve part. An entry whose cash is zero is not
-stored, and an owner without movements has no entry. Rows are objects with the attributes of a payment (`id`,
+into the paid levies (`levy_paid`); the rest of a reserve share is its reserve part. Zero cash is retained for paid-only
+take-backs and complete block decisions. Rows are objects with the attributes of a payment (`id`,
 `owner_profile_id`, `payment_type`, `direction`, `amount`, `period_year`, `period_month`, `value_date`, `status`,
 `booked_at`, `reversed_by_id`, `reverses_id`); the repository loads them for the whole property in one read.
 """
@@ -69,14 +69,17 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 
+from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, block_of_month, spread
+from app.engine.unit_account import Block, _held_around, block_of, claim_days, credit_block
 from app.engine.payment_placement import (
+    BLOCKS_FROM, at_least, R6, REMAINDER, RecordRefusal,
     KEPT, NETTED, TAKEN_BACK, Placement, Statement, allocate_split, cents, order_key as _key, rows_as_of, signed as _signed,
 )
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, TYPES, carried, credited_before, credited_by_assigned_month, held_at, received_before,
     unseen, withdrawn,
 )
-from app.engine.reserve_ledger import covered_reserve, reserve_credited_in_full
+from app.engine.reserve_ledger import block_reserve, covered_reserve, reserve_credited_in_full, reserve_parts_by_block
 
 RECEIVED, CARRIED, ROUNDING = "received", "carried", "rounding"
 ZERO = Decimal("0.00")
@@ -99,6 +102,14 @@ class RecordEntry:
     credited_by: tuple[uuid.UUID, ...] = ()     # the statements that credited what a `taken_back` entry takes back, by period (#1121)
     charged_by: tuple[uuid.UUID, ...] = ()      # the statements that charged the refund a `taken_back` entry gives back, by period (#1260)
     closed_by: uuid.UUID | None = None          # the root of the closed year a `carried` or `kept` entry counts a late payment for (#1122, #1260)
+    unit_id: uuid.UUID | None = None
+    since: date | None = None
+    credit: Decimal | None = None
+    reserve: Decimal | None = None
+
+    @property
+    def block(self) -> Block | None:
+        return Block(self.unit_id, self.since) if self.unit_id is not None else None
 
 
 @dataclass(frozen=True)
@@ -123,9 +134,28 @@ class PaymentRecord:
     counters: tuple = ()
     kept: tuple = ()
     holders: Mapping = field(default_factory=dict)
-    in_full: frozenset[uuid.UUID] = frozenset()
+    in_full: frozenset[uuid.UUID | Block] = frozenset()
     counted: frozenset[uuid.UUID] = frozenset()
     lam: Mapping = field(default_factory=dict)
+    blocks: Mapping[Block, BlockFacts] = field(default_factory=dict)
+
+    def _by_block(self, part: str) -> dict[Block, Decimal]:
+        totals = defaultdict(Decimal)
+        for e in self.entries:
+            if e.block is not None:
+                totals[e.block] += getattr(e, part)
+        return dict(totals)
+
+    def paid_by_block(self) -> dict[Block, Decimal]:
+        return self._by_block("paid")
+
+    def levy_by_block(self) -> dict[Block, Decimal]:
+        return self._by_block("levy")
+
+    def blocks_payload(self) -> list[dict]:
+        return [dict(unit_id=str(b.unit_id), since=b.since.isoformat(), plan_soll=_text(f.plan_soll),
+                     planned_reserve=_text(f.planned_reserve), hausgeld_share=_text(f.hausgeld_share), in_full=f.in_full)
+                for b, f in sorted(self.blocks.items())]
 
     def paid_by_owner(self) -> dict[uuid.UUID, Decimal]:
         return _sum_by_owner(self.entries, "paid")
@@ -154,6 +184,9 @@ def entries_payload(entries: Iterable[RecordEntry]) -> list[dict]:
         "movement_id": str(e.movement_id) if e.movement_id is not None else None,
         "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
         "out": _text(e.out if e.out is not None else ZERO),
+        **({"unit_id": str(e.unit_id), "since": e.since.isoformat()} if e.block else {}),
+        **({"credit": _text(e.credit)} if e.credit is not None else {}),
+        **({"reserve": _text(e.reserve)} if e.reserve is not None else {}),
         **({"credited_by": [str(statement) for statement in e.credited_by]} if e.role == TAKEN_BACK and e.credited_by else {}),
         **({"charged_by": [str(statement) for statement in e.charged_by]} if e.role == TAKEN_BACK and e.charged_by else {}),
         **({"closed_by": str(e.closed_by)} if e.role in (CARRIED, KEPT) and e.closed_by is not None else {}),
@@ -367,6 +400,7 @@ def build_payment_record(
     previous: Statement | None = None, plan_soll: Mapping[uuid.UUID, Decimal] | None = None,
     unit_owners: Mapping[uuid.UUID, bool] | None = None, lam: Mapping[uuid.UUID, Decimal] | None = None,
     planned: Mapping[uuid.UUID, Decimal] | None = None,
+    engine: str = "m4.19.0", blocks: BlockInputs | None = None,
 ) -> PaymentRecord:
     """The record of the statement of [start, end] over the booked owner payments of its property (#1118, #1119).
 
@@ -384,6 +418,9 @@ def build_payment_record(
     `lam` is the reserve cash of each Hausgeld payment and Storno (the rows of the ledgers, the earliest finalized one first)
     and `planned` the planned reserve contribution per owner: they decide what leaves the reserve for the shares (`out`). A
     caller that reads only the paid and levy figures and the payers passes none.
+
+    With block inputs from m4.20.0, pass only frozen or explicitly assigned totals in lam for new decisions.
+    The exact unit parts supply every other total. The ledger reads the resulting PaymentRecord.lam.
     """
     plan_soll = plan_soll or {}
     unit_owners = unit_owners or {}
@@ -416,7 +453,9 @@ def build_payment_record(
     entries: list[RecordEntry] = []
     payers: set[uuid.UUID] = set()
     pinned: set[uuid.UUID] = set()
-    credited_in_full: set[uuid.UUID] = set()
+    block_inputs = blocks if blocks is not None and at_least(engine, BLOCKS_FROM) else None
+    movement_pins = {}
+    credited_in_full: set[uuid.UUID | Block] = set()
     for owner_id in sorted(set(keyed_by_owner) | (legacy.payers if legacy is not None else set()), key=str):
         soll = plan_soll.get(owner_id)
         in_full = reserve_credited_in_full(
@@ -427,7 +466,13 @@ def build_payment_record(
         keyed = sorted(keyed_by_owner.get(owner_id, []), key=lambda item: item[0])
         pins, marks = _pins(placement, [entry for _, entry in keyed], by_id, take_backs)
         pinned |= marks
-        mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
+        if block_inputs is not None:
+            movement_pins.update(pins)
+        # Only the assigned-month transition needs the old split to reproduce its payer roster.
+        if block_inputs is not None and previous is None:
+            mine = [entry for _, entry in keyed]
+        else:
+            mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
         mine = [replace(e, credited_by=placement.credited_by(unit), charged_by=placement.charged_by(unit))
                 if e.role == TAKEN_BACK and e.movement_id in pins and (unit := placement.unit_of(by_id[e.movement_id])) else e
                 for e in mine]
@@ -446,12 +491,17 @@ def build_payment_record(
                        or sum((e.levy for e in mine), ZERO) != 0 or (in_full and owner_id in legacy.payers))
         if settles:
             payers.add(owner_id)
+    facts, reserve_cash = {}, {}
+    if block_inputs is not None:
+        entries, facts, reserve_cash = _block_entries(
+            placement, block_inputs, entries, movement_pins, pinned, lam)
+        credited_in_full = {b for b, f in facts.items() if f.in_full}
     placement.unread_listings(entries, pinned)
     counted = placement.counted_ids | {e.movement_id for e in entries if e.movement_id is not None}
     looked_at = counted | {by_id[m].reverses_id for m in counted if by_id[m].reverses_id in by_id}
     holders = {m: tuple(found) for m in looked_at if (found := placement.older_holders(by_id[m]))}
     return PaymentRecord(tuple(entries), frozenset(payers), frozenset(pinned), tuple(placement.counters(entries, pinned)),
-                         tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted))
+                         tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted), reserve_cash, facts)
 
 
 def _lies_outside(movement, start: date, end: date) -> bool:
@@ -506,7 +556,7 @@ def _pins(placement: Placement, entries: list[RecordEntry], by_id, take_backs) -
 
 
 def _with_split(
-    keyed, pins: dict, marks: set, soll: Decimal | None, in_full: bool, planned: Decimal, lam: Mapping, by_id,
+    keyed, pins: dict, marks: set, soll: Decimal | None, in_full: bool, planned: Decimal, lam: Mapping, by_id, hs=None,
 ) -> list[RecordEntry]:
     """Fill in `paid`, `levy` and `out` of the entries of one owner (in order): Hausgeld and levy at their cash, the pinned
     entries at the negated parts of their unit, the shares that are not pinned by the split rule (`allocate_split`)."""
@@ -523,14 +573,16 @@ def _with_split(
         elif entry.type == LEVY:
             levy[i] = entry.cash
     hausgeld = sum((paid.get(i, ZERO) for i, e in enumerate(entries) if e.type == HAUSGELD or e.movement_id in marks), ZERO)
-    exact = Fraction(0)
-    for entry in entries:
-        movement = by_id.get(entry.movement_id) if entry.type == HAUSGELD and entry.movement_id is not None else None
-        if movement is not None and _signed(movement) != 0:
-            exact += Fraction(lam.get(entry.movement_id, ZERO)) * Fraction(entry.cash) / Fraction(_signed(movement))
+    if hs is None:
+        exact = Fraction(0)
+        for entry in entries:
+            movement = by_id.get(entry.movement_id) if entry.type == HAUSGELD and entry.movement_id is not None else None
+            if movement is not None and _signed(movement) != 0:
+                exact += Fraction(lam.get(entry.movement_id, ZERO)) * Fraction(entry.cash) / Fraction(_signed(movement))
+        hs = cents(exact)
     shares = [(i, e.cash) for i, e in enumerate(entries)
               if e.type == RESERVE and e.role != NETTED and e.movement_id not in marks]
-    split = allocate_split(shares, hausgeld, soll, in_full, cents(exact), planned)
+    split = allocate_split(shares, hausgeld, soll, in_full, hs, planned)
     assert split is not None, "a correction of the reserve without a share to sit on"
     paid.update(split[0])
     out.update(split[1])
@@ -615,6 +667,8 @@ def exactly_once(
                 if sums.get(owner, ZERO) != frozen.get(owner, ZERO) and (sums.get(owner, ZERO) or frozen.get(owner)):
                     violations.append(f"statement {x.period_start} to {x.period_end}: {name} of {owner} is "
                                       f"{frozen.get(owner, ZERO)}, its record sums to {sums.get(owner, ZERO)}")
+    if any(x.blocked for x in standing):
+        violations += _block_violations(by_id, standing, checked, held, reader)
     if reader is not None:
         violations += _parts_violations(movements, standing, checked, held, reader, late_out)
         violations += _ledger_violations(every, standing, checked, reader)
@@ -637,7 +691,7 @@ def _ledger_violations(movements, standing, checked, reader: Placement) -> list[
 
     def lam(movement) -> Decimal:
         if movement.payment_type == HAUSGELD:
-            return reader.lam_of(movement.id)
+            return reader.lam_of(movement.id) or ZERO
         return ZERO if movement.payment_type == LEVY else _signed(movement)
 
     for movement_id in sorted((set(checked) | listed) & set(by_id), key=str):
@@ -648,6 +702,14 @@ def _ledger_violations(movements, standing, checked, reader: Placement) -> list[
     booked: dict[uuid.UUID, Decimal] = defaultdict(lambda: ZERO)
     outs: dict[uuid.UUID, Decimal] = defaultdict(lambda: ZERO)
     for x in placed:
+        if x.blocked:
+            for b, taken in x.ledger.block_split.items():
+                booked[b] += taken
+            for (_, b), taken in x.ledger.block_pinned.items():
+                booked[b] += taken
+            for entry in x.entries or ():
+                outs[entry.block] += entry.out or ZERO
+            continue
         for owner, taken in x.ledger.split.items():
             booked[owner] += taken
         for movement_id, taken in x.ledger.pinned.items():
@@ -761,41 +823,50 @@ def oracle(statement: Statement, reader: Placement) -> list[str]:
     found = []
     by_owner: dict = defaultdict(list)
     for entry in statement.entries or ():
-        by_owner[entry.owner_profile_id].append(entry)
+        by_owner[entry.block or entry.owner_profile_id].append(entry)
     pinned = _then(reader, statement).pins_of(statement)[0]
     for owner, mine in by_owner.items():
         shares = [e for e in mine if e.type == RESERVE and e.role != NETTED and e.movement_id not in pinned]
         base = sum((e.cash for e in mine if e.type == HAUSGELD and e.movement_id not in pinned), ZERO) + sum(
             (e.paid for e in mine if e.movement_id in pinned), ZERO)
         reserve = sum((e.cash for e in shares), ZERO)
-        soll = statement.plan_soll.get(owner) if statement.plan_soll else None
-        exact = Fraction(0)
-        for e in mine:
-            row = reader.rows.get(e.movement_id) if e.type == HAUSGELD and e.movement_id is not None else None
-            if row is not None:
-                exact += Fraction(reader.lam_of(e.movement_id)) * Fraction(e.cash) / Fraction(_signed(row))
-        planned = ZERO if statement.ledger is None else statement.ledger.planned.get(owner, ZERO)
-        if reader._in_full(statement, owner):
+        if statement.blocked:
+            facts = statement.blocks[owner]
+            soll, planned, hs, full = facts.plan_soll, facts.planned_reserve, facts.hausgeld_share, facts.in_full
+        else:
+            soll = statement.plan_soll.get(owner) if statement.plan_soll else None
+            exact = Fraction(0)
+            for e in mine:
+                row = reader.rows.get(e.movement_id) if e.type == HAUSGELD and e.movement_id is not None else None
+                if row is not None:
+                    exact += Fraction(reader.lam_of(e.movement_id)) * Fraction(e.cash) / Fraction(_signed(row))
+            hs = cents(exact)
+            planned = ZERO if statement.ledger is None else statement.ledger.planned.get(owner, ZERO)
+            full = reader._in_full(statement, owner)
+        if full:
             paid_expected = out_expected = reserve
         elif soll is None:
             paid_expected = out_expected = ZERO
         else:
             cover = min(max(reserve, ZERO), max(soll - base, ZERO))
             paid_expected = cover
-            out_expected = ZERO if cover <= 0 else max(ZERO, cover + cents(exact) - planned)
+            out_expected = ZERO if cover <= 0 else max(ZERO, cover + hs - planned)
         paid_got = sum((e.paid for e in shares), ZERO)
         out_got = sum((e.out for e in shares), ZERO)
         year = statement.period_start.year
         if statement.ledger is not None:
             # the ledger books that `out` as the owner's own split row, and each pinned entry's `out` as a row of its own (#1120)
-            split = statement.ledger.split.get(owner, ZERO)
+            splits = statement.ledger.block_split if statement.blocked else statement.ledger.split
+            split = splits.get(owner, ZERO)
             if split != out_expected:
                 found.append(f"statement {year} owner {owner}: the split row takes {split} out of the reserve, the split rule "
                              f"gives {out_expected}")
             for e in mine:
-                if e.movement_id in pinned and statement.ledger.pinned.get(e.movement_id, ZERO) != e.out:
+                taken = (statement.ledger.block_pinned.get((e.movement_id, owner), ZERO) if statement.blocked
+                         else statement.ledger.pinned.get(e.movement_id, ZERO))
+                if e.movement_id in pinned and taken != e.out:
                     found.append(f"statement {year} owner {owner}: the row of the pinned entry {e.movement_id} takes "
-                                 f"{statement.ledger.pinned.get(e.movement_id, ZERO)} out of the reserve, its out is {e.out}")
+                                 f"{taken} out of the reserve, its out is {e.out}")
         if paid_got != paid_expected:
             found.append(f"statement {year} owner {owner}: the shares are paid {paid_got}, the split rule gives {paid_expected}")
         if out_got != out_expected:
@@ -803,4 +874,202 @@ def oracle(statement: Statement, reader: Placement) -> list[str]:
         for e in shares:
             if e.cash > 0 and not ZERO <= e.paid <= e.cash:
                 found.append(f"statement {year} owner {owner}: share {e.movement_id} paid {e.paid} is outside [0, {e.cash}]")
+    return found
+
+
+def _decisions(statements, rows):
+    """First freeze of either half, in payment orientation. Superseded members still decide."""
+    decisions = {}
+    for x in sorted(statements, key=lambda x: (x.finalized_at, str(x.id))):
+        if not x.blocked:
+            continue
+        grouped = defaultdict(dict)
+        for e in x.entries or ():
+            if e.movement_id in rows:
+                grouped[e.movement_id][e.block] = e
+        for mid, entries in grouped.items():
+            original = rows[mid].reverses_id
+            sign = -1 if original else 1
+            decisions.setdefault(original or mid, (
+                {b: sign * e.credit for b, e in entries.items()},
+                {b: sign * e.reserve for b, e in entries.items() if e.reserve is not None}))
+    return decisions
+
+
+def _block_entries(placement, inputs, movements, pins, marks, lam):
+    """Keep movement placement and pin readability, then settle the independent block pools."""
+    rows = placement.rows
+    history = defaultdict(list)
+    for h in inputs.history:
+        history[h.unit_id].append(h)
+    days = {u: claim_days(history[u], inputs.claims.get(u, ())) for u in inputs.scope_units}
+    months, soll, planned = {}, defaultdict(Decimal), defaultdict(Decimal)
+    for u, charges in inputs.soll.items():
+        for charge in charges:
+            b = block_of_month(history[u], u, charge)
+            months[u, charge.period_year, charge.period_month] = b
+            soll[b] += charge.amount
+    for u, day, amount in inputs.planned:
+        planned[months[u, day.year, day.month]] += amount
+
+    others = placement.others()
+    older_statements = [x for x in others if not x.blocked]
+    decisions = _decisions(placement.all_statements(), rows)
+    frozen = defaultdict(lambda: defaultdict(Decimal))
+    for x in others:
+        if x.blocked:
+            for (mid, b), part in placement.held_block_parts(x).items():
+                frozen[mid][b] += part.cash
+    reserve_cash = dict(lam)
+    own, pools, block_pins = {}, defaultdict(list), defaultdict(dict)
+    has_cash = {e.movement_id for e in movements if e.cash}
+
+    def decide(pid):
+        if pid not in decisions:
+            credits = defaultdict(Decimal)
+            for part in inputs.parts.get(pid, ()):
+                u = part.unit_id
+                if u not in inputs.scope_units:
+                    raise PaymentUnitUnknown(pid)
+                b = credit_block(history[u], u, days[u], part.key, part.due, part.payer, part.value_date, part.group_day)
+                if b is None:
+                    raise PaymentUnitUnknown(pid)
+                credits[b] += part.amount
+            credits = {b: v for b, v in credits.items() if v}
+            if not credits or sum(credits.values(), ZERO) != _signed(rows[pid]):
+                raise PaymentUnitUnknown(pid)
+            reserves = {}
+            if rows[pid].payment_type == HAUSGELD:
+                parts = {b.unit_id: inputs.reserve_parts.get((pid, b.unit_id)) for b in credits}
+                _, reserves = block_reserve(reserve_parts_by_block(parts, credits), lam.get(pid), credits)
+            decisions[pid] = credits, reserves
+        credits, reserves = decisions[pid]
+        if any(b.unit_id not in inputs.scope_units for b in credits):
+            raise PaymentUnitUnknown(pid)
+        if rows[pid].payment_type == HAUSGELD:
+            reserve_cash[pid] = sum(reserves.values(), ZERO) if reserves else None
+            if (q := rows[pid].reversed_by_id) is not None:
+                reserve_cash[q] = -reserve_cash[pid] if reserves else None
+        return credits, reserves
+
+    def held(mid, credits):
+        older = placement.held_by_others(rows[mid], older_statements)
+        return {b: value + frozen[mid][b] for b, value in spread(older, credits).items()}
+
+    def remainder(mid, pid, credits, expected):
+        held_cash = held(mid, credits)
+        if pid == mid:
+            own[pid] = cash = {b: v - held_cash[b] for b, v in credits.items()}
+        else:
+            cash = {b: -v - own.get(pid, {}).get(b, ZERO) - held_cash[b] for b, v in held(pid, credits).items()}
+        sign = 1 if pid == mid else -1
+        if sum(cash.values(), ZERO) != expected or any(
+                amount * sign * credits[b] < 0 or abs(amount) > abs(credits[b]) for b, amount in cash.items()):
+            holder = max((x for x in others if x.blocked and (mid in x.cash_of or pid in x.cash_of)),
+                         key=lambda x: (x.finalized_at, str(x.id)))
+            raise RecordRefusal(R6, holder, owner_id=rows[mid].owner_profile_id, reason=REMAINDER,
+                                field="levy_paid" if rows[mid].payment_type == LEVY else "paid_advances")
+        return cash
+
+    # A zero movement remainder can hide two contradictory block remainders.
+    for mid in sorted(placement.counted_ids - {e.movement_id for e in movements}, key=str):
+        pid = rows[mid].reverses_id or mid
+        if pid in decisions and (mid in frozen or pid in frozen) and pid not in has_cash:
+            remainder(mid, pid, decide(pid)[0], ZERO)
+
+    # Payments precede their Storno even when the display order is different.
+    for e in sorted(movements, key=lambda e: bool(e.movement_id and rows[e.movement_id].reverses_id)):
+        mid = e.movement_id
+        if mid is None:
+            units = _held_around(inputs.history, e.owner_profile_id, inputs.start)
+            if not units or min(units, key=str) not in inputs.scope_units:
+                raise PaymentUnitUnknown(next(m.id for m in rows.values() if m.owner_profile_id == e.owner_profile_id))
+            u = min(units, key=str)
+            b = credit_block(history[u], u, days[u], (None, None, e.type), None, e.owner_profile_id, inputs.start)
+            pools[b].append(((_TYPE_ORDER[e.type], 1), replace(e, unit_id=u, since=b.since)))
+            continue
+        movement = rows[mid]
+        pid = movement.reverses_id or mid
+        credits, reserves = decide(pid)
+        sign = 1 if pid == mid else -1
+        cash = remainder(mid, pid, credits, e.cash)
+        if mid in pins:
+            parts, all_types = pins[mid]
+            for b, values in placement.split_parts(placement.unit_of(movement), others, credits, parts).items():
+                block_pins[b][mid] = values, all_types
+        key = (_TYPE_ORDER[e.type], 0, *_key(rows[pid]), pid != mid)
+        for b, amount in cash.items():
+            credit = sign * credits[b]
+            pools[b].append((key, replace(e, cash=amount, unit_id=b.unit_id, since=b.since, credit=credit,
+                                          reserve=sign * reserves[b] if b in reserves else None)))
+
+    entries, facts = [], {}
+    for b, keyed in sorted(pools.items()):
+        keyed.sort(key=lambda pair: pair[0])
+        holds = b.since <= inputs.end and block_of(history[b.unit_id], b.unit_id, max(inputs.start, b.since)) == b
+        full = reserve_credited_in_full(holds_unit=holds, ever_owned=True, plan_soll=soll[b])
+        hs = cents(sum((Fraction(e.reserve) * Fraction(e.cash) / Fraction(e.credit)
+                        for _, e in keyed if e.reserve), Fraction()))
+        split = _with_split(keyed, block_pins[b], marks, soll[b], full, planned[b], lam, rows, hs)
+        ordered = sorted(zip(keyed, split, strict=True), key=lambda pair: (str(pair[1].owner_profile_id), pair[0][0]))
+        kept = [e for _, e in ordered if e.cash or e.paid or e.levy or e.out or e.movement_id in has_cash]
+        if kept:
+            facts[b] = BlockFacts(soll[b], planned[b], hs, full)
+            entries.extend(kept)
+    return entries, facts, reserve_cash
+
+
+def _block_violations(rows, standing, checked, held, reader):
+    """Check decisions across all members and balances only across standing statements."""
+    from app.engine.payment_placement import Unknown
+
+    members = reader.all_statements() if reader else standing
+    decisions = _decisions(members, rows)
+    found = []
+    for x in members:
+        if not x.blocked:
+            continue
+        for e in x.entries or ():
+            if e.movement_id not in rows:
+                continue
+            m = rows[e.movement_id]
+            credits, reserves = decisions[m.reverses_id or m.id]
+            sign = -1 if m.reverses_id else 1
+            if (credits.get(e.block) != sign * e.credit or
+                    reserves.get(e.block) != (sign * e.reserve if e.reserve is not None else None)):
+                found.append(f"movement {m.id} changed its frozen decision on {e.block}")
+
+    older = [x for x in standing if not x.blocked]
+    entries = defaultdict(list)
+    for x in standing:
+        if x.blocked:
+            for e in x.entries or ():
+                entries[e.movement_id].append(e)
+    for pid, (credits, _) in decisions.items():
+        payment = rows[pid]
+        if sum(credits.values(), ZERO) != _signed(payment):
+            found.append(f"movement {pid} has an incomplete block decision")
+        unit = {pid, payment.reversed_by_id} & rows.keys()
+        if not unit & checked:
+            continue
+        balances = defaultdict(Decimal)
+        for mid in unit:
+            cash = spread(sum((held(x).get(mid, ZERO) for x in older), ZERO), credits)
+            for e in entries[mid]:
+                cash[e.block] = cash.get(e.block, ZERO) + e.cash
+            for b, value in cash.items():
+                balances[b] += value
+                if mid in checked and value != (1 if mid == pid else -1) * credits.get(b, ZERO):
+                    found.append(f"movement {mid} held {value} on {b}, inconsistent with its credit")
+        if len(unit) == 2 and sum(balances.values(), ZERO) == 0:
+            if any(balances.values()):
+                found.append(f"pair {pid} does not net in cash per block")
+            if reader is not None:
+                try:
+                    parts = reader.block_parts(payment.owner_profile_id, unit, standing, credits)
+                except Unknown:
+                    continue  # The movement check verifies deferral.
+                for b, amounts in parts.items():
+                    if any(amounts):
+                        found.append(f"pair {pid} does not net on {b}: {amounts}")
     return found

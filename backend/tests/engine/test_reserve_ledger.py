@@ -509,3 +509,17 @@ def test_a_typed_gap_and_an_older_refusal_at_once_name_one_year_the_earliest_pai
         _ledger([p], [y23, _booked(2024, "2026-05-01", "m4.19.0", {}, opening="1000.00", closing="1000.00"), *listers],
                 counted={p.id})
     assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2025)
+
+
+def test_block_split_and_pinned_rows():
+    from tests.weg_block_rows import Blocks, BC
+    w = Blocks()
+    w.pay(480)
+    name = w.pay(120, owner="c", kind="R")
+    x = w.fin()
+    assert x.ledger.block_split == {BC: 96}
+    assert "owner_profile_id" not in w.lines[-1]
+    w.reverse(name)
+    y = w.fin(2027)
+    assert y.ledger.block_pinned == {(y.entries[0].movement_id, BC): -96}
+    assert w.lines[-1]["amount"] == "96.00"

@@ -259,7 +259,7 @@ def standing_opening(earlier: Sequence[Booked]) -> tuple[Decimal, Decimal]:
 
 
 def record_ledger(
-    *, start: date, end: date, entries: Iterable, pinned: Iterable[uuid.UUID], in_full: Iterable[uuid.UUID],
+    *, start: date, end: date, entries: Iterable, pinned: Iterable[uuid.UUID], in_full: Iterable[uuid.UUID | Block],
     counters: Iterable, kept: Iterable, holders: Mapping, lam: Mapping[uuid.UUID, Decimal | None], movements: Iterable,
     others: Sequence[Booked], members: Sequence, counted: Iterable[uuid.UUID] = (),
 ) -> tuple[list[dict], Decimal, Decimal]:
@@ -427,21 +427,25 @@ def record_ledger(
         if remainder or (movement.payment_type == HAUSGELD and amount == ZERO and not listed.get(movement.id)):
             cash_row(movement, remainder, 'CONTRIBUTION')
 
-    # Out: the split of the shares that are not pinned, per owner; one row per pinned entry. The split of the shares dated before
+    # Out: the split of the shares that are not pinned, per owner or block; one row per pinned entry. The split of the shares dated before
     # the period (`carried`) is a late row beside their late cash, so that what the statement shows as the owner's contribution
     # and as late bookings each keep their meaning; both rows are the owner's own split (`Ledger.split`).
     pinned = set(pinned)
     in_full = set(in_full)
-    own: dict[tuple[uuid.UUID, bool], Decimal] = {}
+    def block_keys(block):
+        return {"unit_id": str(block.unit_id), "since": block.since.isoformat()}
+
+    own: dict[tuple[uuid.UUID | Block, bool], Decimal] = {}
     for entry in entries:
         if entry.movement_id not in pinned:
-            key = (entry.owner_profile_id, entry.role == 'carried')
+            key = (entry.block or entry.owner_profile_id, entry.role == 'carried')
             own[key] = own.get(key, ZERO) + entry.out
     for owner, late in sorted(own, key=lambda key: (str(key[0]), key[1])):
         if own[(owner, late)]:
             rows.append({'kind': 'LATE_CASH' if late else 'CONTRIBUTION', **({'component': 'CONTRIBUTION'} if late else {}),
                          'date': str(end), 'amount': format(-own[(owner, late)], '.2f'),
-                         'owner_profile_id': str(owner), 'correction': SPLIT_RESERVE,
+                         **(block_keys(owner) if isinstance(owner, Block) else {'owner_profile_id': str(owner)}),
+                         'correction': SPLIT_RESERVE,
                          'reason': FORMER_OWNER_CORRECTION_REASON if owner in in_full else SPLIT_RESERVE_CORRECTION_REASON})
     for entry in entries:
         if entry.movement_id in pinned and entry.out:
@@ -450,6 +454,7 @@ def record_ledger(
             rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(end),
                          'amount': format(-entry.out, '.2f'), 'owner_profile_id': str(entry.owner_profile_id),
                          'movement_id': str(entry.movement_id), 'correction': PINNED,
+                         **(block_keys(entry.block) if entry.block else {}),
                          'reason': 'Rücklagenanteil zurückgenommen' + (
                              f' (Zahlung vom {payment.value_date:%d.%m.%Y})' if payment is not None else '')})
     for owner, period, payment, taken, row_period_end in counters:
