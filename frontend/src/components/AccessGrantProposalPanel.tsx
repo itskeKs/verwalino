@@ -108,7 +108,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>
         {previous && <p>Bisher gespeichert: {previous.capabilities.map(cap=>labels[cap]).join(", ")}. Bei Ersetzung gelten ausschließlich die neu ausgewählten Rechte.</p>}
         {action==="set" && <><div className="flex flex-wrap gap-3">{choices.map(cap=><label className="flex gap-1" key={cap}><input type="checkbox" disabled={cap==="read"} checked={caps.includes(cap)} onChange={e=>setCaps(e.target.checked ? [...caps,cap] : caps.filter(c=>c!==cap))} />{labels[cap]}</label>)}</div>
-          <label className="block">Ablaufdatum (optional)<DateTimeField className="block w-full border rounded-md p-2" value={expiry} onChange={e=>setExpiry(e.target.value)} /></label></>}
+          <label className="select-caption-stack">Ablaufdatum (optional)<DateTimeField className="block w-full border rounded-md p-2" value={expiry} onChange={e=>setExpiry(e.target.value)} /></label></>}
         <button className="btn" type="button" disabled={!audience || !member || changes.length>=100}
           onClick={event => { if (event.currentTarget.form?.reportValidity()) add(Date.now()); }}>Änderung vormerken</button>
         <ul className="space-y-2">{changes.map((c,i)=><li className="card space-y-1" key={i}>{summary(c)}<button className="btn" type="button" onClick={()=>setChanges(changes.filter((_,n)=>n!==i))}>Änderung entfernen</button></li>)}</ul>
