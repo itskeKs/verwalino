@@ -1,3 +1,4 @@
+import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -400,15 +401,15 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   expect(within(nativeSelect(screen.getByLabelText("Mieter *"))).getByRole("option", { hidden: true, name: /Test Person · Sonnenhof · Einheit 1 · Vertrag ab/ })).toHaveValue("tenant");
   expect(within(nativeSelect(screen.getByLabelText("Mieter *"))).getByRole("option", { hidden: true, name: /Test Person · Sonnenhof · Einheit 2 · Vertrag ab/ })).toHaveValue("tenant-2");
   expect(nativeSelect(screen.getByLabelText("Mietvertrag *"))).toHaveValue("lease");
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
-  expect(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-04-30");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-04-30");
   expect(screen.getByText(/Zeitraumsaldo.*100,00 €/)).toBeVisible();
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   const restored = async () => within((await screen.findByText("Zeitraumsaldo: 100,00 €")).closest(".card")! as HTMLElement).getByRole("link", { name: "Mahnentwurf vorbereiten" });
   const returnLink = await restored();
   await waitFor(() => expect(returnLink).toHaveFocus());
-  expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-04-01");
+  expect(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-04-01");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
   fireEvent.click(returnLink);
@@ -439,8 +440,8 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
   fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
   const mayLink = await restored();
-  expect.soft(screen.getByLabelText("Zeitraum von *")).toHaveValue("2026-05-01");
-  expect.soft(screen.getByLabelText("Zeitraum bis *")).toHaveValue("2026-05-31");
+  expect.soft(dateValue(screen.getByLabelText("Zeitraum von *"))).toBe("2026-05-01");
+  expect.soft(dateValue(screen.getByLabelText("Zeitraum bis *"))).toBe("2026-05-31");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");
   expect.soft(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
   expect.soft(mayLink).not.toHaveFocus();

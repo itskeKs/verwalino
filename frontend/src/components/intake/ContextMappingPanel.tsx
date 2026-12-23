@@ -1,3 +1,4 @@
+import { DateField } from "../ui/date-field";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { contextMappingsApi, type ContextMapping, type MappingCommand, type MappingOption, type MappingOptions } from '../../api/contextMappings';
@@ -66,8 +67,8 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
       <p className="break-words">Ausgewählt: {draft.option.value}</p>
       {draft.option.kind === 'meter_number' && <p>Eine Zählernummer belegt keine frühere Installation oder Zuständigkeit für das gesamte Objekt.</p>}
       <fieldset className="min-w-0 space-y-3" disabled={blocked || submitted || stale || !view?.can_activate}>
-        <label className="block">Leistungszeitraum gültig ab<input type="date" className="block max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value, consent: false })} /></label>
-        <label className="block">Leistungszeitraum gültig bis<input type="date" className="block max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value, consent: false })} /></label>
+        <label className="block">Leistungszeitraum gültig ab<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value, consent: false })} /></label>
+        <label className="block">Leistungszeitraum gültig bis<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value, consent: false })} /></label>
         <label className="block">Begründung der wiederverwendbaren Zuordnung<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value, consent: false })} /></label>
         <label className="flex items-start gap-2"><input type="checkbox" checked={draft.consent} onChange={e => setDraft({ ...draft, consent: e.target.checked })} />Kennung, Ziel und Zeitraum geprüft. Berechtigte Personen dieses Objekts dürfen diese Zuordnung als Hinweis wiederverwenden.</label>
       </fieldset>

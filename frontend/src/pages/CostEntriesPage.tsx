@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Cost entries list page -- shows all Kostenpositionen with status/property filter.
@@ -412,8 +413,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Rechnungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.invoice_date}
                 onChange={(e) =>
@@ -423,8 +423,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_from}
                 onChange={(e) =>
@@ -434,8 +433,7 @@ export function CostEntriesPage() {
             </label>
             <label>
               Leistungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.service_period_to}
                 onChange={(e) =>

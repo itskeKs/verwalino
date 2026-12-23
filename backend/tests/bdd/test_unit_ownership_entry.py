@@ -11,7 +11,7 @@ from app.core.security import hash_password
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose, native, sign_in_identity
+from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, choose, expect_date, fill_date, native, sign_in_identity
 from tests.bdd.steps.browser_setup import create
 from tests.conftest import _api_test_client
 from tests.financial_coverage_helpers import attest_fixture
@@ -103,8 +103,8 @@ async def save_ownership(b, owner, valid_from, shot):
     if owner:
         await choose(selection, label=owner)
     await expect((await native(selection)).locator('option:checked')).to_have_text('Anna Beispiel')
-    await expect(date_field).to_have_value('')
-    await date_field.fill(valid_from)
+    await expect_date(date_field, '')
+    await fill_date(date_field, valid_from)
     await button(page, 'Speichern').click()
     await expect(page.get_by_role('status').filter(has_text='Eigentum gespeichert.')).to_be_visible()
 

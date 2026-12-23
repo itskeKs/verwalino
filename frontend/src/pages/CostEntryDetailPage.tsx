@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Cost entry detail page -- view, edit (drafts only), confirm, reject, correct.
@@ -556,8 +557,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={editForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -569,8 +569,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -582,8 +581,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={editForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -776,8 +774,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Rechnungsdatum
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.invoice_date ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -789,8 +786,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum von
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_from ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -802,8 +798,7 @@ export function CostEntryDetailPage() {
             </label>
             <label>
               Leistungszeitraum bis
-              <input
-                type="date"
+              <DateField
                 value={correctionForm.service_period_to ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({

@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Payments list page -- Zahlungen with filters, creation form, and navigation
@@ -477,8 +478,7 @@ export function PaymentsPage() {
             </label>
             <label>
               Wertstellungsdatum *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.value_date}
                 onChange={(e) =>

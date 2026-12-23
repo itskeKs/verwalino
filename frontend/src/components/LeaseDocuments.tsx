@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
@@ -7,7 +8,7 @@ import { listMeters, listMeterReadings } from '../api/endpoints';
 import { canonicalValue } from '../lib/utils';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from './ui/dialog';
-import { Input } from './ui/input';
+import { Input, inputClassName } from './ui/input';
 import { Label } from './ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 
@@ -140,8 +141,8 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
         <DialogDescription>Vorlage; rechtliche Prüfung erforderlich. Bitte prüfen Sie die Parteien und ergänzen Sie die freien Vertragsbedingungen. Die Mietbeträge gelten zum gewählten Dokumentdatum. Liegt es nach Mietende, zeigt das PDF die Beträge vom letzten Miettag. Eigentümer bei Mietbeginn werden als Vermieter vorbelegt; fehlende Daten sind als Freitext markiert.</DialogDescription>
         <form onSubmit={event => { void submit(event); }} className="space-y-4">
           <fieldset disabled={saving} className="min-w-0 space-y-4">
-            <div className="grid gap-2"><Label htmlFor={`${leaseId}-issue-date`}>Dokumentdatum</Label><Input id={`${leaseId}-issue-date`} type="date" required value={asOf} onChange={event => { requestId.current = null; setAsOf(event.target.value); }} /></div>
-            <div className="grid gap-2"><Label htmlFor={`${leaseId}-handover-date`}>Übergabedatum</Label><Input id={`${leaseId}-handover-date`} type="date" required value={handoverDate} onChange={event => { requestId.current = null; setHandoverDate(event.target.value); }} /></div>
+            <div className="grid gap-2"><Label htmlFor={`${leaseId}-issue-date`}>Dokumentdatum</Label><DateField className={inputClassName} id={`${leaseId}-issue-date`} required value={asOf} onChange={event => { requestId.current = null; setAsOf(event.target.value); }} /></div>
+            <div className="grid gap-2"><Label htmlFor={`${leaseId}-handover-date`}>Übergabedatum</Label><DateField className={inputClassName} id={`${leaseId}-handover-date`} required value={handoverDate} onChange={event => { requestId.current = null; setHandoverDate(event.target.value); }} /></div>
             <div className="grid gap-2"><Label htmlFor={`${leaseId}-agreements`}>Freitext: weitere Vereinbarungen</Label><textarea id={`${leaseId}-agreements`} rows={5} maxLength={10000} className="w-full rounded-md border border-input p-3" value={agreements} onChange={event => { requestId.current = null; setAgreements(event.target.value); }} /></div>
           </fieldset>
           {error && <p role="alert" className="error-text">{error}</p>}
@@ -155,7 +156,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
         <DialogDescription>Bitte prüfen Sie die letzten Zählerstände und tragen Sie die Ablesungen zur Übergabe ein. Speichern erstellt ein unveränderliches PDF und erfasst die Ablesungen. Die Namen sind keine elektronische Signatur.</DialogDescription>
         <form onSubmit={event => { void submitHandover(event); }} className="space-y-4">
           <fieldset disabled={saving} className="min-w-0 space-y-4">
-            <div className="select-caption-stack"><Label htmlFor={`${leaseId}-protocol-date`}>Übergabedatum</Label><Input id={`${leaseId}-protocol-date`} type="date" required value={handoverDate} onChange={event => { changed(); setHandoverDate(event.target.value); }} /></div>
+            <div className="select-caption-stack"><Label htmlFor={`${leaseId}-protocol-date`}>Übergabedatum</Label><DateField className={inputClassName} id={`${leaseId}-protocol-date`} required value={handoverDate} onChange={event => { changed(); setHandoverDate(event.target.value); }} /></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-type`}>Art</Label><Select id={`${leaseId}-type`} className="w-full select-tight" value={type} onChange={event => { changed(); setType(event.target.value); }}><option>Einzug</option><option>Auszug</option></Select></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-parties`}>Anwesende Parteien</Label><textarea id={`${leaseId}-parties`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={parties} onChange={event => { changed(); setParties(event.target.value); }} /></div>
             {meterLoading && <p role="status">Zählerstände werden geladen…</p>}

@@ -1,3 +1,4 @@
+import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
@@ -7,7 +8,7 @@ export interface MasterDataField<T> {
   label: string;
   maxLength?: number;
   nullable?: boolean;
-  type?: "date";
+  date?: boolean;
   options?: { value: string; label: string }[];
 }
 
@@ -83,7 +84,8 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
             {fields.map(field => <label key={field.key}>{field.label}
               {field.options ? <Select aria-label={field.label} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })}>
                 {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </Select> : <input type={field.type ?? "text"} maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
+              </Select> : field.date ? <DateField value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />
+              : <input type="text" maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
             </label>)}
             {error && <p role="alert" className="error-text">{error}</p>}
             <div className="form-actions">

@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button
+from tests.bdd.steps.browser_common import browser_step, button, fill_date
 from tests.bdd.steps.browser_setup import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
@@ -137,7 +137,7 @@ async def owner_form(b):
 async def save_owner(b, typed):
     form = await owner_form(b)
     await b.select("Eigentümer *", b.world.data["share"]["owner"]["id"], form)
-    await form.get_by_label("Gültig ab *", exact=True).fill("2020-01-01")
+    await fill_date(form.get_by_label("Gültig ab *", exact=True), "2020-01-01")
     await form.get_by_label("MEA-Anteil", exact=True).fill(typed)
     await button(form, "Speichern").click()
 
@@ -201,7 +201,7 @@ async def correction_shows(browser_world, shown):
 @browser_step
 async def save_correction(browser_world):
     dialog = browser_world.page.get_by_role("dialog", name="Eintrag korrigieren", exact=True)
-    await dialog.get_by_label("Eigentum ab", exact=True).fill("2020-02-01")
+    await fill_date(dialog.get_by_label("Eigentum ab", exact=True), "2020-02-01")
     await button(dialog, "Korrigierten Eintrag speichern").click()
     await expect(browser_world.page.get_by_role("status").filter(has_text="Eintrag korrigiert.")).to_be_visible()
 

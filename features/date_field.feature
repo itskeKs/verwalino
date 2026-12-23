@@ -11,3 +11,15 @@ Feature: Shared date fields in forms, dialogs and tables
       | width |
       | 1280  |
       | 360   |
+
+  Scenario Outline: An invoice date is required and short German dates are normalized
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a rental property is ready for invoice date checks
+    When the manager saves a new cost without an invoice date at <width> pixels
+    Then "Rechnungsdatum *" shows "Bitte geben Sie ein Datum ein."
+    And entering "1.7.26" and leaving the invoice date displays "01.07.2026"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

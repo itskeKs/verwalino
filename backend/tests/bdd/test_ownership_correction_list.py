@@ -6,7 +6,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button
+from tests.bdd.steps.browser_common import browser_step, button, fill_date
 from tests.bdd.steps.browser_setup import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
@@ -72,7 +72,7 @@ async def correct_entry(b, row, *, share=None, start=None):
     if share is not None:
         await dialog.get_by_label("MEA-Anteil", exact=True).fill(str(share))
     if start is not None:
-        await dialog.get_by_label("Eigentum ab", exact=True).fill(start)
+        await fill_date(dialog.get_by_label("Eigentum ab", exact=True), start)
     await button(dialog, "Korrigierten Eintrag speichern").click()
     await expect(dialog).to_be_hidden()
 
