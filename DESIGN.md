@@ -111,7 +111,10 @@ exceptions in `lib/design-debt/`.
 
 `--sans` starts with self-hosted Source Sans 3 Variable, followed by Source Sans 3,
 system-ui and sans-serif. The root is 15 px with 1.5 line height. Labels, buttons,
-cells and headers use 1 rem. Hints, counts and tags use 14 px. Phone fields use 16 px.
+cells and headers use 1 rem. Hints, counts and tags use 14 px.
+The shared text floor is 14 px, including calendar weekdays and the design save status.
+The decorative theme miniatures are exempt. Existing smaller inline page styles remain
+page-specific debt and appear in the rendered audit. Phone fields use 16 px.
 Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
 falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
 Text uses break-word with automatic German heading hyphenation where supported.
@@ -119,8 +122,18 @@ Table cells and `.amount` use tabular figures. Amounts stay on one line.
 
 ### Spacing, radius, elevation
 
-The page gutter is `clamp(16px, 2.8vw, 40px)`. Single-line fields and buttons have a fixed 44 px
-height even in taller grid or flex rows. Phone action groups stack full-width buttons. A stacked label or legend leaves 6 px to its field. Grid rows have a 16 px
+The page gutter is `clamp(16px, 2.8vw, 40px)`. Tailwind spacing uses the 16 px reference
+scale in pixels, independent of the 15 px root. Thus `gap-2` is 8 px and `min-h-11` is 44 px.
+Single-line fields, select triggers and date entries are 44 px high. Buttons and summaries
+have a 44 px minimum. The zero-specificity base sizes `.btn` and classless buttons to their
+content on both axes with a 100% width limit. Long labels wrap inside the button with
+8 px of padding above and below. Never clip or truncate an action label.
+
+Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
+bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
+direct action buttons in `.actions`, `.form-actions`, `.property-actions` and
+`.property-card-actions` stack at full width. The top bar keeps its own 44 px icon targets.
+A stacked label or legend leaves 6 px to its field. Grid rows have a 16 px
 gap and action groups wrap with 8 px gaps. Cards use 20 px padding, 16 px below
 900 px. Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.
@@ -135,9 +148,9 @@ The menu and close controls have 44 × 44 px targets.
 ### Interaction
 
 Keyboard focus uses a solid 3 px forest outline at +3 px on filled actions and
-text links. Boxed buttons draw a current-colour outline at −3 px. Navigation links
+text links. Boxed buttons, text fields, textareas and select triggers draw a current-colour outline at −3 px. Navigation links
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
-the ring draws inside the boundary. The shared select also shows programmatic
+the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. The shared select also shows programmatic
 invalid focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
 pressed. Primary and destructive fills darken. Hovering a text action underlines it.
@@ -845,8 +858,7 @@ Document links and „Kostenposition öffnen (neuer Tab)“ open separately.
 „Zurück zur Kostenaufstellung“ closes the evidence and focuses the originating
 button. A new calculation closes the evidence and focuses „Kostenaufstellung“
 of the new result, with the saved-result heading as fallback while no costs
-exist. Focus uses a solid 3 px outline in the `ring` token with a 2 px offset.
-Primary buttons also show a 2 px inner stripe in the Heute canvas colour.
+exist. Focus uses a solid 3 px outline in the `ring` token with a +3 px offset.
 The evidence heading and
 its originating button have clearance above and below for the focus outline.
 Deletion confirmations, notices and structured inputs use the same unit
@@ -1015,7 +1027,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   A stacked caption leaves 6 px of clear space above its control. Beside a control,
   the horizontal gap is 12 px. Fields and buttons in a row share a vertical centre
-  within 0.5 px. The 6 px
+  within 0.5 px. The inset 3 px
   focus ring remains clear of captions and neighbouring controls. Opt in with
   `.select-caption-stack`, `.select-caption-row` or `.select-caption-grid` for a shared grid
   including its sibling fields. Use `.select-caption-column` for 8 px between rows. Standalone
@@ -1108,7 +1120,7 @@ widest option at the selected row's weight and reserves space for the 1 em arrow
 or check mark, the gap, the list border and its scrollbar. Rows use the field's
 horizontal padding. The carrier contributes width only; the visible trigger
 matches the 44 px text input. A list without an enabled option omits the check mark. A field
-refused on submit takes focus and shows the shared 3 px ring at 2 px offset. The list maintains
+refused on submit takes focus and shows a 3 px current-colour ring at −3 px offset. The list maintains
 an 8 px gap below the trigger and shrinks to the available space when five rows
 (or all rows for shorter lists) fit. Otherwise it opens above only if there is
 more room there, leaving 8 px above the caption or the unlabelled field.
@@ -2092,7 +2104,7 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 
 | File | Exports | Variants | Use when |
 |---|---|---|---|
-| `button.tsx` | `Button` | primary, outline, ghost, destructive | Maps to `.btn` with the corresponding modifier. Only sm shortens padding. All sizes are 44 px high. |
+| `button.tsx` | `Button` | primary, outline, ghost, destructive | Maps to `.btn` with the corresponding modifier. Only sm reduces horizontal padding. All sizes start at 44 px and grow for wrapped labels. |
 | `badge.tsx` | `Badge`, `BadgeTone` | default, primary, info, success, warning, destructive, outline | Short labels |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | Shared panel | Title 1.35 rem at 600 |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogPortal`, `DialogOverlay` | Modal | Focused tasks |
@@ -2115,8 +2127,8 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | Class | Purpose |
 |---|---|
 | `.card` | Square panel with a divider edge |
-| `.btn`, `.btn--primary`, `.btn--danger`, `.btn--ghost`, `.btn--small`, `.btn--wrap` | Outline by default, forest, destructive, borderless, 12 px horizontal padding instead of 16 px, wrapping. Classless buttons use the outline appearance. |
-| `.actions`, `.amount` | Wrapping aligned controls, tabular unbroken amounts |
+| `.btn`, `.btn--primary`, `.btn--danger`, `.btn--ghost`, `.btn--small` | Outline by default, forest, destructive, borderless, 12 px horizontal padding instead of 16 px, wrapping. Classless buttons use the outline appearance. |
+| `.actions`, `.amount` | Required for adjacent actions without a component group, with 8 px gaps and wrapping. Amounts use tabular unbroken figures. |
 | `.badge` | Square 14 px tag, weight 600, padding 2 × 8 px. Default ink on muted, primary and info forest on accent, success, warning and destructive on tints, or outline. |
 | `.data-table`, `.info-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
 | `.form-grid`, `.form-full-width`, `.form-actions` | form layout |
@@ -3413,7 +3425,7 @@ Without a selection the review shows owner summaries and no unit amounts.
 The selected row keeps its background and border on hover. The badge resets
 heading tracking and wraps between words. On a phone, paid Hausgeld labels and
 unit labels sit above their values. Resolution controls leave space for the
-3 px focus ring and 2 px offset.
+3 px inset focus ring.
 
 Each selected owner's balance row ends in „ · {Name} · alle Einheiten“, including
 „Abrechnungsspitze erhalten (vorläufig)“ and any Sonderumlage rows. The notice
