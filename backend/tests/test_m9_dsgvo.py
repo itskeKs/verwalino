@@ -773,3 +773,64 @@ async def test_an_issued_unit_notice_binds_each_frozen_owner_also_after_an_owner
         assert erased.json()['applied'] == 'RESTRICTED'
         assert await rent_db.scalar(original_sql, {'bound': bound}) == original
         await rent_db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_finalized_statement_block_binds_both_frozen_owners_after_correction(rent_world, rent_db, export_store):
+    import json
+    from app.engine.canonical import canonical_sha256
+
+    w = {**rent_world, 'property': uuid.uuid4(), 'unit': uuid.uuid4()}
+    await rent_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Synthetic WEG','WEG')"), w)
+    await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+        VALUES (:unit,:org,:property,'2','WOHNUNG',100,100,1000)"""), w)
+    await rent_db.commit()
+    async with api_client(w) as api:
+        owners = {}
+        for name in ('Bernd', 'Carla'):
+            person = await api.post('/api/persons', json={'first_name': name, 'last_name': 'Brandt'})
+            assert person.status_code == 201, person.text
+            owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+            assert owner.status_code == 201, owner.text
+            # Both holdings ended before the erasure request. No active relationship masks the binding.
+            history = await rent_db.scalar(text('''INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,valid_to)
+                VALUES (:org,:unit,CAST(:owner AS uuid),'2020-01-01','2026-01-01') RETURNING id'''),
+                {**w, 'owner': owner.json()['id']})
+            await rent_db.commit()
+            owners[name] = {'person': person.json()['id'], 'owner': owner.json()['id'], 'history': history}
+        payload = {'display_names': {'schema_version': 1, 'values': {}}, 'result': {'blocks': [
+            {'unit_id': str(w['unit']), 'since': '2020-01-01', 'owner_profile_ids': [v['owner'] for v in owners.values()]}]}}
+        bound = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,
+            period_start,period_end,status,engine_version,snapshot_payload,snapshot_sha256)
+            VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2025-01-01','2025-12-31','finalized','m4.20.0',
+                CAST(:payload AS jsonb),:sha) RETURNING id'''),
+            {**w, 'payload': json.dumps(payload), 'sha': canonical_sha256(payload)})
+        await rent_db.execute(text('''INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,
+            addressee_unit_id,addressee_since,created_at) VALUES (:org,:bound,'SUBTOTAL','Unit amount',99,:unit,'2020-01-01','2026-03-15')'''),
+            {**w, 'bound': bound})
+        await rent_db.commit()
+        original_sql = text('SELECT row_to_json(t)::text FROM settlement_run t WHERE id=:bound')
+        original = await rent_db.scalar(original_sql, {'bound': bound})
+        await rent_db.rollback()
+        expected = [{'kind': 'FINALIZED_OWNERSHIP', 'entity_type': 'settlement_run', 'entity_id': str(bound),
+                     'retention_until': '2034-12-31'}]
+        for owner in owners.values():
+            response = await api.get(f"/api/dsgvo/persons/{owner['person']}/status")
+            assert response.status_code == 200, response.text
+            assert (response.json()['decision'], response.json()['bindings']) == ('RESTRICT', expected)
+        carla = owners['Carla']
+        corrected = await api.post(f"/api/ownership/{carla['history']}/correction", json={'valid_from': '2021-01-01', 'mea_share': '1'})
+        assert corrected.status_code == 201, corrected.text
+        url = f"/api/dsgvo/persons/{carla['person']}"
+        status = await api.get(url + '/status')
+        assert status.status_code == 200, status.text
+        assert (status.json()['decision'], status.json()['bindings']) == ('RESTRICT', expected)
+        assert (await api.post(url + '/anonymize')).status_code == 409
+        erased = await api.post(url + '/request-deletion')
+        assert erased.status_code == 200, erased.text
+        assert erased.json()['applied'] == 'RESTRICTED'
+        disclosure = await api.get(url + '/export')
+        assert disclosure.status_code == 200, disclosure.text
+        assert disclosure.json()['person']['last_name'] == 'Brandt'
+        assert await rent_db.scalar(original_sql, {'bound': bound}) == original
+        await rent_db.rollback()

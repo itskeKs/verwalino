@@ -1330,3 +1330,5 @@ remain additional operator-only dependencies. Individual disclosures still
 require complete person, financial and source access; hidden payments cannot be
 mistaken for absent retention. Incidental reserve free-text scrubbing is separate
 from this binding rule.
+
+Revision 0251 (#1128 E1) includes the nullable unit/group address (`addressee_unit_id`, `addressee_since`) of a settlement line. The import maps the unit id with the other foreign keys and keeps the date. Frozen WEG statement blocks also carry unit and owner profile identities, which the export includes only with their referenced records and the import checks before remapping and rehashing the payload. Earlier owner-addressed lines retain their original meaning.
