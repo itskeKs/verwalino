@@ -1,3 +1,4 @@
+import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
  * Settlement runs list page -- Abrechnungen (BK) with filter by property and status.
@@ -336,8 +337,8 @@ export function SettlementsPage() {
               <SettlementPeriodSelect key={`period-${batchForm.property_id}`} propertyId={batchForm.property_id}
                 start={batchForm.period_start} end={batchForm.period_end}
                 onSelect={period => changeBatchForm({ ...batchForm, period_start: period.period_start, period_end: period.period_end })} />
-              <label>Zeitraum von *<input type="date" required value={batchForm.period_start} onChange={e => changeBatchForm({ ...batchForm, period_start: e.target.value })} /></label>
-              <label>Zeitraum bis *<input type="date" required value={batchForm.period_end} onChange={e => changeBatchForm({ ...batchForm, period_end: e.target.value })} /></label>
+              <label>Zeitraum von *<DateField required value={batchForm.period_start} onChange={e => changeBatchForm({ ...batchForm, period_start: e.target.value })} /></label>
+              <label>Zeitraum bis *<DateField required value={batchForm.period_end} onChange={e => changeBatchForm({ ...batchForm, period_end: e.target.value })} /></label>
               <AccountingScopeSelector key={batchForm.property_id} propertyId={batchForm.property_id} kind="MIET" value={batchForm.accounting_scope_id} onChange={id => changeBatchForm({ ...batchForm, accounting_scope_id: id })} onValidityChange={setBatchScopeValid} />
               <div className="form-actions">
                 <button type="submit" className="btn btn--primary" disabled={batchSaving}>Entwürfe anlegen</button>
@@ -404,8 +405,7 @@ export function SettlementsPage() {
               onSelect={period => setForm(current => ({ ...current, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
               Abrechnungszeitraum von *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.period_start}
                 onChange={(e) =>
@@ -415,8 +415,7 @@ export function SettlementsPage() {
             </label>
             <label>
               Abrechnungszeitraum bis *
-              <input
-                type="date"
+              <DateField
                 required
                 value={form.period_end}
                 onChange={(e) =>

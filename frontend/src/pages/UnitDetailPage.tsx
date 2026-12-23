@@ -422,9 +422,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <label>
               Gültig ab *
-              <input
+              <DateField
                 ref={ownerFrom}
-                type="date"
                 required
                 value={ownerForm.valid_from}
                 onChange={(e) => setOwnerForm({ ...ownerForm, valid_from: e.target.value })}
@@ -432,8 +431,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <label>
               Gültig bis
-              <input
-                type="date"
+              <DateField
                 value={ownerForm.valid_to}
                 onChange={(e) => setOwnerForm({ ...ownerForm, valid_to: e.target.value })}
               />
@@ -491,7 +489,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                       onEnded={(ended, nextDay) => {
                         setOwnerships(previous => previous.map(row => row.id === ended.id ? ended : row));
                         setLeaseStatus(null);
-                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
+                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${formatDate(nextDay)} bewusst auswählen und speichern.`);
                         setOwnerFormError(null);
                         setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
                         setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
@@ -562,8 +560,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <label>
               Vertragsbeginn *
-              <input
-                type="date"
+              <DateField
                 required
                 disabled={editingLease !== null}
                 value={leaseForm.valid_from}
@@ -572,8 +569,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <label>
               Vertragsende
-              <input
-                type="date"
+              <DateField
                 value={leaseForm.valid_to}
                 onChange={(e) => setLeaseForm({ ...leaseForm, valid_to: e.target.value })}
               />
@@ -772,7 +768,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
         <form onSubmit={submit} noValidate>
-          <label className="select-caption-stack">Letzter Eigentumstag<DateField className={inputClassName} required min={ownership.valid_from} max="9999-12-30" value={lastDay} disabled={saving} onChange={event => setLastDay(event.target.value)} /></label>
+          <label>Letzter Eigentumstag<DateField className={inputClassName} required min={ownership.valid_from} max="9999-12-30" value={lastDay} disabled={saving} onChange={event => setLastDay(event.target.value)} /></label>
           {error && <p role="alert" className="error-text">{error}</p>}
           <div className="form-actions">
             <button type="submit" className="btn btn--primary" disabled={saving}>Eigentum beenden</button>
@@ -843,7 +839,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
           einen Korrektur-Wirtschaftsplan angelegt und finalisiert haben.
         </DialogDescription>
         <form onSubmit={submit} noValidate>
-          <label>Eigentum ab<Input type="date" required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
+          <label>Eigentum ab<DateField className={inputClassName} required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
           <label>MEA-Anteil<Input type="text" inputMode="decimal" value={share} disabled={saving} onChange={event => setShare(event.target.value)} /></label>
           {error && <p role="alert" className="error-text">{error}</p>}
           <div className="form-actions">
@@ -1117,7 +1113,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         <form onSubmit={event => { void submitIndex(event); }} noValidate>
           <label>VPI alt<Input inputMode="decimal" value={indexInput.old_index} disabled={saving} onChange={event => changeIndexInput("old_index", event.target.value)} /></label>
           <label>VPI neu<Input inputMode="decimal" value={indexInput.new_index} disabled={saving} onChange={event => changeIndexInput("new_index", event.target.value)} /></label>
-          <label>Zugang der Erklärung<Input type="date" value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
+          <label>Zugang der Erklärung<DateField className={inputClassName} value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
           {indexPreview && <div role="status" aria-label="Indexmietvorschau">
             <p>Bisherige Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.previous_base_rent))} (seit {formatDate(indexPreview.previous_valid_from)})</p>
             <p>Neue Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.base_rent))}</p>
@@ -1141,7 +1137,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
           {contractLabel}. Neue volle Monatsrate ab Stichtag. Originalvertrag, Buchungen und finalisierte Dokumente werden nicht geändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
         <form onSubmit={submit} noValidate className="select-caption-column select-caption-grid">
-          <label>Gültig ab<Input type="date" value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
+          <label>Gültig ab<DateField className={inputClassName} value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
           <p>Vorbelegung: {source === lease ? "Originalvertrag" : `Mietänderung ab ${formatDate(source.valid_from)}`} · KALT {formatMoney(centsFromDecimal(source.base_rent))} / Betriebskosten {formatMoney(centsFromDecimal(source.advance_payment))}{source.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(source.heating_advance_payment))}`}. Bei Datumswechsel werden die gültigen Beträge neu vorbelegt.</p>
           <label>Kaltmiete (EUR)<Input inputMode="decimal" value={baseRent} disabled={saving} onChange={event => setBaseRent(event.target.value)} /></label>
           <AdvanceModePicker mode={advanceMode} allowLegacy={!source.advance_mode} disabled={saving} onChange={setAdvanceMode} />
@@ -1166,7 +1162,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
           Jede Stufe wird als unveränderliche historische Monatsrate gespeichert. Originalvertrag, Buchungen und finalisierte Dokumente bleiben unverändert; keine Neuberechnung wird ausgelöst.
         </DialogDescription>
         <form onSubmit={submitStaffel} noValidate className="select-caption-column select-caption-grid">
-          <label>Erste Erhöhung ab<Input type="date" value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
+          <label>Erste Erhöhung ab<DateField className={inputClassName} value={staffelStart} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => setStaffelStart(event.target.value)} /></label>
           <label className="select-caption-stack">Erhöhungsart<Select value={staffelMode} disabled={saving} onChange={event => setStaffelMode(event.target.value as "amount" | "percent")}>
             <option value="amount">Fester EUR-Betrag</option><option value="percent">Prozent</option>
           </Select></label>

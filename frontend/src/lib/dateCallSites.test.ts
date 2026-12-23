@@ -10,7 +10,7 @@ const styles = import.meta.glob<string>("../**/*.css", {
 });
 
 const selector = /\[\s*type\s*=\s*['"]?date(?:time-local)?['"]?\s*\]|::-webkit-(?:calendar-picker-indicator|datetime-edit)/gi;
-const computed = ["../components/ui/input.tsx", "../components/MasterDataEditor.tsx", "../components/intake/InvoiceReviewPanel.tsx"];
+const computed = ["../components/ui/input.tsx"];
 
 function count(path: string, source: string) {
   const root = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -56,54 +56,7 @@ it("detects unquoted, quoted and escaped native date locators", () => {
   `)).toBe(3);
 });
 
-// Temporary per-file budget for the second half of #1476.
-// 31 application files, 72 date places; 9 test files, 43 native selectors or ISO assertions.
-// The two dates configured in MandateDetailPage render through MasterDataEditor.
-// The three invoice fields are configured and rendered in InvoiceReviewPanel.
-const remaining: Record<string, number> = {
-  "../components/AccessGrantProposalPanel.tsx": 1,
-  "../components/DatevExport.tsx": 3,
-  "../components/DunningBatch.tsx": 1,
-  "../components/HouseholdPanel.tsx": 1,
-  "../components/LeaseDocuments.tsx": 3,
-  "../components/MeterPanel.tsx": 1,
-  "../components/SepaExport.tsx": 5,
-  "../components/WegCostPayments.tsx": 1,
-  "../components/WegDunningFees.test.tsx": 2,
-  "../components/WegDunningFees.tsx": 1,
-  "../pages/AssetReportsPage.tsx": 2,
-  "../pages/CostEntriesPage.tsx": 3,
-  "../pages/CostEntryDetailPage.tsx": 6,
-  "../pages/DunningNoticesPage.tsx": 6,
-  "../pages/EconomicPlansPage.test.tsx": 9,
-  "../pages/EconomicPlansPage.tsx": 2,
-  "../pages/ExceptionDetailPage.tsx": 1,
-  "../pages/FristenmonitorPage.tsx": 1,
-  "../pages/InvoiceDocumentDetailPage.tsx": 3,
-  "../pages/LettersPage.tsx": 1,
-  "../pages/MandateDetailPage.tsx": 2,
-  "../pages/MandatePage.tsx": 2,
-  "../pages/OpenItemsPage.tsx": 2,
-  "../pages/PaymentsPage.test.tsx": 2,
-  "../pages/PaymentsPage.tsx": 1,
-  "../pages/PersonDataDomainsPage.tsx": 1,
-  "../pages/PropertyDataDomainsPage.tsx": 1,
-  "../pages/ScopedDunning.test.tsx": 5,
-  "../pages/SettlementDetailPage.test.tsx": 3,
-  "../pages/SettlementDetailPage.tsx": 1,
-  "../pages/SettlementsPage.test.tsx": 11,
-  "../pages/SettlementsPage.tsx": 4,
-  "../pages/SpecialLeviesPage.test.tsx": 2,
-  "../pages/SpecialLeviesPage.tsx": 1,
-  "../pages/UnitDetailPage.test.tsx": 7,
-  "../pages/UnitDetailPage.tsx": 8,
-  "../pages/WegSettlementsPage.test.tsx": 2,
-  "../pages/WegSettlementsPage.tsx": 2,
-  "../components/intake/ContextMappingPanel.tsx": 2,
-  "../components/intake/InvoiceReviewPanel.tsx": 3
-};
-
-it("limits computed input types to the three existing renderers", () => {
+it("limits computed input types to the shared input renderer", () => {
   const paths: string[] = [];
   for (const [path, source] of Object.entries(sources)) {
     if (!computed.includes(path)) continue;
@@ -119,7 +72,7 @@ it("keeps new native dates and ISO display assertions out of callers", () => {
     const places = path === "../components/ui/date-field.tsx" ? 0 : count(path, source);
     if (places) found[path] = places;
   }
-  expect(found).toEqual(remaining);
+  expect(found).toEqual({});
 });
 
 it("keeps native picker rules out of stylesheets", () => {

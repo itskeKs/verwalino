@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import choose, button, capture_amount_form as capture, field
+from tests.bdd.steps.browser_common import choose, button, capture_amount_form as capture, field, fill_date
 from tests.bdd.steps.browser_scope_forms import unique
 from tests.bdd.steps.browser_setup import create, create_scope, rental
 from tests.bdd.steps.records import create_person
@@ -120,8 +120,10 @@ def create_cost_from_receipt(browser_world, receipt, width):
         await button(page, "Kostenposition erstellen").click()
         await b.select("Objekt *", b.world.data["property"]["id"])
         await b.select("Kategorie *", receipt["category"]["id"])
-        for label, value in (("Rechnungsdatum *", "2026-03-01"), ("Leistungszeitraum von *", "2026-01-01"),
-                             ("Leistungszeitraum bis *", "2026-12-31"), ("Bruttobetrag *", "238,00"), ("USt-Satz (%)", "19")):
+        await fill_date(field(page, "Rechnungsdatum *"), "2026-03-01")
+        await fill_date(field(page, "Leistungszeitraum von *"), "2026-01-01")
+        await fill_date(field(page, "Leistungszeitraum bis *"), "2026-12-31")
+        for label, value in (("Bruttobetrag *", "238,00"), ("USt-Satz (%)", "19")):
             await field(page, label).fill(value)
         await b.scope()
         await button(page, "Entwurf erstellen").click()

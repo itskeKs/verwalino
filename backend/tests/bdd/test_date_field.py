@@ -2,11 +2,12 @@
 from pathlib import Path
 
 from playwright.async_api import expect
-from pytest_bdd import given, parsers, scenarios, then
+from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bdd.steps.browser_common import (
-    browser_step, button, choose, expect_date, field, pick_date, resize_window,
+    browser_step, button, choose, expect_date, field, fill_date, pick_date, resize_window,
 )
+from tests.bdd.steps.browser_setup import rental
 from tests.settlement_period_support import finalized_plan, period_property
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
@@ -108,3 +109,45 @@ async def table_calendar(browser_world):
             }""", arg=above)
         await target.evaluate("el => { el.closest('table').parentElement.scrollTop = 0; }")
         await expect(calendar).to_have_count(0)
+
+
+@given("a rental property is ready for invoice date checks")
+def cost_property(world, seed_data):
+    rental(world, seed_data)
+
+
+@when(parsers.parse("the manager saves a new cost without an invoice date at {width:d} pixels"))
+@browser_step
+async def cost_without_invoice_date(browser_world, width):
+    page = browser_world.page
+    await resize_window(page, width, 800 if width == 360 else 900)
+    await browser_world.visit("/kosten")
+    await button(page, "+ Neue Kostenposition").click()
+    await browser_world.select("Objekt *", browser_world.world.data["property"]["id"])
+    await choose(page.get_by_role("combobox", name="Kategorie *", exact=True), index=1)
+    await fill_date(field(page, "Leistungszeitraum von *"), "2026-07-01")
+    await fill_date(field(page, "Leistungszeitraum bis *"), "2026-07-31")
+    await field(page, "Bruttobetrag *").fill("60,00")
+    await browser_world.scope()
+    await expect_date(field(page, "Rechnungsdatum *"), "")
+    await button(page, "Speichern").click()
+
+
+@then(parsers.parse('"Rechnungsdatum *" shows "{message}"'))
+@browser_step
+async def required_invoice_date(browser_world, message):
+    invoice = field(browser_world.page, "Rechnungsdatum *")
+    await expect(invoice).to_be_focused()
+    await expect(invoice).to_have_attribute("aria-invalid", "true")
+    await expect(invoice).to_have_accessible_description(message)
+    await expect(browser_world.page.get_by_text(message, exact=True)).to_be_visible()
+
+
+@then(parsers.parse('entering "{typed}" and leaving the invoice date displays "01.07.2026"'))
+@browser_step
+async def normalize_invoice_date(browser_world, typed):
+    invoice = field(browser_world.page, "Rechnungsdatum *")
+    await invoice.fill(typed)
+    await invoice.press("Tab")
+    await expect_date(invoice, "2026-07-01")
+    await expect(invoice).not_to_have_attribute("aria-invalid", "true")

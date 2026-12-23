@@ -266,9 +266,17 @@ export const DateField = forwardRef<HTMLInputElement, DateProps>(function DateFi
     if (native.validity.valid && message) setMessage("");
   }, [value, text, time, message, min, max, required, disabled, readOnly]);
 
+  // Caller labels can change without a prop change. Read every commit, updating state only on a text change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (ariaLabel || labelledBy) return;
+    const labels = input.current?.labels;
+    const label = labels?.length ? implicitLabelText(labels, wrapper.current) || undefined : undefined;
+    if (label !== implicitLabel) setImplicitLabel(label);
+  });
+
   useLayoutEffect(() => {
     const field = input.current!;
-    if (field.labels?.length && !ariaLabel && !labelledBy) setImplicitLabel(implicitLabelText(field.labels, wrapper.current));
     const measure = () => {
       const fieldStyle = getComputedStyle(field);
       wrapper.current!.style.display = ["block", "flex", "grid"].includes(fieldStyle.display) ? "grid" : "inline-grid";
@@ -287,7 +295,7 @@ export const DateField = forwardRef<HTMLInputElement, DateProps>(function DateFi
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(field);
     return () => observer?.disconnect();
-  }, [ariaLabel, labelledBy, id, className, style, readOnly]);
+  }, [className, style, readOnly]);
 
   useLayoutEffect(() => () => window.clearTimeout(invalidTimer.current), []);
 

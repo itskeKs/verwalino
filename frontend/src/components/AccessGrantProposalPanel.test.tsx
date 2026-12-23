@@ -1,3 +1,4 @@
+import { typeDate } from "../test/date";
 import { chooseOption } from "../test/select";
 import { afterEach,expect,it,vi } from "vitest";
 import { cleanup,fireEvent,render,screen,waitFor } from "@testing-library/react";
@@ -10,6 +11,21 @@ const change={domain_kind:"financial",audience_id:"s",user_id:"u",expected_grant
 const proposal={id:"p",proposal_digest:"b".repeat(64),changes:[change],acceptance:null};
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 function panel(complete=true,reviewed=true){return <AccessGrantProposalPanel snapshotId="s1" digest={"a".repeat(64)} items={items} complete={complete} reviewed={reviewed} />;}
+
+it("rejects a partial expiry instead of proposing an unlimited grant", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(null);
+  render(panel());
+  chooseOption(await screen.findByLabelText("Datenbereich"), "scope:s");
+  chooseOption(screen.getByLabelText("Teammitglied"), "u");
+  typeDate(screen.getByLabelText("Ablaufdatum (optional)"), "05.03.2099");
+  const add = screen.getByRole("button", { name: "Änderung vormerken" });
+  fireEvent.click(add);
+  expect(screen.queryByText("Ohne Ablaufdatum")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Bitte geben Sie eine Uhrzeit im Format HH:MM ein.");
+  typeDate(screen.getByLabelText("Uhrzeit"), "14:05");
+  fireEvent.click(add);
+  expect(screen.getByText(/Gültig bis 05.03.2099/)).toBeVisible();
+});
 
 it("gates drafts on reviewed complete evidence and preserves the request after response loss",async()=>{
   vi.spyOn(api,"get").mockResolvedValue(null);

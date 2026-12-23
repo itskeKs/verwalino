@@ -1,3 +1,4 @@
+import { DateTimeField } from "../components/ui/date-field";
 import { ListBackLink } from "../components/ListBackLink";
 import { useHistoryPagedList } from "../lib/useHistoryPagedList";
 import { useListReturnState } from "../lib/listNavigation";
@@ -107,7 +108,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
           <input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}
         </label>)}</div>
         <label>Begründung<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-        <label>Ablauf (optional, Ortszeit)<input type="datetime-local" value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
+        <label>Ablauf (optional, Ortszeit)<DateTimeField value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
         <button className="btn btn--primary" disabled={!member || busy} type="submit">Teamfreigabe vorbereiten</button>
       </fieldset>
     </form>

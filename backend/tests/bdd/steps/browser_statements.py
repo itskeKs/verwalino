@@ -128,8 +128,8 @@ def open_open_items(browser_world):
         page = browser_world.page
         world = browser_world.world
         await browser_world.visit("/offene-posten")
-        await field(page, "Zeitraum von *").fill("2025-01-01")
-        await field(page, "Zeitraum bis *").fill("2025-12-31")
+        await fill_date(field(page, "Zeitraum von *"), "2025-01-01")
+        await fill_date(field(page, "Zeitraum bis *"), "2025-12-31")
         await browser_world.select("Abrechnungskreis", world.data["scopes"][0]["id"])
         await button(page, "Offene Posten laden").click()
     browser_world.run(run())
@@ -237,7 +237,7 @@ def open_monitor_rental(browser_world):
     async def run():
         page = browser_world.page
         await browser_world.visit("/fristen")
-        await field(page, "Stichtag").fill("2026-12-31")
+        await fill_date(field(page, "Stichtag"), "2026-12-31")
         await browser_world.select("Abrechnungskreis", browser_world.world.data["deadline_scopes"]["MIET"]["id"])
         await expect(page.get_by_text("Betriebskostenabrechnung", exact=True)).to_be_visible()
     browser_world.run(run())
@@ -305,7 +305,7 @@ def revoke_weg_scope(browser_world):
     assert answer.status_code == 204, world.describe_response()
 
     async def requery():
-        await field(browser_world.page, "Stichtag").fill("2026-12-30")
+        await fill_date(field(browser_world.page, "Stichtag"), "2026-12-30")
     browser_world.run(requery())
 
 
