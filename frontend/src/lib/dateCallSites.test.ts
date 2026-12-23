@@ -21,6 +21,7 @@ function count(path: string, source: string) {
     } else if (input && !computed.includes(path)) places++;
   }
   function visit(node: ts.Node) {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) places += node.text.match(selector)?.length ?? 0;
     if (ts.isJsxAttribute(node) && node.name.getText(root) === "type") {
       const tag = node.parent.parent;
       const input = (ts.isJsxOpeningElement(tag) || ts.isJsxSelfClosingElement(tag)) && /^(input|Input)$/.test(tag.tagName.getText(root));
@@ -47,7 +48,16 @@ it("detects date fields, computed inputs, factories, configs and ISO assertions"
   expect("[&_input[type=date]] ::-webkit-datetime-edit-fields-wrapper".match(selector)).toHaveLength(2);
 });
 
+it("detects unquoted, quoted and escaped native date locators", () => {
+  expect(count("new.test.tsx", String.raw`
+    page.locator("input[type=date]");
+    page.locator('input[type="datetime-local"]');
+    document.querySelector("input[type=\"datetime-local\"]");
+  `)).toBe(3);
+});
+
 // Temporary per-file budget for the second half of #1476.
+// 31 application files, 72 date places; 9 test files, 43 native selectors or ISO assertions.
 // The two dates configured in MandateDetailPage render through MasterDataEditor.
 // The three invoice fields are configured and rendered in InvoiceReviewPanel.
 const remaining: Record<string, number> = {
@@ -106,7 +116,7 @@ it("limits computed input types to the three existing renderers", () => {
 it("keeps new native dates and ISO display assertions out of callers", () => {
   const found: Record<string, number> = {};
   for (const [path, source] of Object.entries(sources)) {
-    const places = (path === "../components/ui/date-field.tsx" ? 0 : count(path, source)) + (source.match(selector)?.length ?? 0);
+    const places = path === "../components/ui/date-field.tsx" ? 0 : count(path, source);
     if (places) found[path] = places;
   }
   expect(found).toEqual(remaining);

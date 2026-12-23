@@ -1325,8 +1325,10 @@ time. The first placements are Tasks, Mietkonto, meeting creation, ending
 ownership, Hausgeld booking and Teamrechte. Other native fields remain on
 the counted migration lists. The labelled textbox receives the focus ref.
 Use the same opt-in stacked captions as the shared select, with an 8 px gap.
-Pass `inputClassName` in kit dialogs. The calendar icon sits at the text
-inset and fills the end of the field. Read-only fields omit it.
+Inline captions keep their fields in the text flow, and stacked captions and
+block-styled fields keep their block layout. Pass `inputClassName` in kit dialogs.
+The calendar icon sits at the text inset and fills the end of the field, with a
+hit width of at least 44 px on narrow screens and coarse pointers. Read-only fields omit it.
 
 Type or paste a German date with dots or commas, four, six or eight digits,
 or an ISO date. Missing years use the current Berlin year. Two-digit years
@@ -1344,7 +1346,9 @@ when necessary. The six Monday-first rows use 40 px cells (44 px on coarse
 pointers), empty adjacent-month cells, muted disabled dates, an inset line
 for today and primary fill for the selection. Hover fills the cell. The
 3 px keyboard outline sits inside it and uses the selected ink on primary.
-The calendar is 298 px wide, or 326 px on coarse pointers.
+The calendar is 298 px wide, or 326 px on coarse pointers. Its height is limited
+to the viewport minus the 8 px margins. On short screens it scrolls internally
+and reveals the keyboard-focused day or header control without scrolling the page.
 
 Arrow keys move a day or week, Home and End go to Monday and Sunday,
 Page Up and Page Down move a month (Shift for a year). Navigation stops
@@ -2282,7 +2286,8 @@ imports and on a design token nothing reads.
   click are blocked while the request runs), `AttachmentsPanel.tsx` (archive with reason), `Topbar.tsx`
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
-  `DunningBatch.tsx`), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
+  `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
+  and focus restoration), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
   New code uses `ui/dialog.tsx`.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared

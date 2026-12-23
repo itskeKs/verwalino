@@ -89,6 +89,7 @@ export function placePopup(button: HTMLButtonElement | HTMLInputElement, list: H
   list.style.width = `${width}px`;
   list.style.left = `${listLeft}px`;
   if (overflow === "clamp") {
+    list.style.maxHeight = `${Math.max(0, viewBottom - viewTop)}px`;
     const height = list.getBoundingClientRect().height;
     const below = viewBottom - rect.bottom - listGap;
     const above = rect.top - listGap - viewTop;

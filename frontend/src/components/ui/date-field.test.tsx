@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { DateField, DateTimeField } from "./date-field";
+import dateStyles from "./date-field.css?raw";
 import { pickDate, typeDate } from "../../test/date";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
 
@@ -163,6 +164,45 @@ it("clamps months, moves by week and year, and cycles the calendar controls", as
   await user.tab({ shift: true });
   await user.keyboard(" ");
   expect(carrier().value).toBe("2029-03-04");
+});
+
+it("keeps inline labels inline and honours explicit block fields", () => {
+  // The actual browser blockifies a grid item's display, unlike jsdom.
+  // The entry must leave the input in normal flow for display measurement.
+  expect(dateStyles).toMatch(/\.ui-date-entry\s*\{[^}]*display:\s*block\s*;/);
+  const view = render(<label>Stichtag <DateField aria-label="Datum" /> Rest</label>);
+  expect(date().closest(".ui-date")).toHaveStyle({ display: "inline-grid" });
+  view.rerender(<label>Stichtag <DateField aria-label="Datum" style={{ display: "block" }} /> Rest</label>);
+  expect(date().closest(".ui-date")).toHaveStyle({ display: "grid" });
+});
+
+it("scrolls only the calendar to reveal keyboard-focused days and controls", () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".ui-date-calendar") ? 224 : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const popup = this.closest<HTMLElement>(".ui-date-calendar");
+    if (this === popup) return new DOMRect(8, 8, 298, 224);
+    if (popup) {
+      const day = this.matches(".ui-date-day") ? Number(this.textContent) : 0;
+      return new DOMRect(16, 16 + (day ? 64 + Math.floor(day / 7) * 40 : 0) - popup.scrollTop, 40, 40);
+    }
+    return new DOMRect(8, 8, 150, 42);
+  });
+  render(<DateField aria-label="Datum" defaultValue="2027-03-29" />);
+  open();
+  expect(calendar().scrollTop).toBeGreaterThan(0);
+  const scroll = calendar().scrollTop;
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  expect(calendar().scrollTop).toBe(scroll);
+  fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+  expect(document.activeElement).toHaveAccessibleName("Vorheriger Monat");
+  expect(calendar().scrollTop).toBeLessThan(scroll);
+  fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toHaveAccessibleName(/22. März 2027/);
+  const bounds = document.activeElement!.getBoundingClientRect();
+  expect(bounds.bottom).toBeLessThanOrEqual(calendar().getBoundingClientRect().bottom);
+  expect(document.documentElement.scrollTop).toBe(0);
 });
 
 it("keeps the calendar unavailable to read-only and disabled fields", () => {

@@ -50,6 +50,18 @@ function clamp(date: string, min: string, max: string) {
   return date < min ? min : date > max ? max : date;
 }
 
+function focusCalendarControl(control?: HTMLElement | null) {
+  if (!control) return;
+  control.focus({ preventScroll: true });
+  const calendar = control.closest<HTMLElement>(".ui-date-calendar");
+  if (!calendar?.clientHeight) return;
+  const bounds = control.getBoundingClientRect();
+  const top = calendar.getBoundingClientRect().top + calendar.clientTop;
+  const bottom = top + calendar.clientHeight;
+  if (bounds.top < top) calendar.scrollTop += bounds.top - top;
+  else if (bounds.bottom > bottom) calendar.scrollTop += bounds.bottom - bottom;
+}
+
 type CalendarProps = {
   id: string; selected: string; active: string; min: string; max: string; today: string;
   onMove: (date: string) => void; onChoose: (date: string) => void; onClose: () => void;
@@ -88,7 +100,7 @@ const Calendar = forwardRef<HTMLSpanElement, CalendarProps>(function Calendar({
       const index = stops.indexOf(document.activeElement as HTMLElement);
       const next = stops[(index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
       event.preventDefault();
-      next?.focus({ preventScroll: true });
+      focusCalendarControl(next);
       return;
     }
     if (event.target !== cell.current) return;
@@ -111,7 +123,7 @@ const Calendar = forwardRef<HTMLSpanElement, CalendarProps>(function Calendar({
   useLayoutEffect(() => {
     // When the grid owns focus, changing month can detach the old focused cell.
     if (!document.activeElement?.closest(".ui-date-header")) {
-      cell.current?.focus({ preventScroll: true });
+      focusCalendarControl(cell.current);
     }
   }, [active]);
 
@@ -260,9 +272,9 @@ export const DateField = forwardRef<HTMLInputElement, DateProps>(function DateFi
       if (!readOnly) {
         const font = parseFloat(fieldStyle.fontSize) || 16;
         const padding = parseFloat(fieldStyle.paddingInlineStart) || 0;
-        const width = Math.max(font + 2 * (padding + (parseFloat(fieldStyle.borderInlineEndWidth) || 0)), window.matchMedia?.("(pointer: coarse)").matches ? 44 : 0);
+        const width = font + 2 * (padding + (parseFloat(fieldStyle.borderInlineEndWidth) || 0));
         wrapper.current!.style.setProperty("--date-icon-width", `${width}px`);
-        field.style.paddingInlineEnd = `${width}px`;
+        field.style.paddingInlineEnd = "var(--date-icon-hit-width)";
         wrapper.current!.style.setProperty("--date-icon-radius", fieldStyle.borderTopRightRadius);
         wrapper.current!.style.setProperty("--date-icon-font", fieldStyle.fontSize);
         wrapper.current!.style.setProperty("--date-icon-padding", fieldStyle.paddingInlineStart);
@@ -285,7 +297,7 @@ export const DateField = forwardRef<HTMLInputElement, DateProps>(function DateFi
     place,
     start: () => {
       if (!place()) { close(); return false; }
-      popup.current!.querySelector<HTMLElement>(".ui-date-day[tabindex='0']")?.focus({ preventScroll: true });
+      focusCalendarControl(popup.current!.querySelector<HTMLElement>(".ui-date-day[tabindex='0']"));
       return true;
     },
     close: () => close(),
