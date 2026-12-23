@@ -24,8 +24,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_placement import BY_VALUE_DATE_FROM, PLACED_FROM, Ledger, RecordRefusal, Statement, engine_version
-from app.engine.payment_blocks import BlockFacts
+from app.engine.payment_placement import (
+    BLOCKS_FROM, BY_VALUE_DATE_FROM, PLACED_FROM, Ledger, RecordRefusal, Statement, at_least, engine_version,
+)
+from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown
 from app.engine.unit_account import Block
 from app.engine.payment_record import PaymentRecord, RecordEntry, build_payment_record
 from app.engine.payment_refusals import refusal_detail
@@ -73,6 +75,7 @@ def _entries(rows) -> tuple[RecordEntry, ...]:
 LEDGER_ROWS_SQL = (
     "(SELECT jsonb_agg(jsonb_build_object('kind', e->>'kind', 'component', e->>'component', 'date', e->>'date', "
     "'amount', e->>'amount', 'payment_id', e->>'payment_id', 'owner_profile_id', e->>'owner_profile_id', "
+    "'unit_id', e->>'unit_id', 'since', e->>'since', 'movement_id', e->>'movement_id', "
     "'correction', e->>'correction')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries') "
     "= 'array' THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]'::jsonb END) e "
     "WHERE e->>'kind' IN ('PLANNED', 'CONTRIBUTION', 'LATE_CASH'))")
@@ -194,7 +197,7 @@ class WegPaymentYearRepository:
         self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
         unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal], scope_id: uuid.UUID | None,
         mandate_id: uuid.UUID | None, run_id: uuid.UUID | None, lam: dict | None = None, planned: dict | None = None,
-        refused_type: str | None = None,
+        refused_type: str | None = None, engine: str = "m4.19.0", blocks: BlockInputs | None = None,
     ) -> PaymentRecord:
         """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
@@ -210,7 +213,8 @@ class WegPaymentYearRepository:
         `lam` is the reserve cash of each Hausgeld payment and Storno as the draft's plan share or assignment gives it (None: neither,
         `UNASSIGNED`) and `planned` the planned reserve contribution per owner: with the rows of the finalized ledgers they decide
         what leaves the reserve for a share (`out`, #1119), and the reserve ledger reads the same reserve cash (`PaymentRecord.lam`,
-        #1120); a caller that reads only the paid and levy figures and the payers passes none. A statement that cannot be placed
+        #1120). With block inputs only assignments and earlier ledger totals fix the cash. The engine rounds the exact parts
+        and returns the total in the record. The roster needs neither input. A statement that cannot be placed
         on top of an older one is refused (422) naming the older statement (`refused_type`: the run type of the refused one).
         """
         rows = (await self._session.execute(text(
@@ -225,10 +229,20 @@ class WegPaymentYearRepository:
         reserve_cash = reserve_cash_of(rows, statements, lam or {})
         try:
             record = build_payment_record(
-                rows, start, end, statements=statements, chain=chain, previous=previous, plan_soll=plan_soll,
+                rows, start, end, engine=engine, blocks=blocks, statements=statements, chain=chain, previous=previous, plan_soll=plan_soll,
                 unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()},
                 lam={m: amount for m, amount in reserve_cash.items() if amount is not None}, planned=planned or {})
-            return replace(record, lam=reserve_cash)
+            return record if blocks is not None and at_least(engine, BLOCKS_FROM) else replace(record, lam=reserve_cash)
+        except PaymentUnitUnknown as error:
+            payment = next(p for p in rows if p.id == error.payment_id)
+            name = await self._session.scalar(text(
+                "SELECT COALESCE(NULLIF(p.company_name,''), NULLIF(trim(concat_ws(' ',p.first_name,p.last_name)),'')) "
+                "FROM owner_profile o JOIN person p ON p.organization_id=o.organization_id AND p.id=o.person_id "
+                "WHERE o.organization_id=:org AND o.id=:owner"), {"org": self._org_id, "owner": payment.owner_profile_id})
+            amount = format(payment.amount, ",.2f").translate(str.maketrans(",.", ".,"))
+            raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
+                f"Die Zahlung vom {payment.value_date:%d.%m.%Y} über {amount} € von {name or 'unbekannt'} lässt sich keiner "
+                "Einheit dieser Abrechnung zuordnen. Bitte stornieren Sie die Zahlung und buchen Sie sie mit ihrer Einheit neu."}) from None
         except RecordRefusal as refusal:
             draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
             raise HTTPException(422, refusal_detail(refusal, draft, refused_type)) from None
@@ -296,6 +310,7 @@ class WegPaymentYearRepository:
             found = (await self._session.execute(text(
                 "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
                 "CAST(jsonb_build_object('payment_record', r.snapshot_payload->'inputs'->'payment_record', "
+                "'payment_record_blocks', r.snapshot_payload->'inputs'->'payment_record_blocks', "
                 "'paid_advances', r.snapshot_payload->'inputs'->'paid_advances', "
                 "'plan_advances', r.snapshot_payload->'inputs'->'plan_advances', "
                 "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
@@ -349,6 +364,7 @@ class WegPaymentYearRepository:
                 paid=_by_owner(inputs["paid_advances"], "paid_total") if inputs.get("paid_advances") is not None else None,
                 plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
                 levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"), id=row.id, chain=row.chain,
+                blocks=_blocks(inputs["payment_record_blocks"]) if inputs.get("payment_record_blocks") is not None else None,
                 entries=_entries(record) if record is not None else None,
                 transition=(date.fromisoformat(transition["start"]), date.fromisoformat(transition["end"])) if transition else None,
                 unit_owners=owners,

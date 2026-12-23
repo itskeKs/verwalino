@@ -3608,3 +3608,31 @@ def test_revision_0236_excludes_the_settings_and_its_downgrade_restores_the_exac
         importlib.import_module('migrations.versions.0215_session_revocation').patch_import_admission(reverse=True)
         with pytest.raises(RuntimeError, match='organization_import_admission'):
             migration.upgrade()
+
+
+async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, rent_db, export_store, monkeypatch):
+    from app.engine.canonical import canonical_sha256
+    from app.services import weg_settlement_service
+    from tests.test_m4_weg import HV, _draft_run, _finalize_statement, _owner_payment, _single_unit_weg
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        await _owner_payment(api, w, w['anna'], '6000.00', HV, '2025-03-01', assigned=(2025, 3))
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('blocks.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+    payload, digest = (await rent_db.execute(text(
+        'SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=:id'),
+        {'id': uuid.UUID(ids['settlement_run'][run])})).one()
+    await rent_db.rollback()
+    assert canonical_sha256(payload) == digest
+    unit = ids['unit'][w['unit']]
+    assert unit != w['unit']
+    for key in ('payment_record', 'payment_record_blocks'):
+        assert [(r['unit_id'], r['since']) for r in payload['inputs'][key]] == [(unit, '2020-01-01')]

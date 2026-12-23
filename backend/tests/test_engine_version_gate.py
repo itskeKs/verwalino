@@ -62,7 +62,6 @@ def test_no_text_ordering():
     assert not findings
 
 
-@pytest.mark.skip(reason="stage C")
 def test_record_callers_supply_blocks():
     assert not [(path, n.lineno) for path in APP.rglob("*.py") if path.name != "coverage_declaration_repo.py"
                 for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Call)

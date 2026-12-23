@@ -332,6 +332,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 ### 2.4 Origin of Expected Advances, Booked Hausgeld and the Payment Amount
 
+Engine `m4.20.0` (activated by part E3 of #1128) keys payment record entries by unit and
+the first day of a continuous ownership group. The payer stays on each entry. Earlier
+versions keep their per-owner records. See [ADR 0018](adr/0018-frozen-payment-record.md).
+
+
 - **Expected advance payments (resolution-relevant):** from the linked `economic_plan` (§1.5), per owner/unit, copied into the snapshot. This is the **authoritative** quantity for the settlement balance.
 - **Planned reserve Soll (#401):** an owner's `plan_reserve_soll` is the sum of that owner's
   canonical `reserve_plan_cells` for the settlement's linked economic plan, read through

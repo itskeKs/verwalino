@@ -617,7 +617,7 @@ def reads_without_database(monkeypatch, payments):
     from app.repositories.weg_payment_year_repo import WegPaymentYearRepository, reserve_cash_of
 
     async def payment_record(self, property_id, start, end, *, previous, unit_owners, plan_soll, scope_id, mandate_id, run_id,
-                             lam=None, planned=None, refused_type=None):
+                             lam=None, planned=None, refused_type=None, engine=None, blocks=None):
         reserve_cash = reserve_cash_of(payments, [], lam or {})
         record = build_payment_record(payments, start, end, previous=previous, plan_soll=plan_soll, planned=planned or {},
             unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()},

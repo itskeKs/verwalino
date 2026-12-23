@@ -873,7 +873,7 @@ class WegSettlementService:
             raise HTTPException(422, "Reference year must belong to the settlement period")
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
                                   economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id,
-                                  run_id=run_id, management_mandate_id=plan.management_mandate_id)
+                                  run_id=run_id, id=run_id, management_mandate_id=plan.management_mandate_id)
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         owner_ids = await coverage.owner_ids(subject)
@@ -882,10 +882,13 @@ class WegSettlementService:
             uuid.UUID(owner_id) for owner_id in owner_ids)
         if record is None:
             # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
-            shares = await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charge_totals(
-                plan, start, end)
+            service = PaymentService(self._session, self._org_id, self._user_id)
+            lam, blocks = await ReserveLedgerService(self._session, self._org_id, self._user_id).record_amounts(
+                service, subject, scope_id, plan)
+            shares = await service.owner_plan_charge_totals(plan, start, end)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
-                plan.property_id, start, end, previous=previous, unit_owners=await coverage.unit_owners(subject),
+                plan.property_id, start, end, engine=ENGINE_VERSION, blocks=blocks, lam=lam,
+                previous=previous, unit_owners=await coverage.unit_owners(subject),
                 plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=plan.management_mandate_id, run_id=run_id)
         paid = record.paid_by_owner()
         return [ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id),
@@ -967,8 +970,9 @@ class WegSettlementService:
         previous = await self._previous_assigned_month_statement(
             run.property_id, scope.id if scope is not None else None, run.period_start)
         if record is None:      # a frozen ledger: the record is read afresh
+            lam, blocks = await reserves.record_amounts(pay_svc, run, scope.id if scope is not None else None, plan)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
-                run.property_id, run.period_start, run.period_end, previous=previous,
+                run.property_id, run.period_start, run.period_end, previous=previous, engine=ENGINE_VERSION, blocks=blocks, lam=lam,
                 unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
                 scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id)
         # The payment amount reads booked ledger truth, never a manual declaration.
@@ -992,7 +996,7 @@ class WegSettlementService:
             plan_reserve=self._plan_reserve_per_owner(plan_rows),
             plan_units=self._plan_units(shares, plan_rows),
             previous_period=(previous.period_start, previous.period_end) if previous else None,
-            payment_record=record.entries,
+            payment_record=record.entries, payment_record_blocks=tuple(record.blocks_payload()),
             reserve=ReserveInput(
                 opening_balance=Decimal(ledger['opening_balance']),
                 withdrawals_total=Decimal(ledger['withdrawals_total']),
