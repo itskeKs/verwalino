@@ -7,7 +7,7 @@ from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
-from tests.bdd.steps.browser_common import browser_step, choose, submit
+from tests.bdd.steps.browser_common import browser_step, choose, expect_date, fill_date, submit
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
 from tests.declaration_fixtures import make_text_pdf
 
@@ -200,14 +200,14 @@ async def clipped_picker_widths(browser_world, request):
     page = browser_world.page
     assert page.url.endswith("/abrechnungen")
     assert await page.title() == "Verwalino"
-    await expect(page.get_by_label("Abrechnungszeitraum von *", exact=True)).to_have_value("2025-01-01")
-    await expect(page.get_by_label("Abrechnungszeitraum bis *", exact=True)).to_have_value("2025-09-30")
+    await expect_date(page.get_by_label("Abrechnungszeitraum von *", exact=True), "2025-01-01")
+    await expect_date(page.get_by_label("Abrechnungszeitraum bis *", exact=True), "2025-09-30")
     picker = page.get_by_role("combobox", name="Abrechnungszeitraum", exact=True)
     await expect(picker).to_contain_text("2025 · 01.01.2025 – 30.09.2025")
     # Explicit selection restores the clipped offer after a free edit.
-    await page.get_by_label("Abrechnungszeitraum bis *", exact=True).fill("2025-08-31")
+    await fill_date(page.get_by_label("Abrechnungszeitraum bis *", exact=True), "2025-08-31")
     await choose(picker, "2025-01-01")
-    await expect(page.get_by_label("Abrechnungszeitraum bis *", exact=True)).to_have_value("2025-09-30")
+    await expect_date(page.get_by_label("Abrechnungszeitraum bis *", exact=True), "2025-09-30")
     directory = artifact_directory(request.node)
     for width in (1440, 1024, 360):
         await page.set_viewport_size({"width": width, "height": 1000})
@@ -829,7 +829,7 @@ async def shorten_lease_in_browser(browser_world):
     data = browser_world.world.data
     await page.goto(f"/objekte/{data['property']['id']}/einheiten/{data['units'][0]['id']}")
     await page.get_by_role("button", name="Bearbeiten / beenden", exact=True).click()
-    await page.get_by_label("Vertragsende", exact=True).fill("2026-09-30")
+    await fill_date(page.get_by_label("Vertragsende", exact=True), "2026-09-30")
     await page.get_by_role("button", name="Speichern", exact=True).click()
 
 
@@ -851,10 +851,10 @@ async def lease_end_refusal_in_browser(browser_world, request):
             attach_artifact(request.node, capture)
         assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     await expect(alert).to_have_text(LEASE_END_REFUSAL)
-    await expect(page.get_by_label("Vertragsende", exact=True)).to_have_value("2026-09-30")
+    await expect_date(page.get_by_label("Vertragsende", exact=True), "2026-09-30")
     await page.reload()
     await page.get_by_role("button", name="Bearbeiten / beenden", exact=True).click()
-    await expect(page.get_by_label("Vertragsende", exact=True)).to_have_value("2026-12-31")
+    await expect_date(page.get_by_label("Vertragsende", exact=True), "2026-12-31")
     assert not browser_world.errors
 
 

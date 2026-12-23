@@ -9,23 +9,6 @@ pytestmark = pytest.mark.no_db
 TESTS = Path(__file__).resolve().parent
 NATIVE_SELECTOR = re.compile(r"""\[\s*type\s*=\s*['"]?date(?:time-local)?['"]?\s*\]""", re.IGNORECASE)
 
-# Remaining browser conversions in the second half of #1476: 46 ISO literals in 12 files.
-REMAINING = {
-    "bdd/steps/browser_dunning.py": 9,
-    "bdd/steps/browser_rent.py": 1,
-    "bdd/steps/browser_scope_forms.py": 3,
-    "bdd/steps/browser_statements.py": 4,
-    "bdd/steps/persons_key.py": 2,
-    "bdd/steps/settlement_period.py": 7,
-    "bdd/steps/special_levy.py": 3,
-    "bdd/test_dunning_notice_journey.py": 9,
-    "bdd/test_economic_plan_reserve.py": 1,
-    "bdd/test_money_inputs.py": 1,
-    "bdd/test_ownership_share_notation.py": 2,
-    "bdd/test_weg_settlement.py": 4
-}
-
-
 def count(source: str) -> int:
     places = 0
     for node in ast.walk(ast.parse(source)):
@@ -45,12 +28,20 @@ page.locator('input[type="datetime-local"]')
 page.locator("input[type=\"datetime-local\"]")''') == 3
 
 
+def test_detects_iso_date_literals():
+    assert count('''field.fill("2026-07-01")
+expect(field).to_have_value("2026-07-01T14:05")
+field.fill(value="2026-07-01")
+fill_date(field, "2026-07-01")
+expect_date(field, "2026-07-01")''') == 3
+
+
 def test_browser_date_literals():
     found = {}
     for path in TESTS.rglob("*.py"):
-        if path in {Path(__file__).resolve(), TESTS / "bdd/steps/browser_common.py"}:
+        if path == Path(__file__).resolve():
             continue
         places = count(path.read_text(encoding="utf-8"))
         if places:
             found[str(path.relative_to(TESTS))] = places
-    assert found == REMAINING
+    assert not found, "Use fill_date and expect_date for date inputs: " + str(found)
