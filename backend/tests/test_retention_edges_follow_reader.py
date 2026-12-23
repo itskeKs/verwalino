@@ -70,6 +70,7 @@ from tests.test_retention_resolution_date import (
     OTHER_MEETINGS, OTHER_STATEMENTS, corpus as resolution_corpus, read_on, statement_through_the_api)
 
 MODULE = "migrations.versions.0246_retention_edges_follow_their_reader"
+COST_LINK_MODULE = "migrations.versions.0250_retention_cost_links_follow_their_invoice"
 SNAPSHOT_MODULE = "migrations.versions.0248_retention_snapshot_rows"
 CONTENT_MODULE = "migrations.versions.0247_retention_statement_content"
 HEAD = "public.organization_retention_plan"
@@ -193,7 +194,8 @@ def add_receipt(connection, org, actor, run, property_id, recorded_at, *, subjec
 
 
 def plan_0246(live):
-    parent = importlib.import_module(SNAPSHOT_MODULE).patched(live, reverse=True)
+    parent = importlib.import_module(COST_LINK_MODULE).patched(live, reverse=True)
+    parent = importlib.import_module(SNAPSHOT_MODULE).patched(parent, reverse=True)
     return importlib.import_module(CONTENT_MODULE).patched(parent, reverse=True)
 
 
@@ -634,7 +636,7 @@ def test_every_edge_without_a_foreign_key_is_planned_inside_the_closure_loop_and
     kept by hand because a case needs the rows that raise the record the edge reads, which no text can tell."""
     with migrator() as connection:
         live = definition(connection)
-    # The raises of 0247 and 0248 have their own guards. Remove exactly those reviewed blocks; all other writes are checked here.
+    # The raises of 0247, 0248 and 0250 have their own guards. Remove exactly those reviewed blocks; all other writes are checked here.
     live = plan_0246(live)
     outside, inside = loop_parts(live)
     assert edges_outside_the_loop(live) == set()
@@ -832,6 +834,7 @@ def test_the_revision_moves_the_edges_into_the_loop_and_the_downgrade_restores_t
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(COST_LINK_MODULE).downgrade()
             importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()
             head, objects = function(connection), shape(connection)
@@ -876,6 +879,7 @@ def test_the_upgrade_stops_when_the_function_is_not_the_text_it_expects_or_is_do
         context = Operations.context(MigrationContext.configure(connection))
         context.__enter__()
         try:
+            importlib.import_module(COST_LINK_MODULE).downgrade()
             importlib.import_module(SNAPSHOT_MODULE).downgrade()
             importlib.import_module(CONTENT_MODULE).downgrade()
             with pytest.raises(AssertionError):

@@ -1928,8 +1928,11 @@ Eigentümerbeschlusses angeben.“; a negative or three-decimal amount is refuse
 Stufe 2: Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.“ (the API
 answers the same case with „Mahngebühr Stufe 2: Bitte einen Betrag ab 0,00 € mit höchstens zwei
 Nachkommastellen eingeben.“), and a held fee cannot be emptied, only changed: „Stufe 2: Eine hinterlegte
-Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ Errors are `role="alert"` and keep
-what was typed. The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
+Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ For a future resolution date, the server
+returns a message naming the field (#1191), for example
+„Beschluss vom (Stufe 1): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.“
+The card shows this and other errors in its `role="alert"` line and keeps what was typed.
+The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
 on the notice page and in the PDF; every other notice keeps „Mahngebühr“ (page) and „Mahngebühr (Stufe n)“
 (PDF).
 
@@ -2727,8 +2730,8 @@ N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt 
 Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
 dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
 plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
-A payment that is more than a unit's claim is a credit row (green, no arrears label) that is not set off against
-another claim.
+A receipt missing either period field first covers eligible claims in due-date order. Only the remainder
+appears separately as a credit row (green, negative “Offen”, no arrears label). A named month stays fixed.
 Synthetic WEG „Gartenstraße 5“ (unit 2 of Bernd Brandt and Carla Brandt, 50 : 50, 40,00 EUR a month; unit 3 of Bernd
 Brandt, 20,00 EUR a month; plan 2026, due day 1), the Hausgeld of January paid by Bernd and Carla, 01.01.–31.03.2026; before = the account of the owner
 Bernd Brandt, after = the account of unit 2 (#1125):
@@ -5029,19 +5032,16 @@ unit's account still has open for the month: the unit's whole monthly amount (`4
 each owner), or the rest where payments already credited part of it (`20,00`). A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
 are not the booked ones) and is never sent. A month that is held by a Hausgeld payment that is still a draft (a draft holds a
-unit's month only where its payer owes that month for that unit, whether it names the unit or none: booked, it then counts for
-that month in the unit's account; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
+unit's month only where its payer owes that month for that unit, whether it names the unit or none; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
 when Carla is the payer; a draft of a payer who does not owe the month, such as a former owner's standing order that names the
 unit, holds nothing and the month stays bookable) shows the badge “Entwurf” (`badge--draft`; with
 “gebucht” side by side when both are true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ mit Monat buchen oder
-verwerfen” (one sentence, the same whether or not the draft names a month: a draft without a month booked as it is settles
-no month, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
+verwerfen” (one sentence, the same whether or not the draft names a month: an earlier claim can take the receipt first, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
 alone settles the month; at 360 px it wraps inside its cell); “Alle offenen Monate auswählen” skips it, and the server
 refuses it (409, `HAUSGELD_MONTH_DRAFT`) if it is sent anyway, shown as the alert of the form: “Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.”
 A draft that names no month (“Periode Jahr” and “Periode Monat” not both filled in) holds the month of its value date where its payer owes it, but
-booked as it is it settles no month: it is a position of its own in the unit's account and the month would be offered again at
-its full amount. The row of the month says “mit Monat” for that reason, and the refusal for such a draft does not send the user to book it; it says so and names what the
-page of the payment offers (“Bearbeiten” with “Monat” and “Jahr”, then “Buchen”; or discarding the draft): “Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
+booking it without a period repays open refunds first and then pays the oldest eligible claim. The refusal explains how to assign a month or discard the draft.
+“Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. Bei der Buchung gleicht die Zahlung zuerst aus, was der Eigentümer aus Rückzahlungen noch schuldet, und dann die älteste offene Forderung. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
 A month whose due date falls in a gap of the ownership history
 shows the muted text “Eigentümer unbekannt” in place of the inputs, a disabled checkbox and no amount (it is
 not offered as 0,00); nobody can pay it, and “Alle offenen Monate auswählen” skips it. An amount of zero or less, more than two decimals or a

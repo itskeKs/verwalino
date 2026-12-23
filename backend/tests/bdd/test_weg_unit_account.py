@@ -56,12 +56,12 @@ def weg(world, seed_data):
     return create_brandt_world(world, seed_data)
 
 
-def finalize_brandt_plan(world, weg):
+def finalize_brandt_plan(world, weg, annual="1200.00"):
     """The Wirtschaftsplan 2026 of 1.200,00 EUR by MEA, Hausgeld 40,00 / 40,00 / 20,00 EUR a month, due on the 1st."""
     basis = {'property_id': weg['property'], 'accounting_scope_id': weg['scope']}
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026, 'period_start': '2026-01-01',
         'period_end': '2026-12-31', 'monthly_due_day': 1})
-    values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung', 'planned_amount': '1200.00',
+    values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung', 'planned_amount': annual,
         'cost_group': 'UMLAGEFAEHIG'}], 'reserve_contribution_total': '0.00'}
     world.run(attest_fixture(world.actor, 'economic_plan', plan['id'], values))
     answer = world.act('POST', f"/api/economic-plans/{plan['id']}/finalize", json=values)
@@ -123,9 +123,9 @@ def special_levy(world, weg, due_date):
         'amount': '1000.00', 'due_date': due_date, 'resolution_id': resolution['id']})
 
 
-@given('a special levy of 1000 euros due on 1 June 2026 is allocated by MEA')
-def levy(world, weg):
-    special_levy(world, weg, '2026-06-01')
+@given(parsers.parse('a special levy of 1000 euros due on {day} is allocated by MEA'))
+def levy(world, weg, day):
+    special_levy(world, weg, iso(day))
 
 
 @given('a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA')
@@ -252,10 +252,12 @@ def no_credit_without_period(account):
     assert [item for item in account['open_items'] if item['period_year'] is None] == []
 
 
-@then('the levy of the account has 200 euros of Soll and 250 euros of Ist and a credit of 50 euros')
+@then('the account has a settled levy and a separate credit of 50 euros')
 def levy_with_surplus(account):
-    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG']
-    assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [('200.00', '250.00', '-50.00')]
+    # Only the open amount goes to the levy, the excess has no period.
+    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG' and item['period_year']]
+    assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [('200.00', '200.00', '0.00')]
+    separate_credit(account, 50)
 
 
 @then('the levy of the account is open with 200 euros')
@@ -320,3 +322,76 @@ def booked_payments_name_units(world, weg):
     payments = world.response.json()['payments']
     assert sorted((p['unit_id'], p['amount'], p['status']) for p in payments) == sorted([
         (weg['units']['2'], '40.00', 'booked'), (weg['units']['3'], '20.00', 'booked')])
+
+
+def pay_through(world, weg, unit, last, amount):
+    rows = [{'unit_id': weg['units'][unit], 'owner_profile_id': weg['owners']['Bernd Brandt'],
+             'period_year': 2026, 'period_month': month, 'amount': amount, 'value_date': f'2026-{month:02d}-01'}
+            for month in range(1, last + 1)]
+    answer = world.act('POST', f"/api/economic-plans/{weg['plan']}/hausgeld-booking",
+                       json={'bank_account_id': weg['bank'], 'rows': rows})
+    assert answer.status_code == 201, world.describe_response()
+
+
+@given('the Hausgeld of units 2 and 3 has been paid through October')
+def paid_before_levies(world, weg):
+    # Earlier Hausgeld would otherwise compete with the levies.
+    pay_through(world, weg, '2', 10, '40.00')
+    pay_through(world, weg, '3', 10, '20.00')
+
+
+@given('the Hausgeld of unit 3 has been paid through July')
+def paid_through_july(world, weg):
+    pay_through(world, weg, '3', 7, '20.00')
+
+
+@given('the annual plan of 2400 euros leaves June as the first unpaid month of unit 3')
+def june_first(world, weg):
+    # 2400 × 200/1000 ÷ 12 = 40 per month on the Stellplatz.
+    finalize_brandt_plan(world, weg, '2400.00')
+    pay_through(world, weg, '3', 5, '40.00')
+
+
+@given(parsers.parse('Bernd Brandt paid {amount:d} euros without a period for unit 3 on {day}'))
+def named_receipt(world, weg, amount, day):
+    book(world, weg, 'Bernd Brandt', f'{amount}.00', unit='3', payment_type='SONDERZAHLUNG', value_date=iso(day))
+
+
+@then(parsers.parse('the June and July levies show {june:d} and {july:d} euros open'))
+def levy_balances(account, june, july):
+    assert [(i['period_month'], Decimal(i['soll']), Decimal(i['ist']), Decimal(i['open_amount']))
+            for i in account['open_items'] if i['payment_type'] == 'SONDERZAHLUNG' and i['period_year']] == [
+        (6, 200, 200 - june, june), (7, 200, 200 - july, july)]
+
+
+@then(parsers.parse('the account holds a single credit of {amount:d} euros without a period'))
+def separate_credit(account, amount):
+    assert [(Decimal(i['ist']), Decimal(i['open_amount'])) for i in account['open_items']
+            if i['period_year'] is None] == [(amount, -amount)]
+
+
+def levy_notice(world, weg):
+    return world.act('POST', '/api/dunning/owner', json={
+        'unit_id': weg['units']['3'], 'economic_plan_id': weg['plan'], 'accounting_scope_id': weg['scope'],
+        'period_start': '2026-06-01', 'period_end': '2026-07-31', 'reference_date': '2026-08-15'})
+
+
+@then('no overdue amount can be dunned for unit 3')
+def no_notice(world, weg):
+    answer = levy_notice(world, weg)
+    assert answer.status_code == 422, world.describe_response()
+    assert 'keine überfälligen Beträge' in answer.json()['detail']
+
+
+@then('a notice for unit 3 demands 50 euros for June and 200 euros for July')
+def partial_notice(world, weg):
+    answer = levy_notice(world, weg)
+    assert answer.status_code == 201, world.describe_response()
+    assert [(i['payment_type'], i['period_month'], i['open_amount']) for i in answer.json()['included_items']] == [
+        ('SONDERZAHLUNG', 6, '50.00'), ('SONDERZAHLUNG', 7, '200.00')]
+
+
+@then('June shows 40 euros paid for Hausgeld and 60 euros paid toward the levy with 140 euros open')
+def mixed_june(account):
+    assert {i['payment_type']: (Decimal(i['ist']), Decimal(i['open_amount'])) for i in account['open_items']} == {
+        'HAUSGELD_VORSCHUSS': (40, 0), 'SONDERZAHLUNG': (60, 140)}

@@ -8,11 +8,14 @@ below is written by hand from the rule "principal + interest + fee of the proper
 from __future__ import annotations
 
 import io
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import pdfplumber
 import pytest
 from sqlalchemy import text
 
+from app.engine.booking_day import booking_date
 from tests.test_m7_dunning import (
     DUNNING_DEFAULT_SETTINGS, LEVY_JUNE, _grant_levy_actor, _second_weg, _weg_notice,
     isolated_batch_seed as isolated_batch_seed, levy_db as levy_db, levy_fixture as levy_fixture, rent_db as rent_db,
@@ -70,6 +73,36 @@ async def test_a_held_fee_of_level_two_is_charged_with_the_date_of_the_resolutio
     assert (second["principal_amount"], second["interest_amount"]) == ("3000.00", "0.00")
 
 
+@pytest.mark.parametrize(("resolved_on", "fee", "total", "named_resolution"), [
+    ("2026-06-15", "5.00", "3005.00", "2026-06-15"),
+    ("2026-06-16", "5.00", "3005.00", "2026-06-16"),
+    ("2026-06-17", "0.00", "3000.00", None),
+    ("2026-12-01", "0.00", "3000.00", None),
+])
+async def test_a_held_fee_applies_from_its_resolution_date_inclusive(
+        levy_db, levy_fixture, resolved_on, fee, total, named_resolution):
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await hold(api, ids["property"], (1, "5.00", resolved_on))
+        notice = await _weg_notice(api, ids, 0, "2026-06-16", (1, fee, total), issue=False)
+    assert notice["fee_resolved_on"] == named_resolution
+
+
+async def test_each_level_has_its_own_resolution_date(levy_db, levy_fixture):
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await hold(api, ids["property"], (1, "1.50", "2026-03-10"), (2, "5.00", "2026-06-20"))
+        first = await _weg_notice(api, ids, 0, "2026-06-16", (1, "1.50", "3001.50"))
+        before = await _weg_notice(api, ids, 0, "2026-06-17", (2, "0.00", "3000.00"), issue=False)
+        after = await _weg_notice(api, ids, 0, "2026-06-21", (2, "5.00", "3005.00"), issue=False)
+    assert (first["fee_resolved_on"], before["fee_resolved_on"], after["fee_resolved_on"]) == (
+        "2026-03-10", None, "2026-06-20")
+
+
 async def test_the_fees_of_level_one_and_level_three_are_charged_at_their_own_level(levy_db, levy_fixture):
     ids = levy_fixture
     other = await levy_world(levy_db, ids)
@@ -95,6 +128,16 @@ async def test_a_fee_of_zero_held_explicitly_still_names_its_resolution(levy_db,
     assert (first["fee_resolved_on"], other_first["fee_resolved_on"]) == (RESOLVED, None)
 
 
+async def test_a_held_zero_fee_is_named_only_from_its_resolution_date(levy_db, levy_fixture):
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await hold(api, ids["property"], (1, "0.00", "2026-12-01"))
+        notice = await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"), issue=False)
+    assert notice["fee_resolved_on"] is None
+
+
 async def test_the_fee_of_another_weg_property_never_applies(levy_db, levy_fixture):
     ids = levy_fixture
     other = await levy_world(levy_db, ids)
@@ -108,29 +151,37 @@ async def test_the_fee_of_another_weg_property_never_applies(levy_db, levy_fixtu
     assert (own["fee_resolved_on"], theirs["fee_resolved_on"]) == (None, "2026-04-01")
 
 
-async def test_interest_and_a_held_fee_add_up_to_the_total_without_interest_on_the_fee(levy_db, levy_fixture):
+@pytest.mark.parametrize(("resolved_on", "fee", "total", "named_resolution"), [
+    (RESOLVED, "5.00", "3012.73", RESOLVED),
+    ("2026-07-01", "0.00", "3007.73", None),
+])
+async def test_interest_and_a_fee_in_force_add_up_to_the_total_without_interest_on_the_fee(
+        levy_db, levy_fixture, resolved_on, fee, total, named_resolution):
     # 3000.00 due on 15 June, interest from 16 June through 30 June = 15 days at the base rate of the first half of 2026
-    # (1.27 %) plus 5 points = 6.27 %: 3000.00 x 6.27 x 15 / 36500 = 7.7301, so 7.73. Total 3000.00 + 7.73 + 5.00.
+    # (1.27 %) plus 5 points = 6.27 %: 3000.00 x 6.27 x 15 / 36500 = 7.7301, so 7.73. Only a fee in force adds 5.00.
     ids = levy_fixture
     other = await levy_world(levy_db, ids)
     async with client(ids, "actor") as api:
         await with_levies(api, ids, other)
-        await hold(api, ids["property"], (1, "5.00", RESOLVED))
+        await hold(api, ids["property"], (1, "5.00", resolved_on))
         settings = await api.put("/api/dunning/settings", json={**DUNNING_DEFAULT_SETTINGS, "default_interest_enabled": True})
         assert settings.status_code == 200, settings.text
         try:
-            notice = await _weg_notice(api, ids, 0, "2026-06-30", (1, "5.00", "3012.73"), issue=False)
+            notice = await _weg_notice(api, ids, 0, "2026-06-30", (1, fee, total), issue=False)
         finally:
             assert (await api.put("/api/dunning/settings", json=DUNNING_DEFAULT_SETTINGS)).status_code == 200
-    assert (notice["principal_amount"], notice["interest_amount"], notice["fee_resolved_on"]) == ("3000.00", "7.73", RESOLVED)
+    assert (notice["principal_amount"], notice["interest_amount"], notice["fee_resolved_on"]) == (
+        "3000.00", "7.73", named_resolution)
 
 
-async def test_the_free_override_fee_of_an_owner_notice_still_wins_and_names_no_resolution(levy_db, levy_fixture):
+@pytest.mark.parametrize("resolved_on", [RESOLVED, "2026-12-01"])
+async def test_the_free_override_fee_of_an_owner_notice_still_wins_and_names_no_resolution(
+        levy_db, levy_fixture, resolved_on):
     ids = levy_fixture
     other = await levy_world(levy_db, ids)
     async with client(ids, "actor") as api:
         await with_levies(api, ids, other)
-        await hold(api, ids["property"], (1, "5.00", RESOLVED))
+        await hold(api, ids["property"], (1, "5.00", resolved_on))
         answer = await api.post("/api/dunning/owner", json={
             "unit_id": str(ids["units"][0]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1],
             "reference_date": "2026-06-16", "accounting_scope_id": str(ids["scope"]), "override_fee": "4.00"})
@@ -236,6 +287,56 @@ async def test_a_level_outside_one_to_three_and_a_repeated_level_are_refused_and
     assert too_high["detail"] == {"code": "weg_dunning_fee_level", "message": "Mahnstufe: Bitte 1, 2 oder 3 angeben."}
     assert twice["detail"] == {"code": "weg_dunning_fee_level",
                                "message": "Mahnstufe 2: Jede Stufe darf nur einmal angegeben werden."}
+
+
+@pytest.mark.parametrize("future", ["2099-01-01", "tomorrow"])
+async def test_a_future_resolution_date_is_refused_and_no_fee_or_audit_event_is_written(levy_db, levy_fixture, future):
+    ids = levy_fixture
+    if future == "tomorrow":
+        future = (booking_date(datetime.now(timezone.utc)) + timedelta(days=1)).isoformat()
+    async with client(ids, "actor") as api:
+        refused = await hold(api, ids["property"], (1, "1.00", RESOLVED), (2, "5.00", future), status=422)
+        assert (await api.get(f"/api/properties/{ids['property']}/dunning-fees")).json() == []
+    assert refused["detail"] == {
+        "code": "weg_dunning_fee_resolved_on",
+        "message": "Beschluss vom (Stufe 2): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.",
+    }
+    events = await levy_db.scalar(text(
+        "SELECT count(*) FROM audit_event WHERE organization_id=:org AND entity_type='weg_dunning_fee' "
+        "AND payload_diff->>'property_id'=:property"), {**ids, "property": str(ids["property"])})
+    assert events == 0
+
+
+async def test_the_current_german_calendar_date_can_be_held_as_the_resolution_date(levy_db, levy_fixture):
+    ids = levy_fixture
+    today = booking_date(datetime.now(timezone.utc)).isoformat()
+    expected = [{"level": 1, "amount": "5.00", "resolved_on": today}]
+    async with client(ids, "actor") as api:
+        assert await hold(api, ids["property"], (1, "5.00", today)) == expected
+        assert (await api.get(f"/api/properties/{ids['property']}/dunning-fees")).json() == expected
+
+
+async def test_an_unknown_property_returns_not_found_before_the_resolution_date_is_checked(levy_db, levy_fixture):
+    async with client(levy_fixture, "actor") as api:
+        await hold(api, uuid.uuid4(), (1, "5.00", "2099-01-01"), status=404)
+
+
+async def test_a_held_future_date_must_be_corrected_before_its_level_is_saved_again(levy_db, levy_fixture):
+    ids = levy_fixture
+    await levy_db.execute(text(
+        "INSERT INTO weg_dunning_fee(organization_id,property_id,level,amount,resolved_on) "
+        "VALUES (:org,:property,3,7.25,'2099-01-01')"), ids)
+    await levy_db.commit()
+    legacy = {"level": 3, "amount": "7.25", "resolved_on": "2099-01-01"}
+    async with client(ids, "actor") as api:
+        refused = await hold(api, ids["property"], (2, "5.00", RESOLVED), (3, "7.25", "2099-01-01"), status=422)
+        assert refused["detail"] == {
+            "code": "weg_dunning_fee_resolved_on",
+            "message": "Beschluss vom (Stufe 3): Das Datum des Eigentümerbeschlusses darf nicht in der Zukunft liegen.",
+        }
+        assert (await api.get(f"/api/properties/{ids['property']}/dunning-fees")).json() == [legacy]
+        assert await hold(api, ids["property"], (2, "5.00", RESOLVED)) == [
+            {"level": 2, "amount": "5.00", "resolved_on": RESOLVED}, legacy]
 
 
 async def test_only_a_weg_property_holds_fees_and_only_an_administrator_changes_them(levy_db, levy_fixture):

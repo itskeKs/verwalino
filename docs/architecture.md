@@ -2046,6 +2046,8 @@ receive counts/deadlines; only operator maintenance can retrieve the complete
 retention-key list. [ADR-0012](adr/0012-gdpr-erasure-vs-gobd-retention.md) controls
 restriction versus anonymization. Immutable vouchers, originals and audit
 evidence plus required dependencies are retained, with hashes checked at erasure.
+Since revision 0250 (#1465), each pass raises both deadlines of every retained cost in
+`document_cost_link` to at least those of its source invoice, including extensions from replacements.
 The plan finds the retained entry of a child row by equality with the object of
 the child's primary key since revision 0233 (#296); up to 0232 it used JSON
 containment, which no index answers, so its time grew with the square of the
