@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./dialog";
 
 function Rows({ onCloseAutoFocus, conditional = false }: { onCloseAutoFocus?: (event: Event) => void; conditional?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -18,7 +18,7 @@ function Rows({ onCloseAutoFocus, conditional = false }: { onCloseAutoFocus?: (e
         <DialogDescription>Kontodaten ändern</DialogDescription>
         <form onSubmit={event => { event.preventDefault(); setOpen(false); }}>
           <label>Name<input /></label>
-          <button type="submit">Speichern</button>
+          <DialogFooter><button type="submit">Speichern</button></DialogFooter>
           <button type="button" onClick={() => setOpen(false)}>Abbrechen</button>
           <button type="button" onClick={() => { setSecondRow("removed"); setOpen(false); }}>Entfernen</button>
           <button type="button" onClick={() => { setSecondRow("disabled"); setOpen(false); }}>Deaktivieren</button>
@@ -168,4 +168,13 @@ it("marks the close icon so that designs with inset rings keep its outer focus r
   render(<Rows />);
   await openSecondRow(user);
   expect(screen.getByRole("button", { name: "Schließen" })).toHaveClass("dialog-close");
+});
+
+it("anchors the dialog at the top and keeps the actions and close control available", async () => {
+  render(<Rows />);
+  const { dialog } = await openSecondRow(userEvent.setup());
+  expect(dialog.className).not.toContain("translate-y");
+  expect(dialog).toHaveClass("dialog-content");
+  expect(within(dialog).getByText("Speichern").parentElement).toHaveClass("actions", "sticky", "bottom-0");
+  expect(within(dialog).getByRole("button", { name: "Schließen" })).toHaveClass("dialog-close");
 });

@@ -1,0 +1,34 @@
+{
+  "css": [
+    {
+      "file": "pages/DunningJourney.css",
+      "selector": "@media (max-width: 640px)",
+      "check": "width",
+      "reason": "Stack reminder context labels and amounts."
+    },
+    {
+      "file": "pages/BankTransactionsPage.css",
+      "selector": ".bank-review[data-layout=\"mobile\"] .bank-review-table tbody",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/BankTransactionsPage.css",
+      "selector": ".bank-review[data-layout=\"mobile\"] .bank-review-table tr",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/DunningJourney.css",
+      "selector": ".dunning-journey .info-table",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    },
+    {
+      "file": "pages/DunningJourney.css",
+      "selector": ".dunning-journey .info-table :is(tbody, tr, td)",
+      "check": "stack",
+      "reason": "Preserve the existing narrow table layout until the screen group adopts shared stacking."
+    }
+  ]
+}

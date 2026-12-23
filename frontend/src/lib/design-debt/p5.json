@@ -1,0 +1,10 @@
+{
+  "css": [
+    {
+      "file": "pages/WegSettlementJourney.css",
+      "selector": ".weg-settlement-journey .data-table td[data-label]",
+      "check": "stack",
+      "reason": "Allow labelled cells in the owner statement to wrap until shared stacking."
+    }
+  ]
+}

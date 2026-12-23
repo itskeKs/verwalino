@@ -1,0 +1,34 @@
+{
+  "css": [
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".ui-date button.ui-date-icon",
+      "check": "radius",
+      "reason": "Date control geometry belongs to the protected shared date field."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".ui-date-calendar",
+      "check": "radius",
+      "reason": "Date control geometry belongs to the protected shared date field."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": ".ui-date-calendar button.ui-date-nav",
+      "check": "radius",
+      "reason": "Date control geometry belongs to the protected shared date field."
+    },
+    {
+      "file": "components/ui/date-field.css",
+      "selector": "@media (max-width: 767px), (pointer: coarse)",
+      "check": "width",
+      "reason": "Date control geometry belongs to the protected shared date field."
+    },
+    {
+      "file": "pages/SettlementJourney.css",
+      "selector": ".settlement-journey input:is([type=\"checkbox\"], [type=\"radio\"])",
+      "check": "control:height",
+      "reason": "Preserve native choice targets until F2."
+    }
+  ]
+}
