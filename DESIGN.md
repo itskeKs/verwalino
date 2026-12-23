@@ -1357,20 +1357,20 @@ at the bounds. Tab cycles through the header controls and grid. Enter or
 Space chooses the day. Escape returns to the field without changing the
 date and leaves the parent dialog open.
 
-Component captures with synthetic data in Chromium, using 22 March 2027
-as today. The phone viewport uses touch emulation.
+Captures of the running product with synthetic data in Chromium, the
+browser clock set to 22 March 2027. The phone viewport uses touch emulation.
 
 | State | Desktop | Phone |
 |---|---|---|
-| Closed | [1280](docs/assets/design/date-field/closed-1280.png) | [360](docs/assets/design/date-field/closed-360.png) |
-| Keyboard focus | [1280](docs/assets/design/date-field/focus-1280.png) | [360](docs/assets/design/date-field/focus-360.png) |
-| Chosen, today, hover, keyboard focus and disabled dates | [1280](docs/assets/design/date-field/open-1280.png) | [360](docs/assets/design/date-field/open-360.png) |
-| Invalid entry | [1280](docs/assets/design/date-field/invalid-1280.png) | [360](docs/assets/design/date-field/invalid-360.png) |
-| Required on submit | [1280](docs/assets/design/date-field/required-1280.png) | [360](docs/assets/design/date-field/required-360.png) |
-| Task dialog | [1280](docs/assets/design/date-field/task-1280.png) | [360](docs/assets/design/date-field/task-360.png) |
-| Hausgeld table | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
-| Mietkonto | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
-| Date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
+| Closed, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/closed-1280.png) | [360](docs/assets/design/date-field/closed-360.png) |
+| Keyboard focus, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/focus-1280.png) | [360](docs/assets/design/date-field/focus-360.png) |
+| „Bereich anlegen“, „Gültig bis“: chosen date, today, hover, keyboard focus and dates before „Gültig ab“ disabled | [1280](docs/assets/design/date-field/open-1280.png) | [360](docs/assets/design/date-field/open-360.png) |
+| Invalid entry, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/invalid-1280.png) | [360](docs/assets/design/date-field/invalid-360.png) |
+| Required on submit, „Eigentümerversammlungen“ | [1280](docs/assets/design/date-field/required-1280.png) | [360](docs/assets/design/date-field/required-360.png) |
+| Task dialog „Aufgabe anlegen“ | [1280](docs/assets/design/date-field/task-1280.png) | [360](docs/assets/design/date-field/task-360.png) |
+| „Hausgeld buchen“ table, value date of one month | [1280](docs/assets/design/date-field/table-1280.png) | [360](docs/assets/design/date-field/table-360.png) |
+| Mietkonto in the green look | [1280](docs/assets/design/date-field/rent-1280.png) | [360](docs/assets/design/date-field/rent-360.png) |
+| „Teamfreigabe erteilen“, date and time | [1280](docs/assets/design/date-field/time-1280.png) | [360](docs/assets/design/date-field/time-360.png) |
 
 ### Payment account type warning (#1347)
 
