@@ -608,5 +608,7 @@ records, snapshots and their hashes unchanged. The coverage roster still reads p
   and ledger sums and reproduce the split at the statement's original granularity.
 - A missing owner on an instalment date refuses computation with `weg_unit_owners_unknown`.
   A payment without a block or with a credit outside the scope refuses computation with
-  `weg_payment_unit_unknown`. Both return HTTP 422. Import remaps the unit UUIDs and
+  `weg_payment_unit_unknown`. A property with more than `MAX_RECORD_PAYMENTS` (50,000) booked
+  owner payments refuses computation with `weg_payment_record_too_large`. All three return
+  HTTP 422. Import remaps the unit UUIDs and
   preserves the dates when recomputing the snapshot digest.

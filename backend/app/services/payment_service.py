@@ -1296,8 +1296,9 @@ class PaymentService:
         if len(basis.credits) > payment_blocks.MAX_RECORD_PAYMENTS:
             raise HTTPException(422, {
                 'code': 'weg_payment_record_too_large',
-                'message': f'Für diese Liegenschaft sind {len(basis.credits)} Eigentümerzahlungen gebucht. '
-                           'Die Zahlungsübersicht der Abrechnung wird für höchstens 50.000 Zahlungen berechnet. '
+                'message': f'Für diese Liegenschaft sind {len(basis.credits):,} Eigentümerzahlungen gebucht. '.replace(',', '.')
+                           + f'Die Zahlungsübersicht der Abrechnung wird für höchstens {payment_blocks.MAX_RECORD_PAYMENTS:,} '.replace(',', '.')
+                           + 'Zahlungen berechnet. '
                            'Bitte wenden Sie sich an den Betreiber dieser Verwalino-Installation.',
             })
         claims = {unit: list(rows) for unit, rows in basis.claims.items()}

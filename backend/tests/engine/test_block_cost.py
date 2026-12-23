@@ -224,13 +224,13 @@ async def test_record_payment_limit(monkeypatch):
     run = workload(1, "annual", monkeypatch, count=1)
     monkeypatch.setattr(payment_blocks, "MAX_RECORD_PAYMENTS", 13)
     await run()
-    monkeypatch.setattr(payment_blocks, "MAX_RECORD_PAYMENTS", 3)
+    monkeypatch.setattr(payment_blocks, "MAX_RECORD_PAYMENTS", 12)
     with pytest.raises(HTTPException) as error:
         await run()
     assert error.value.status_code == 422
     assert error.value.detail == {
         "code": "weg_payment_record_too_large",
         "message": "Für diese Liegenschaft sind 13 Eigentümerzahlungen gebucht. "
-        "Die Zahlungsübersicht der Abrechnung wird für höchstens 50.000 Zahlungen berechnet. "
+        "Die Zahlungsübersicht der Abrechnung wird für höchstens 12 Zahlungen berechnet. "
         "Bitte wenden Sie sich an den Betreiber dieser Verwalino-Installation.",
     }

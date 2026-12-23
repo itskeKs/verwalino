@@ -12,8 +12,9 @@ from app.engine.rounding import distribute_amount
 from app.engine.types import OwnerPeriodInput
 from app.engine.unit_account import Block, CreditKey, UnitCredit, block_of, credit_input, settled_totals
 
-# Bound synchronous block computation at about 3 CPU seconds and 110 MiB
-# per request (roughly 60 µs and 2 KiB per booked owner payment).
+# Bound synchronous block computation per request: about 110 MiB (roughly
+# 2 KiB per booked owner payment) and, measured on 60 units, 3 to 6 CPU
+# seconds at the limit depending on the shape (co-owners cost most).
 MAX_RECORD_PAYMENTS = 50_000
 
 
