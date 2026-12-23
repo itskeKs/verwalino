@@ -46,6 +46,13 @@ def test_planted_comparison_and_numeric_gate():
     assert not _engine_version_at_least("m4.20", "bad")
 
 
+def typescript_ordered_lines(source):
+    operand = r"""(?:\b(?:engine_version|engineVersion)\b|['"]m4\.[^'"]*['"])"""
+    comparison = re.compile(rf"{operand}\s*[<>]=?|[<>]=?\s*(?:\w+\.)*{operand}")
+    source = re.sub(r"(?ms)^function engineVersionAtLeast\(.*?^}", "", source)
+    return (source.count("\n", 0, m.start()) + 1 for m in comparison.finditer(source))
+
+
 def test_no_text_ordering():
     findings = [(path, line) for path in APP.rglob("*.py") for line in ordered_lines(path.read_text())]
     for path in (ROOT / "backend/migrations/versions").rglob("*.py"):
@@ -53,12 +60,9 @@ def test_no_text_ordering():
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(
                     r"""\bengine_version['"]?\s*(?:<(?!>)|>)""", node.value, re.I):
                 findings.append((path, node.lineno))
-    operand = r"""(?:\bengine_version\b|['"]m4\.[^'"]*['"])"""
-    comparison = re.compile(rf"{operand}\s*[<>]=?|[<>]=?\s*(?:\w+\.)*{operand}")
     for path in (ROOT / "frontend/src").rglob("*.ts*"):
         if path.suffix in {".ts", ".tsx"}:
-            source = re.sub(r"(?ms)^function engineVersionAtLeast\(.*?^}", "", path.read_text())
-            findings.extend((path, source.count("\n", 0, m.start()) + 1) for m in comparison.finditer(source))
+            findings.extend((path, line) for line in typescript_ordered_lines(path.read_text()))
     assert not findings
 
 
@@ -66,3 +70,9 @@ def test_record_callers_supply_blocks():
     assert not [(path, n.lineno) for path in APP.rglob("*.py") if path.name != "coverage_declaration_repo.py"
                 for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Call)
                 and getattr(n.func, "attr", None) == "payment_record" and not any(k.arg == "blocks" for k in n.keywords)]
+
+
+
+def test_typescript_version_comparison_self_check():
+    for source in ('engineVersion > other', 'other <= run.engineVersion', 'run.engine_version >= other'):
+        assert list(typescript_ordered_lines(source)) == [1]
