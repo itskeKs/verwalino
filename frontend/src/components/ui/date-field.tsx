@@ -50,6 +50,8 @@ function clamp(date: string, min: string, max: string) {
   return date < min ? min : date > max ? max : date;
 }
 
+const RING_ROOM = 8;
+
 function focusCalendarControl(control?: HTMLElement | null) {
   if (!control) return;
   control.focus({ preventScroll: true });
@@ -58,8 +60,9 @@ function focusCalendarControl(control?: HTMLElement | null) {
   const bounds = control.getBoundingClientRect();
   const top = calendar.getBoundingClientRect().top + calendar.clientTop;
   const bottom = top + calendar.clientHeight;
-  if (bounds.top < top) calendar.scrollTop += bounds.top - top;
-  else if (bounds.bottom > bottom) calendar.scrollTop += bounds.bottom - bottom;
+  // Keep the calendar's padding around the control so its focus ring is never cut.
+  if (bounds.top - RING_ROOM < top) calendar.scrollTop += bounds.top - RING_ROOM - top;
+  else if (bounds.bottom + RING_ROOM > bottom) calendar.scrollTop += bounds.bottom + RING_ROOM - bottom;
 }
 
 type CalendarProps = {
