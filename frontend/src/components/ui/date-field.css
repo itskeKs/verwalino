@@ -88,7 +88,7 @@
   display: grid;
   grid-template-columns: 36px minmax(0, 1.58fr) minmax(0, 1fr) 36px;
   gap: 6px;
-  align-items: center;
+  align-items: stretch;
 }
 
 .ui-date-header > .ui-select { grid-template-columns: minmax(0, 1fr); }
@@ -96,7 +96,7 @@
 
 .ui-date-calendar button.ui-date-nav {
   min-width: 0;
-  min-height: 44px;
+  min-height: 0;
   padding: 0;
   display: grid;
   place-items: center;
@@ -105,6 +105,7 @@
 .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: hsl(var(--accent)); }
 .today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active) { background: var(--today-selection); }
 .ui-date-calendar button.ui-date-nav:disabled { opacity: .5; cursor: not-allowed; }
+.today .ui-date-calendar button.ui-date-nav { border-radius: 0; }
 
 .ui-date-calendar table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .ui-date-calendar table th {
