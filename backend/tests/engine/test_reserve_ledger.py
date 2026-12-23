@@ -556,6 +556,27 @@ def test_block_database_ledger_reads_counter_period_and_movement():
     assert facts.countered == frozenset({(_OWNER, date(2026, 12, 31), p, _END)})
 
 
+@pytest.mark.parametrize('listing', ['report', 'own_member'])
+def test_block_record_supplies_reserve_cash_for_ledger_only_movements(listing):
+    from app.engine.payment_record import build_payment_record
+    from tests.weg_block_rows import Blocks
+    w = Blocks()
+    name = w.pay(50, day='2026-12-01', month=(2026, 12))
+    p = w.rows[name]
+    p.booked_at = _at('2027-02-01')
+    report = _booked(2026, '2027-01-20', 'm4.19.0', {}, run_type='VERMOEGENSBERICHT')
+    others = [report] if listing == 'report' else []
+    members = [Ledger(cash={p.id: D('10')})] if listing == 'own_member' else []
+    record = build_payment_record([p], _START, _END, engine='m4.20.0', blocks=w.inputs(2027))
+    assert not record.entries and p.id not in record.counted
+    args = dict(start=_START, end=_END, entries=(), pinned=set(), in_full=set(), counters=(), kept=(),
+                holders={}, movements=[p], others=others, members=members, counted=set())
+    rows, _, _ = record_ledger(**args, lam=record.lam)
+    expected, _, _ = record_ledger(**args, lam={p.id: D('10')})
+    assert rows == expected
+    assert [(r['kind'], r['amount']) for r in rows] == [('LATE_CASH', '10.00')]
+
+
 def test_block_split_read_uses_the_statement_period():
     from app.repositories.weg_payment_year_repo import ledger_facts
     from tests.weg_block_rows import BC

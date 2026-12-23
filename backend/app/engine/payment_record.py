@@ -79,7 +79,7 @@ from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, TYPES, carried, credited_before, credited_by_assigned_month, held_at, received_before,
     unseen, withdrawn,
 )
-from app.engine.reserve_ledger import block_reserve, covered_reserve, reserve_credited_in_full, reserve_parts_by_block
+from app.engine.reserve_ledger import block_reserve, covered_reserve, money, reserve_credited_in_full, reserve_parts_by_block
 
 RECEIVED, CARRIED, ROUNDING = "received", "carried", "rounding"
 ZERO = Decimal("0.00")
@@ -920,7 +920,25 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
         if x.blocked:
             for (mid, b), part in placement.held_block_parts(x).items():
                 frozen[mid][b] += part.cash
+    # The ledger also lists late cash after an asset report and cash listed by its
+    # own chain, even when the payment record has no entry for the movement.
+    # Sum unrounded unit parts once, preserving finalized totals and assignments.
+    exact_cash = defaultdict(list)
+    for (pid, _), part in inputs.reserve_parts.items():
+        if part is not None:
+            exact_cash[pid].append(part)
     reserve_cash = dict(lam)
+    for pid, row in rows.items():
+        if row.payment_type != HAUSGELD or row.reverses_id is not None:
+            continue
+        if pid in decisions:
+            _, reserves = decisions[pid]
+            reserve_cash[pid] = sum(reserves.values(), ZERO) if reserves else None
+        elif pid not in reserve_cash:
+            reserve_cash[pid] = money(sum(exact_cash[pid], ZERO)) if exact_cash[pid] else None
+        if row.reversed_by_id is not None:
+            amount = reserve_cash[pid]
+            reserve_cash[row.reversed_by_id] = -amount if amount is not None else None
     own, pools, block_pins = {}, defaultdict(list), defaultdict(dict)
     has_cash = {e.movement_id for e in movements if e.cash}
 
@@ -941,7 +959,7 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
             reserves = {}
             if rows[pid].payment_type == HAUSGELD:
                 parts = {b.unit_id: inputs.reserve_parts.get((pid, b.unit_id)) for b in credits}
-                _, reserves = block_reserve(reserve_parts_by_block(parts, credits), lam.get(pid), credits)
+                _, reserves = block_reserve(reserve_parts_by_block(parts, credits), reserve_cash.get(pid), credits)
             decisions[pid] = credits, reserves
         credits, reserves = decisions[pid]
         if any(b.unit_id not in inputs.scope_units for b in credits):

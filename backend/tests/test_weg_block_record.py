@@ -32,7 +32,7 @@ async def finalize_plan(api, plan, reserve, amount='1200.00'):
     assert response.status_code == 200, response.text
 
 
-async def world(api, case):
+async def world(api, case, *, create_run=True):
     prop = await create(api, 'properties', name='WEG Gartenweg', management_type='WEG', mea_denominator=1000)
     units = sorted([await create(api, 'units', property_id=prop, number=f'T{i}', usage_type='WOHNUNG',
                                  area='100') for i in range(3)])
@@ -65,7 +65,8 @@ async def world(api, case):
     w['plan'] = await create(api, 'economic-plans', property_id=prop, plan_year=2026,
                              period_start='2026-01-01', period_end='2026-12-31')
     await finalize_plan(api, w['plan'], '0.00' if case in ('B9', 'B14', 'B28') else '300.00')
-    w['run'] = await _draft_run(api, w, w['plan'], 2026)
+    if create_run:
+        w['run'] = await _draft_run(api, w, w['plan'], 2026)
     if case == 'B14':
         for row, who in [(b, 'B'), (c, 'C')]:
             response = await api.patch(f'/api/ownership/{row}', json={'valid_to': '2026-03-31'})
@@ -308,3 +309,23 @@ async def test_b4b_service_passes_exact_ratios_and_keeps_engine_total(monkeypatc
     assert record.lam == {payment.id: Decimal('13.51')}
     assert [(e.unit_id, e.credit, e.reserve) for e in record.entries] == [
         (U2, Decimal('56.76'), Decimal('13.51')), (U3, Decimal('43.24'), 0)]
+
+
+
+@pytest.mark.parametrize('engine', ['m4.19.0', 'm4.20.0'])
+async def test_reports_only_late_hausgeld_keeps_the_reserve_cash(client_a_admin, monkeypatch, clock, engine):
+    from tests.test_weg_reserve_ledger_record import asset_report, finalize_report, ledger_of
+    api = client_a_admin
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', engine)
+    clock(at('2027-01-20'))
+    w = await world(api, 'B2', create_run=False)
+    report = await asset_report(api, w, 2026)
+    await finalize_report(api, w, report)
+    clock(at('2027-02-01'))
+    pid = await pay(api, w, 50, '12-01', month=(2026, 12))
+    run = await _next_statement_run(api, w, 2027, '1200.00')
+    ledger = await ledger_of(api, run)
+    assert [(r['kind'], r.get('component'), r['amount']) for r in ledger['entries'] if r.get('payment_id') == pid] == [
+        ('LATE_CASH', 'CONTRIBUTION', '10.00')]
+    assert ledger['late_cash_total'] == '10.00'
+    assert ledger['closing_balance'] == '10.00'
