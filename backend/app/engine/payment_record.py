@@ -1010,8 +1010,9 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
     for e in sorted(movements, key=lambda e: bool(e.movement_id and rows[e.movement_id].reverses_id)):
         mid = e.movement_id
         if mid is None:
-            units = _held_around(inputs.history, e.owner_profile_id, inputs.start)
-            if not units or min(units, key=str) not in inputs.scope_units:
+            scoped = [h for h in inputs.history if h.unit_id in inputs.scope_units]
+            units = _held_around(scoped, e.owner_profile_id, inputs.start)
+            if not units:
                 raise PaymentUnitUnknown(None, owner_id=e.owner_profile_id)
             u = min(units, key=str)
             b = credit_block(history[u], u, days[u], (None, None, e.type), None, e.owner_profile_id, inputs.start)

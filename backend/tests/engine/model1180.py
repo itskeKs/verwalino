@@ -931,18 +931,53 @@ def _allocate_type(items):
 
 
 def reader_items(st: Settled, visible=None):
+    """Date the cover using all receipts and only the assigned withdrawals through each switch (#1501)."""
+    keyed = defaultdict(list)
+    for pid, payer, key, signed, value, group in st.basis.pinned:
+        if group is not None:
+            keyed[group, key].append((value, signed))
+    for c, rows in st.claim_rows.items():
+        keyed[st.basis.debtors[c], c.key] += rows
+    items = _read(st, visible, keyed)
+    withdrawals = {day for rows in keyed.values() for day, amount in rows if amount < 0}
+    kinds = {(i.group, i.kind) for i in items if i.refund and i.due <= st.as_of}
+    if not withdrawals or not kinds:
+        return items
+    switches = sorted(d for d in withdrawals if d <= st.as_of)
+    states = {}
+    for upto in [date.min, *switches]:
+        kept = {key: [(d, a) for d, a in rows if a >= 0 or d <= upto] for key, rows in keyed.items()}
+        states[upto] = {i.ident: i for i in _read(st, visible, kept)}
+
+    def bearing(i, day):
+        return i.open + sum((a for d, a in i.changes if d > day), ZERO)
+
+    for item in items:
+        if (item.group, item.kind) not in kinds or item.due >= st.as_of:
+            continue
+        first = item.due + ONE_DAY
+        days = {d for state in states.values() for d, _ in state[item.ident].changes}
+        days.update(d for d, _ in item.changes)
+        changes = list(item.changes)
+        previous = ZERO
+        for day in sorted({first, *switches, *days}):
+            if first <= day <= st.as_of:
+                other = states[max(d for d in states if d <= day)][item.ident]
+                gap = bearing(other, day) - bearing(item, day)
+                changes.append((item.due if day == first else day, previous - gap))
+                previous = gap
+        changes.append((st.as_of + ONE_DAY, previous))
+        item.changes = _net(changes)
+    return items
+
+
+def _read(st, visible, keyed):
     """The dunning reader (`unit_account(..., for_dunning=True)` -> `dunning_account` per debtor group and type), fed with
     the rows the settlement emits. `visible`: the claims the reading call carries (None: all of C(u)). Money on a key
     whose claim the call does not carry is a credit without a charge there and takes part in nothing."""
     b = st.basis
     D = st.as_of
     vis = set(b.claims) if visible is None else set(visible) & set(b.claims)
-    keyed = defaultdict(list)
-    for pid, payer, key, signed, value, group in b.pinned:
-        if group is not None:
-            keyed[(group, key)].append((value, signed))
-    for c, rows in st.claim_rows.items():
-        keyed[(b.debtors[c], c.key)] += rows
     groups = {b.debtors[c] for c in vis if b.debtors[c]} | {
         g for g, _ in st.yearless_rows
     }
@@ -1521,8 +1556,8 @@ def check_reader_agreement(t, ledger, D, sts):
 
 
 def surplus_removed_after_refund(st: Settled) -> Decimal:
-    """Residual R-1: a surplus that a refund without a year counted and that an OUT with a period removes later. The
-    readers see only the surplus left at the end, so from the refund to the OUT they show the refund open by this."""
+    """R-1, closed by #1501: a surplus that a refund without a year counted and that an OUT with a period removes later. The
+    principal uses the surviving surplus. Interest also counts the temporary cover (#1501)."""
     removed = ZERO
     for v in sorted({row[4] for row in st.basis.pinned if row[3] < 0}):
         before = surplus_of(st.basis, pinned_cover(st.basis, out_until=v - ONE_DAY))
@@ -2718,7 +2753,9 @@ def new_ledgers():
         "31.03.2026",
         {"HG03": 400, "R20.03": 0, "~interest": "1.72"},
     )
-    # N10 residual R-1: an OUT with a period removes a surplus that a refund counted
+    # N10: 200 - 100 covers the refund until 6 July. 50 survives from February.
+    # The other 50 bears 26 days at the model's flat rate: 50 x 6.27% x 26 / 365 = 0.22,
+    # formerly 50 x 6.27% x 36 / 365 = 0.31. February keeps its 100 payment on 10 February.
     yield (
         "N10",
         _ledger(
@@ -2730,7 +2767,8 @@ def new_ledgers():
             ],
         ),
         "31.07.2026",
-        {"HG02": 0, "R25.06": 50},
+        {"HG02": 0, "R25.06": 50, "~interest": "0.22",
+         "~changes:R25.06": "10.02.:+50.00 25.06.:+50.00 06.07.:-50.00"},
     )
     # N11 receipt on the refund's day (the allowed same-day gap)
     yield (
