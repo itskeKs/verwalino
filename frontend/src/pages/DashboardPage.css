@@ -70,7 +70,7 @@
 .today-filter[aria-pressed="true"] { border-color: hsl(var(--primary)); z-index: 1; }
 .today-search { position: relative; flex: 1; min-width: min(100%, 200px); }
 .today-search svg { position: absolute; inset: 50% auto auto 12px; transform: translateY(-50%); pointer-events: none; }
-.today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; padding-inline-start: 40px; }
+.today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; --field-text-start: 40px; }
 .today-columns, .today-row {
   display: grid;
   grid-template-columns: var(--work-row-grid);

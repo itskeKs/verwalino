@@ -49,6 +49,7 @@
     background: hsl(var(--card));
     color: hsl(var(--foreground));
     padding: 0 12px;
+    padding-inline-start: var(--field-text-start, 12px);
     font: 400 1rem/1.5 var(--sans);
   }
   :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { height: 44px; min-height: 44px; }
@@ -426,7 +427,8 @@ code {
 .badge--draft { background: hsl(var(--muted)); }
 .badge--outline { background: transparent; border: 1px solid hsl(var(--foreground) / .3); }
 
-a:not([class]) { color: hsl(var(--primary)); text-decoration: underline; }
+/* Plain text links may contain a line break. Structured links own their surface. */
+a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br)))) { color: hsl(var(--primary)); text-decoration: underline; }
 .link { color: hsl(var(--primary)); text-decoration: none; font-weight: 600; }
 .link:hover, .link-button:hover { text-decoration: underline; }
 .actions, .form-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

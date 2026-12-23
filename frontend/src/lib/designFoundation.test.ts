@@ -120,3 +120,9 @@ it("keeps fields and actions at one height in taller tracks", () => {
   }
   expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
 });
+
+it("reserves icon space and leaves structural links to their components", () => {
+  expect.soft(declarationsFor("a:not([class])").has("text-decoration")).toBe(false);
+  expect(styles["../index.css"]).toContain("padding-inline-start: var(--field-text-start, 12px)");
+  expect(styles["../pages/DashboardPage.css"]).toContain("--field-text-start: 40px");
+});

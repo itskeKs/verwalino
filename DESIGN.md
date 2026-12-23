@@ -125,7 +125,9 @@ Tailwind radii including `full` resolve to zero.
 ### Icons
 
 Use Lucide icons with accessible names for icon-only actions. Button icons are 18 px
-with an 8 px gap. The menu and close controls have 44 × 44 px targets.
+with an 8 px gap. The work search reserves 40 px for its leading icon at a 12 px inset.
+Only plain unclassed text links outside navigation receive the default underline.
+The menu and close controls have 44 × 44 px targets.
 
 ### Interaction
 
