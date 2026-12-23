@@ -61,6 +61,11 @@ class Rehearsal:
         for table in ("dunning_notice", "dunning_scope_context", "dunning_quarantine_disposition"):
             self.connection.execute(text(f"ALTER TABLE public.{table} ENABLE TRIGGER USER"))
         if self.module == MIGRATION:
+            from tests.migration_rehearsal import project_legacy_settlement_block_addresses
+            # The outer transaction always rolls back at __exit__.
+            with self.connection.begin_nested():
+                project_legacy_settlement_block_addresses(self.connection)
+                importlib.import_module("migrations.versions.0251_settlement_line_unit").downgrade()
             importlib.import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").downgrade()
             # Newest first: 0249 depends on unit_id and must leave the empty notice table before 0230 drops it.
             importlib.import_module("migrations.versions.0249_dunning_notice_plan").downgrade()

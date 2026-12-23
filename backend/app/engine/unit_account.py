@@ -1,12 +1,13 @@
 """The Hausgeld account of a unit: its claims, the rule that credits a payment to units, its debtor groups (#1125).
 
 Owner decision of 2026-12-01 on #1051: one claim and one account per unit, nobody pays a share, every payment is
-credited to the unit's one claim and a credit goes back to the account the payment came from. Three pure parts:
+credited to the unit's one claim and a credit goes back to the account the payment came from. Four pure parts:
 
 - `unit_expected_charges`: the Soll of one unit, the installments of the frozen OWNER_ADVANCE lines of the unit summed
   per due date, whoever owes them (a transfer of the unit changes only the debtors, never the volume).
 - `credit_to_units`: the one rule that credits a booked owner payment to units, so that the credits of a payment add up to
   its signed amount to the cent, or there is no credit at all.
+- `settle_unit`: repay refunds through the reference date and date any take-backs.
 - `unit_account`: the claims of a unit grouped by their debtors, each credit placed in a group, the existing matching
   (`mietkonto.account_statement`: same key, oldest due first) applied inside a group and nowhere across groups.
 
@@ -17,8 +18,10 @@ No database, no clock, no float: explicit inputs and outputs, `Decimal` money, l
 from __future__ import annotations
 
 import uuid
+from collections import OrderedDict, defaultdict, deque
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from heapq import heappop, heappush
+from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -33,11 +36,16 @@ from app.engine.rounding import distribute_amount
 from app.engine.types import OwnerPeriodInput
 
 ZERO = Decimal("0.00")
+CLAIM_TYPES = (PT_HAUSGELD_VORSCHUSS, PT_SONDERZAHLUNG)  # tie order on the same due date
 KIND_HAUSGELD, KIND_LEVY = "HAUSGELD", "LEVY"
 
 
 class UnitCreditError(ValueError):
     """The crediting rule has no weight it may use; the caller refuses instead of guessing one."""
+
+
+class HausgeldPlanAmbiguous(ValueError):
+    """A receipt reaches an open Hausgeld claim of competing finalized plans."""
 
 
 @dataclass(frozen=True)
@@ -78,39 +86,62 @@ class OwnSoll:
     amount: Decimal
 
 
-LevyClaim = tuple[int, int]  # a levy claim as every account keys it: the (year, month) its due date falls in
+LevyClaim = tuple[int, int]
 
 
 @dataclass(frozen=True)
 class UnitCredit:
-    """What a payment credits to one unit, signed like the payment: a receipt is positive, a refund negative.
+    """The signed share of a payment on a unit, optionally assigned to a claim.
 
-    `levy_claim` is the levy claim the payment was weighed by (step 3.4: the levy its payer still had open), None for every
-    other credit. The credit is counted under that claim, not under the period of the payment (`credit_key`)."""
+    The due date distinguishes debtor groups when several claims have the same
+    month and type. Unassigned credits keep the payment's own key.
+    """
 
     unit_id: uuid.UUID
     amount: Decimal
-    levy_claim: LevyClaim | None = None
+    claim: tuple[int, int] | None = None
+    _: KW_ONLY
+    claim_type: str | None = None
+    rank: int | None = field(default=None, compare=False)  # Ordering metadata, outside the credited amount and key.
+    claim_due_date: date | None = None
 
 
-def credit_key(credit: UnitCredit, period_year: int | None, period_month: int | None) -> tuple[int | None, int | None]:
-    """The (year, month) an account counts a credit under, next to the payment type: the levy claim it was weighed by, else the
-    period of its payment. The one place that says it; the walk of `credit_to_units` and the account both read it."""
-    return credit.levy_claim or (period_year, period_month)
+@dataclass(frozen=True)
+class _UnitPaymentInput(PaymentInput):
+    floating: bool = False
+    group: frozenset[uuid.UUID] | None = None
+    rank: int | None = None
+    booked_type: str | None = None
+    claim_due_date: date | None = None
 
 
-def levy_claim_to_settle(open_claims: frozenset[LevyClaim]) -> LevyClaim | None:
-    """The levy claim a payment without a period settles on one unit, given the claims its payer has open on that unit when
-    the payment is weighed; None: none.
+def needs_allocation(payment: OwnerPayment) -> bool:
+    return (payment.reverses_id is None and payment.direction == "IN" and payment.payment_type in CLAIM_TYPES
+            and (payment.period_year is None or payment.period_month is None))
 
-    THE OWNER'S OPEN QUESTION (#1125, PR #1162): neither the issue nor the owner decision of 2026-12-07 say which claim is
-    settled when claims of two or more different months are open on one unit at once, nor how a payment that covers more than
-    one of them is split. Nothing is guessed: with exactly one claim open the payment settles it, otherwise it settles none and
-    stays a position of its own (option B, as before). Option A (the oldest open claim first, the rest going on to the next) is
-    a change of this function and of how `credit_to_units` splits the payment over the claims it returns. Two levies due in the
-    same month are one claim here, as in every account (it keys by month and matches the oldest due first), never several.
-    """
-    return next(iter(open_claims)) if len(open_claims) == 1 else None
+
+def credit_key(
+    credit: UnitCredit, period_year: int | None, period_month: int | None, payment_type: str,
+) -> tuple[int | None, int | None, str]:
+    """The key the account counts a credit under: its allocated claim or its booked period."""
+    if credit.claim is not None:
+        return *credit.claim, credit.claim_type or payment_type
+    if credit.amount > ZERO and payment_type in CLAIM_TYPES and (period_year is None or period_month is None):
+        return None, None, payment_type
+    return period_year, period_month, payment_type
+
+
+def credit_input(
+    share: UnitCredit, payment_id: uuid.UUID, payment_type: str, period_year: int | None,
+    period_month: int | None, payer: uuid.UUID, value_date: date,
+) -> _UnitPaymentInput:
+    year, month, kind = credit_key(share, period_year, period_month, payment_type)
+    return _UnitPaymentInput(payment_id=payment_id, payment_type=kind, direction="IN" if share.amount > ZERO else "OUT",
+                             amount=abs(share.amount), period_year=year, period_month=month, owner_profile_id=payer,
+                             value_date=value_date, claim_due_date=share.claim_due_date,
+                             rank=share.rank, booked_type=payment_type,
+                             floating=share.amount > ZERO and payment_type in CLAIM_TYPES
+                             and (period_year is None or period_month is None))
 
 
 def _held_on(holdings: Sequence[OwnerPeriodInput], owner: uuid.UUID, day: date) -> list[uuid.UUID]:
@@ -132,15 +163,103 @@ def _held_around(holdings: Sequence[OwnerPeriodInput], owner: uuid.UUID, day: da
     return _held_on(holdings, owner, min(started)) if started else []
 
 
-def _by_weight(
-    amount: Decimal, weights: Mapping[uuid.UUID, Decimal], claims: Mapping[uuid.UUID, LevyClaim | None] | None = None,
-) -> tuple[UnitCredit, ...]:
-    """One `distribute_amount` over the weights, the units in the order of their ids so that a tie of remainders goes to the
-    earlier unit id. A unit that gets 0,00 gets no credit. `claims` names the levy claim each unit's credit settles."""
+def _by_weight(amount: Decimal, weights: Mapping[uuid.UUID, Decimal]) -> tuple[UnitCredit, ...]:
+    """Distribute once, with ties of remainders going to the earlier unit id."""
     units = sorted(weights)
     shares = distribute_amount(amount, [weights[unit] for unit in units])
-    return tuple(UnitCredit(unit, share, (claims or {}).get(unit)) for unit, share in zip(units, shares, strict=True)
-                 if share != ZERO)
+    return tuple(UnitCredit(unit, share) for unit, share in zip(units, shares, strict=True) if share != ZERO)
+
+
+@dataclass(eq=False)
+class _OpenClaim:
+    item: OpenItem
+    debtors: frozenset[uuid.UUID]
+    remaining: Decimal
+    ambiguous: bool = False
+
+
+class _AllocationWalk:
+    """Each debtor has an ordered queue of the same shared open claims."""
+
+    def __init__(self, account: UnitAccount, alternatives: Sequence[UnitAccount]):
+        self._by_payer: dict[uuid.UUID, OrderedDict[_OpenClaim, None]] = {}
+        entries = [(entry, False) for entry in account.items]
+        entries += [(entry, True) for alternative in alternatives for entry in alternative.items]
+        entries = [(entry, ambiguous) for entry, ambiguous in entries if entry.item.soll and entry.item.open_amount > ZERO
+                   and entry.item.payment_type in CLAIM_TYPES and entry.item.due_date]
+        entries.sort(key=lambda pair: (pair[0].item.due_date, CLAIM_TYPES.index(pair[0].item.payment_type),
+                                      pair[0].item.period_year, pair[0].item.period_month))
+        for entry, ambiguous in entries:
+            item = entry.item
+            if entry.debtors:
+                claim = _OpenClaim(item, entry.debtors, item.open_amount, ambiguous)
+                for debtor in entry.debtors:
+                    self._by_payer.setdefault(debtor, OrderedDict())[claim] = None
+
+    def allocate(self, payer: uuid.UUID, day: date, share: UnitCredit, *, consume: bool) -> list[UnitCredit]:
+        remaining = share.amount
+        result = []
+        settled = []
+        for claim in self._by_payer.get(payer, ()):
+            item = claim.item
+            if not remaining or item.due_date > day:
+                break
+            if claim.ambiguous:
+                if consume:
+                    raise HausgeldPlanAmbiguous()
+                break
+            amount = min(remaining, claim.remaining)
+            result.append(UnitCredit(share.unit_id, amount,
+                                     (item.period_year, item.period_month), claim_type=item.payment_type,
+                                     claim_due_date=item.due_date))
+            remaining -= amount
+            if consume:
+                claim.remaining -= amount
+                if not claim.remaining:
+                    settled.append(claim)
+        # Delete after iteration. OrderedDict unlinks even a claim in the middle of
+        # another debtor's queue, so reversed receipts never revisit settled claims.
+        for claim in settled:
+            for debtor in claim.debtors:
+                del self._by_payer[debtor][claim]
+        if remaining:
+            result.append(UnitCredit(share.unit_id, remaining))
+        return result
+
+
+class _OpenLevyWeight:
+    """Running own levy dues and credits for one payer and unit, in value-date order."""
+
+    def __init__(self, dues: Mapping[date, Decimal]):
+        self.months = {(day.year, day.month) for day in dues}
+        self._pending = deque(sorted(dues.items()))
+        self._due = defaultdict(Decimal)
+        self._paid = defaultdict(Decimal)
+        self._open = set()
+        self._weight = ZERO
+
+    def _refresh(self, month: LevyClaim) -> None:
+        if month in self._due and self._due[month] > self._paid[month]:
+            self._open.add(month)
+        else:
+            self._open.discard(month)
+
+    def credit(self, month: LevyClaim, amount: Decimal) -> None:
+        self._weight -= amount
+        self._paid[month] += amount
+        self._refresh(month)
+
+    def on(self, day: date) -> Decimal:
+        while self._pending and self._pending[0][0] <= day:
+            due, amount = self._pending.popleft()
+            month = due.year, due.month
+            self._weight += amount
+            self._due[month] += amount
+            self._refresh(month)
+        return self._weight
+
+    def levy_claim_to_settle(self, day: date) -> LevyClaim | None:
+        return next(iter(self._open)) if self.on(day) > ZERO and len(self._open) == 1 else None
 
 
 def credit_to_units(
@@ -148,73 +267,61 @@ def credit_to_units(
     own_soll: Sequence[OwnSoll],
     holdings: Sequence[OwnerPeriodInput],
     unit_mea: Mapping[uuid.UUID, Decimal | None],
+    claims_by_unit: Mapping[uuid.UUID, Sequence[ExpectedCharge]],
+    *, ambiguous_claims: Mapping[uuid.UUID, Sequence[Sequence[ExpectedCharge]]] | None = None,
 ) -> dict[uuid.UUID, tuple[UnitCredit, ...]]:
-    """The credits of every booked owner payment of one property, per payment id; `()` is no credit at all.
+    """Credit every booked owner payment of a property to units, to the cent.
 
-    1. Named: a payment that names a unit is credited in full to it.
-    2. Storno: a Storno takes the credits of its original, negated unit for unit and cent for cent, and is never weighed.
-    3. Derived, for a payment without a unit: M is its period year and month, without both the month of its value date.
-       The weight of a unit is the payer's own Soll in M on it: for a `SONDERZAHLUNG` his levy due in M, for every other
-       type his Hausgeld Soll of M. The units with a weight above 0,00 receive the payment, by `distribute_amount` over their
-       weights. A `SONDERZAHLUNG` with no levy due in M is weighed by the levy the payer still has open on each unit on the
-       value date (his levy due on or before it, less the credits his earlier payments of that type gave the unit, never
-       below 0,00; owner decision of 2026-12-07). Without any weight the units the payer holds on the value date receive it
-       by their MEA, else those he held on the last day he held any before it, else those he holds from the first day he holds
-       any after it; a payer who never held a unit gets no credit.
-    4. One `distribute_amount` per payment on its signed amount, the units in the order of their ids; no other step rounds.
-    5. A receipt is positive, a refund negative, and a refund is weighed like a receipt of its key.
+    Named payments go to their unit. Others are weighed by the payer's own Soll
+    of their period (otherwise their value month), the open own levies when a
+    Sonderzahlung has no weight in that month, or the MEA of units held around
+    the value date. The signed shares are rounded once by largest remainder.
 
-    The payments are walked in the order of their value dates (then of their booking, then of their ids), and what a payment
-    finds open is what the payments before it left open. The credit of a unit that step 3 weighed by the open levy carries the
-    one claim that was open on that unit (`levy_claim_to_settle`), and every earlier credit counts under the claim the account
-    files it under (`credit_key`), so that the claim a payment finds open is the claim the account shows open. A payment that
-    a Storno reversed and the Storno itself count for nothing in the walk (as in the account, where both drop out).
-    Raises `UnitCreditError` where a rule has no weight to use: a Storno without its original, or several units with no MEA.
+    All pinned payments count first. A period-less Hausgeld or Sonderzahlung
+    receipt provisionally settles claims due by its value date without
+    deducting refunds (settle_unit applies them at the reader's date),
+    oldest first, with Hausgeld first on equal dates. Any surplus stays a
+    credit. No surplus is transferred between units, claims or debtor groups.
+    Reversed originals are calculated for their Storno's mirror but neither
+    changes the balances. Competing Hausgeld claims are matched against pinned
+    money per alternative; a receipt reaching one that is open refuses the read.
+    Each pass is ordered by value date, booking time, id.
     """
-    own: dict[tuple[uuid.UUID, uuid.UUID], list[OwnSoll]] = {}
+    month_weights: dict[tuple[uuid.UUID, str, int, int], dict[uuid.UUID, Decimal]] = {}
+    own_levies: dict[tuple[uuid.UUID, uuid.UUID], dict[date, Decimal]] = {}
     for row in own_soll:
-        own.setdefault((row.owner_id, row.unit_id), []).append(row)
-    units_of_soll: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for owner, unit in own:
-        units_of_soll.setdefault(owner, set()).add(unit)
+        year, month = (row.due_date.year, row.due_date.month) if row.kind == KIND_LEVY else (row.year, row.month)
+        weights = month_weights.setdefault((row.owner_id, row.kind, year, month), {})
+        weights[row.unit_id] = weights.get(row.unit_id, ZERO) + row.amount
+        # Main also considers negative SZ balances on units with Hausgeld Soll only.
+        dues = own_levies.setdefault((row.owner_id, row.unit_id), {})
+        if row.kind == KIND_LEVY:
+            dues[row.due_date] = dues.get(row.due_date, ZERO) + row.amount
+    levy_units: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for owner, unit in own_levies:
+        levy_units.setdefault(owner, []).append(unit)
+    held_by_unit: dict[uuid.UUID, list[OwnerPeriodInput]] = {}
+    for holding in holdings:
+        held_by_unit.setdefault(holding.unit_id, []).append(holding)
     reversed_ids = {p.reverses_id for p in payments if p.reverses_id is not None}
     ordered = sorted(payments, key=lambda p: (p.value_date, p.booked_at, p.payment_id))
     credits: dict[uuid.UUID, tuple[UnitCredit, ...]] = {}
-    # (payer, unit): what the earlier payments of type SONDERZAHLUNG gave the unit, by the key the account counts it under.
-    credited: dict[tuple[uuid.UUID, uuid.UUID], dict[tuple[int | None, int | None], Decimal]] = {}
+    pinned_history: dict[uuid.UUID, list[PaymentInput]] = {}
+    levy_weights = {key: _OpenLevyWeight(dues) for key, dues in own_levies.items()}
+    walks: dict[uuid.UUID, _AllocationWalk] = {}
+    pinned_accounts: dict[uuid.UUID, tuple[UnitAccount, list[UnitAccount]]] = {}
 
     def soll_in_month(p: OwnerPayment, kind: str, year: int, month: int) -> dict[uuid.UUID, Decimal]:
-        def due_in_month(row: OwnSoll) -> bool:
-            if row.kind != kind:
-                return False
-            return (row.due_date.year, row.due_date.month) == (year, month) if kind == KIND_LEVY else (row.year, row.month) == (year, month)
+        return {unit: amount for unit, amount in month_weights.get((p.payer, kind, year, month), {}).items() if amount > ZERO}
 
-        weights: dict[uuid.UUID, Decimal] = {}
-        for unit in units_of_soll.get(p.payer, ()):
-            amount = sum((row.amount for row in own[p.payer, unit] if due_in_month(row)), ZERO)
-            if amount > 0:
-                weights[unit] = amount
-        return weights
-
-    def open_levy(p: OwnerPayment) -> tuple[dict[uuid.UUID, Decimal], dict[uuid.UUID, LevyClaim | None]]:
-        """The weight of each unit (his levy due by the value date less every credit of his earlier payments, pooled per unit)
-        and, per unit, the one claim that is open on it, if there is one. A claim is open on a unit when what is due of it by
-        the value date exceeds what the account counts under it."""
-        weights: dict[uuid.UUID, Decimal] = {}
-        claims: dict[uuid.UUID, LevyClaim | None] = {}
-        for unit in units_of_soll.get(p.payer, ()):
-            paid = credited.get((p.payer, unit), {})
-            due: dict[LevyClaim, Decimal] = {}
-            for row in own[p.payer, unit]:
-                if row.kind == KIND_LEVY and row.due_date <= p.value_date:
-                    claim = (row.due_date.year, row.due_date.month)
-                    due[claim] = due.get(claim, ZERO) + row.amount
-            still = sum(due.values(), ZERO) - sum(paid.values(), ZERO)
-            if still > 0:
+    def open_levy(p: OwnerPayment) -> dict[uuid.UUID, Decimal]:
+        """Keep open own levy weights as the receipts advance through the due dates."""
+        weights = {}
+        for unit in levy_units.get(p.payer, ()):
+            still = levy_weights[p.payer, unit].on(p.value_date)
+            if still > ZERO:
                 weights[unit] = still
-                claims[unit] = levy_claim_to_settle(
-                    frozenset(claim for claim, amount in due.items() if amount > paid.get(claim, ZERO)))
-        return weights, claims
+        return weights
 
     def by_mea(p: OwnerPayment) -> dict[uuid.UUID, Decimal]:
         units = sorted(set(_held_around(holdings, p.payer, p.value_date)))
@@ -225,34 +332,85 @@ def credit_to_units(
             raise UnitCreditError("A unit of the payer has no MEA to weigh a payment by")
         return weights
 
-    for p in ordered:
-        if p.reverses_id is not None:
-            continue
-        signed = p.signed_amount
+    def split(p: OwnerPayment) -> tuple[UnitCredit, ...]:
         if p.unit_id is not None:
-            placed = (UnitCredit(p.unit_id, signed),)
-        else:
-            month = (p.period_year, p.period_month) if p.period_year is not None and p.period_month is not None \
-                else (p.value_date.year, p.value_date.month)
-            weights = soll_in_month(p, KIND_LEVY if p.payment_type == PT_SONDERZAHLUNG else KIND_HAUSGELD, *month)
-            claims: dict[uuid.UUID, LevyClaim | None] = {}
-            if not weights and p.payment_type == PT_SONDERZAHLUNG:
-                weights, claims = open_levy(p)
-            weights = weights or by_mea(p)
-            placed = _by_weight(signed, weights, claims) if weights else ()
+            return (UnitCredit(p.unit_id, p.signed_amount),)
+        month = (p.period_year, p.period_month) if p.period_year is not None and p.period_month is not None \
+            else (p.value_date.year, p.value_date.month)
+        weights = soll_in_month(p, KIND_LEVY if p.payment_type == PT_SONDERZAHLUNG else KIND_HAUSGELD, *month)
+        if not weights and p.payment_type == PT_SONDERZAHLUNG:
+            weights = open_levy(p)
+        weights = weights or by_mea(p)
+        return _by_weight(p.signed_amount, weights) if weights else ()
+
+    def pinned_account(unit: uuid.UUID, day: date) -> tuple[UnitAccount, list[UnitAccount]]:
+        if unit not in pinned_accounts:
+            def read(charges):
+                return unit_account(charges, pinned_history.get(unit, ()), held_by_unit.get(unit, ()),
+                                    as_of=day, period=(day, day))
+
+            account = read(claims_by_unit.get(unit, ()))
+            alternatives = [read(charges) for charges in (ambiguous_claims or {}).get(unit, ())]
+            pinned_accounts[unit] = account, alternatives
+        return pinned_accounts[unit]
+
+    originals = [p for p in ordered if p.reverses_id is None]
+    for p in originals:
+        if p.period_year is None or p.period_month is None:
+            continue
+        placed = split(p)
+        if (p.unit_id is None and p.payment_type == PT_SONDERZAHLUNG
+                and not soll_in_month(p, KIND_LEVY, p.period_year, p.period_month)):
+            placed = tuple(replace(c, claim=levy_weights[p.payer, c.unit_id].levy_claim_to_settle(p.value_date))
+                           if (p.payer, c.unit_id) in levy_weights else c for c in placed)
         credits[p.payment_id] = placed
-        if p.payment_type == PT_SONDERZAHLUNG and p.payment_id not in reversed_ids:
-            for credit in placed:
-                by_key = credited.setdefault((p.payer, credit.unit_id), {})
-                key = credit_key(credit, p.period_year, p.period_month)
-                by_key[key] = by_key.get(key, ZERO) + credit.amount
+        if p.payment_id in reversed_ids:
+            continue
+        for share in placed:
+            payment = credit_input(share, p.payment_id, p.payment_type, p.period_year, p.period_month, p.payer, p.value_date)
+            pinned_history.setdefault(share.unit_id, []).append(payment)
+            weight = levy_weights.get((p.payer, share.unit_id))
+            if payment.payment_type == PT_SONDERZAHLUNG and weight:
+                weight.credit((payment.period_year, payment.period_month), share.amount)
+
+    # Replay in chronological order. Only earlier SZ credits naming a levy
+    # enter the second pool, even though all pinned money blocks claim room.
+    levy_weights = {key: _OpenLevyWeight(dues) for key, dues in own_levies.items()}
+    for rank, p in enumerate(originals):
+        if p.payment_id in credits:
+            if p.payment_type == PT_SONDERZAHLUNG and p.payment_id not in reversed_ids:
+                for share in credits[p.payment_id]:
+                    weight = levy_weights.get((p.payer, share.unit_id))
+                    month = share.claim or (p.period_year, p.period_month)
+                    if weight and month in weight.months:
+                        weight.credit(month, share.amount)
+            continue
+        parts = []
+        active = p.payment_id not in reversed_ids
+        for share in split(p):
+            unit = share.unit_id
+            key = p.payer, unit
+            if needs_allocation(p):
+                if unit not in walks:
+                    walks[unit] = _AllocationWalk(*pinned_account(unit, p.value_date))
+                allocated = walks[unit].allocate(p.payer, p.value_date, share, consume=active)
+                parts.extend(allocated)
+                if active and p.payment_type == PT_SONDERZAHLUNG and key in levy_weights:
+                    for part in allocated:
+                        if part.claim_type == PT_SONDERZAHLUNG:
+                            levy_weights[key].credit(part.claim, part.amount)
+            else:
+                parts.append(share)
+        credits[p.payment_id] = tuple(replace(c, rank=rank) for c in parts)
+
     for p in ordered:
         if p.reverses_id is None:
             continue
         original = credits.get(p.reverses_id)
         if original is None:
             raise UnitCreditError("A Storno needs the credits of the payment it reverses")
-        credits[p.payment_id] = tuple(UnitCredit(credit.unit_id, -credit.amount, credit.levy_claim) for credit in original)
+        credits[p.payment_id] = tuple(replace(credit, amount=-credit.amount)
+                                      for credit in original)
     return {p.payment_id: credits[p.payment_id] for p in payments}
 
 
@@ -368,23 +526,31 @@ def unit_account(
     one (`account_statement`: the same key, the oldest due first); a surplus is never set off, so nothing crosses a group, and
     a claim whose due date falls in a gap of the ownership history is a group of unknown debtors that no payment settles.
 
-    The account never chooses which claim a credit settles: that is the key the credit carries (`credit_key`), which is the
-    levy claim `credit_to_units` weighed a payment without a period by (owner decision of 2026-12-07) or else the payment's own
-    period; a credit without any period is a position of its own. `include_payment_dates` is the one of `account_statement`: the
+    The account reads the key the credit carries (`credit_key`), which is the claim allocated by `credit_to_units` or the
+    payment's own period. An allocated due date identifies the matching debtor group when a key has several groups.
+    A credit without any period is a position of its own. `include_payment_dates` is the one of `account_statement`: the
     items then carry the dated payment changes that the interest of a dunning notice is computed from (#1127).
     """
-    claims = [(charge, _holders(holdings, _due(charge)) or None) for charge in charges]
     groups: dict[frozenset[uuid.UUID] | None, tuple[list[ExpectedCharge], list[PaymentInput]]] = {}
-    for charge, debtors in claims:
+    # Index both exact and month-only matches so each credit need not scan every charge.
+    by_debtor = {}
+    for charge in sorted(charges, key=_due):
+        due = _due(charge)
+        debtors = _holders(holdings, due) or None
         groups.setdefault(debtors, ([], []))[0].append(charge)
+        key = (charge.period_year, charge.period_month, charge.payment_type)
+        for debtor in debtors or ():
+            by_debtor[key, debtor, due] = debtors
+            by_debtor.setdefault((key, debtor, None), debtors)
 
     for credit in credits:
         key = (credit.period_year, credit.period_month, credit.payment_type)
-        owed = sorted(((_due(charge), debtors) for charge, debtors in claims
-                       if (charge.period_year, charge.period_month, charge.payment_type) == key
-                       and owes_claim(debtors, credit.owner_profile_id)),
-                      key=lambda claim: (claim[0], sorted(map(str, claim[1]))))
-        group = owed[0][1] if owed else _group_of_payer(holdings, credit.owner_profile_id, credit.value_date)
+        due = credit.claim_due_date if isinstance(credit, _UnitPaymentInput) else None
+        group = credit.group if isinstance(credit, _UnitPaymentInput) else None
+        if group is None:
+            group = by_debtor.get((key, credit.owner_profile_id, due))
+        if group is None:
+            group = _group_of_payer(holdings, credit.owner_profile_id, credit.value_date)
         groups.setdefault(group, ([], []))[1].append(credit)
 
     entries: list[UnitItem] = []
@@ -392,6 +558,12 @@ def unit_account(
     for group in sorted(groups, key=lambda g: (g is None, sorted(map(str, g or ())))):
         charges, payments = groups[group]
         if for_dunning:
+            # Exclude future refunds before same-day netting: a receipt on
+            # that day can still repay an earlier refund at this cutoff.
+            # A floating OUT is a transfer, so keep both sides even after D.
+            payments = [p for p in payments if not (p.period_year is None and p.direction == "OUT"
+                        and p.payment_type in CLAIM_TYPES and p.value_date and p.value_date > as_of
+                        and not (isinstance(p, _UnitPaymentInput) and p.floating))]
             allocated = dunning_account(charges, payments, as_of=as_of, include_payment_dates=include_payment_dates)
             result = select_dunning_period(allocated, period)
         else:
@@ -410,3 +582,195 @@ def unit_account(
     owners = tuple(sorted((h for h in holdings if h.valid_from <= end and (h.valid_to is None or h.valid_to >= start)),
                           key=lambda h: (h.valid_from, str(h.owner_profile_id))))
     return UnitAccount(tuple(entries), soll, ist, soll - ist, due_balance, not_yet_due, owners)
+
+
+@dataclass
+class _Lot:
+    credit: _UnitPaymentInput
+    remaining: Decimal
+
+
+def _take_money(queues, debtors, kind, needed):
+    """Merge each debtor's next lot. Free lots share balances between both indexes."""
+    heap = []
+
+    def advance(payer):
+        queue = queues.get((payer, kind))
+        while queue and not queue[0].remaining:
+            queue.popleft()
+        if queue:
+            credit = queue[0].credit
+            heappush(heap, (credit.value_date, credit.rank or 0, payer, queue[0]))
+
+    for payer in debtors:
+        advance(payer)
+    while needed and heap:
+        _, _, payer, lot = heappop(heap)
+        amount = min(needed, lot.remaining)
+        lot.remaining -= amount
+        needed -= amount
+        yield lot.credit, amount
+        advance(payer)
+
+
+@dataclass(frozen=True)
+class _Target:
+    """One claim, one refund or the share's unused credit."""
+    kind: str
+    claim: LevyClaim | None = None
+    due: date | None = None
+    group: frozenset[uuid.UUID] | None = None
+    refund: uuid.UUID | None = None
+
+
+def _placement(account, shares, refunds, unit):
+    """Walk twice with the same pinned balances, reserving repayments between walks."""
+    surplus = defaultdict(Decimal)
+    for entry in account.items:
+        item = entry.item
+        if item.soll > ZERO and item.open_amount < ZERO:
+            surplus[entry.debtors, item.payment_type] -= item.open_amount
+
+    def allocate(walk, c, amount):
+        return walk.allocate(c.owner_profile_id, c.value_date, UnitCredit(unit, amount), consume=True)
+
+    # A local queue and a queue across groups point to the same lots.
+    free, used = defaultdict(deque), defaultdict(deque)
+    local_free, local_used = defaultdict(lambda: defaultdict(deque)), defaultdict(lambda: defaultdict(deque))
+    walk = _AllocationWalk(account, ())
+    for c in shares:
+        parts = allocate(walk, c, c.amount)
+        left = parts[-1].amount if parts and not parts[-1].claim else ZERO
+        key = c.owner_profile_id, c.booked_type
+        for amount, local, pool in ((left, local_free, free), (c.amount - left, local_used, used)):
+            if amount:
+                lot = _Lot(c, amount)
+                local[c.group][key].append(lot)
+                pool[key].append(lot)
+
+    placement = {c.payment_id: defaultdict(Decimal) for c in shares}
+    for refund in refunds:
+        group, kind = refund.group, refund.payment_type
+        assigned = min(surplus[group, kind], refund.amount)
+        surplus[group, kind] -= assigned
+        needed = refund.amount - assigned
+        target = _Target(kind, group=group, refund=refund.payment_id)
+        for queues in (local_free[group], free, local_used[group], used):
+            if not needed:
+                break
+            for c, amount in _take_money(queues, group, kind, needed):
+                placement[c.payment_id][target] += amount
+                needed -= amount
+
+    walk = _AllocationWalk(account, ())
+    for c in shares:
+        targets = placement[c.payment_id]
+        for part in allocate(walk, c, c.amount - sum(targets.values(), ZERO)):
+            target = (_Target(part.claim_type, part.claim, part.claim_due_date) if part.claim
+                      else _Target(c.booked_type, group=c.group))
+            targets[target] += part.amount
+    return placement
+
+
+def _dated_parts(shares, states, refund_days):
+    """Place each share in its value-day state, then record only changes at later points."""
+    entries = defaultdict(list)
+    departures = defaultdict(list)
+    pending = deque(shares)
+    previous = None
+    for day, refund_phase, current in states:
+        # Keep the last state through the share's value date, including both phases.
+        if previous is None:
+            previous = current
+            continue
+        while pending and pending[0].value_date < day:
+            c = pending.popleft()
+            for target, amount in previous[c.payment_id].items():
+                entries[c.payment_id, target].append((c.value_date, amount))
+        budget = defaultdict(Decimal)
+        moves = []
+        for c in shares:
+            pid = c.payment_id
+            if c.value_date >= day:
+                continue
+            before, after = previous[pid], current[pid]
+            for target in before.keys() | after.keys():
+                delta = after.get(target, ZERO) - before.get(target, ZERO)
+                if delta:
+                    moves.append((c, target, delta))
+                    if delta > ZERO and not target.claim:
+                        budget[target.group, target.kind] += delta
+        # Apply departures in walk order, repayments before leftover credit.
+        moves.sort(key=lambda m: (m[0].rank or 0, m[1].refund is None, m[1].refund))
+        for c, target, delta in moves:
+            history = entries[c.payment_id, target]
+            if target.claim:
+                history.append((day + timedelta(days=refund_phase), delta))
+            elif delta > ZERO:
+                history.append((day, delta))
+            else:
+                row = target.group, target.kind
+                dated = -delta if refund_phase and (row, day) in refund_days else min(-delta, budget[row])
+                budget[row] -= dated
+                if dated:
+                    departures[c.payment_id, target].append((day, -dated))
+                # Unmatched departures cancel the latest positive entries first.
+                need = -delta - dated
+                while need:
+                    when, amount = history.pop()
+                    take = min(need, amount)
+                    if amount > take:
+                        history.append((when, amount - take))
+                    need -= take
+        previous = current
+    for c in pending:
+        for target, amount in previous[c.payment_id].items():
+            entries[c.payment_id, target].append((c.value_date, amount))
+    for key, rows in departures.items():
+        entries[key].extend(rows)
+    return entries
+
+
+def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedCharge],
+                holdings: Sequence[OwnerPeriodInput], *, as_of: date) -> Sequence[PaymentInput]:
+    """Settle once against the full unit basis, independently of the reader's visible charges."""
+    refunds = [c for c in credits if c.direction == "OUT" and c.period_year is None
+               and c.payment_type in CLAIM_TYPES and c.value_date <= as_of]
+    pinned = [c for c in credits if c.period_year is not None and c.period_month is not None and not c.floating]
+    points = {(c.value_date, False) for c in pinned if c.direction == "OUT"} | {(r.value_date, True) for r in refunds}
+    if not points or not holdings:
+        return credits
+
+    def grouped(c):
+        return replace(c, group=_group_of_payer(holdings, c.owner_profile_id, c.value_date))
+
+    def order(c):
+        return c.value_date, c.rank or 0
+
+    # Reassemble the provisional claim parts into one share per receipt on this unit.
+    by_id = {}
+    for c in credits:
+        if c.floating:
+            prior = by_id.get(c.payment_id)
+            by_id[c.payment_id] = replace(prior, amount=prior.amount + c.amount) if prior else grouped(c)
+    shares = sorted(by_id.values(), key=order)
+    refunds = sorted(map(grouped, refunds), key=order)
+    refund_days = {((r.group, r.payment_type), r.value_date) for r in refunds}
+
+    def states():
+        for day, phase in [(date.min, False), *sorted(points)]:
+            active = [r for r in refunds if (r.value_date, True) <= (day, phase)]
+            assigned = [c for c in pinned if c.direction == "IN" or c.value_date <= day]
+            account = unit_account(claims, assigned, holdings, as_of=as_of, period=(as_of, as_of))
+            yield day, phase, _placement(account, shares, active, holdings[0].unit_id)
+
+    entries = _dated_parts(shares, states(), refund_days)
+    result = [c for c in credits if not c.floating]
+    for (pid, target), history in entries.items():
+        year, month = target.claim or (None, None)
+        for when, amount in history:
+            if amount:
+                result.append(replace(by_id[pid], payment_type=target.kind, period_year=year, period_month=month,
+                                      group=target.group, claim_due_date=target.due, value_date=when,
+                                      amount=abs(amount), direction="IN" if amount > ZERO else "OUT"))
+    return result

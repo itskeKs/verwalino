@@ -1047,6 +1047,22 @@ export interface CommercialPreallocationIn {
   commercial_reason: string | null;
 }
 
+export interface CorrectionGroupRequest {
+  members: {
+    run_id: string;
+    manual_amounts?: ManualAmountIn[] | null;
+    external_amounts?: ExternalAmountIn[] | null;
+  }[];
+}
+
+export interface CorrectionGroupResult {
+  members: { run_id: string; total_cost: string; balance: string }[];
+}
+
+export interface CorrectionGroupPreview extends CorrectionGroupResult {
+  preview_digest: string;
+}
+
 export interface ComputeRequest {
   external_amounts: ExternalAmountIn[];
   manual_amounts: ManualAmountIn[];

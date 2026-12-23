@@ -19,6 +19,7 @@ const decimalInputs: Record<string, Inputs> = {
   "components/MeterPanel.tsx": { other: 1, why: "meter reading" },
   "components/PreviousPlan.tsx": { parsed: 2 },
   "components/ReserveLedgerPanel.tsx": { parsed: 2 },
+  "components/SettlementCorrectionGroup.tsx": { parsed: 1 },
   "components/WegDunningFees.tsx": { parsed: 1 },
   "pages/AssetReportDetailPage.tsx": { parsed: 3 },
   "pages/BankTransactionsPage.tsx": { parsed: 1 },
