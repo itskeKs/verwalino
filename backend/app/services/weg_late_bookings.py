@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.payment_record import CARRIED, KEPT
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+from app.services.weg_owner_balance import entry_key
 
 
 CARRYING = (CARRIED, KEPT)      # the roles whose entry freezes `closed_by` (`entries_payload`)
@@ -40,8 +41,8 @@ def late_booking_entries(payload: dict | None) -> list[dict]:
 
 def late_booking_lines(
     entries: Iterable[dict], value_dates: Mapping[str, date], runs: Mapping[str, tuple[date, date]],
-) -> dict[str, list[dict]]:
-    """The lines per owner, in the order of the record (`entries` are rows of its payload).
+) -> dict[str | tuple[str, str], list[dict]]:
+    """The lines per owner or block, in the order of the record (`entries` are rows of its payload).
 
     `value_dates` gives the value date of each payment, `runs` the period of each statement. The amount is the `cash` of the entry,
     what the statement counts of the payment, the whole of it or the rest of a payment that the closed statement holds in part (a
@@ -51,13 +52,13 @@ def late_booking_lines(
     An entry whose cash is zero has no line, whatever it names, so a line of 0,00 never appears. A statement that cannot be read leaves
     the period out of its line, a payment that cannot be read leaves the line out.
     """
-    found: dict[str, list[dict]] = {}
+    found: dict[str | tuple[str, str], list[dict]] = {}
     for entry in entries:
         value_date, cash = value_dates.get(entry.get("movement_id") or ""), Decimal(entry["cash"])
         if entry.get("role") not in CARRYING or not entry.get("closed_by") or value_date is None or cash == 0:
             continue
         period = runs.get(entry["closed_by"])
-        found.setdefault(entry["owner_profile_id"], []).append({
+        found.setdefault(entry_key(entry), []).append({
             "payment_type": entry["type"],
             "value_date": value_date.isoformat(),
             "closed": {"start": period[0].isoformat(), "end": period[1].isoformat()} if period is not None else None,
@@ -68,7 +69,7 @@ def late_booking_lines(
 
 async def late_booking_lines_of(
     session: AsyncSession, organization_id: uuid.UUID, runs: Sequence,
-) -> dict[uuid.UUID, dict[str, list[dict]]]:
+) -> dict[uuid.UUID, dict[str | tuple[str, str], list[dict]]]:
     """The lines of the late bookings of each statement of `runs` that has any, by run id: one batch of reads for all of them, none
     for a statement that names no closed year."""
     entries = {run.id: late_booking_entries(run.snapshot_payload) for run in runs}

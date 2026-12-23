@@ -26,6 +26,7 @@ from app.schemas.document_addressee import DocumentAddressee
 from app.core.rbac import ScopeCapability
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.core.tenant import AuthContext, get_current_user, get_db, require_write_dep
+from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
 from app.repositories.settlement_repo import (
@@ -40,9 +41,9 @@ from app.services.render_names import (
 from app.services.vermoegensbericht_pdf import render_vermoegensbericht_pdf
 from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
 from app.services.weg_late_bookings import late_booking_lines_of
-from app.services.weg_owner_balance import owner_balance_results
+from app.services.weg_owner_balance import block_balance_results, owner_balance_results
 from app.services.weg_takebacks import refund_takeback_lines_of, takeback_lines_of
-from app.services.weg_statement_resolution import WegStatementResolutionService, resolution_links, resolution_recipients
+from app.services.weg_statement_resolution import BLOCK_PENDING, WegStatementResolutionService, resolution_links, resolution_recipients
 from app.services.weg_settlement_service import (
     AssetItemEntry,
     AssetReportInputs,
@@ -152,6 +153,8 @@ class WegLineOut(BaseModel):
     id: str
     line_type: str
     addressee_owner_profile_id: str | None
+    addressee_unit_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    addressee_since: date | None = Field(default=None, exclude_if=lambda value: value is None)
     cost_category_code: str | None
     label: str
     distribution_key: str | None
@@ -263,6 +266,51 @@ class OwnerBalanceOut(BaseModel):
         return found
 
 
+class BlockUnitOut(BaseModel):
+    unit_id: str
+    unit_number: str
+    since: date
+    key_date: date
+    cost_total: str
+    plan_reserve_soll: str
+    plan_advance: str
+    levy_soll: str
+    abrechnungsspitze: str
+
+
+class BlockBalanceOut(BaseModel):
+    unit_id: str
+    unit_number: str
+    since: date
+    owner_profile_ids: list[str]
+    period: OwnerStatementPeriodOut | None
+    unit: BlockUnitOut | None = None
+    subtotal_umlagefaehig: str
+    subtotal_nicht_umlagefaehig: str
+    subtotal_reserve: str
+    reserve_notice: str | None = None
+    owner_cost_total: str
+    plan_advance: str
+    plan_soll: str
+    plan_reserve_soll: str
+    abrechnungsspitze: str
+    paid_advances: str
+    paid: str
+    account_balance: str
+    payment_amount: str
+    levy_soll: str | None = None
+    levy_paid: str | None = None
+    levy_balance: str | None = None
+    cost_lines: list[dict]
+    takebacks: list[OwnerTakeBackOut] | None = None
+    late_bookings: list[OwnerLateBookingOut] | None = None
+    refund_takebacks: list[OwnerRefundTakeBackOut] | None = None
+
+    @model_serializer(mode='wrap')
+    def _without_absent_fields(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None or k == 'period'}
+
+
 class PaymentTransitionOut(BaseModel):
     """The previous statement that counted owner payments by the assigned month, which this one counted against (#907, engine m4.16.0)."""
 
@@ -296,6 +344,7 @@ class WegRunOut(BaseModel):
     resolution_date: date | None = None
     lines: list[WegLineOut] = []
     owner_results: list[OwnerBalanceOut] = []
+    block_results: list[BlockBalanceOut] | None = Field(default=None, exclude_if=lambda value: value is None)
     payment_transition: PaymentTransitionOut | None = None
     delete_restriction: dict[str, str] | None = None
     # The finalized statement that this draft corrects; the detail of a draft only, which the page needs to ask about and to open it (#1116).
@@ -368,11 +417,14 @@ def _report_inputs(body: AssetReportComputeRequest | None) -> AssetReportInputs:
     )
 
 
-def _line_out(ln: SettlementLine) -> WegLineOut:
+def _line_out(ln: SettlementLine, blocks: bool) -> WegLineOut:
+    owner = None if blocks else ln.addressee_owner_profile_id
     return WegLineOut(
         id=str(ln.id),
         line_type=ln.line_type,
-        addressee_owner_profile_id=str(ln.addressee_owner_profile_id) if ln.addressee_owner_profile_id else None,
+        addressee_owner_profile_id=str(owner) if owner else None,
+        addressee_unit_id=str(ln.addressee_unit_id) if blocks and ln.addressee_unit_id else None,
+        addressee_since=ln.addressee_since if blocks else None,
         cost_category_code=ln.cost_category_code,
         label=ln.label,
         distribution_key=ln.distribution_key,
@@ -405,9 +457,17 @@ async def _named_payments(db, auth, runs) -> tuple[dict, dict, dict]:
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
              recipients=None, corrected_run_id=None, saved_bank_balances=(), takebacks=None, late_bookings=None,
              refund_takebacks=None) -> WegRunOut:
+    blocks = run.run_type == 'WEG_JAHRESABRECHNUNG' and at_least(run.engine_version, BLOCKS_FROM)
+    payload = run.snapshot_payload
+    if run.run_type == 'WEG_JAHRESABRECHNUNG' and payload:
+        result = payload.get('result')
+        expected, forbidden = ('blocks', 'owners') if blocks else ('owners', 'blocks')
+        if not isinstance(result, dict) or not isinstance(result.get(expected), list) or forbidden in result:
+            raise RuntimeError('WEG statement result does not match its engine version')
     return WegRunOut(
+        block_results=block_balance_results(payload, takebacks, late_bookings, refund_takebacks) if blocks and payload else None,
         addressees=(run.snapshot_payload or {}).get("addressees", []),
-        owner_results=owner_balance_results(run.snapshot_payload, recipients,
+        owner_results=[] if blocks else owner_balance_results(run.snapshot_payload, recipients,
                                             resolution.resolution_date if resolution else None, takebacks, late_bookings,
                                             refund_takebacks),
         payment_transition=_payment_transition(run.snapshot_payload),
@@ -427,7 +487,7 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
         superseded_by_id=str(run.superseded_by_id) if run.superseded_by_id else None,
         resolution_id=str(resolution.resolution_id) if resolution else None,
         resolution_date=resolution.resolution_date if resolution else None,
-        lines=[_line_out(ln) for ln in lines],
+        lines=[_line_out(ln, blocks) for ln in lines],
         delete_restriction=delete_restriction,
         corrected_run_id=str(corrected_run_id) if corrected_run_id else None,
         saved_bank_balances=list(saved_bank_balances),
@@ -844,6 +904,8 @@ async def get_weg_pdf(
     if run.status != "finalized":
         raise HTTPException(status_code=409, detail="PDF is only available for a finalized run")
     await FinancialScopeService(db, auth.organization_id, auth.user_id).require_export(run)
+    if at_least(run.engine_version, BLOCKS_FROM):
+        raise HTTPException(409, {'code': 'weg_statement_pdf_pending', 'message': BLOCK_PENDING})
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
 
