@@ -15,13 +15,20 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("font", '<style>body {font-family: serif}</style>Text'),
     ("colour", '<style>p {color:#2156ca}</style><p>Text</p>'),
     ("radius", '<style>p {border-radius:8px}</style><p>Text</p>'),
-    ("height", '<style>button {height:32px}</style><button>OK</button>'),
+    ("loaded", '<main class="app-main">Nicht gefunden</main>'),
+    ("loaded", '<main class="app-main"><a href="/">Zurück</a></main>'),
+    ("groups", '<main><button>One</button><button>Two</button></main>'),
+    ("stretch", '<main><style>button {width:980px}</style><button>Ändern</button></main>'),
+    ("stretch", '<main><style>button {height:90px}</style><button>Ändern</button></main>'),
+    ("fits", '<main><button style="width:25px;white-space:nowrap">Long label</button></main>'),
+    ("equal", '<main style="display:flex"><button>One</button><button style="height:60px">Two</button></main>'),
+    ("height", '<main><style>button {height:32px}</style><button>OK</button></main>'),
     ("dialog", '<div role="dialog">Title</div>'),
     ("apierror", '<p>ApiError: failure</p>'),
     ("native", '<textarea></textarea>'),
     ("overflow", '<main class="app-main" style="width:20px"><div style="width:200px">Text</div></main>'),
     ("tablefit", '<div style="width:20px"><table><tr><td>VeryLongWord</td></tr></table></div>'),
-    ("touching", '<button>One</button><button>Two</button>'),
+    ("touching", '<main><button>One</button><button>Two</button></main>'),
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
     ("decimals", '<p>5.00 €</p>'),
@@ -42,5 +49,17 @@ async def probe(page, name, markup):
         .theme-mini {color:#2156ca; border-radius:6px; font-size:8px}
         </style><div class="theme-option"><div class="theme-mini" aria-hidden="true">Preview</div></div>
         <header class="app-topbar">Bar</header><nav class="app-desktop-nav">Links</nav>
+        <main class="app-main"><div class="actions" style="display:flex;gap:8px">
+          <button style="width:fit-content">First</button><button style="width:fit-content">Second</button>
+        </div></main>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
     assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+
+
+@pytest.mark.no_db
+def test_parameterized_route_coverage():
+    from tests.bdd.steps.browser_design_audit import EXEMPT, FAMILIES, foundation_routes
+
+    covered = [path for paths in FAMILIES.values() for path in paths] + list(EXEMPT)
+    assert len(covered) == len(set(covered))
+    assert set(covered) == {path for path in foundation_routes() if ":" in path}

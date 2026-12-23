@@ -59,10 +59,71 @@ Feature: One frame and one look
     And the foundation screen "drawer" is displayed
     Then the page passes the design checks "font colour radius height apierror textsize"
 
-  Scenario Outline: Controls keep their height on every router path
-    Given a rental bank account ready for a statement
+  Scenario Outline: Rendered controls on work routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG mandate with a scoped clerk grant exists
+    And a rental bank account ready for a statement
+    And a confirmed 100 euro cost item with its receipt exists
+    And Gartenstraße 5 has a held meeting on 15 June 2026 with a resolution
+    And the work records include a payment and a plan
     When the foundation is opened at <width> pixels
-    Then controls on every router path have the shared height
+    Then the router paths of the "work" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Rendered controls on settlement routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a statement draft of a rental property whose Girokonto was saved without an Abrechnungskreis
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "settlement" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Rendered controls on weg routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a WEG whose annual statement for 2025 is finalized
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "weg" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Rendered controls on asset report routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And Gartenstraße 5 has a finalized asset report for 2026 with a declared bank balance of 500 euros
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "asset report" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Rendered controls on sources routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a property with a reviewed original and a financial account
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "sources" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  Scenario Outline: Rendered controls on inbox routes
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the browser administrator has an inbox property and accounting scope
+    When the reviewer uploads a text invoice to the inbox
+    When the foundation is opened at <width> pixels
+    Then the router paths of the "inbox" data pass the design checks "font colour radius height stretch fits equal touching groups overflow textsize"
 
     Examples:
       | width |

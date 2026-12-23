@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from playwright.async_api import expect
-from pytest_bdd import parsers, then, when
+from pytest_bdd import given, parsers, then, when
 
 from tests.bdd.steps.browser_common import browser_step
 
@@ -29,10 +29,26 @@ AUDIT = r"""names => {
   function fail(e, property, value) {
     if (preview.checks.includes(name) && e?.closest(preview.selector)) return;
     const selector = e ? e.localName + (e.id ? '#' + e.id : [...e.classList].map(c => '.'+c).join('')) : 'document';
-    const own = e && (e.style[property] || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
+    const own = e && ((name === 'stretch' && property === 'width' && [...e.classList].some(c => c.startsWith('w-'))) ||
+      (name !== 'height' && name !== 'stretch' && e.style[property]) ||
+      (name === 'stretch' && property === 'width' && e.style.width) || (name === 'colour' && [...e.classList].some(c => palette.test(c))));
     (own ? debt : failures).push(name + ' ' + selector + ' ' + property + '=' + value);
   }
   const mobile = innerWidth < 900;
+  const button = '.btn,button:not([class])';
+  const scope = e => e.closest('dialog,[role=dialog],.app-main,main');
+  const controls = all(button + ',input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),.ui-select-trigger,.ui-date-entry').filter(scope);
+  const buttons = controls.filter(e => e.matches(button));
+  const groups = new Map();
+  for (const e of buttons) {
+    if (!groups.has(e.parentElement)) groups.set(e.parentElement, []);
+    groups.get(e.parentElement).push(e);
+  }
+  function content(e) {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect();
+  }
   const checks = {
     frame() {
       const bars = all('.app-topbar'), nav = all('.app-desktop-nav'), menu = all('.app-menu-button');
@@ -60,9 +76,46 @@ AUDIT = r"""names => {
         if (style(e).borderRadius !== '0px') fail(e,'borderRadius',style(e).borderRadius);
       }
     },
+    loaded() {
+      const main = document.querySelector('.app-main, main');
+      if (!main || /nicht gefunden|konnte nicht geladen/i.test(main.innerText) ||
+          !all('button,input,textarea,select,summary,.btn').some(e => main.contains(e)))
+        fail(main, 'page', 'missing record or controls');
+    },
     height() {
-      for (const e of all('.btn, button, input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]), .ui-select-trigger, .ui-date-entry'))
-        if (Math.abs(rect(e).height - 44) > .5) fail(e,'height',rect(e).height);
+      for (const e of controls) {
+        const h = rect(e).height;
+        if (h < 43.5 || (h > 44.5 && (!e.matches(button) || content(e).height <= parseFloat(style(e).lineHeight)+1)))
+          fail(e,'height',h);
+      }
+    },
+    stretch() {
+      for (const e of buttons) {
+        const s = style(e), r = rect(e), c = content(e);
+        const sum = (...keys) => keys.reduce((v,k) => v + (parseFloat(s[k]) || 0), 0);
+        const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
+        const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
+        if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
+        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.property-card-actions')) continue;
+        if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
+      }
+    },
+    fits() {
+      for (const e of buttons) if (e.scrollWidth > e.clientWidth+1 || e.scrollHeight > e.clientHeight+1)
+        fail(e,'content',[e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]);
+    },
+    equal() {
+      for (const group of groups.values()) group.forEach((e,i) => {
+        for (const sibling of group.slice(0,i)) {
+          const a = rect(e), b = rect(sibling);
+          if (Math.abs(a.top-b.top)<=1 && Math.abs(a.height-b.height)>.5) fail(e,'heights',[a.height,b.height]);
+        }
+      });
+    },
+    groups() {
+      for (const [parent, children] of groups) if (children.length >= 2 &&
+          !parent.matches('.actions,.form-actions,.property-actions,.property-card-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
+        fail(parent,'buttons',children.length);
     },
     dialog() {
       const dialogs = all('dialog, [role=dialog]:not(.navigation-drawer)');
@@ -92,7 +145,16 @@ AUDIT = r"""names => {
         fail(e,'listStyleType',style(e).listStyleType);
     },
     overflow() {
-      for (const e of all('.app-main')) if (e.scrollWidth > e.clientWidth) fail(e,'overflow',e.scrollWidth-e.clientWidth);
+      for (const main of all('.app-main')) {
+        const right = rect(main).left + main.clientWidth - parseFloat(style(main).paddingRight);
+        const left = rect(main).left + parseFloat(style(main).paddingLeft);
+        for (const e of all('.app-main *')) {
+          const box = rect(e);
+          if (box.right <= right+.5 && box.left >= left-.5) continue;
+          if (e.closest('table')) debt.push('table overflow ' + e.localName);
+          else fail(e,'bounds',[box.left,box.right,left,right]);
+        }
+      }
     },
     tablefit() {
       for (const e of all('table')) {
@@ -102,14 +164,16 @@ AUDIT = r"""names => {
       }
     },
     touching() {
-      const controls = all('a[href],button,input,textarea,select,summary,[role=button],[tabindex="0"]');
+      const controls = all('button,.btn,input:not([type=checkbox],[type=radio]),textarea,select,summary').filter(scope);
       const boxes = controls.map(rect);
       controls.forEach((e,i) => {
         for (let j=0;j<i;j++) {
           const other=controls[j], a=boxes[i], b=boxes[j];
+          const composite = e.closest('.ui-select,.ui-date');
+          if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
           if (other.contains(e) || e.contains(other)) continue;
           const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
-          if ((x<0 && y<8) || (y<0 && x<8)) fail(e,'gap to '+other.localName,Math.max(x,y));
+          if ((x<0 && y<7.95) || (y<0 && x<7.95)) fail(e,'gap to '+other.localName,Math.max(x,y));
         }
       });
     },
@@ -139,7 +203,7 @@ async def audit(page, names):
     await page.evaluate("document.fonts.ready")
     result = await page.evaluate(AUDIT, re.split(r"[, ]+", names.strip()))
     for item in result["debt"]:
-        print(f"F3 debt {page.url} (frontend/src/pages or components): {item}")
+        print(f"Design debt {page.url} (frontend/src/pages or components): {item}")
     return result["failures"]
 
 
@@ -255,9 +319,57 @@ def foundation_routes():
     return routes + ["/login", *re.findall(r'pathname === "([^"]+)"', public)]
 
 
-@then("controls on every router path have the shared height")
+# Each parameter is resolved from its own scenario, including the three distinct run IDs.
+FAMILIES = {
+    "work": {
+        "/mandate/:mandateId": "mandate", "/objekte/:propertyId": "property",
+        "/objekte/:propertyId/wissen": "property", "/objekte/:propertyId/teilungserklaerung/import": "property",
+        "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
+        "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
+        "/berechtigungen/teamrechte/:scopeId": "scope", "/kosten/:entryId": "cost",
+        "/belege/:docId": "receipt", "/versammlungen/:meetingId": "register_meeting",
+        "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
+        "/wirtschaftsplaene/:planId": "plan",
+    },
+    "settlement": {"/abrechnungen/:runId": "draft"},
+    "weg": {"/weg-abrechnungen/:runId": "original"},
+    "asset report": {"/vermoegensberichte/:runId": "recipient_report"},
+    "sources": {
+        "/teilungserklaerung/import/:importId": "source_draft", "/gebaeudedaten-rechte/:domainId": "source_domain",
+        "/berechtigungen/pruefungen/quellen/:reviewId": "source_review", "/quellenfreigaben/:reviewId": "source_review",
+        "/altquellen/:reviewId": "source_review",
+    },
+    "inbox": {"/posteingang/:batchId": "batch"},
+}
+EXEMPT = {
+    "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
+    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
+}
+
+
+@given("the work records include a payment and a plan")
+def work_records(world):
+    from tests.bdd.steps.browser_setup import create
+    data = world.data
+    data.update(unit=data["units"][0], person=str(data["people"][0].id))
+    data["payment"] = create(world, "/api/payments", {
+        "bank_account_id": data["account"]["id"], "lease_agreement_id": data["leases"][0]["id"],
+        "tenant_profile_id": data["tenants"][0]["id"], "payment_type": "KALTMIETE", "direction": "IN",
+        "amount": "700.00", "value_date": "2026-06-01", "period_year": 2026, "period_month": 6,
+    })
+    data["plan"] = create(world, "/api/economic-plans", {"property_id": data["register_property"], "plan_year": 2026})
+
+
+@given("the browser administrator has an inbox property and accounting scope")
+def browser_inbox_records(world, seed_data):
+    # The worker fixture uses a different tenant from the signed-in browser.
+    from tests.bdd.steps.inbox import prepare_reviewer
+    prepare_reviewer(world, seed_data["user_a_admin_id"])
+
+
+@then(parsers.parse('the router paths of the "{family}" data pass the design checks "{names}"'))
 @browser_step
-async def route_heights(browser_world):
+async def route_checks(browser_world, family, names):
     page = browser_world.page
     data = browser_world.world.data
     failures = []
@@ -269,11 +381,20 @@ async def route_heights(browser_world):
         "/signup": ("meta", {"deployment_mode": "hosted"}),
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
-    for pattern in foundation_routes():
-        path = pattern.replace(":propertyId", data["property"]["id"])
-        if path.startswith("/bankkonten/"):
-            path = path.replace(":id", data["account"]["id"])
-        path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
+    paths = dict(FAMILIES[family])
+    if family == "work":
+        paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
+        paths.update(dict.fromkeys(EXEMPT))
+    for pattern, key in paths.items():
+        path = pattern
+        if key:
+            record = data[key]
+            identifier = record["id"] if isinstance(record, dict) else record
+            if ":unitId" in path:
+                path = path.replace(":propertyId", data["property"]["id"])
+            path = re.sub(r":\w+", str(identifier), path)
+        elif pattern in EXEMPT:
+            path = re.sub(r":\w+", "00000000-0000-4000-8000-000000000001", path)
         if pattern in gates:
             endpoint, body = gates[pattern]
             await page.route(f"**/api/{endpoint}", lambda route: route.fulfill(
@@ -283,7 +404,15 @@ async def route_heights(browser_world):
             await browser_world.visit(path)
             await page.wait_for_load_state("networkidle")
             await page.locator(".app-topbar, main h1").first.wait_for()
-            failures.extend(f"{pattern}: {item}" for item in await audit(page, "height"))
+            public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
+            checks = names if public else names + " frame"
+            if pattern in EXEMPT:
+                message = await page.locator(".app-main").inner_text()
+                if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):
+                    failures.append(f"{pattern}: missing not-found state")
+            else:
+                checks += " loaded"
+            failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
         finally:
             if pattern in gates:
                 await page.unroute(f"**/api/{endpoint}")

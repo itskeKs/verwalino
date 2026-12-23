@@ -92,6 +92,8 @@ it("uses the shared typeface and square radii in Tailwind", async () => {
   expect(config).not.toContain("Inter");
   // @ts-expect-error The CommonJS build configuration has no type declarations.
   const { default: { theme } } = await import("../../tailwind.config.cjs");
+  expect(theme.spacing).toMatchObject({ 2: "8px", 11: "44px" });
+  expect(parseFloat(theme.extend.fontSize.xs)).toBeGreaterThanOrEqual(14);
   expect(theme.extend.fontFamily.sans[0]).toMatch(/^"?Source Sans 3/);
   expect(Object.keys(theme.borderRadius)).toEqual(expect.arrayContaining(["none", "sm", "DEFAULT", "md", "lg", "xl", "2xl", "3xl", "full"]));
   expect(Object.values(theme.borderRadius).every(value => value === "0")).toBe(true);
@@ -115,9 +117,11 @@ function declarationsFor(selector: string) {
 }
 
 it("keeps fields and actions at one height in taller tracks", () => {
-  for (const selector of [".btn", "button", ".ui-date-entry", ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])']) {
+  for (const selector of [".ui-date-entry", ':is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"])']) {
     expect.soft(declarationsFor(selector).get("height"), selector).toBe("44px");
   }
+  const button = declarationsFor(":where(.btn, button:not([class]))");
+  expect([button.get("height"), button.get("width"), button.get("white-space")]).toEqual(["fit-content", "fit-content", "normal"]);
   expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
 });
 
@@ -128,10 +132,75 @@ it("reserves icon space and leaves structural links to their components", () => 
 });
 
 it("distinguishes pressed summaries and protects legacy badges and action gaps", () => {
-  expect.soft(declarationsFor(".app-navigation summary:active").get("background")).toBeTruthy();
-  expect.soft(declarationsFor(".badge").get("font-size")).toBe("14px !important");
-  expect.soft(declarationsFor('[style*="gap: 0.5rem"]:has(> :is(button, .btn))').get("gap")).toBe("8px !important");
-  for (const selector of [".actions", ".knowledge-viewer-actions", ".declaration-decision-actions", ".gap-2:has(> :is(button, .btn))"]) {
+  expect.soft(declarationsFor(":where(.app-navigation summary):active").get("background")).toBeTruthy();
+  expect.soft(declarationsFor(".badge").get("font-size")).toBe("14px");
+  for (const selector of [".actions", ".knowledge-viewer-actions", ".declaration-decision-actions"]) {
     expect.soft(declarationsFor(selector).get("gap"), selector).toBe("8px");
   }
+});
+
+import ts from "typescript";
+
+const group = /(?<![\w-])(?:actions|form-actions|property-actions|property-card-actions|dialog-footer|bank-review-actions|select-caption-row|select-caption-column)(?![\w-])/;
+function attribute(node: ts.JsxOpeningLikeElement, name: string) {
+  return node.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name)?.getText() ?? "";
+}
+
+function buttons(node: ts.Node): number {
+  if (ts.isJsxExpression(node)) return node.expression ? buttons(node.expression) : 0;
+  if (ts.isParenthesizedExpression(node)) return buttons(node.expression);
+  if (ts.isJsxFragment(node)) return node.children.reduce((n, c) => n + buttons(c), 0);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return buttons(node.right);
+  if (ts.isConditionalExpression(node)) return Math.max(buttons(node.whenTrue), buttons(node.whenFalse));
+  const tag = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : null;
+  return Number(!!tag && (/^(button|Button)$/.test(tag.tagName.getText()) || /\bbtn\b/.test(attribute(tag, "className"))));
+}
+
+it("groups adjacent actions and lets badges inherit their size", () => {
+  const issues: string[] = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.endsWith(".tsx")) continue;
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    function visit(node: ts.Node) {
+      if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = ts.isJsxElement(node) ? node.openingElement : node;
+        const classes = attribute(tag, "className");
+        const location = file + ":" + (tree.getLineAndCharacterOfPosition(tag.getStart()).line + 1);
+        if (/badge/.test(classes) && /fontSize/.test(attribute(tag, "style"))) issues.push(location + " badge");
+        if (ts.isJsxElement(node) && node.children.reduce((n,c) => n + buttons(c), 0) >= 2 &&
+            tag.tagName.getText() !== "DialogFooter" && !group.test(classes)) issues.push(location + " " + tag.getText().slice(0,120));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+  }
+  expect(issues).toEqual([]);
+});
+
+it("keeps structural defaults weak and the text floor global", () => {
+  // Invisible carriers reserve intrinsic width without adding a second control.
+  const carriers = new Map([
+    ["../components/ui/select.css .ui-select > select", ["height","min-height"]],
+    ["../components/ui/select.css .ui-select > .ui-select-carrier", ["font-weight"]],
+    ["../components/ui/date-field.css .ui-date > .ui-date-carrier", ["width","height","min-width","min-height","padding"]],
+  ]);
+  const issues: string[] = [];
+  for (const [file, css] of Object.entries(styles)) postcss.parse(css).walkRules(rule => {
+    const key = file + " " + rule.selector;
+    if (/\[\s*style/i.test(rule.selector)) issues.push(key);
+    rule.walkDecls(d => {
+      if (d.important && !carriers.get(key)?.includes(d.prop)) issues.push(key);
+      const size = d.value.match(/^([\d.]+)(rem|px)$/);
+      if (d.prop === "font-size" && size && Number(size[1]) * (size[2] === "rem" ? 15 : 1) < 14 &&
+          !/\.theme-mini-/.test(rule.selector)) issues.push(key);
+    });
+    if (file === "../index.css") for (const selector of rule.selectors) {
+      if (/^:where\(.*\)(?:::?[\w-]+)?$|\.select-caption-|^\.theme-option:has/.test(selector)) continue;
+      const nodes = parseSelector().astSync(selector).first.nodes;
+      if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
+        issues.push(selector);
+    }
+  });
+  expect(issues).toEqual([]);
 });

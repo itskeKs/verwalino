@@ -33,6 +33,7 @@ def rental(world, seed_data, *, count=1, advance="150.00", deposit=None, propert
         create(world, f"/api/person-data-domains/{domain['id']}/grants", {
             "user_id": user_id, "capabilities": ["read", "prepare", "export"], "reason_code": "TEAM_ACCESS",
         }, keyed=True)
+        world.data["domain"] = domain
         tenant = create(world, "/api/tenant-profiles", {"person_id": person.id})
         lease = create(world, "/api/leases", {
             "unit_id": unit["id"], "tenant_profile_id": tenant["id"], "valid_from": "2026-01-01",
