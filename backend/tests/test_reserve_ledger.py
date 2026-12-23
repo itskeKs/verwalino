@@ -22,9 +22,12 @@ from tests.test_ownership_change import (
 )
 
 
-async def reserve_world(api, seed, paid=True):
-    """The seed WEG with its plan and a draft run; `paid=False` leaves its costs without a bank line (so they can be corrected below it)."""
-    world = _seed_weg(seed, paid=paid)
+async def reserve_world(api, seed, paid=True, iban=None):
+    """The seed WEG with its plan and a draft run; `paid=False` leaves its costs without a bank line (so they can be corrected below it).
+
+    `iban` is the one of the „Girokonto“, which the seed saves without one; a world that is exported and imported needs it (#618).
+    """
+    world = _seed_weg(seed, paid=paid, iban=iban)
     plan = await _create_and_finalize_plan(api, world)
     response = await api.post('/api/weg-settlements', json={
         'property_id': world['property'], 'economic_plan_id': plan,
@@ -5845,7 +5848,7 @@ async def test_simultaneous_movements_count_as_one_step(client_a_admin, seed_dat
 async def test_draft_reserve_history_survives_an_organization_round_trip(
         isolated_reserve_admin, rent_db, import_target, export_store):
     api, seed_data = isolated_reserve_admin
-    w = await reserve_world(api, seed_data)
+    w = await reserve_world(api, seed_data, iban='DE89370400440532013000')
     w['cost'] = await make_cost(api, w)
     w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
     await reserve_payout(api, w, '300.00')
