@@ -3,7 +3,7 @@ import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { DunningNoticesPage } from "./DunningNoticesPage";
 import { DunningNoticeDetailPage } from "./DunningNoticeDetailPage";
 import * as endpoints from "../api/endpoints";
@@ -376,10 +376,15 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   vi.mocked(endpoints.createDunningForTenant).mockResolvedValue(created as never);
   vi.mocked(endpoints.getDunningNotice).mockResolvedValue(created as never);
   function HistoryControl() { const navigate = useNavigate(); return <button onClick={() => navigate(-1)}>Browser Back</button>; }
+  // The router publishes a replaced location state in a later transition render than the page that caused it.
+  function RememberedPeriod() {
+    const remembered = (useLocation().state as { openItems?: { periodStart?: string; periodEnd?: string } } | null)?.openItems;
+    return <output aria-label="Remembered period">{remembered ? `${remembered.periodStart} ${remembered.periodEnd}` : ""}</output>;
+  }
   const auth = { loading: false, session: { role: "CLERK", organization_id: "org", user_id: "user" } } as AuthContextValue;
   function Journey() {
     const [page, setPage] = useState(0);
-    return <><HistoryControl /><button onClick={() => setPage(current => current + 1)}>Reload page</button><Routes key={page}>
+    return <><HistoryControl /><RememberedPeriod /><button onClick={() => setPage(current => current + 1)}>Reload page</button><Routes key={page}>
       <Route path="/offene-posten" element={<OpenItemsPage />} />
       <Route path="/mahnungen" element={<DunningNoticesPage />} />
       <Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} />
@@ -437,6 +442,7 @@ it("traces the selected same-name debtor from a filtered list to the draft, and 
   fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-05-31" } });
   fireEvent.click(screen.getByRole("button", { name: "Offene Posten laden" }));
   await restored();
+  await waitFor(() => expect(screen.getByLabelText("Remembered period")).toHaveTextContent("2026-05-01 2026-05-31"));
   expect(endpoints.allLeaseOpenItems).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", "scope");
   fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
   const mayLink = await restored();
