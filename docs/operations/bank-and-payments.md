@@ -249,15 +249,13 @@ were paid (or **Alle offenen Monate auswählen** for the chosen payer), change a
 differs, and confirm once: all ticked months are created and booked together as
 Hausgeld advances (type `HAUSGELD_VORSCHUSS`, naming the unit), or none if a row is refused. Months that the account of the
 unit shows paid are shown as „gebucht“ and are not offered again, so repeating
-the action cannot book a month twice, whichever co-owner paid it; a month paid in part is offered with the rest; a payment
-entered without a month credits no month; a reversed (Storno) month is offered again. A month for which a Hausgeld payment that is still a draft, naming the unit or none, exists is shown as „Entwurf“ and is not offered either, when
-the payer of the draft owes that month for that unit (a draft holds a month only where booking it would count for it in the unit's
-account; a draft of a former owner whose standing order runs on, or of a buyer who pays ahead, holds no month of the owner of that
-month: it is booked as its payer's own position and the month stays bookable); its row reads „Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen“:
-book it with a month or discard it under „Zahlungen“ first. A draft without a month („Periode Jahr“ and „Periode Monat“ not both filled
-in) holds the month of its value date where its payer owes it but, booked as it is, settles no month (it is a position of its own in the unit's
-account): its refusal says so, and the way to settle the month is to open the draft under „Zahlungen“, enter Monat and Jahr
-under „Bearbeiten“ and book it there, or to discard it and book the month here. A payer who does not owe the month is refused with „<Name> schuldet das Hausgeld
+the action cannot book a month twice, whichever co-owner paid it; a month paid in part is offered with the rest; a receipt
+without a complete period repays open refunds first and then pays the oldest eligible claim; a reversed (Storno) month is offered again. A month for which a Hausgeld payment that is still a draft, naming the unit or none, exists is shown as „Entwurf“ and is not offered either, when
+the payer of the draft owes that month for that unit. Its row reads „Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen“.
+A draft missing either „Periode Jahr“ or „Periode Monat“ holds the month of its value date where its payer owes it.
+Once booked, the receipt repays open refunds first and then pays the oldest open claim due by that date. To pay a specific month,
+open the draft under „Zahlungen“, enter Monat and Jahr
+under „Bearbeiten“ and book it there, or discard it and book the month here. A payer who does not owe the month is refused with „<Name> schuldet das Hausgeld
 der Einheit <Nummer> für <Monat> nicht.“; a month whose due date falls in a gap of the ownership history reads „Eigentümer
 unbekannt“ and cannot be booked. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
@@ -386,9 +384,11 @@ The fees apply to **tenant** notices only. A notice's fee override still applies
 The fee of an **owner** notice is the one that the owners of its WEG resolved for its level, with the
 date of the resolution (#1054). An administrator enters it on the property page of a WEG or mixed
 (MISCH) property under **Mahngebühren für Eigentümer**: one amount and one date for each of the three
-levels. Where nothing is held for the property and the level, the notice carries no fee (0,00 EUR), and
-where a fee is held its fee line reads „Mahngebühr (Beschluss vom 12.03.2026)“, also for a held fee of
-0,00 EUR. The fee of another property or level never applies. A later change of a held fee changes no
+levels. A held fee applies from the resolution date inclusive, so an earlier Stichtag has the same
+effect as a missing fee for that level (0,00 EUR and no resolution). The form refuses a resolution
+date after today in Germany and names the affected level. When the fee applies, its line reads
+„Mahngebühr (Beschluss vom 12.03.2026)“, also for a held fee of 0,00 EUR.
+The fee of another property or level never applies. A later change of a held fee changes no
 draft and no issued notice; they keep the amounts they were made with. See
 [reminder fees of owner notices](../m6-zahlungen-mietkonto.md#reminder-fees-of-owner-notices-held-per-weg-property-with-the-resolution-date-1054).
 
@@ -440,9 +440,11 @@ the same interest) on every day of the year, also across New Year.
   groups such bookings by the calendar year of their value date (the bookings of two years are two positions, and those the
   period holds and those it does not are separate).
 - **Repayment across years (#1439).** Notices, draft checks and the deadline monitor use the entire lease
-  across accounting scopes (#803), or one WEG unit within one scope and debtor group. Annual statements are unchanged.
+  across accounting scopes (#803), or one WEG unit within one scope. A receipt can repay a refund if
+  the payer belongs to the refund's debtor group, even if the group has since changed. Assigned
+  surplus stays in its own group. Annual statements are unchanged.
 
-  Allocate each payment type separately. Assigned payments cover their own positions first. A position
+  Match refunds by payment type. Assigned payments cover their own positions first. A position
   claims its shortfall if due by the reference date. Net bookings without a year by month key and value
   date. A net payout is a refund due that day. A later refund takes nothing until its value date.
 
@@ -451,11 +453,12 @@ the same interest) on every day of the year, also across New Year.
   year. Rent and lease advances can use money of their own year and type only (#806). This includes
   payments assigned to a year without a month or to a month with no charge in the calculation,
   such as a month before the lease starts or after it ends. These payments never settle a refund.
-  WEG positions and other types keep only their assigned payments. A refund can use net yearless
+  WEG unit receipts without a complete period repay yearless refunds of their booked type first,
+  then pay eligible instalments and levies in due order. Other types keep their assigned payments. A refund can use net yearless
   receipts and the surplus above a known positive charge of its type, across years and
   month keys, before or after its value date.
 
-  Leave the least possible total open. Pay the oldest claim first, with a position before a refund on
+  For leases, leave the least possible total open. Pay the oldest claim first, with a position before a refund on
   the same day. Once each share is fixed, give each claim the oldest eligible money in that order,
   preserving the shares of younger claims that need a particular year. Select overdue items by due date
   within the notice period or plan. Interest follows each item's dated payments through the reference

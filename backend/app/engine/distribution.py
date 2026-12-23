@@ -433,11 +433,11 @@ class ManualAmountDiffersAcrossStatementsError(DistributionError):
 
     def __init__(self, position: CostPositionInput, previous: Decimal) -> None:
         self.cost_entry_id = position.cost_entry_id
-        super().__init__(
+        self.conflict_message = (
             f"Für die Kostenposition „{position.label}“ sind für diese Einheit und denselben Leistungszeitraum "
-            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen. "
-            f"Bitte verwenden Sie denselben Betrag."
+            f"bereits {_german_amount(previous)} € als manueller Betrag eingetragen."
         )
+        super().__init__(f"{self.conflict_message} Bitte verwenden Sie denselben Betrag.")
 
     def refusal(self) -> dict:
         return {"code": "manual_amount_differs_across_statements", "cost_entry_id": str(self.cost_entry_id),
@@ -818,6 +818,11 @@ def _check_direct_sum(position: CostPositionInput, key: str) -> None:
     """
     items = _direct_items(position, key)
     if not items:
+        if key == "MANUELLER_BETRAG":
+            raise DistributionError(
+                f"Für die Kostenposition „{position.label}“ sind keine manuellen Beträge eingetragen. "
+                "Bitte geben Sie die Beträge der betroffenen Einheiten unter „Strukturierte Eingaben“ ein."
+            )
         raise DistributionError(
             f"Position {position.category_code} ({position.cost_entry_id}) uses key "
             f"{key} but carries no per-unit amounts -- escalate. section 2.5"
