@@ -1,11 +1,14 @@
 """Issue #1128, fixture F through the booking, statement and reserve APIs."""
 import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
 
+from app.engine import unit_account as ua
+from app.engine.types import OwnerPeriodInput
 from app.engine.reserve_ledger import money, unit_reserve_part
 from app.services import weg_settlement_service
 from tests.financial_coverage_helpers import attest_fixture
@@ -357,7 +360,7 @@ async def test_block_refusal_response(monkeypatch, case, code):
         'remainder': RecordRefusal(R6, older, field='paid_advances', owner_id=owner, reason=REMAINDER),
     }[case]
     session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
-                              scalar=AsyncMock(return_value='Bernd' if case == 'rounding' else '2'))
+                              scalar=AsyncMock(return_value='Bernd Brandt' if case == 'rounding' else '2'))
     years = repo.WegPaymentYearRepository(session, UUID(int=4))
     years.statements = AsyncMock(return_value=[])
     monkeypatch.setattr(repo, 'build_payment_record', Mock(side_effect=failure))
@@ -368,8 +371,121 @@ async def test_block_refusal_response(monkeypatch, case, code):
     detail = exc.value.detail
     assert exc.value.status_code == 422 and detail['code'] == code
     if case == 'rounding':
-        assert 'Bernd' in detail['message'] and 'Rundungsbetrag' in detail['message']
+        assert detail['message'] == (
+            'Der Rundungsbetrag von Bernd Brandt lässt sich keiner Einheit dieser Abrechnung zuordnen. '
+            'Bitte prüfen Sie die Eigentümerhistorie der Einheiten dieses Abrechnungskreises.')
     elif case == 'planned':
         assert 'Einheit 2' in detail['message'] and '01.01.2026' in detail['message']
     else:
         assert detail['owner_profile_id'] == str(owner) and detail['previous_period_end'] == end.isoformat()
+
+
+def rounding_world(unit, amount):
+    from tests.weg_block_rows import Blocks, F0, U2, U3
+
+    w = Blocks(F0, periods={
+        2025: (date(2025, 3, 15), date(2026, 3, 14)),
+        2026: (date(2026, 3, 15), date(2027, 3, 14)),
+    })
+    # B20 with the smaller id on unit 3 (Haus B), the larger on joint unit 2 (Haus A).
+    w.history = [replace(h, unit_id={U2: U3, U3: U2}.get(h.unit_id, h.unit_id)) for h in w.history]
+    w.scope = frozenset({unit})
+    for _ in range(2):
+        w.pay(amount, unit, day='2026-03-05', month=(2026, 3))
+    w.fin(2025, '2026-05-01', 'm4.10.0')
+    return w
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('sign', [1, -1], ids=['negative_rounding', 'positive_rounding'])
+async def test_rounding_in_sibling_scopes_and_corrections(sign):
+    from tests.weg_block_rows import U2, U3, START, BERND
+
+    total = Decimal(0)
+    for unit in (U3, U2):
+        w = rounding_world(unit, sign * Decimal('100.01'))
+        block = ua.Block(unit, START)
+        # 200.02 less 90.33 already credited. Two carried parts of 54.85 need -0.01.
+        for statement in (w.fin(2026, '2027-05-01'), w.cor(2026, '2027-06-01')):
+            (entry,) = [e for e in statement.entries if e.role == 'rounding']
+            cent = sign * Decimal('-0.01')
+            assert (entry.owner_profile_id, entry.block, entry.cash, entry.paid) == (BERND, block, cent, cent)
+            assert sum(e.paid for e in statement.entries) == sign * Decimal('109.69')
+        assert w.record.paid_by_block() == {block: sign * Decimal('109.69')}
+        total += w.record.paid_by_block()[block]
+    assert total == sign * Decimal('219.38')
+
+
+@pytest.mark.no_db
+async def test_no_rounding_entry_when_carried_parts_add_up():
+    from tests.weg_block_rows import U3
+
+    w = rounding_world(U3, '100.02')
+    statement = w.fin(2026, '2027-05-01')
+    assert [(e.role, e.paid) for e in statement.entries] == [('carried', Decimal('54.85'))] * 2
+
+
+def place_rounding(history, scope, owners):
+    from app.engine.payment_placement import Placement
+    from app.engine.payment_record import RecordEntry, _block_entries
+    from tests.weg_block_rows import Blocks
+
+    inputs = replace(Blocks().inputs(2026), history=history, scope_units=frozenset(scope), soll={}, planned=())
+    placement = Placement([], [], (inputs.start, inputs.end), None, reproduce=None, unreproduced=None)
+    parts = [RecordEntry(owner, None, HV, 'rounding', Decimal('.01')) for owner in owners]
+    return _block_entries(placement, inputs, parts, {}, set(), {})[0]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('former', [True, False], ids=['former_owner', 'buyer_ahead'])
+async def test_rounding_uses_nearest_holding_within_scope(former):
+    from tests.weg_block_rows import BERND, START, U1, U2, U3
+
+    since = START if former else date(2026, 2, 1)
+    history = [
+        OwnerPeriodInput(U3, BERND, START, None),
+        OwnerPeriodInput(U2, BERND, since, date(2025, 12, 31) if former else None),
+        OwnerPeriodInput(U1, BERND, START, date(2025, 6, 30)) if former else
+        OwnerPeriodInput(U1, BERND, date(2026, 3, 1), None),
+    ]
+    (entry,) = place_rounding(history, {U1, U2}, [BERND])
+    assert (entry.block, entry.paid) == (ua.Block(U2, since), Decimal('.01'))
+
+
+@pytest.mark.no_db
+async def test_rounding_coowners_tied_units_use_smallest_id_in_either_order():
+    from tests.weg_block_rows import Blocks, BC, BERND, CARLA, U2, U3
+
+    history = Blocks().history
+    for rows in (history, history[::-1]):
+        entries = place_rounding(rows, {U2, U3}, [BERND, CARLA])
+        assert {e.owner_profile_id: (e.block, e.paid) for e in entries} == {
+            BERND: (BC, Decimal('.01')), CARLA: (BC, Decimal('.01'))}
+
+
+@pytest.mark.no_db
+async def test_rounding_corrected_away_refuses_despite_sibling_holding():
+    from app.engine.payment_blocks import PaymentUnitUnknown
+    from tests.weg_block_rows import Blocks, BERND, U1
+
+    with pytest.raises(PaymentUnitUnknown) as exc:
+        place_rounding(Blocks().history, {U1}, [BERND])
+    assert exc.value.payment_id is None and exc.value.owner_id == BERND
+
+
+@pytest.mark.no_db
+async def test_single_scope_rounding_matches_previous_placement_on_generated_histories():
+    from itertools import product
+
+    from tests.weg_block_rows import BERND, START, U1, U2, U3
+
+    units = (U1, U2, U3)
+    start = date(2026, 1, 1)
+    periods = [(START, None), (START, date(2025, 12, 31)), (date(2026, 2, 1), None)]
+    for spans in product(periods, repeat=len(units)):
+        history = [OwnerPeriodInput(u, BERND, *span) for u, span in zip(units, spans, strict=True)]
+        unit = min(ua._held_around(history, BERND, start), key=str)
+        previous = ua.credit_block([h for h in history if h.unit_id == unit], unit, {},
+                                   (None, None, HV), None, BERND, start)
+        (entry,) = place_rounding(history, units, [BERND])
+        assert (entry.block, entry.paid) == (previous, Decimal('.01'))

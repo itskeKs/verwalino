@@ -254,7 +254,8 @@ class WegPaymentYearRepository:
                 "WHERE o.organization_id=:org AND o.id=:owner"), {"org": self._org_id, "owner": payment.owner_profile_id if payment else error.owner_id})
             if payment is None:
                 raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
-                    f"Der Rundungsbetrag von {name or 'unbekannt'} lässt sich keiner Einheit dieser Abrechnung zuordnen."}) from None
+                    f"Der Rundungsbetrag von {name or 'unbekannt'} lässt sich keiner Einheit dieser Abrechnung zuordnen. "
+                    "Bitte prüfen Sie die Eigentümerhistorie der Einheiten dieses Abrechnungskreises."}) from None
             amount = format(payment.amount, ",.2f").translate(str.maketrans(",.", ".,"))
             raise HTTPException(422, {"code": "weg_payment_unit_unknown", "message":
                 f"Die Zahlung vom {payment.value_date:%d.%m.%Y} über {amount} € von {name or 'unbekannt'} lässt sich keiner "
