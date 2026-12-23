@@ -133,3 +133,47 @@ def block_of_month(history: Sequence[OwnerPeriodInput], unit_id: UUID, instalmen
     if block is None:
         raise UnitOwnersUnknown(unit_id, day)
     return block
+
+
+def block_soll(history: Sequence[OwnerPeriodInput], charges: Mapping[UUID, Sequence[ExpectedCharge]],
+               *, months: dict | None = None) -> dict[Block, Decimal]:
+    """The record also needs the same month assignments for planned reserve."""
+    holdings = defaultdict(list)
+    for h in history:
+        holdings[h.unit_id].append(h)
+    soll = defaultdict(Decimal)
+    for unit, instalments in charges.items():
+        for charge in instalments:
+            block = block_of_month(holdings[unit], unit, charge)
+            if months is not None:
+                months[unit, charge.period_year, charge.period_month] = block
+            soll[block] += charge.amount
+    return soll
+
+
+def reserve_paid_by_block(ledger_rows, entries) -> dict[Block, Decimal]:
+    """Attribute only in-period contributions, keeping the ledger's signed cash cents."""
+    movements = defaultdict(list)
+    for entry in entries:
+        if entry.movement_id is not None and entry.block is not None:
+            movements[entry.movement_id].append(entry)
+    paid = defaultdict(Decimal)
+    total = Decimal('0.00')
+    for row in ledger_rows:
+        if row['kind'] != 'CONTRIBUTION':
+            continue
+        amount = Decimal(row['amount'])
+        total += amount
+        if row.get('unit_id'):
+            paid[Block(UUID(row['unit_id']), date.fromisoformat(row['since']))] += amount
+            continue
+        parts = movements[UUID(row['payment_id'])]
+        if not parts:
+            raise RuntimeError('Reserve contribution without a payment record block')
+        weights = {e.block: e.reserve or Decimal(0) for e in parts}
+        if not any(weights.values()):
+            weights = {e.block: abs(e.credit) for e in parts}
+        for block, share in spread(amount, weights).items():
+            paid[block] += share
+    assert sum(paid.values()) == total
+    return dict(paid)

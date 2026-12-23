@@ -306,9 +306,22 @@ class WegPaymentYearRepository:
             "AND r.id = ANY(CAST(:ids AS uuid[]))"),
             {"org": self._org_id, "ids": run_ids})).all()}
 
-    async def statements(
-        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None, *, engine: str = "m4.19.0",
-    ) -> list[Statement]:
+    async def frozen_block_owners(self, property_id, scope_id, mandate_id, blocks) -> dict[Block, tuple[uuid.UUID, ...]]:
+        """Earliest finalized decision for a stretch removed by a history correction."""
+        rows = await self._statement_rows(property_id, scope_id, mandate_id, owners=True)
+        found = {}
+        for row in sorted(rows, key=lambda r: (r.finalized_at, r.id)):
+            if not at_least(row.engine_version, BLOCKS_FROM):
+                continue
+            if not isinstance(row.groups, list):
+                raise RuntimeError("Block statement without result.blocks")
+            for group in row.groups:
+                block = _block(group)
+                if block in blocks:
+                    found.setdefault(block, tuple(sorted(uuid.UUID(o) for o in group["owner_profile_ids"])))
+        return found
+
+    async def _statement_rows(self, property_id, scope_id, mandate_id, *, engine="m4.19.0", owners=False):
         """Every finalized WEG statement of the reserve of a statement, each member of each chain (#1118).
 
         The reserve is the statements of the accounting scope and, for a whole-property WEG scope, those of the other
@@ -331,8 +344,7 @@ class WegPaymentYearRepository:
                 await self._session.execute(text("SELECT reserve_history_access(:org,:property,:end)"),
                                             {"org": self._org_id, "property": property_id, "end": date.max})
             ledger_sql = _ledger_rows_sql(engine)
-            found = (await self._session.execute(text(
-                "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
+            details = ("r.snapshot_payload->'result'->'blocks' AS groups, " if owners else
                 "CAST(jsonb_build_object('payment_record', r.snapshot_payload->'inputs'->'payment_record', "
                 "'payment_record_blocks', r.snapshot_payload->'inputs'->'payment_record_blocks', "
                 "'paid_advances', r.snapshot_payload->'inputs'->'paid_advances', "
@@ -340,6 +352,10 @@ class WegPaymentYearRepository:
                 "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
                 "'payment_transition', r.snapshot_payload->'inputs'->'payment_transition') AS text) AS inputs, "
                 f"CAST({ledger_sql} AS text) AS ledger_rows, "
+            )
+            found = (await self._session.execute(text(
+                "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
+                f"{details}"
                 f"{chain_root_sql('r.id', 'r.organization_id')} AS chain, {scope_sql('r')} AS scope_id, "
                 "(SELECT a.whole_property FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
                 f"{scope_sql('r')}) AS whole_property, "
@@ -370,10 +386,14 @@ class WegPaymentYearRepository:
             period = (row.period_start, row.period_end)
             if period not in roots or first < roots[period][0]:
                 roots[period] = (first, row.chain)
+        return [r for r in rows if roots[(r.period_start, r.period_end)][1] == r.chain]
+
+    async def statements(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None, *, engine: str = "m4.19.0",
+    ) -> list[Statement]:
+        rows = await self._statement_rows(property_id, scope_id, mandate_id, engine=engine)
         statements = []
         for row in rows:
-            if roots[(row.period_start, row.period_end)][1] != row.chain:
-                continue
             inputs = json.loads(row.inputs) if row.inputs else {}
             transition = (inputs.get("payment_transition") or {}).get("previous_period")
             version = engine_version(row.engine_version) or (0, 0, 0)

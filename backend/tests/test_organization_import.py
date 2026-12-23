@@ -3617,7 +3617,7 @@ async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, re
 
     monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
     async with api_client(rent_world) as api:
-        w = await _single_unit_weg(api, rent_world)
+        w = await _single_unit_weg(api, rent_world, co_owner=True)
         await _owner_payment(api, w, w['anna'], '6000.00', HV, '2025-03-01', assigned=(2025, 3))
         run = await _draft_run(api, w, w['plan'], 2025)
         await _finalize_statement(api, run)
@@ -3634,6 +3634,19 @@ async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, re
     assert canonical_sha256(payload) == digest
     unit = ids['unit'][w['unit']]
     assert unit != w['unit']
+    block, = payload['result']['blocks']
+    owners = {ids['owner_profile'][w[key]] for key in ('anna', 'carla')}
+    assert (block['unit_id'], block['since'], set(block['owner_profile_ids'])) == (unit, '2020-01-01', owners)
+    restored_id = uuid.UUID(ids['settlement_run'][run])
+    pairs = (await rent_db.execute(text("""SELECT DISTINCT addressee_unit_id::text,addressee_since::text,
+        addressee_owner_profile_id FROM settlement_line WHERE settlement_run_id=:run AND addressee_unit_id IS NOT NULL"""),
+        {'run': restored_id})).all()
+    assert pairs == [(unit, '2020-01-01', None)]
+    found = await rent_db.scalars(text("""SELECT o.owner_profile_id::text FROM settlement_run r,
+        settlement_run_owner_ids(r.id,r.organization_id,r.run_type,r.status,r.snapshot_payload) o WHERE r.id=:run"""),
+        {'run': restored_id})
+    assert set(found) == owners
+    await rent_db.rollback()
     for key in ('payment_record', 'payment_record_blocks'):
         assert [(r['unit_id'], r['since']) for r in payload['inputs'][key]] == [(unit, '2020-01-01')]
 

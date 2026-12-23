@@ -47,6 +47,8 @@ LINKS = {
     ENTRY + "charged_by[]", ENTRY + "owner_profile_id",
     RUN + "addressees[].unit_id", RUN + "inputs.cost_positions[].cost_entry_id",
     RUN + "inputs.plan_advances[].owner_profile_id", RUN + "inputs.plan_units[].unit_id",
+    RUN + "result.blocks[].unit_id", RUN + "result.blocks[].owner_profile_ids[]",
+    RUN + "result.blocks[].cost_lines[].cost_entry_id", RUN + "computation[].unit_id",
     RUN + "computation[].cost_entry_id", RUN + "computation[].owner_profile_id",
     RUN + "result.owners[].cost_lines[].cost_entry_id", RUN + "result.units[].unit_id",
     RUN + "result.units[].recipients[].owner_profile_id", PLAN + "result.owners[].unit_id",
@@ -130,6 +132,13 @@ def statement_fixtures(db):
     names = freeze_block({"owner_names": {str(p.owner_profile_id): "Owner" for p in owners}})
     payload = build_weg_snapshot_payload(with_unit_plan(annual), compute_with_unit_plan(annual))
     add_statement(db, org, prop, 2025, payload={**payload, "display_names": names})
+    from app.engine.types import WegBlockInput
+    from app.engine.unit_account import Block
+    grouped = {Block(o.unit_id, o.valid_from): (o.owner_profile_id,) for o in annual.owner_periods}
+    amounts = {b: a.plan_advance_total for b, a in zip(grouped, annual.plan_advances, strict=True)}
+    blocked = replace(with_unit_plan(annual), engine_version="m4.20.0",
+                      blocks=WegBlockInput(amounts, {}, {}, {}, frozenset(), grouped))
+    add_statement(db, org, prop, 2026, payload=build_weg_snapshot_payload(blocked, compute_with_unit_plan(blocked)))
     budget = replace(test_golden_plan.TestGolden8PlanMonthlyClean()._scenario(), **common)
     add_plan(db, org, prop, 2025, line_made=date(2024, 12, 1),
              payload={**build_plan_snapshot_payload(budget, compute_wirtschaftsplan(budget)), "display_names": names})

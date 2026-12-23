@@ -69,7 +69,7 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 
-from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, UnitOwnersUnknown, block_of_month, spread
+from app.engine.payment_blocks import BlockFacts, BlockInputs, PaymentUnitUnknown, UnitOwnersUnknown, block_soll, spread
 from app.engine.unit_account import Block, _held_around, block_of, claim_days, credit_block
 from app.engine.payment_placement import (
     BLOCKS_FROM, at_least, R6, REMAINDER, RecordRefusal,
@@ -903,12 +903,8 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
     for h in inputs.history:
         history[h.unit_id].append(h)
     days = {u: claim_days(history[u], inputs.claims.get(u, ())) for u in inputs.scope_units}
-    months, soll, planned = {}, defaultdict(Decimal), defaultdict(Decimal)
-    for u, charges in inputs.soll.items():
-        for charge in charges:
-            b = block_of_month(history[u], u, charge)
-            months[u, charge.period_year, charge.period_month] = b
-            soll[b] += charge.amount
+    months, planned = {}, defaultdict(Decimal)
+    soll = block_soll(inputs.history, inputs.soll, months=months)
     for row in inputs.planned:
         u, day, amount = row.unit_id, row.day, row.amount
         month = day.year, day.month

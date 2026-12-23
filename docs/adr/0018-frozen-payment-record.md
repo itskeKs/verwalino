@@ -574,7 +574,7 @@ the oldest lines, not off the lines it charged. The sum stayed within the gross 
 
 ## Block-keyed record (engine m4.20.0, #1128)
 
-Part E2 prepares this format. Part E3 activates it. The numeric version gate leaves earlier
+Parts E2 and E3a prepare this format. It remains dormant at `m4.19.0` until E3c2. The numeric version gate leaves earlier
 records, snapshots and their hashes unchanged. The coverage roster still reads payers.
 
 - A block identifies a unit and the first day of one continuous stretch of the same owners.
@@ -620,3 +620,24 @@ records, snapshots and their hashes unchanged. The coverage roster still reads p
   owner payments refuses computation with `weg_payment_record_too_large`. All three return
   HTTP 422. Import remaps the unit UUIDs and
   preserves the dates when recomputing the snapshot digest.
+
+### Statement results by unit and ownership group (#1128 E3a, dormant)
+
+With block inputs the engine freezes `result.blocks` in unit number, unit ID and start
+date order. Each block contains the sorted owner IDs. Its lines address the unit and
+start date together, so retention can identify the group even after an ownership
+correction. For a start absent from current history, use the earliest finalized block
+statement in the same reserve that names it. Refuse an unknown group with
+`weg_unit_owners_unknown`. Object-wide lines have no addressee.
+
+The record and statement assign each Hausgeld instalment to the group on its due
+date through `block_soll`. Each levy allocation follows its due date. Only the group
+at period end receives the unit's cost lines, planned reserve and Abrechnungsspitze.
+The unit result freezes that group's start instead of individual recipient amounts.
+Co-owner shares still undergo validation. They divide no statement amount.
+
+For reserve paid, count only in-period `CONTRIBUTION` rows. Book split rows directly
+and distribute each signed cash row by the movement's frozen reserve amounts, falling
+back to absolute credits when all are zero or the payment is a reserve share.
+The sum must equal the ledger rows to the cent. A cash row without a record entry
+is an internal error. Earlier statements retain their per-owner snapshots and hashes.

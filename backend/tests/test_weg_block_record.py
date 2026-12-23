@@ -67,7 +67,7 @@ async def world(api, case, *, create_run=True):
         await finalize_plan(api, prior, '300.00')
     w['plan'] = await create(api, 'economic-plans', property_id=prop, plan_year=2026,
                              period_start='2026-01-01', period_end='2026-12-31')
-    await finalize_plan(api, w['plan'], '0.00' if case in ('B9', 'B14', 'B28') else '300.00')
+    await finalize_plan(api, w['plan'], '0.00' if case in ('B9', 'B11', 'B14', 'B28') else '300.00')
     if create_run:
         w['run'] = await _draft_run(api, w, w['plan'], 2026)
     if case == 'B14':
@@ -584,8 +584,12 @@ async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data,
         response = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
         assert response.status_code == 200, response.text
         assert observed and all(seen == {unit} for seen in observed)
-        (result,) = response.json()['owner_results']
-        assert (result['owner_profile_id'], result['paid']) == (owner, '109.69')
+        from tests.test_m4_weg import SYNC_URL
+        import psycopg2
+        with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT snapshot_payload->'result'->'blocks' FROM settlement_run WHERE id=%s", (run,))
+            (result,) = cursor.fetchone()[0]
+        assert (result['unit_id'], result['owner_profile_ids'], result['paid']) == (unit, [owner], '109.69')
         entries = _inputs(run)['payment_record']
         (cent,) = [e for e in entries if e['role'] == 'rounding']
         assert (cent['owner_profile_id'], cent['unit_id'], cent['paid']) == (owner, unit, '-0.01')

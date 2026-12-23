@@ -36,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
+from app.engine.payment_blocks import block_soll, reserve_paid_by_block
+from app.engine.unit_account import Block, block_of, holders_on
 from app.engine.payment_record import PaymentRecord
 from app.engine.reserve_ledger import opening_note, planned_reserve_per_owner, planned_reserve_per_unit
 from app.engine.snapshot import (
@@ -63,6 +65,8 @@ from app.engine.types import (
     UnitPlanInput,
     VermoegensberichtInput,
     WegCostPositionInput,
+    BlockResult,
+    WegBlockInput,
     WegResult,
     WegSettlementInput,
 )
@@ -894,6 +898,23 @@ class WegSettlementService:
                                    paid_total=paid.get(uuid.UUID(owner_id), Decimal('0.00')))
                 for owner_id in sorted(owner_ids, key=str)]
 
+    async def block_owners(self, run, scope_id, holdings, numbers, blocks):
+        """Use current groups only at their actual start, otherwise read the frozen decision."""
+        owners = {}
+        for b in blocks:
+            rows = holdings[b.unit_id]
+            if block_of(rows, b.unit_id, b.since) == b:
+                owners[b] = tuple(sorted(holders_on(rows, b.since)))
+        missing = blocks - owners.keys()
+        if missing:
+            owners.update(await WegPaymentYearRepository(self._session, self._org_id).frozen_block_owners(
+                run.property_id, scope_id, run.management_mandate_id, missing))
+            for b in sorted(missing):
+                if not owners.get(b):
+                    raise HTTPException(422, {'code': 'weg_unit_owners_unknown', 'message':
+                        f'Für Einheit {numbers[b.unit_id]} sind die Eigentümer am {b.since:%d.%m.%Y} nicht bekannt.'})
+        return owners
+
     async def _load_weg_input(
         self, run: SettlementRun, extras: WegComputeExtras
     ) -> WegSettlementInput:
@@ -946,11 +967,6 @@ class WegSettlementService:
             raise HTTPException(422, {'code': 'RESERVE_ASSIGNMENT_REQUIRED', 'message': 'Bitte klären Sie alle Zahlungen ohne Planbezug vor der Berechnung.'})
         if ledger.get('unlinked_payment_ids'):
             raise HTTPException(422, {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED', 'message': 'Bitte verknüpfen Sie alle Rücklagenentnahmen mit Kostenbeleg und Beschluss.'})
-        paid_reserve = {}
-        for row in ledger['entries']:
-            if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id'):
-                oid = uuid.UUID(row['owner_profile_id'])
-                paid_reserve[oid] = paid_reserve.get(oid, Decimal('0.00')) + Decimal(row['amount'])
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         expected_owners = await coverage.owner_ids(run)
         # The Soll follows dated ownership: the Hausgeld ledger's month rule
@@ -983,7 +999,33 @@ class WegSettlementService:
         special_levies, levy_paid = await self._levy_inputs(run, reserves, record, expected_owners)
         plan_rows = await reserves.repo.plan_rows(plan)
 
+        inputs = await pay_svc.record_blocks(run.property_id, scope, plan, run.period_start, run.period_end)
+        statement_blocks = None
+        paid_reserve = {}
+        if inputs is None:
+            for row in ledger['entries']:
+                if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id'):
+                    oid = uuid.UUID(row['owner_profile_id'])
+                    paid_reserve[oid] = paid_reserve.get(oid, Decimal('0.00')) + Decimal(row['amount'])
+        else:
+            soll = block_soll(inputs.history, inputs.soll)
+            reserve_paid = reserve_paid_by_block(ledger['entries'], record.entries)
+            recorded = frozenset(record.blocks) | frozenset(e.block for e in record.entries)
+            needed = set(recorded) | set(soll) | {b for b, amount in reserve_paid.items() if amount}
+            numbers = {u.id: u.number for u in units}
+            holdings = {u: [] for u in numbers}
+            for h in owner_inputs:
+                holdings[h.unit_id].append(h)
+            for unit, day in [(u, run.period_end) for u in numbers] + [(a.unit_id, a.due_date) for a in special_levies]:
+                if block := block_of(holdings[unit], unit, day):
+                    needed.add(block)
+            owners = await self.block_owners(run, scope.id if scope else None, holdings, numbers, needed)
+            statement_blocks = WegBlockInput(
+                hausgeld_soll=soll, paid=record.paid_by_block(), levy_paid=record.levy_by_block(),
+                reserve_paid=reserve_paid, record_blocks=recorded, owners=owners)
+
         return WegSettlementInput(
+            blocks=statement_blocks,
             period_start=run.period_start,
             period_end=run.period_end,
             property=PropertyInput(id=prop.id, name=prop.name, management_type=prop.management_type),
@@ -1150,10 +1192,12 @@ class WegSettlementService:
 
     async def _write_weg_lines(self, run: SettlementRun, result: WegResult, ledger: dict | None = None) -> None:
         sort = 0
-        for owner in sorted(result.owners, key=lambda o: str(o.owner_profile_id)):
+        for owner in result.blocks or sorted(result.owners, key=lambda o: str(o.owner_profile_id)):
+            blocked = isinstance(owner, BlockResult)
+            address = Block(owner.unit_id, owner.since) if blocked else owner.owner_profile_id
             # Per-cost-position lines for this owner.
             for ln in owner.cost_lines:
-                self._session.add(self._line(run, owner.owner_profile_id, ln.line_type, ln.label,
+                self._session.add(self._line(run, address, ln.line_type, ln.label,
                                              ln.amount, sort, cost_category_id=ln.category_id,
                                              cost_category_code=ln.category_code,
                                              distribution_key=ln.distribution_key,
@@ -1165,38 +1209,39 @@ class WegSettlementService:
                                              note=ln.note))
                 sort += 1
             # Subtotals (umlagefaehig / nicht / reserve) + cost total + plan + Spitze.
-            self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
+            self._session.add(self._line(run, address, "SUBTOTAL",
                                          "Summe umlagefähige Kosten", owner.subtotal_umlagefaehig,
                                          sort, note="umlagefähig + gemischt")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
+            self._session.add(self._line(run, address, "SUBTOTAL",
                                          "Summe nicht umlagefähige Kosten",
                                          owner.subtotal_nicht_umlagefaehig, sort,
                                          note="nicht umlagefähig")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "OWNER_COST_TOTAL",
-                                         "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
+            self._session.add(self._line(run, address, "OWNER_COST_TOTAL",
+                                         "Summe Ist-Kosten der Einheit" if blocked else "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
                                          sort, note="umlagefähig + nicht umlagefähig (ohne Rücklage)")); sort += 1
             if owner.plan_reserve_soll != 0:
-                self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_SOLL",
+                self._session.add(self._line(run, address, "RESERVE_SOLL",
                                              "Rücklagenzuführung laut Wirtschaftsplan (Soll)",
                                              owner.plan_reserve_soll, sort,
                                              note="Soll-Position laut Wirtschaftsplan")); sort += 1
-            self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
+            self._session.add(self._line(run, address, "PLAN_ADVANCE",
                                          "Soll-Vorschüsse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
-            # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
-            # on the key date, 0.00 for an owner who owns none then.
-            self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
+            # The key-date block receives the whole Spitze. Older statements show each owner's share.
+            self._session.add(self._line(run, address, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
+                                         note="Abrechnungsspitze der Einheit am Stichtag: Kosten + Rücklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll (WEMoG, vorläufig)" if blocked else
+                                              "Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
                                               "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorläufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
-                self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
-                                             "Zuführung Erhaltungsrücklage (Ihr Anteil)",
+                self._session.add(self._line(run, address, "RESERVE_CONTRIBUTION",
+                                             "Zuführung Erhaltungsrücklage der Einheit" if blocked else "Zuführung Erhaltungsrücklage (Ihr Anteil)",
                                              owner.subtotal_reserve, sort,
                                              note=owner.reserve_notice or "Vermögensbildung (keine Kostenumlage)")); sort += 1
             if owner.paid_advances is not None:
-                self._session.add(self._line(run, owner.owner_profile_id, "ADVANCE_PAYMENT",
+                self._session.add(self._line(run, address, "ADVANCE_PAYMENT",
                                              "(nachrichtlich) geleistete Vorschüsse",
                                              owner.paid_advances, sort,
                                              note="Zahlungsstand, nicht beschlussrelevant")); sort += 1
@@ -1226,15 +1271,18 @@ class WegSettlementService:
                                      note="Anfang + Zuführung − Entnahme ± Korrekturen + nachträgliche Buchungen")); sort += 1
         await self._session.flush()
 
-    def _line(self, run, owner_id, line_type, label, amount, sort_order, *,
+    def _line(self, run, address, line_type, label, amount, sort_order, *,
               cost_category_id=None, cost_category_code=None, distribution_key=None,
               total_amount=None, base_total=None, base_share=None, time_days=None,
               time_total=None, note=None) -> SettlementLine:
+        block = address if isinstance(address, Block) else None
         return SettlementLine(
             organization_id=self._org_id,
             settlement_run_id=run.id,
             line_type=line_type,
-            addressee_owner_profile_id=owner_id,
+            addressee_owner_profile_id=None if block else address,
+            addressee_unit_id=block.unit_id if block else None,
+            addressee_since=block.since if block else None,
             cost_category_id=cost_category_id,
             cost_category_code=cost_category_code,
             label=label,
