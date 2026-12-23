@@ -153,6 +153,19 @@ async def test_whole_plans_compete_only_when_a_receipt_needs_claims(monkeypatch,
         assert basis.credits[payment.id][0].amount == 60
         assert basis.credits[payment.id][0].claim == (2026, 1)
         assert basis.credits[payment.id][0].claim_type == 'SONDERZAHLUNG'
+    # The record uses the same allocation basis even when a booked month's
+    # covering plans compete. Only an actually reached claim refuses.
+    from app.services import weg_settlement_service
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    monkeypatch.setattr(service, '_session', SimpleNamespace(scalars=AsyncMock(
+        return_value=SimpleNamespace(all=lambda: [unit]))))
+    if conflict:
+        with pytest.raises(HTTPException) as error:
+            await service.record_blocks(prop, None, next_year, next_year.period_start, next_year.period_end)
+        assert error.value.status_code == 422 and error.value.detail['code'] == 'hausgeld_plan_ambiguous'
+    else:
+        result = await service.record_blocks(prop, None, next_year, next_year.period_start, next_year.period_end)
+        assert sum(part.amount for part in result.parts[payment.id]) == Decimal(amount)
     if named and conflict:
         own, claims = (await service._hausgeld_basis(prop, rows, first, allocate=True))[:2]
         assert own == []

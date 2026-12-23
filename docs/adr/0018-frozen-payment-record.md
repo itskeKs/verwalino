@@ -571,3 +571,42 @@ the oldest lines, not off the lines it charged. The sum stayed within the gross 
   force never charge more than the lines assigned where `main`'s do not, that a run which read a position without a list freezes
   none, and that a run which read only lists charges what the rule by line ids says; it fails when a room is read from the lines
   assigned today and when a list is frozen from a reading by sums.
+
+## Block-keyed record (engine m4.20.0, #1128)
+
+Part E2 prepares this format. Part E3 activates it. The numeric version gate leaves earlier
+records, snapshots and their hashes unchanged. The coverage roster still reads payers.
+
+- A block identifies a unit and the first day of one continuous stretch of the same owners.
+  The record settles the scope's unit credits at period end. A part follows its explicit
+  settlement group day, then its claim's due date, then the earliest matching claim owed by
+  the payer for a booked month without a due date. Otherwise it follows the payer on the
+  value date, the last day held before it or the first day held afterwards. A repayment
+  follows the refund's group. Reversed pairs use the original allocation and its negative.
+- The first finalized block record holding either half of a pair fixes the credits and
+  Hausgeld reserve parts, including across corrections. Each entry freezes `unit_id`,
+  `since`, the payer and the existing cash and payment figures. A movement freezes its
+  whole `credit` in each block, even where its remaining cash is zero, and its Hausgeld
+  `reserve` where assigned. A rounding entry uses the payer's smallest unit held at or
+  around period start and has neither amount field.
+- Placement still decides which statement counts a movement. Subtract other standing
+  block holdings exactly and distribute older owner holdings by absolute credit, with
+  largest remainders in unit and start-date order. A reversal mirrors held amounts.
+  Pins and paid-only take-backs read older paid, levy and out separately. Deferral and
+  mismatched remainders retain the existing movement rules.
+- Each unit's due-day blocks receive its instalments and planned reserve. Compute exact
+  reserve parts on whole unit credits, using the instalment rule or the annual unit ratio.
+  Prorate across the unit's blocks before rounding the movement once. Distribute that
+  total, an assignment or the earliest frozen ledger total by exact parts, falling back
+  to absolute credits when all weights vanish. A movement without a plan share or
+  assignment remains unassigned.
+- Pool Hausgeld and reserve shares within each block. Freeze the Soll, planned reserve,
+  actual Hausgeld reserve share and full-credit decision in `inputs.payment_record_blocks`
+  for blocks with entries. Omit the key when empty. Split rows carry the block without
+  an owner. Pinned rows keep the payer and add the block. Cash, counter and kept rows
+  retain their previous keys. The invariants check the frozen decisions, cash, reversal
+  and ledger sums and reproduce the split at the statement's original granularity.
+- A missing owner on an instalment date refuses computation with `weg_unit_owners_unknown`.
+  A payment without a block or with a credit outside the scope refuses computation with
+  `weg_payment_unit_unknown`. Both return HTTP 422. Import remaps the unit UUIDs and
+  preserves the dates when recomputing the snapshot digest.
