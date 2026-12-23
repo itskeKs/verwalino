@@ -8,11 +8,16 @@ Covered, in the Python sources under `backend/app/` only:
 - every occurrence of the column name `addressee_owner_profile_id` in the source text;
 - every whole word `owners` and `owner_results` in a string constant, f-string pieces included, in whatever form
   the string reads the snapshot (`->`, `#>`, `jsonb_extract_path`, jsonpath, SQL subscript, dict key, `getattr`,
-  `pop`, a bind parameter, message text); a docstring, the first statement of a module, class or function, is not
-  counted for these two words, a string constant after it is;
-- the callers of `owner_balance_results` and `_frozen_results`, which return an empty list for a block payload.
+  `pop`, a bind parameter, message text); a string constant after a docstring is counted;
+- every attribute `.owners` and `.owner_results` (any context), keyword argument and class-level annotated field
+  (a Pydantic model, a dataclass) of these names, per file and function or class (`USES`);
+- the callers of `owner_balance_results` and `_frozen_results`, which return an empty list for a block payload,
+  by name, attribute or import alias, and any other reference to them (`CALLERS`).
 
-Not covered: migrations, the frontend, `SELECT *`-style reads that fetch all columns, and names built at run time.
+Not covered: docstrings (for the two words), bytes constants, migrations, the frontend, mail templates,
+`SELECT *`-style reads of all columns at once, a function reached by its name as a string, and names built at
+run time. Counts are per file (or per function), so removing one mention and adding another in the same place
+passes.
 """
 import ast
 import re
@@ -37,7 +42,7 @@ PLANS = {
     ('repositories/reserve_ledger_repo.py', 'hausgeld_shares', 'owners'): 1,
 }
 # These functions return an empty list for a block payload, silently: a new caller dispatches on the engine
-# version first. Per call site: the function called, the module and the function that calls it.
+# version first. Per reference: the function, the module and the function that calls it.
 CALLERS = {
     ('owner_balance_results', 'api/weg_settlements.py', '_run_out'): 1,  # answered only below BLOCKS_FROM
     ('owner_balance_results', 'services/weg_jahresabrechnung_pdf.py', 'build_weg_jahresabrechnung_html'): 1,  # F
@@ -68,9 +73,42 @@ MENTIONS = {
     ('services/organization_archive.py', 'owners'): 1,  # error message text, owners of a block unit
     ('services/special_levy_service.py', 'owners'): 1,  # error message text
 }
+# Attributes, keyword arguments and annotated class fields named like the result of a statement: the engine result
+# and its inputs, the snapshot writers, the response models. Per file, kind, function (class for a field) and name.
+USES = {
+    ('api/payments.py', 'field', 'UnitMietkontoOut', 'owners'): 1,  # rental account, no statement
+    ('api/payments.py', 'keyword', 'unit_statement', 'owners'): 1,  # rental account, no statement
+    ('api/payments.py', 'attribute', 'unit_statement', 'owners'): 1,  # rental account, no statement
+    ('api/weg_settlements.py', 'field', 'WegRunOut', 'owner_results'): 1,  # response model, see CALLERS
+    ('api/weg_settlements.py', 'keyword', '_run_out', 'owner_results'): 1,  # response model, see CALLERS
+    ('engine/snapshot.py', 'attribute', 'build_weg_snapshot_payload', 'owners'): 1,  # engine result into the snapshot
+    ('engine/snapshot.py', 'attribute', 'build_plan_snapshot_payload', 'owners'): 1,  # plan result into the snapshot
+    ('engine/types.py', 'field', 'WegBlockInput', 'owners'): 1,  # engine input
+    ('engine/types.py', 'field', 'WegResult', 'owners'): 1,  # engine result, legacy statements
+    ('engine/types.py', 'field', 'PlanResult', 'owners'): 1,  # economic plan result
+    ('engine/unit_account.py', 'field', 'UnitAccount', 'owners'): 1,  # rental account, no statement
+    ('engine/weg.py', 'keyword', 'compute_weg_jahresabrechnung', 'owners'): 1,  # engine result, legacy statements
+    ('engine/weg.py', 'attribute', '_block_results', 'owners'): 1,  # engine input
+    ('engine/weg.py', 'keyword', '_block_results', 'owners'): 1,  # engine result, legacy field left empty
+    ('engine/wirtschaftsplan.py', 'keyword', 'compute_wirtschaftsplan', 'owners'): 1,  # economic plan result
+    ('repositories/weg_payment_year_repo.py', 'keyword', 'frozen_block_owners', 'owners'): 1,  # flag of a row query
+    ('services/dunning_service.py', 'attribute', '_owners_changed', 'owners'): 1,  # rental account, no statement
+    ('services/dunning_service.py', 'attribute', '_require_database_owners', 'owners'): 1,  # rental account
+    ('services/economic_plan_service.py', 'attribute', '_write_lines', 'owners'): 1,  # economic plan result
+    ('services/payment_service.py', 'attribute', 'unit_account', 'owners'): 1,  # rental account, no statement
+    ('services/payment_service.py', 'attribute', 'unit_accounts', 'owners'): 1,  # rental account, no statement
+    ('services/weg_settlement_service.py', 'keyword', '_load_weg_input', 'owners'): 1,  # engine input
+    ('services/weg_settlement_service.py', 'attribute', '_write_weg_lines', 'owners'): 1,  # engine result, not frozen
+}
 WORD = re.compile(r'(?<![A-Za-z0-9_])owners(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])owner_results(?![A-Za-z0-9_])')
+RESULT_NAMES = ('owners', 'owner_results')
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 CALLED = ('owner_balance_results', '_frozen_results')
+COVERAGE = ('Covered: Python sources under backend/app/: subscripts, .get, attributes, keyword and field names, '
+            'string constants outside docstrings, callers including import aliases. Not covered: docstrings, bytes '
+            'constants, migrations, the frontend, mail templates, reads of all columns at once, names built at run '
+            'time; counts are per file or function, so removing one mention and adding another in the same place '
+            'passes.')
 
 
 def reads(node, function=''):
@@ -89,15 +127,40 @@ def reads(node, function=''):
         yield from reads(child, function)
 
 
-def calls(node, function=''):
-    if isinstance(node, FUNCTIONS):
-        function = node.name
-    if isinstance(node, ast.Call):
-        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, 'attr', None)
-        if name in CALLED:
-            yield name, function
+def uses(node, scope=''):
+    if isinstance(node, FUNCTIONS + (ast.ClassDef,)):
+        scope = node.name
+    if isinstance(node, ast.Attribute) and node.attr in RESULT_NAMES:
+        yield 'attribute', scope, node.attr
+    elif isinstance(node, ast.keyword) and node.arg in RESULT_NAMES:
+        yield 'keyword', scope, node.arg
+    elif isinstance(node, ast.ClassDef):
+        yield from (('field', node.name, stmt.target.id) for stmt in node.body
+                    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id in RESULT_NAMES)
     for child in ast.iter_child_nodes(node):
-        yield from calls(child, function)
+        yield from uses(child, scope)
+
+
+def callers(tree):
+    """Every reference to a called function: by name, by import alias or as an attribute of any object."""
+    bound = {name: name for name in CALLED}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            bound.update({alias.asname: alias.name for alias in node.names if alias.name in CALLED and alias.asname})
+    found = []
+
+    def visit(node, function=''):
+        if isinstance(node, FUNCTIONS):
+            function = node.name
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in bound:
+            found.append((bound[node.id], function))
+        elif isinstance(node, ast.Attribute) and node.attr in CALLED:
+            found.append((node.attr, function))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree)
+    return found
 
 
 def docstrings(tree):
@@ -137,19 +200,27 @@ def test_statement_owner_mentions_are_pinned():
         found.update({(str(path.relative_to(APP)), key): n for key, n in mentions(path.read_text()).items()})
     assert not (diff := changed(found, MENTIONS)), (
         'A new or changed mention of the statement owner key or address (per file and word): the reader must '
-        'dispatch on the engine version (legacy owner address vs. block address) before the pin is raised. Covered: '
-        'Python sources under backend/app/, the column name in the source text and the whole words owners and '
-        'owner_results in any string constant that is not a docstring; not covered: migrations, the frontend, '
-        '`SELECT *`-style reads of all columns, names built at run time. ' + '; '.join(diff))
+        'dispatch on the engine version (legacy owner address vs. block address) before the pin is raised. '
+        + COVERAGE + ' ' + '; '.join(diff))
+
+
+def test_statement_owner_attributes_and_fields_are_pinned():
+    found = Counter()
+    for path in APP.rglob('*.py'):
+        found.update((str(path.relative_to(APP)), *use) for use in uses(ast.parse(path.read_text())))
+    assert not (diff := changed(found, USES)), (
+        'A new or changed attribute, keyword argument or field named owners or owner_results (per file, kind, '
+        'function or class, name): a block statement has no result.owners, so the reader must dispatch on the '
+        'engine version before the pin is raised. ' + COVERAGE + ' ' + '; '.join(diff))
 
 
 def test_callers_of_the_empty_on_blocks_readers_are_pinned():
     found = Counter()
     for path in APP.rglob('*.py'):
-        found.update((name, str(path.relative_to(APP)), fn) for name, fn in calls(ast.parse(path.read_text())))
+        found.update((name, str(path.relative_to(APP)), fn) for name, fn in callers(ast.parse(path.read_text())))
     assert not (diff := changed(found, CALLERS)), (
         'A new or changed caller of a function that returns an empty list for a block payload (function / module / '
-        'caller): it must dispatch on the engine version before the pin is raised: ' + '; '.join(diff))
+        'caller): it must dispatch on the engine version before the pin is raised. ' + COVERAGE + ' ' + '; '.join(diff))
 
 
 @pytest.mark.parametrize('probe, expected', [
@@ -177,3 +248,31 @@ def test_callers_of_the_empty_on_blocks_readers_are_pinned():
 ])
 def test_mentions_see_every_form(probe, expected):
     assert mentions(probe) == Counter(expected)
+
+
+@pytest.mark.parametrize('probe, expected', [
+    ('def read(result):\n    return [o.owner_profile_id for o in result.owners]\n', [('attribute', 'read', 'owners')]),
+    ('def read(out):\n    return out.owner_results\n', [('attribute', 'read', 'owner_results')]),
+    ('class Frozen(BaseModel):\n    owners: list[Owner]\n    other: int\n'
+     'def read(payload):\n    return Frozen.model_validate(payload["result"]).owners\n',
+     [('field', 'Frozen', 'owners'), ('attribute', 'read', 'owners')]),
+    ('def build(rows):\n    return Out(owner_results=rows, id=1)\n', [('keyword', 'build', 'owner_results')]),
+    ('def read(owners):\n    owners = []\n    return owners\n', []),
+])
+def test_uses_see_attributes_keywords_and_fields(probe, expected):
+    assert Counter(uses(ast.parse(probe))) == Counter(expected)
+
+
+@pytest.mark.parametrize('probe, expected', [
+    ('from x import owner_balance_results\ndef read(run):\n    return owner_balance_results(run)\n',
+     [('owner_balance_results', 'read')]),
+    ('from x import owner_balance_results as balances\ndef read(run):\n    return balances(run.snapshot_payload)\n',
+     [('owner_balance_results', 'read')]),
+    ('import app.services.weg_owner_balance as m\ndef read(run):\n    return m.owner_balance_results(run)\n',
+     [('owner_balance_results', 'read')]),
+    ('from x import _frozen_results as frozen\ndef read(p):\n    return list(map(frozen, p))\n',
+     [('_frozen_results', 'read')]),
+    ('from x import block_balance_results as balances\ndef read(run):\n    return balances(run)\n', []),
+])
+def test_callers_see_aliases(probe, expected):
+    assert Counter(callers(ast.parse(probe))) == Counter(expected)
