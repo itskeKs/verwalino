@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from collections import OrderedDict, defaultdict, deque
 from collections.abc import Collection, Mapping, Sequence
+from functools import total_ordering
 from heapq import heappop, heappush
 from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -110,6 +111,7 @@ class UnitCredit:
 class _UnitPaymentInput(PaymentInput):
     floating: bool = False
     group: frozenset[uuid.UUID] | None = None
+    group_day: date | None = None
     rank: int | None = None
     booked_type: str | None = None
     claim_due_date: date | None = None
@@ -495,22 +497,66 @@ def owes_claim(debtors: Collection[uuid.UUID] | None, payer: uuid.UUID) -> bool:
     return debtors is not None and payer in debtors
 
 
-def _group_of_payer(holdings: Sequence[OwnerPeriodInput], payer: uuid.UUID, day: date) -> frozenset[uuid.UUID]:
-    """The group the payer belonged to on `day`, else on the last day he held the unit before it, else on the first day he
-    holds it after it; a payer who never held it is a group of his own."""
-    here = _holders(holdings, day)
-    if payer in here:
-        return here
+@total_ordering
+@dataclass(frozen=True)
+class Block:
+    unit_id: uuid.UUID
+    since: date
+
+    def __lt__(self, other: Block) -> bool:
+        return (str(self.unit_id), self.since) < (str(other.unit_id), other.since)
+
+
+def block_of(history: Sequence[OwnerPeriodInput], unit_id: uuid.UUID, day: date) -> Block | None:
+    if not holders_on(history, day):
+        return None
+    since = owner_change_day(history, day)
+    assert since is not None
+    return Block(unit_id, since)
+
+
+def _day_of_payer(holdings: Sequence[OwnerPeriodInput], payer: uuid.UUID, day: date) -> date | None:
+    """The payer's holding day, preferring the last past day over the first future day."""
+    if payer in _holders(holdings, day):
+        return day
     mine = [h for h in holdings if h.owner_profile_id == payer]
     ended = [h.valid_to for h in mine if h.valid_to is not None and h.valid_to < day]
     if ended:
-        return _holders(holdings, max(ended))
+        return max(ended)
     started = [h.valid_from for h in mine if h.valid_from > day]
-    return _holders(holdings, min(started)) if started else frozenset({payer})
+    return min(started, default=None)
 
 
 def _due(charge: ExpectedCharge) -> date:
     return charge.due_date or date(charge.period_year, charge.period_month or 1, 1)
+
+
+CreditKey = tuple[int | None, int | None, str]
+ClaimDays = Mapping[tuple[CreditKey, uuid.UUID, date | None], date]
+
+
+def claim_days(history: Sequence[OwnerPeriodInput], claims: Sequence[ExpectedCharge]) -> ClaimDays:
+    """Index both exact and earliest month-only matches by debtor."""
+    days = {}
+    for charge in claims:
+        due = _due(charge)
+        key = charge.period_year, charge.period_month, charge.payment_type
+        for debtor in holders_on(history, due):
+            days[key, debtor, due] = due
+            month = key, debtor, None
+            days[month] = min(days.get(month, due), due)
+    return days
+
+
+def credit_day(history: Sequence[OwnerPeriodInput], claim_days: ClaimDays, key: CreditKey,
+               due: date | None, payer: uuid.UUID, value_date: date, group_day: date | None = None) -> date | None:
+    return group_day or claim_days.get((key, payer, due)) or _day_of_payer(history, payer, value_date)
+
+
+def credit_block(history: Sequence[OwnerPeriodInput], unit_id: uuid.UUID, claim_days: ClaimDays, key: CreditKey,
+                 due: date | None, payer: uuid.UUID, value_date: date, group_day: date | None = None) -> Block | None:
+    day = credit_day(history, claim_days, key, due, payer, value_date, group_day)
+    return block_of(history, unit_id, day) if day else None
 
 
 def unit_account(
@@ -532,25 +578,18 @@ def unit_account(
     items then carry the dated payment changes that the interest of a dunning notice is computed from (#1127).
     """
     groups: dict[frozenset[uuid.UUID] | None, tuple[list[ExpectedCharge], list[PaymentInput]]] = {}
-    # Index both exact and month-only matches so each credit need not scan every charge.
-    by_debtor = {}
+    days = claim_days(holdings, charges)
     for charge in sorted(charges, key=_due):
-        due = _due(charge)
-        debtors = _holders(holdings, due) or None
+        debtors = holders_on(holdings, _due(charge)) or None
         groups.setdefault(debtors, ([], []))[0].append(charge)
-        key = (charge.period_year, charge.period_month, charge.payment_type)
-        for debtor in debtors or ():
-            by_debtor[key, debtor, due] = debtors
-            by_debtor.setdefault((key, debtor, None), debtors)
 
     for credit in credits:
         key = (credit.period_year, credit.period_month, credit.payment_type)
         due = credit.claim_due_date if isinstance(credit, _UnitPaymentInput) else None
         group = credit.group if isinstance(credit, _UnitPaymentInput) else None
         if group is None:
-            group = by_debtor.get((key, credit.owner_profile_id, due))
-        if group is None:
-            group = _group_of_payer(holdings, credit.owner_profile_id, credit.value_date)
+            day = credit_day(holdings, days, key, due, credit.owner_profile_id, credit.value_date)
+            group = holders_on(holdings, day) if day else frozenset({credit.owner_profile_id})
         groups.setdefault(group, ([], []))[1].append(credit)
 
     entries: list[UnitItem] = []
@@ -620,6 +659,7 @@ class _Target:
     claim: LevyClaim | None = None
     due: date | None = None
     group: frozenset[uuid.UUID] | None = None
+    group_day: date | None = None
     refund: uuid.UUID | None = None
 
 
@@ -654,7 +694,7 @@ def _placement(account, shares, refunds, unit):
         assigned = min(surplus[group, kind], refund.amount)
         surplus[group, kind] -= assigned
         needed = refund.amount - assigned
-        target = _Target(kind, group=group, refund=refund.payment_id)
+        target = _Target(kind, group=group, group_day=refund.group_day, refund=refund.payment_id)
         for queues in (local_free[group], free, local_used[group], used):
             if not needed:
                 break
@@ -667,7 +707,7 @@ def _placement(account, shares, refunds, unit):
         targets = placement[c.payment_id]
         for part in allocate(walk, c, c.amount - sum(targets.values(), ZERO)):
             target = (_Target(part.claim_type, part.claim, part.claim_due_date) if part.claim
-                      else _Target(c.booked_type, group=c.group))
+                      else _Target(c.booked_type, group=c.group, group_day=c.group_day))
             targets[target] += part.amount
     return placement
 
@@ -742,7 +782,9 @@ def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedC
         return credits
 
     def grouped(c):
-        return replace(c, group=_group_of_payer(holdings, c.owner_profile_id, c.value_date))
+        day = _day_of_payer(holdings, c.owner_profile_id, c.value_date)
+        group = holders_on(holdings, day) if day else frozenset({c.owner_profile_id})
+        return replace(c, group=group, group_day=day)
 
     def order(c):
         return c.value_date, c.rank or 0
@@ -771,6 +813,7 @@ def settle_unit(credits: Sequence[_UnitPaymentInput], claims: Sequence[ExpectedC
         for when, amount in history:
             if amount:
                 result.append(replace(by_id[pid], payment_type=target.kind, period_year=year, period_month=month,
-                                      group=target.group, claim_due_date=target.due, value_date=when,
+                                      group=target.group, group_day=target.group_day,
+                                      claim_due_date=target.due, value_date=when,
                                       amount=abs(amount), direction="IN" if amount > ZERO else "OUT"))
     return result

@@ -64,6 +64,7 @@ LEVY_PAYMENTS_FROM = (4, 10, 0)
 # The first engine that freezes the payment record (#1062) and the first that places movements by it (#1118).
 RECORD_FROM = (4, 18, 0)
 PLACED_FROM = (4, 19, 0)
+BLOCKS_FROM = (4, 20, 0)
 
 R1, R6, R7 = "weg_older_statement_correction_required", "weg_previous_year_payments_mismatch", "weg_previous_year_payments_unknown"
 LEVY_WITHOUT_BLOCK = "levy"
@@ -87,6 +88,14 @@ def engine_version(text: str | None) -> tuple[int, ...] | None:
     except ValueError:
         return None
     return parts + (0,) * (3 - len(parts))
+
+
+def at_least(text: str | None, floor: tuple[int, ...]) -> bool:
+    version = engine_version(text)
+    if version is None:
+        return False
+    width = max(len(version), len(floor))
+    return version + (0,) * (width - len(version)) >= floor + (0,) * (width - len(floor))
 
 
 class RecordRefusal(Exception):
