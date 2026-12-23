@@ -1276,7 +1276,12 @@ class PaymentService:
                 except UnitOwnersUnknown as error:
                     raise HTTPException(422, {'code': 'weg_unit_owners_unknown', 'message':
                         f'Für Einheit {self._unit_numbers[unit]} sind die Eigentümer am {error.day:%d.%m.%Y} nicht bekannt.'}) from None
-        basis = await self._property_credits(property_id, sphere, plan)
+        try:
+            basis = await self._property_credits(property_id, sphere, plan)
+        except HTTPException as error:
+            if error.status_code == 409 and isinstance(error.detail, dict) and error.detail.get('code') == 'hausgeld_plan_ambiguous':
+                raise HTTPException(422, error.detail) from error
+            raise
         claims = {unit: list(rows) for unit, rows in basis.claims.items()}
         missing = set()
         for pid, shares in basis.credits.items():
@@ -1291,9 +1296,10 @@ class PaymentService:
             needed = {}
             for unit, year, month in sorted(missing):
                 covering, _ = self._covering(plans, (year, month), plan)
-                if len(covering) > 1:
-                    raise _ambiguous_plan_error()
-                if covering:
+                # A competing claim already reached by the allocation would
+                # have refused in _property_credits; a named booked month can
+                # still stay with its payer when neither plan is preferred.
+                if len(covering) == 1:
                     source = covering[0]
                     needed.setdefault((source.id, unit), (source, set()))[1].add((year, month))
             for (_, unit), (source, months) in needed.items():
