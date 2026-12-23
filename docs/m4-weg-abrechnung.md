@@ -2802,7 +2802,7 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
     unreversed payouts that name the Kostenbeleg or that a finalized statement links. Z counts only while it does
     not exceed the larger of G and the gross amount of the item the adjustment names; a larger Z counts as zero.
 
-  A payout that was booked on the room an adjustment freed does not raise Z: a finalized statement holds an
+  A Z above that amount is no room. Example: a finalized statement holds an
   Entnahmekorrektur of 600,00 € on a Kostenbeleg of 1.000,00 €, its correction draft adds +600,00 € and a payout of
   900,00 € is booked. Taking back the +600,00 € would give 1.500,00 €; Z would be 1.500,00 €, above 1.000,00 €, so
   it counts as zero and the take-back fails with „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses
