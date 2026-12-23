@@ -48,6 +48,28 @@ See docs/operations/organization-export.md in the matching application release.
 """
 
 
+def settlement_block_references(row):
+    """The identities of frozen WEG statement blocks have no relational FK to every owner."""
+    if row.get('status') != 'finalized' or row.get('run_type') != 'WEG_JAHRESABRECHNUNG':
+        return
+    payload = row.get('snapshot_payload')
+    result = payload.get('result') if isinstance(payload, dict) else None
+    if not isinstance(result, dict) or 'blocks' not in result:
+        return
+    blocks = result['blocks']
+    if not isinstance(blocks, list):
+        raise ValueError('Invalid frozen statement blocks')
+    for block in blocks:
+        if not isinstance(block, dict) or not isinstance(block.get('unit_id'), str):
+            raise ValueError('Invalid frozen statement block unit')
+        owners = block.get('owner_profile_ids')
+        if not isinstance(owners, list) or not owners or any(not isinstance(owner, str) for owner in owners):
+            raise ValueError('Invalid frozen statement block owners')
+        yield 'unit', block['unit_id']
+        for owner in owners:
+            yield 'owner_profile', owner
+
+
 def _json_default(value):
     if isinstance(value, (UUID, Decimal)):
         return str(value)

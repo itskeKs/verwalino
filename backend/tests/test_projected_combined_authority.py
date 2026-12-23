@@ -159,7 +159,7 @@ async def test_projection_private_acl_closed_dependencies_and_exact_roundtrip(mi
         assert 'app.current_user_id' not in body and 'public.property_source_security_mode(' not in body
         calls = set(re.findall(r'public\.([a-z_]+)\(',body))
         assert not calls & (migration.EXPECTED.keys() | migration.PROPERTY.keys() | {'scope_actor_role'})
-        assert calls - {n+'_at_mode' for n in migration.EXPECTED.keys() | migration.PROPERTY.keys()} <= {'property_source_actor_role','financial_scope_id','scoped_effects_enabled'}
+        assert calls - {n+'_at_mode' for n in migration.EXPECTED.keys() | migration.PROPERTY.keys()} <= {'property_source_actor_role','financial_scope_id','scoped_effects_enabled','settlement_run_owner_ids'}
     with pytest.raises(DBAPIError,match='permission denied'):
         await read_value("SELECT person_source_access_at_mode(:org,:person,'read',:clerk,'PREPARATION')",ids,actor_key='actor')
     engine = create_engine(MIGRATOR_SYNC_URL)
@@ -169,12 +169,16 @@ async def test_projection_private_acl_closed_dependencies_and_exact_roundtrip(mi
                 return {name:db.execute(text('SELECT oid,proowner,proacl::text,provolatile,prosecdef,proconfig FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)'),{'signature':signature}).one()
                     for name,(signature,_) in migration.EXPECTED.items()}
             before = identities()
+            block = importlib.import_module('migrations.versions.0251_settlement_line_unit')
+            sig, old, new = next(patch for patch in block.PATCHES if 'property_financial_contact_access_at_mode' in patch[0])
+            db.execute(text(block._replace(block._definition(sig), new, old)))
             migration.downgrade()
             assert identities() == before
             for signature,digest in migration.EXPECTED.values():
                 body = db.scalar(text('SELECT prosrc FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)'),{'signature':signature})
                 assert hashlib.sha256(body.encode()).hexdigest() == digest
             migration.upgrade()
+            db.execute(text(block._replace(block._definition(sig), old, new)))
             assert identities() == before
     finally:
         engine.dispose()

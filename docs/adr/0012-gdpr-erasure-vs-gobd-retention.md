@@ -51,6 +51,8 @@ An issued notice for a unit (`dunning_notice.unit_id`, #1127) names no single ow
 
 > **[§18/domain]** The **exact scope** of this list (e.g., whether a *booked* `payment` binds on its own as a booking voucher, whether `cost_entry` already binds without an attached voucher) must be confirmed by domain experts (tax advisor/DSB). The list chosen here is conservatively broad: when in doubt, **rather bind (restrict) than anonymize**, because an accidental anonymization of a retention-bound reference is the more serious error (it violates the retention irreversibly).
 
+Revision 0251 (#1128 E1) prepares WEG statement lines addressed to a unit and the starting day of its owner group. Each owner named in `snapshot_payload.result.blocks[].owner_profile_ids` of a finalized WEG statement has a `FINALIZED_OWNERSHIP` binding, even if the ownership history is corrected later. The person's deadline follows the run and its own block lines, including a later evidence date. The organization plan keeps the owner profiles as long as the statement requires them. Frozen names need no legacy ownership-history fallback. Existing owner-addressed lines keep their retention rules.
+
 ### 2. Relevant `retention_until`
 
 The `retention_until` relevant for the person is the **maximum** of the `retention_until` values of all bound vouchers. Where the bound record itself carries no `retention_until` field (`settlement_run`, `dunning_notice`), it is derived **provisionally**:
