@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import scenarios
 
-from tests.bdd.steps.browser_design_audit import AUDIT, check_page, foundation_screen, foundation_viewport  # noqa: F401
+from tests.bdd.steps.browser_design_audit import AUDIT
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.feature"))
 

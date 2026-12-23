@@ -253,6 +253,7 @@ from tests.bdd.steps.password import *  # noqa: E402,F401,F403
 from tests.bdd.steps.sign_out import *  # noqa: E402,F401,F403
 from tests.bdd.steps.second_factor import *  # noqa: E402,F401,F403
 from tests.bdd.steps.personal_design import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_design_audit import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_personal_design import *  # noqa: E402,F401,F403
 from tests.bdd.steps.bank_import import *  # noqa: E402,F401,F403
 from tests.bdd.steps.reports import *  # noqa: E402,F401,F403

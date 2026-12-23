@@ -1,6 +1,6 @@
 Feature: Personal design
-  Every signed-in user chooses the appearance of their own account.
-  The saved choice survives signing out without changing a colleague's appearance.
+  Every signed-in user can still save their own design preference.
+  The saved choice survives signing out while both choices share one appearance.
 
   Scenario: A saved personal design survives signing in again
     Given a user who is signed in
@@ -31,11 +31,3 @@ Feature: Personal design
     Then Klar is saved and applied
     When the user selects Warm and the save request fails on a desktop screen
     Then the save failure is announced at the save action and Klar remains active
-
-  @browser
-  Scenario: The design table screenshots come from synthetic records
-    Given a synthetic property for the design table
-    When the main screens are captured in both designs at 1280 and 360 pixels
-    Then every captured screen fits its viewport
-    When the Warm navigation bar is measured at its narrowest width on a page other than Heute
-    Then the bar is one line and nothing grows sideways
