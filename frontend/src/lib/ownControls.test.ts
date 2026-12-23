@@ -16,10 +16,14 @@ it("keeps file selection, suggestions and choice sizing in shared controls", () 
           .map(attr => [attr.name.getText(source), attr.initializer?.getText(source) ?? ""]));
         const type = props.get("type")?.replace(/[{}"'\x60\s]/g, "");
         const choice = type === "checkbox" || type === "radio";
+        let ancestor: ts.Node | undefined = node.parent;
+        while (ancestor && !(ts.isJsxElement(ancestor) && ancestor.openingElement.tagName.getText(source) === "label")) {
+          ancestor = ancestor.parent;
+        }
         const sized = /(?:^|[\s"'\x60:])!?(?:(?:min-|max-)?[wh]-|size-|shrink-|m[trblxy]?-)/.test(props.get("className") ?? "")
           || /width|height|size|margin|flexShrink/i.test(props.get("style") ?? "")
           || props.has("width") || props.has("height");
-        if (node.tagName.getText(source) === "datalist" || (choice && sized)
+        if (node.tagName.getText(source) === "datalist" || (choice && (sized || !ancestor))
           || (type === "file" && path !== "../components/ui/file-field.tsx")) {
           violations.push(path + ":" + (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1));
         }

@@ -26,3 +26,9 @@ it("clears the visible filename when the upload resets the input", async () => {
   fireEvent.input(input);
   expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
 });
+
+it("reads the selection after a consumer clears a refused file", async () => {
+  render(<FileField caption="Beleg" onChange={event => { event.currentTarget.value = ""; }} />);
+  await userEvent.upload(screen.getByLabelText("Beleg"), new File(["x"], "wrong.txt"));
+  expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
+});

@@ -24,8 +24,12 @@ function refusal(field: Field) {
   if (state.tooLong) return `Bitte höchstens ${field.maxLength} Zeichen eingeben.`;
   if (state.patternMismatch) return "Bitte das verlangte Format einhalten.";
   if (field instanceof HTMLInputElement) {
-    if (state.rangeUnderflow) return `Bitte einen Wert ab ${field.min} eingeben.`;
-    if (state.rangeOverflow) return `Bitte einen Wert bis ${field.max} eingeben.`;
+    const numeric = (value: string) => value.replace(".", ",");
+    if (state.rangeUnderflow) return `Bitte einen Wert ab ${numeric(field.min)} eingeben.`;
+    if (state.rangeOverflow) return `Bitte einen Wert bis ${numeric(field.max)} eingeben.`;
+    if (state.stepMismatch && field.type === "number" && field.step && field.step !== "any") {
+      return `Bitte einen gültigen Wert in Schritten von ${numeric(field.step)} eingeben.`;
+    }
   }
   return "Bitte einen gültigen Wert eingeben.";
 }
@@ -35,7 +39,6 @@ export function installValidation() {
   live.className = "sr-only";
   live.setAttribute("role", "alert");
   live.id = "field-refusal";
-  document.body.append(live);
   let current: Field | undefined;
   let caption: HTMLElement | undefined;
 
@@ -48,6 +51,7 @@ export function installValidation() {
     }
     if (caption) delete caption.dataset.fieldError;
     caption = undefined;
+    live.remove();
     live.textContent = "";
   }
 
@@ -65,6 +69,7 @@ export function installValidation() {
     field.setAttribute("aria-errormessage", live.id);
     caption = field.closest<HTMLElement>("label, .ui-file, .public-auth-field") ?? field.parentElement!;
     caption.dataset.fieldError = message;
+    document.body.append(live);
     live.textContent = message;
     field.focus();
   }
@@ -82,7 +87,6 @@ export function installValidation() {
     document.removeEventListener("change", edited, true);
     document.removeEventListener("reset", edited, true);
     clear();
-    live.remove();
   };
 }
 

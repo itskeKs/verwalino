@@ -170,11 +170,11 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Draw the real file input focus on its visible button.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
-  '../index.css | :where(label):has(> :is([type="checkbox"], [type="radio"]):focus-visible),\n:where(main details > summary):focus-visible': {
+  '../index.css | :where(label):has(:is([type="checkbox"], [type="radio"]):focus-visible),\n:where(main details > summary):focus-visible': {
     reason: 'Show focus inside the entire choice or disclosure row.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
-  '../index.css | label > :is([type="checkbox"], [type="radio"]):focus-visible': {
+  '../index.css | label :is([type="checkbox"], [type="radio"]):focus-visible': {
     reason: 'The label already draws the focus ring for this input.',
     declarations: { outline: 'none' },
   },
@@ -387,7 +387,7 @@ it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'
 const sharedWrapperRules = new Set([
   // Zero-specificity defaults for whole rows, below the caption classes.
   ':where(form, fieldset)',
-  ':where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date)))',
+  ':where(form, fieldset, dialog, [role="dialog"], :has(> .ui-file-field), :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date)))',
   ':where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))',
   // This grid spaces the two fields. Each child label owns its caption spacing.
   '.declaration-document-main',

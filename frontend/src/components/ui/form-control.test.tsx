@@ -5,6 +5,7 @@ import { installValidation } from "./form-control";
 it("cancels every bubble and keeps the first refusal across React renders until edited", () => {
   const remove = installValidation();
   try {
+    expect(screen.queryByRole("alert")).toBeNull();
     const form = (busy: boolean) => <form aria-busy={busy}><label>Titel<input required /></label><textarea required /></form>;
     const view = render(form(false));
     const [first, second] = screen.getAllByRole("textbox");
@@ -17,6 +18,7 @@ it("cancels every bubble and keeps the first refusal across React renders until 
     expect(screen.getByRole("alert")).toHaveTextContent("Bitte füllen Sie dieses Feld aus.");
     fireEvent.input(first, { target: { value: "A" } });
     expect(first).not.toHaveAttribute("data-refusal");
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.invalid(second);
     expect(second).toHaveFocus();
   } finally { remove(); }
@@ -62,5 +64,15 @@ it.each([
     fireEvent.invalid(field);
     expect(field.dataset.refusal).toBe(message);
     expect(field.parentElement).toHaveAttribute("data-field-error", message);
+  } finally { remove(); }
+});
+
+it.each([["0", "ab 0,01"], ["2", "bis 1,99"], ["0.015", "0,01"]])("formats numeric limits and steps for %s", (value, message) => {
+  const remove = installValidation();
+  try {
+    render(<input type="number" min="0.01" max="1.99" step="0.01" defaultValue={value} />);
+    const field = screen.getByRole<HTMLInputElement>("spinbutton");
+    expect(field.reportValidity()).toBe(false);
+    expect(field.dataset.refusal).toContain(message);
   } finally { remove(); }
 });

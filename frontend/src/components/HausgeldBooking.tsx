@@ -252,8 +252,8 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                         return (
                           <tr key={key}>
                             <td>
-                              <input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft || unknown}
-                                onChange={e => update(key, { selected: e.target.checked })} />
+                              <label className="choice-cell"><input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft || unknown}
+                                onChange={e => update(key, { selected: e.target.checked })} /></label>
                             </td>
                             <td>
                               <div>{label}</div>

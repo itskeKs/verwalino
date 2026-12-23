@@ -1078,12 +1078,14 @@ indicators remain visible without horizontal page scrolling.
 ### Choices, disclosures and field feedback (#1508)
 
 A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
-control. Long captions wrap beside the control. A checkbox shows a tick when
+control. In payment reconciliation and Hausgeld booking the label fills the
+entire table cell. The design selector puts focus on the whole theme card.
+Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
 draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
 destructive inset line. Main-content summaries have the same minimum height and
-interaction surfaces. Their trailing chevron turns up on opening. Navigation
+interaction surfaces. The chevron mirrors the text inset and turns up on opening. Navigation
 keeps its own disclosure icons.
 
 Number inputs keep their numeric constraints and keyboard behavior without spin
@@ -1098,18 +1100,22 @@ Otherwise they retain their row height and scroll internally. Neither mode has a
 
 The document captures invalid events, cancels browser bubbles and focuses the
 first invalid field. A German message at the field is announced through one
-alert region. Editing the field clears its refusal. Select and calendar carriers
+alert region present only during a refusal. Editing the field removes it. Select and calendar carriers
 keep their own feedback, as do forms with `noValidate`. Missing values show
 „Bitte füllen Sie dieses Feld aus.“, malformed email addresses show „Bitte geben
 Sie eine gültige E-Mail-Adresse ein.“ and nonnumeric input shows „Bitte eine Zahl
-eingeben.“ Length and range messages include the relevant limit. Pattern and step
-refusals read „Bitte das verlangte Format einhalten.“ and „Bitte einen gültigen Wert eingeben.“
+eingeben.“ Length and range messages include the relevant limit. Numeric bounds and
+explicit steps use decimal commas, e.g. „Bitte einen gültigen Wert in Schritten von 0,01 eingeben.“
+Patterns use „Bitte das verlangte Format einhalten.“ Other invalid values use „Bitte einen gültigen Wert eingeben.“
 
 | Synthetic control state | 1280 px | 360 px |
 |---|---|---|
 | „Mahneinstellungen“ and the focused interest checkbox | [Desktop](docs/assets/design/own-controls/checked-1280.png) | [Phone](docs/assets/design/own-controls/checked-360.png) |
 | „Meine ausgehenden Freigaben“ | [Desktop](docs/assets/design/own-controls/radio-selected-1280.png) | [Phone](docs/assets/design/own-controls/radio-selected-360.png) |
 | Bank filter beside the property selector | [Desktop](docs/assets/design/own-controls/accounts-1280.png) | [Phone](docs/assets/design/own-controls/accounts-360.png) |
+| Disclosure inset | [Desktop](docs/assets/design/own-controls/disclosure-1280.png) | [Phone](docs/assets/design/own-controls/disclosure-360.png) |
+| Focus on the selected theme | [Desktop](docs/assets/design/own-controls/theme-focus-1280.png) | [Phone](docs/assets/design/own-controls/theme-focus-360.png) |
+| „Dokumente“ in the inbox | [Desktop](docs/assets/design/own-controls/inbox-1280.png) | [Phone](docs/assets/design/own-controls/inbox-360.png) |
 | „Kontoauszug“ with a file | [Desktop](docs/assets/design/own-controls/selected-1280.png) | [Phone](docs/assets/design/own-controls/selected-360.png) |
 | Expanded meeting text | [Desktop](docs/assets/design/own-controls/grown-1280.png) | [Phone](docs/assets/design/own-controls/grown-360.png) |
 | „Baujahr“ below its minimum | [Desktop](docs/assets/design/own-controls/number-0-1280.png) | [Phone](docs/assets/design/own-controls/number-0-360.png) |
@@ -2316,7 +2322,11 @@ imports and on a design token nothing reads.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
   button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
-  such as „3 Dateien ausgewählt“. The system chooser still opens on activation. Examples include `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
+  such as „3 Dateien ausgewählt“. The status follows the input after the selection
+  handler runs, including when a draft takes the files and clears the chooser.
+  Captions follow field spacing with at least 8 px above a stacked upload.
+  The declaration chooser has one clickable legend, „PDF-Dateien auswählen“.
+  The inbox labels its multi-file chooser „Dokumente“. The system chooser still opens on activation. Examples include `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
   preview table and row errors), the mandate upload in `MandateDetailPage.tsx`. These forms have no drag
   and drop or progress bar; controls are disabled while requests run. CSV import and attachments report
   outcomes in `role="status"` lines. `DeclarationImportPage.tsx` shows the form for a draft only; a started

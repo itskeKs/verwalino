@@ -50,9 +50,9 @@ function PaymentReview({ scopeId }: { scopeId: string }) {
       <div className="paged-table"><table className="data-table"><thead><tr><th>Auswahl</th><th>Konto / Datum</th><th>Betrag</th><th>Prüfung</th></tr></thead><tbody>
         {page.items.map(item => {
           const checked = selected.some(row => row.id === item.id);
-          return <tr key={item.id}><td><input type="checkbox" aria-label={`Zahlung ${item.bank_label} ${item.value_date} auswählen`}
+          return <tr key={item.id}><td><label className="choice-cell"><input type="checkbox" aria-label={`Zahlung ${item.bank_label} ${item.value_date} auswählen`}
             checked={checked} disabled={item.proof_status !== "proven" || !item.source_digest || (!checked && selected.length >= 200)}
-            onChange={e => { setResult(null); setSelected(e.target.checked ? [...selected, item] : selected.filter(row => row.id !== item.id)); }} /></td>
+            onChange={e => { setResult(null); setSelected(e.target.checked ? [...selected, item] : selected.filter(row => row.id !== item.id)); }} /></label></td>
             <td>{item.bank_label}<br />{formatDate(item.value_date)}</td><td>{item.direction === "OUT" ? "−" : "+"}{formatMoney(centsFromDecimal(item.amount))}</td>
             <td>{item.proof_status === "proven" ? "Durch Konto belegt" : blockers[item.blocker ?? ""] ?? "Einzelprüfung erforderlich"}</td></tr>;
         })}

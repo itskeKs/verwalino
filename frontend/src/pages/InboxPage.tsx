@@ -62,7 +62,7 @@ function NewIntake() {
     <h2>Dateien einreichen</h2>
     <p>Bis zu 100 Dateien, jeweils höchstens {formatUploadLimit(maxUploadBytes)}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.</p>
     <fieldset disabled={busy || submitted} className="min-w-0 space-y-3">
-      <FileField caption="Dateien auswählen" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
+      <FileField caption="Dokumente" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />
       {scope && <p>{scope.label}</p>}

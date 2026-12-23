@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { chooseOption } from "../test/select";
 import { api } from "../api/client";
 import { formatUploadLimit, MAX_UPLOAD_BYTES } from "../lib/uploads";
@@ -310,6 +311,23 @@ describe("Teilungserklärung upload wizard", () => {
       mode: "EXISTING_PROPERTY",
       target_property_id: "property-42",
     });
+  });
+
+  it("labels the PDF chooser once and clears the status after rejecting or staging files", async () => {
+    vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(pendingImport());
+    vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([]);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+    const input = await screen.findByLabelText<HTMLInputElement>("PDF-Dateien auswählen");
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(screen.getAllByText("PDF-Dateien auswählen")).toHaveLength(1);
+    const user = userEvent.setup({ applyAccept: false });
+    await user.upload(input, new File(["text"], "notiz.txt", { type: "text/plain" }));
+    expect(await screen.findByText(/nur PDF-Dateien/i)).toBeVisible();
+    expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
+    await user.upload(input, new File(["%PDF"], "Beleg.pdf", { type: "application/pdf" }));
+    expect(screen.getByDisplayValue("Beleg.pdf")).toBeVisible();
+    expect(input.files).toHaveLength(0);
+    expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
   });
 
   it("rejects non-PDFs and too-large files before upload", async () => {

@@ -15,9 +15,9 @@ export const FileField = forwardRef<HTMLInputElement, FileProps>(function FileFi
         aria-describedby={[describedBy, status].filter(Boolean).join(" ")}
         onInput={event => { if (!event.currentTarget.files?.length) setSelection(""); }}
         onChange={event => {
+          onChange?.(event);
           const files = event.currentTarget.files;
           setSelection(files && files.length > 1 ? `${files.length} Dateien ausgewählt` : files?.[0]?.name ?? "");
-          onChange?.(event);
         }} />
       <span className="btn" aria-hidden="true">{multiple ? "Dateien auswählen" : "Datei auswählen"}</span>
     </span>
