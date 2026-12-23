@@ -15,7 +15,7 @@ from app.engine.payment_blocks import Planned
 from app.engine.payment_placement import BLOCKS_FROM, PLACED_FROM, RecordRefusal, at_least, engine_version
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
-    SPLIT_RESERVE, Booked, money, planned_reserve_per_owner,
+    SPLIT_RESERVE, Booked, chain_listed, money, planned_reserve_per_owner,
     hausgeld_paid_month, record_ledger, reserve_totals, standing_opening, unit_reserve_part,
 )
 from app.models.audit_event import AuditEvent
@@ -282,9 +282,10 @@ class ReserveLedgerService:
         assignments = {entry.payment_id: entry for entry in entries if entry.component == 'CONTRIBUTION' and entry.payment_id}
         payments = await self.repo.payments(run, start)
         payment_by_id = {p.id: p for p in payments}
-        record = await self._record(run, current_id, plan, rows, payments, assignments, history)
-        others = await self._booked(run, compatible)
         members = await self._own_members(run)
+        record = await self._record(run, current_id, plan, rows, payments, assignments, history,
+                                    listed=chain_listed(members))
+        others = await self._booked(run, compatible)
         try:
             booked, opening, opening_corrections = record_ledger(
                 start=run.period_start, end=run.period_end, entries=record.entries, pinned=record.pinned,
@@ -453,7 +454,7 @@ class ReserveLedgerService:
         planned = _planned_for_blocks(rows, blocks, plan, prop.federal_state if prop else None)
         return await self._draft_lam(run, plan, payments, assignments, history, replace(blocks, planned=planned))
 
-    async def _record(self, run, scope_id, plan, rows, payments, assignments, history):
+    async def _record(self, run, scope_id, plan, rows, payments, assignments, history, *, listed):
         """The payment record of the draft `run` (`WegPaymentYearRepository.payment_record`): the one the statement freezes, and
         for an asset report of a period without WEG statement the one a statement of its period would freeze."""
         from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
@@ -475,7 +476,7 @@ class ReserveLedgerService:
             unit_owners=await CoverageDeclarationRepository(self.session, self.org_id).unit_owners(run),
             plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=run.management_mandate_id,
             run_id=run.id if run.run_type == 'WEG_JAHRESABRECHNUNG' else None, lam=lam, planned=planned,
-            refused_type=run.run_type, engine=ENGINE_VERSION, blocks=blocks)
+            refused_type=run.run_type, engine=ENGINE_VERSION, blocks=blocks, listed=listed)
 
     async def _booked(self, run, compatible):
         """The standing statements of the other periods of the reserve as the ledger of the record reads them (`Booked`): per
@@ -785,12 +786,13 @@ class ReserveLedgerService:
         return entry
 
     async def take_back_refusal(self, original, amount):
-        """The refusal of a counter-entry of `amount` for an Entnahme- or Sonstige Korrektur, None where it keeps the funding in bounds.
+        """Return the refusal for this counter-entry, or None if the guard (0252) allows its funding effect.
 
-        The net funding of the cost chain (`reserve_funded_amount`, which counts the entries of every run) does not fall below
-        0,00 EUR, so that a positive Sonstige Korrektur that relies on an Entnahmekorrektur or a negative one is taken back
-        first, and does not rise above the gross amount the entry was checked against (`take_back_gross_limit`: the larger of the
-        item it names and the item that counts now). `guard_reserve_ledger()` decides the same with the same codes.
+        Only undoing a positive adjustment raises funding. The ceiling is the largest of
+        the countable gross now, the highest historical funding capped at each step by
+        withdrawals, negative corrections and payouts then present that still stand,
+        and the funding of the settled books (no row a draft still holds) while it stays
+        within the larger of the countable gross and the gross of the named item.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -798,11 +800,12 @@ class ReserveLedgerService:
             return {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS',
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
-        gross = await self.repo.take_back_gross_limit(original.cost_entry_id) if delta > ZERO else None
-        if gross is not None and funded + delta > gross:
-            return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
-                'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(gross - funded)} '
-                    'als Rücklagenentnahme zuordnen.'}
+        if delta > ZERO:
+            ceiling = await self.repo.take_back_ceiling(original.cost_entry_id)
+            if funded + delta > ceiling:
+                return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+                    'message': f'Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um {_euro(delta)} '
+                        f'erhöhen; zulässig sind noch höchstens {_euro(ceiling - funded)}.'}
         return None
 
     async def invalidate_computation(self, run):

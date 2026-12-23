@@ -121,6 +121,8 @@ def record_parts(payments: Mapping[UUID, _Payment], credits: Mapping[UUID, Seque
 
 
 def spread(amount: Decimal, weights: Mapping[Block, Decimal]) -> dict[Block, Decimal]:
+    if any(v > 0 for v in weights.values()) and any(v < 0 for v in weights.values()):
+        raise ValueError('Cannot spread by mixed-sign weights')
     blocks = sorted(weights)
     return dict(zip(blocks, distribute_amount(amount, [abs(weights[b]) for b in blocks]), strict=True))
 
@@ -133,3 +135,42 @@ def block_of_month(history: Sequence[OwnerPeriodInput], unit_id: UUID, instalmen
     if block is None:
         raise UnitOwnersUnknown(unit_id, day)
     return block
+
+
+def block_soll(history: Sequence[OwnerPeriodInput], charges: Mapping[UUID, Sequence[ExpectedCharge]],
+               *, months: dict | None = None) -> dict[Block, Decimal]:
+    """The record also needs the same month assignments for planned reserve."""
+    holdings = defaultdict(list)
+    for h in history:
+        holdings[h.unit_id].append(h)
+    soll = defaultdict(Decimal)
+    for unit, instalments in charges.items():
+        for charge in instalments:
+            block = block_of_month(holdings[unit], unit, charge)
+            if months is not None:
+                months[unit, charge.period_year, charge.period_month] = block
+            soll[block] += charge.amount
+    return soll
+
+
+def reserve_paid_by_block(ledger_rows, reserve_blocks) -> dict[Block, Decimal]:
+    """Attribute only in-period contributions, keeping the ledger's signed cash cents."""
+    paid = defaultdict(Decimal)
+    for row in ledger_rows:
+        if row['kind'] != 'CONTRIBUTION':
+            continue
+        amount = Decimal(row['amount'])
+        if row.get('unit_id'):
+            paid[Block(UUID(row['unit_id']), date.fromisoformat(row['since']))] += amount
+            continue
+        if not row.get('payment_id'):
+            raise RuntimeError('Reserve contribution without a movement')
+        if not amount:
+            continue
+        mid = UUID(row['payment_id'])
+        weights = reserve_blocks.get(mid)
+        if not weights or sum(weights.values()) != amount:
+            raise RuntimeError(f'Reserve contribution differs from decided reserve for {mid}')
+        for block, share in weights.items():
+            paid[block] += share
+    return dict(paid)

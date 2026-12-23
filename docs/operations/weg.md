@@ -399,6 +399,18 @@ Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturen
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
+„Korrektur zurücknehmen“ on a positive Sonstige Korrektur uses the largest of three limits.
+G is the current countable gross amount of the Kostenbeleg, or zero. For H, look at funding at each
+earlier step, capped at the withdrawals, negative corrections and payouts present then that still stand
+today, and take the highest result.
+Z is what the settled books hold: payouts and the entries of finalized statements, without any entry of a draft and
+without a payout that only a draft links; it counts only up to the larger of G and the gross amount of the item the
+adjustment names.
+If a later withdrawal used up the room, the message can read „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“
+Take back that later withdrawal first. With a withdrawal of 100,00 € and an adjustment of +30,00 €,
+even after a reduction of the Kostenbeleg to 80,00 €, take back the adjustment to restore 100,00 €
+and then the withdrawal to return to 0,00 €. Take back a later withdrawal before an earlier one.
+
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
 An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is

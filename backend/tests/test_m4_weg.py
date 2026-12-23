@@ -16,6 +16,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
+from tests.weg_record_clock import at, clock as clock
 from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture, finalize_weg_fixture, weg_values, reserve_evidence
 import pytest
@@ -114,7 +115,7 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
-def _seed_weg(seed_data, paid=True):
+def _seed_weg(seed_data, paid=True, iban=None):
     import psycopg2
 
     org = str(seed_data["org_a_id"])
@@ -169,15 +170,16 @@ def _seed_weg(seed_data, paid=True):
                 (str(uuid.uuid4()), org, str(uid), str(oid), date(2000, 1, 1), None),
             )
 
-        # Bank accounts (model anchor; manual balances captured at report time).
-        for bid, atype, label in [
-            (ids["bank_giro"], "LAUFEND", "Girokonto"),
-            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto"),
+        # Bank accounts (model anchor; manual balances captured at report time). Only the Girokonto takes an `iban`: a
+        # LAUFEND account needs one in an organization import, and it cannot be given later once a bank line uses it.
+        for bid, atype, label, account_iban in [
+            (ids["bank_giro"], "LAUFEND", "Girokonto", iban),
+            (ids["bank_ruecklage"], "RUECKLAGE", "Ruecklagenkonto", None),
         ]:
             cur.execute(
-                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) "
-                "VALUES (%s,%s,%s,%s,%s)",
-                (str(bid), org, str(ids["property"]), atype, label),
+                "INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (str(bid), org, str(ids["property"]), atype, label, account_iban),
             )
 
         # Cost entries (active chain) for 2025. Owner sphere reads
@@ -3616,3 +3618,311 @@ async def test_an_owner_without_a_counted_payment_in_the_period_is_not_added_to_
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
     assert await _roster(api, run_2025) == [anna]
     assert await _derived(api, run_2025) == {anna: '0.00'}
+
+
+def _statement_blocks(run):
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT snapshot_payload FROM settlement_run WHERE id=%s', (run,))
+        payload = cursor.fetchone()[0]
+        cursor.execute('''SELECT addressee_unit_id::text,addressee_since::text,addressee_owner_profile_id
+                          FROM settlement_line WHERE settlement_run_id=%s ORDER BY sort_order''', (run,))
+        lines = cursor.fetchall()
+    blocks = payload['result']['blocks']
+    assert 'owners' not in payload['result']
+    assert all(owner is None and (unit is None) == (since is None) for unit, since, owner in lines)
+    assert list(dict.fromkeys((u, s) for u, s, _ in lines if u)) == [(b['unit_id'], b['since']) for b in blocks]
+    for unit in payload['inputs']['plan_units']:
+        assert sum(Decimal(b['plan_soll']) for b in blocks if b['unit_id'] == unit['unit_id']) == Decimal(unit['plan_advance_total'])
+    for fact in payload['inputs'].get('payment_record_blocks', []):
+        block, = [b for b in blocks if (b['unit_id'], b['since']) == (fact['unit_id'], fact['since'])]
+        assert block['plan_soll'] == fact['plan_soll']
+    assert sum(Decimal(b['subtotal_reserve']) for b in blocks) == sum(
+        Decimal(r['amount']) for r in payload['reserve_ledger']['entries'] if r['kind'] == 'CONTRIBUTION')
+    return blocks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['B2', 'B10', 'B14', 'B24'])
+async def test_statement_blocks_soll_ledger_lines_and_corrected_owners(client_a_admin, monkeypatch, case, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import world, pay, SHARE, create
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at("2026-12-30"))
+    w = await world(api, case)
+    if case == 'B14':
+        response = await api.get(f"/api/weg-settlements/{w['run']}/reserve-ledger")
+        assert response.status_code == 422
+        assert response.json()['detail']['message'] == 'Für Einheit 2 sind die Eigentümer am 01.04.2026 nicht bekannt.'
+        return
+    if case == 'B2':
+        await pay(api, w, 480)
+        await pay(api, w, 120, '03-12', 'C', kind=SHARE)
+    elif case == 'B10':
+        await pay(api, w, 120, '02-10', 'C', kind=SHARE)
+        await pay(api, w, 50, '01-10', month=(2025, 12))
+    else:
+        pid = await pay(api, w, Decimal('33.33'), unit=None, month=(2026, 3))
+    await _finalize_statement(api, w['run'])
+
+    blocks = _statement_blocks(w['run'])
+    assert blocks[0]['paid'] == '0.00'
+    assert blocks[1]['owner_profile_ids'] == sorted([w['B'], w['C']])
+    if case != 'B24':
+        assert (blocks[1]['paid'], blocks[1]['subtotal_reserve']) == (
+            ('600.00', '120.00') if case == 'B2' else ('170.00', '10.00'))
+        return
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT id FROM ownership_history WHERE unit_id=%s', (w['units'][2],))
+        ids = cursor.fetchall()
+    clock(at("2027-02-10"))
+    for row, in ids:
+        await create(api, f'ownership/{row}/correction', valid_from='2021-01-01', mea_share='50')
+    await create(api, f'payments/{pid}/reverse', note='Doppelt gebucht')
+    following = await _next_statement_run(api, w, 2027, '1200.00')
+    await _finalize_statement(api, following)
+    old, new = [b for b in _statement_blocks(following) if b['unit_number'] == '2']
+    assert (old['since'], old['owner_profile_ids'], old['paid']) == ('2020-01-01', sorted([w['B'], w['C']]), '-16.67')
+    assert new['since'] == '2021-01-01'
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_block_lines_match_payload_in_both_directions():
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+    from app.engine.weg import compute_weg_jahresabrechnung
+    from app.engine.snapshot import build_weg_snapshot_payload
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden17Blocks
+
+    inp = TestGolden17Blocks().scenario(change=date(2026, 1, 1), reserve=True, paid=170)
+    result = compute_weg_jahresabrechnung(inp)
+    payload = build_weg_snapshot_payload(inp, result)
+    lines = []
+    service = WegSettlementService(SimpleNamespace(add=lines.append, flush=AsyncMock()), uuid.uuid4(), uuid.uuid4())
+    await service._write_weg_lines(SimpleNamespace(id=uuid.uuid4()), result)
+    assert all(line.addressee_owner_profile_id is None for line in lines)
+    assert list(dict.fromkeys((str(line.addressee_unit_id), str(line.addressee_since))
+                              for line in lines if line.addressee_unit_id)) == [
+                                  (b['unit_id'], b['since']) for b in payload['result']['blocks']]
+    assert any(line.label == 'Zuführung Erhaltungsrücklage der Einheit' and line.amount == 10 for line in lines)
+    assert all(line.label == 'Summe Ist-Kosten der Einheit' for line in lines if line.line_type == 'OWNER_COST_TOTAL')
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_missing_stretch_needs_frozen_owners_even_when_paid_is_zero(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.engine.types import OwnerPeriodInput
+    from app.engine.unit_account import Block
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from app.services.weg_settlement_service import WegSettlementService
+
+    u, buyer, seller = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    old, current = Block(u, date(2020, 1, 1)), Block(u, date(2021, 1, 1))
+    service = WegSettlementService(None, uuid.uuid4(), uuid.uuid4())
+    run = SimpleNamespace(property_id=uuid.uuid4(), management_mandate_id=None)
+    history = [OwnerPeriodInput(u, buyer, current.since, None)]
+    frozen = AsyncMock(return_value={old: (seller,)})
+    monkeypatch.setattr(WegPaymentYearRepository, 'frozen_block_owners', frozen)
+    args = run, None, {u: history}, {u: '2'}, {old, current}
+    assert await service.block_owners(*args) == {old: (seller,), current: (buyer,)}
+    frozen.return_value = {}
+    with pytest.raises(HTTPException) as error:
+        await service.block_owners(*args)
+    assert error.value.status_code == 422
+    assert error.value.detail == {'code': 'weg_unit_owners_unknown',
+                                  'message': 'Für Einheit 2 sind die Eigentümer am 01.01.2020 nicht bekannt.'}
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_sibling_scope_refuses_bernds_unnamed_payment_weighted_onto_unit_three():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from tests.weg_block_rows import Blocks, U1, U2, U3, NEW
+
+    w = Blocks()
+    w.scope = frozenset({U1, U2})
+    pid = w.pay(100, None, month=(2026, 3))
+    inputs = w.inputs(2026)
+    assert {p.unit_id for p in inputs.parts[w.rows[pid].id]} == {U2, U3}
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(w.rows.values()))),
+                         scalar=AsyncMock(return_value='Bernd Brandt'))
+    repo = WegPaymentYearRepository(db, uuid.uuid4())
+    repo.statements = AsyncMock(return_value=[])
+    with pytest.raises(HTTPException) as error:
+        await repo.payment_record(uuid.uuid4(), inputs.start, inputs.end, previous=None, unit_owners={}, plan_soll={},
+                                  scope_id=uuid.uuid4(), mandate_id=None, run_id=None, engine=NEW, blocks=inputs)
+    assert error.value.status_code == 422
+    assert error.value.detail == {'code': 'weg_payment_unit_unknown', 'message':
+        'Die Zahlung vom 10.03.2026 über 100,00 € von Bernd Brandt lässt sich keiner Einheit dieser Abrechnung '
+        'zuordnen. Bitte stornieren Sie die Zahlung und buchen Sie sie mit ihrer Einheit neu.'}
+
+
+@pytest.mark.asyncio
+async def test_sibling_statements_only_include_their_own_units(client_a_admin, seed_data, migrator_session, monkeypatch):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, finalize_plan
+
+    api = client_a_admin
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    prop = await create(api, 'properties', name='Gartenweg', management_type='WEG', mea_denominator=1000)
+    people = {}
+    for name in ('Anna', 'Bernd', 'Carla'):
+        person = await create(api, 'persons', first_name=name, last_name='Brandt')
+        people[name] = await create(api, 'owner-profiles', person_id=person)
+    units = []
+    for i, group in enumerate([['Anna'], ['Bernd', 'Carla'], ['Bernd']], 1):
+        unit = await create(api, 'units', property_id=prop, number=str(i), usage_type='WOHNUNG',
+                            area='100', mea='400' if i < 3 else '200')
+        units.append(unit)
+        for owner in group:
+            await create(api, 'ownership', unit_id=unit, owner_profile_id=people[owner],
+                         valid_from='2020-01-01', mea_share=str(100 // len(group)))
+    houses = [(str(uuid.uuid4()), units[:2], 'Haus A'), (str(uuid.uuid4()), units[2:], 'Haus B')]
+    for scope, members, label in houses:
+        ids = dict(org=seed_data['org_a_id'], actor=seed_data['user_a_admin_id'], prop=prop, scope=scope, label=label)
+        await migrator_session.execute(text("""INSERT INTO accounting_scope
+            (id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+            VALUES (:scope,:org,:prop,'WEG',:label,'2020-01-01',false,'REVIEWED',:actor)"""), ids)
+        for unit in members:
+            await migrator_session.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id)
+                VALUES (:org,:scope,:prop,:unit)"""), {**ids, 'unit': unit})
+        await migrator_session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+            VALUES (:org,:scope,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    await migrator_session.commit()
+    for scope, members, label in houses:
+        period = dict(property_id=prop, accounting_scope_id=scope, period_start='2026-01-01', period_end='2026-12-31')
+        plan = await create(api, 'economic-plans', plan_year=2026, **period)
+        await finalize_plan(api, plan, '0.00', '960.00' if label == 'Haus A' else '240.00')
+        run = await create(api, 'weg-settlements', economic_plan_id=plan, **period)
+        await _finalize_statement(api, run)
+        assert [(b['unit_id'], b['plan_soll'], b['paid']) for b in _statement_blocks(run)] == [
+            (unit, '480.00' if label == 'Haus A' else '240.00', '0.00') for unit in members]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('engine', ['m4.19.0', 'm4.20.0'])
+async def test_block_correction_keeps_the_root_and_recomputes_joint_reserve(client_a_admin, monkeypatch, clock, engine):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import world, pay, SHARE, create
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', engine)
+    api = client_a_admin
+    clock(at('2026-12-30'))
+    w = await world(api, 'B2')
+    await pay(api, w, 480)
+    await pay(api, w, 120, '03-12', 'C', kind=SHARE)
+    clock(at('2027-01-15'))
+    await _finalize_statement(api, w['run'])
+
+    def root():
+        with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute('SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=%s', (w['run'],))
+            return cursor.fetchone()
+
+    before = root()
+    assert before[0]['reserve_ledger']['contributions_total'] == ('156.00' if engine == 'm4.19.0' else '120.00')
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    clock(at('2027-03-01'))
+    correction = await create(api, f"settlements/{w['run']}/correction")
+    await _finalize_statement(api, correction)
+    assert root() == before
+    assert _statement_blocks(correction)[1]['subtotal_reserve'] == '120.00'
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_mid_month_year_has_twelve_instalments_and_no_thirteenth(monkeypatch):
+    """Use a frozen plan directly. The current creation endpoint requires a fiscal-year boundary."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.engine.mietkonto import OwnerAdvanceChargeInput
+    from app.engine.payment_blocks import block_soll
+    from app.engine.types import OwnerAdvanceInput, OwnerPeriodInput, WegBlockInput
+    from app.engine.unit_account import Block
+    from app.engine.weg import compute_weg_jahresabrechnung
+    from app.services.payment_service import PaymentService
+    from app.services.weg_settlement_service import WegSettlementService
+    from tests.engine.test_golden_weg import TestGolden1MeaTrivial
+
+    base = TestGolden1MeaTrivial()._scenario()
+    unit = base.units[0].id
+    seller, buyer = uuid.uuid4(), uuid.uuid4()
+    start, end = date(2025, 1, 15), date(2026, 1, 14)
+    history = (OwnerPeriodInput(unit, seller, start, date(2025, 12, 31)),
+               OwnerPeriodInput(unit, buyer, date(2026, 1, 1), None))
+    amount = Decimal('1200.01')
+    plan = SimpleNamespace(id=uuid.uuid4(), period_start=start, period_end=end, monthly_due_day=1)
+    service = PaymentService(None, uuid.uuid4(), uuid.uuid4())
+    lines = [OwnerAdvanceChargeInput(seller, unit, amount)]
+    monkeypatch.setattr(service, '_owner_plan_inputs', AsyncMock(return_value=(lines, history, SimpleNamespace(federal_state=None))))
+    charges = await service.unit_plan_charges(plan, unit, start, end)
+    assert len(charges) == 12 and charges[-1].period_month == 12
+    shares = await service.owner_plan_charge_totals(plan, start, end)
+    units = WegSettlementService(None, uuid.uuid4(), uuid.uuid4())._plan_units(shares, [])
+    owners = {Block(unit, h.valid_from): (h.owner_profile_id,) for h in history}
+    blocks = WegBlockInput(block_soll(history, {unit: charges}), {}, {}, {}, frozenset(), owners)
+    inp = replace(base, units=base.units[:1], period_start=start, period_end=end, owner_periods=history,
+                  plan_advances=(OwnerAdvanceInput(seller, amount),), plan_units=units, blocks=blocks,
+                  cost_positions=(replace(base.cost_positions[0], service_period_from=start,
+                                          service_period_to=end, gross_amount=amount),))
+    result = compute_weg_jahresabrechnung(inp)
+    assert [(b.plan_advance, b.owner_cost_total) for b in result.blocks] == [(amount, 0), (0, amount)]
+    assert result.units[0].plan_advance == units[0].plan_advance_total == amount
+
+
+@pytest.mark.asyncio
+async def test_successor_plan_soll_and_last_day_buyer(client_a_admin, seed_data, monkeypatch, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, finalize_plan
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at('2025-06-15'))
+    w = await _single_unit_weg(api, seed_data, amount='1200.00')
+    run = await _draft_run(api, w, w['plan'], 2025)
+    successor = await create(api, f"economic-plans/{w['plan']}/correction")
+    await finalize_plan(api, successor, '0.00', '1500.01')
+    response = await api.patch(f'/api/weg-settlements/{run}/economic-plan', json={
+        'expected_plan_id': w['plan'], 'successor_id': successor, 'confirmed': True, 'reason': 'Reviewed corrected obligations'})
+    assert response.status_code == 200, response.text
+    await _owner_payment(api, w, w['anna'], '125.00', HV, '2025-03-01', assigned=(2025, 3))
+    await _sell_unit(api, w['unit'], '2025-12-30', '2025-12-31')
+    clock(at('2026-01-15'))
+    await _finalize_statement(api, run)
+    assert [(b['plan_soll'], b['paid'], b['abrechnungsspitze']) for b in _statement_blocks(run)] == [
+        ('1500.01', '125.00', '0.00'), ('0.00', '0.00', '-300.01')]
+
+
+@pytest.mark.asyncio
+async def test_refund_reversal_returns_to_the_same_group_and_idle_unit_stays_absent(client_a_admin, monkeypatch, clock):
+    from app.services import weg_settlement_service
+    from tests.test_weg_block_record import create, pay, world
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    api = client_a_admin
+    clock(at('2026-12-30'))
+    w = await world(api, 'B11')
+    await pay(api, w, 480)
+    refund = await pay(api, w, -50, '11-20', 'C')
+    clock(at('2027-01-15'))
+    await _finalize_statement(api, w['run'])
+    assert _statement_blocks(w['run'])[1]['paid'] == '430.00'
+    clock(at('2027-02-10'))
+    await create(api, f'payments/{refund}/reverse', note='Doppelt gebucht')
+    following = await _next_statement_run(api, w, 2027, '1200.00')
+    idle = await create(api, 'units', property_id=w['property'], number='4', usage_type='WOHNUNG', area='100')
+    await create(api, 'ownership', unit_id=idle, owner_profile_id=w['D'], valid_from='2027-01-01')
+    await _finalize_statement(api, following)
+    blocks = _statement_blocks(following)
+    assert [b['unit_number'] for b in blocks] == ['1', '2', '3']
+    assert (blocks[1]['paid'], blocks[1]['since']) == ('50.00', '2020-01-01')

@@ -332,7 +332,16 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 ### 2.4 Origin of Expected Advances, Booked Hausgeld and the Payment Amount
 
-Engine `m4.20.0` (activated by part E3 of #1128) keys payment record entries by unit and
+The block calculation in #1128 E3a is dormant. The service still runs `m4.19.0`.
+With block inputs, each continuous ownership group has one account per unit.
+Its payment amount is its Abrechnungsspitze plus Hausgeld Soll less paid Hausgeld
+plus levy Soll less paid levies. Missing payments count as zero. Only the group
+at period end receives the unit's costs and planned reserve, less the whole unit's
+Hausgeld and levy Soll, as its Abrechnungsspitze. Other groups receive zero Spitze.
+The record and statement share the instalment calculation. See
+[ADR 0018](adr/0018-frozen-payment-record.md) for frozen groups and reserve payments.
+
+Engine `m4.20.0` (activation planned for part E3c2 of #1128) keys payment record entries by unit and
 the first day of a continuous ownership group. The payer stays on each entry. Earlier
 versions keep their per-owner records. A rounding cent after an assigned-month year goes
 to the payer’s lowest unit ID within the statement’s Abrechnungskreis at period start,
@@ -2789,26 +2798,74 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   that period is still a draft is not the draft's to take back either.
   `POST .../reserve-ledger/overrides/{entry_id}/delete` (reason required, 201 `{id}`, shape unchanged) takes back an
   Entnahmekorrektur or a Sonstige Korrektur by one counter-entry: the same component, the negated remainder, `reverses_entry_id`
-  naming the entry, and its Kostenbeleg and Beschluss. The evidence the original passed is not asked again (a cost entry that was
-  corrected since must not trap the entry), but the funding of the cost chain stays inside its limits, through
-  `reserve_funded_amount`, which counts the entries of every run: the net funding of the chain does not fall below 0,00 €
-  (422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`: “Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €)
-  übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.”, so a positive Sonstige Korrektur
-  or a negative one that relies on an Entnahmekorrektur of the same Kostenbeleg, also of another run, is taken back first) and does
-  not rise above the gross amount the entry was checked against, the larger of the gross amount of the Kostenbeleg item the entry
-  names and that of the chain's countable cost entry, its last confirmed item (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
-  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”); a
-  correction of the Kostenbeleg's gross amount that comes after the entries, which retains the existing bookings, does not trap
-  them. One case stays open: a positive Sonstige Korrektur that is written after the gross amount was lowered, against the
-  lowered item, while the funding already exceeds that item's gross amount, names the lowered item and so keeps the lower bound
-  for its own take-back (Kostenbeleg 1.000,00 €, Entnahmekorrektur 100,00 €, Kostenbeleg corrected to 80,00 €, Sonstige
-  Korrektur +30,00 € against the corrected item: the funding is 70,00 €; the take-back of the +30,00 € is refused with „noch
-  höchstens 10,00 €“, that of the Entnahmekorrektur with „(30,00 €)“, and both rows still show `can_take_back`). Telling this
-  from an out-of-order take-back needs the funding the entry was written on top of, which the table does not keep. The two ways
-  out today: finalize the entries as a correction of their own, or raise the Kostenbeleg's gross amount by a cost correction to
-  100,00 €, take both entries back, and correct the invoice down again, which puts a gross amount that was never invoiced into the
-  cost record's correction chain. A
-  Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
+  naming the entry, and its Kostenbeleg and Beschluss. The counter-entry keeps the original evidence.
+  The service and `guard_reserve_ledger()` (revision 0252, #1167) check net funding across all runs and scopes.
+  `reserve_funded_amount` counts booked, unreversed payouts and withdrawal corrections less adjustments.
+  A take-back that would leave funding below 0,00 € fails with 422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`,
+  for example „Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die
+  verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.“
+
+  For a positive Sonstige Korrektur, the service and guard use `reserve_take_back_ceiling`.
+  The owner chose the largest of three amounts as the limit for funding after the take-back (#1167).
+
+  - **G** is the gross amount of the last confirmed Kostenbeleg in the chain, or zero if none counts.
+  - **H** is what the chain held. At each earlier moment, cap the funding then at the sum of withdrawals,
+    negative corrections and payouts already present then that still stand today. Take the largest result.
+    An entry taken back or a payout reversed since then no longer supports that amount.
+  - **Z** is what the settled books hold: funding without any row that a draft still holds. A draft still holds a
+    row while its run is a draft and no finalized statement of its period lists the row; this covers every draft,
+    with its counter-entries and its funding links. Z counts the rows of finalized statements and the booked,
+    unreversed payouts that name the Kostenbeleg or that a finalized statement links. Z counts only while it does
+    not exceed the larger of G and the gross amount of the item the adjustment names; a larger Z counts as zero.
+
+  A Z above that amount is no room. Example: a finalized statement holds an
+  Entnahmekorrektur of 600,00 € on a Kostenbeleg of 1.000,00 €, its correction draft adds +600,00 € and a payout of
+  900,00 € is booked. Taking back the +600,00 € would give 1.500,00 €; Z would be 1.500,00 €, above 1.000,00 €, so
+  it counts as zero and the take-back fails with „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses
+  Kostenbelegs um 600,00 € erhöhen; zulässig sind noch höchstens 100,00 €.“ Another draft is not part of the
+  settled books either: after 600,00 € withdrawn in the draft of 2026, +600,00 € in the correction draft of 2025,
+  another 400,00 € in the draft of 2026 and a reduction of the Kostenbeleg to 100,00 €, take back the 400,00 €
+  first; then the +600,00 € restores 600,00 €.
+
+  Equal timestamps count as one step. The history uses ledger creation, payment booking (creation for legacy
+  payments without a booking time), funding links and reversals. Overlapping requests can appear in a different
+  order from their commits because ledger timestamps use transaction start and bookings use the application clock.
+  The cost row lock covers the named item only.
+
+  For example, after a withdrawal of 100,00 € and two adjustments of +10,00 € each, either adjustment
+  can go first. Funding rises from 80,00 € to 90,00 €, then to 100,00 €. Undo the withdrawal last.
+  Taking back a withdrawal or a negative adjustment can lower funding to zero even if it starts above the corrected cost.
+
+  For a Kostenbeleg of 1.000,00 €, enter an Entnahmekorrektur of 500,00 €, a Sonstige Korrektur of +400,00 €
+  and another Entnahmekorrektur of 400,00 €. Confirm a reduction of the Kostenbeleg to 100,00 €. Taking back
+  the +400,00 € first would raise funding from 500,00 € to 900,00 €. It fails with 422
+  `RESERVE_PAYOUT_EVIDENCE_REQUIRED` and „Die Rücknahme ist nicht möglich: Sie würde die Entnahmen dieses Kostenbelegs um 400,00 € erhöhen; zulässig sind noch höchstens 0,00 €.“ The Endbestand stays at −500,00 € from a zero opening.
+  The adjustment was written against 500,00 €. Take back the second withdrawal first and funding falls
+  to 100,00 €. The adjustment can then restore 500,00 € and the first withdrawal can bring funding to zero.
+  Entering both withdrawals before the adjustment would instead set its limit at 900,00 €.
+
+  With a withdrawal of 100,00 € and an adjustment of +30,00 €, funding is 70,00 €. After a reduction of the
+  Kostenbeleg to 80,00 €, taking back the adjustment restores 100,00 € and taking back the withdrawal restores
+  0,00 €. This also works when the +30,00 € was written against the lowered item (#1159). The draft retains
+  its entries and counter-entries. Finalize it at zero funding. Deletion still returns 409.
+
+  Class X stays blocked pending the group take-back in #1159. After an Entnahmekorrektur of 400,00 €,
+  a Sonstige Korrektur of +400,00 €, a payout of 300,00 € and a reduction of the Kostenbeleg to 100,00 €,
+  funding is 300,00 €. Undoing the withdrawal would leave −100,00 €. Undoing the adjustment would give
+  700,00 €, above the ceiling of 400,00 € (G 100,00 €, H 400,00 €, Z 300,00 €). Both actions are refused.
+
+
+  Three more shapes refuse each other in the same way and wait for #1159: the same without a payout once an earlier
+  withdrawal was taken back first (withdrawals of 400,00 € and 400,00 €, +600,00 €, another 400,00 €, reduction to
+  100,00 €, then the first 400,00 € taken back: the +600,00 € would give 800,00 € above the ceiling of 600,00 €,
+  each withdrawal would leave −200,00 €; take back the last withdrawal first to avoid it); the withdrawal and the
+  adjustment in two drafts; and a payout that a draft linked after its adjustment.
+
+  These are classes Y, X′ and L respectively. Class L assumes a legacy payout without its own Kostenbeleg.
+  The validated CHECK in migration 0149 requires both references on every booked, non-reversal reserve payout,
+  so this schema cannot hold such a payout. A payout with its own Kostenbeleg stays in Z even when a draft links it.
+
+  A Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
   with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer
   finalisierten Abrechnung und kann hier nicht zurückgenommen werden.”; the guard's constraint is `reserve_correction_inherited`),

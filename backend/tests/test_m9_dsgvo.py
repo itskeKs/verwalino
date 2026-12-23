@@ -834,3 +834,37 @@ async def test_a_finalized_statement_block_binds_both_frozen_owners_after_correc
         assert disclosure.json()['person']['last_name'] == 'Brandt'
         assert await rent_db.scalar(original_sql, {'bound': bound}) == original
         await rent_db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_computed_statement_restricts_both_former_owners_after_correction(rent_world, rent_db, export_store, monkeypatch):
+    from app.services import weg_settlement_service
+    from tests.test_m4_weg import _single_unit_weg, _draft_run, _finalize_statement
+
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world, co_owner=True)
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        rows = (await rent_db.execute(text("""SELECT h.id,h.owner_profile_id::text,p.person_id
+            FROM ownership_history h JOIN owner_profile p ON p.id=h.owner_profile_id WHERE h.unit_id=:unit"""),
+            {'unit': uuid.UUID(w['unit'])})).all()
+        await rent_db.rollback()
+        assert len(rows) == 2
+        for history, owner, person in rows:
+            response = await api.patch(f'/api/ownership/{history}', json={'valid_to': '2025-12-31'})
+            assert response.status_code == 200, response.text
+
+            async def check_binding(person):
+                response = await api.get(f'/api/dsgvo/persons/{person}/status')
+                assert response.status_code == 200, response.text
+                assert response.json()['decision'] == 'RESTRICT'
+                assert any(b['kind'] == 'FINALIZED_OWNERSHIP' and b['entity_id'] == run for b in response.json()['bindings'])
+                assert (await api.post(f'/api/dsgvo/persons/{person}/anonymize')).status_code == 409
+
+            await check_binding(person)
+            if owner == w['carla']:
+                corrected = await api.post(f'/api/ownership/{history}/correction',
+                    json={'valid_from': '2021-01-01', 'mea_share': '50'})
+                assert corrected.status_code == 201, corrected.text
+                await check_binding(person)
