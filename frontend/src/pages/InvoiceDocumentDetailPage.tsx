@@ -1,3 +1,4 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -882,9 +883,7 @@ export function InvoiceDocumentDetailPage() {
                   })
                 }
               >
-                <option value="UMLAGEFAEHIG">Voll umlagefähig</option>
-                <option value="TEILWEISE_PRUEFEN">Teilweise umlagefähig</option>
-                <option value="NICHT_UMLAGEFAEHIG">Nicht umlagefähig</option>
+                <ApportionabilityOptions databaseValues />
               </Select>
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />

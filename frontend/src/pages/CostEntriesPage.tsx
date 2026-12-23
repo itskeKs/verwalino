@@ -1,3 +1,4 @@
+import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -39,7 +40,6 @@ import {
   fromDbApportionability,
   fromDbDistributionKey,
   DISTRIBUTION_KEY_LABELS,
-  APPORTIONABILITY_LABELS,
 } from "../lib/costVocabulary";
 
 const STATUS_OPTIONS: { value: CostEntryStatus | ""; label: string }[] = [
@@ -548,11 +548,7 @@ export function CostEntriesPage() {
                   setForm({ ...form, tenant_apportionable: e.target.value })
                 }
               >
-                {Object.entries(APPORTIONABILITY_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
+                <ApportionabilityOptions />
               </Select>
             </label>
             <label>
