@@ -472,3 +472,29 @@ def test_b26_paid_only_take_back_of_guard_row_l01():
         (BC, 0, -500, 0, (x.id,)),
         (B3, 0, -500, 0, (x.id,)),
     ]
+
+
+def test_remainder_with_only_older_holders_names_the_older_statement():
+    from app.engine.payment_blocks import RecordPart
+    from app.engine.payment_record import RecordEntry, _block_entries
+    from app.engine.payment_placement import Placement, Statement
+    from tests.weg_block_rows import BERND
+    w = Blocks()
+    name = w.pay(".07", None, day="2026-01-01")
+    w.reverse(name)
+    p, q = w.rows[name], w.rows[name + "'"]
+    # Hamilton allocation with weights 1:3:3 gives (0,2,2) on 4 cents and
+    # (1,1,1) on 3 cents, a block remainder of +1 cent on the Storno.
+    inputs = w.inputs(2027)
+    holdings = [OwnerPeriodInput(u, BERND, START, None) for u in (U1, U2, U3)]
+    pieces = tuple(RecordPart(u, D(a), (None, None, p.payment_type), None, None, BERND, p.value_date)
+                   for u, a in zip((U1, U2, U3), (".01", ".03", ".03")))
+    inputs = replace(inputs, history=holdings, parts={p.id: pieces}, soll={}, planned=(), claims={})
+    older = Statement(date(2026, 1, 1), date(2026, 12, 31), p.booked_at, OLD,
+                      entries=(RecordEntry(BERND, p.id, p.payment_type, "received", D(".04")),
+                               RecordEntry(BERND, q.id, q.payment_type, "taken_back", D("-.03"))))
+    reader = Placement([p, q], [older], (inputs.start, inputs.end), None, reproduce=None, unreproduced=None)
+    entry = RecordEntry(BERND, q.id, q.payment_type, "taken_back", D("-.01"))
+    with pytest.raises(RecordRefusal) as exc:
+        _block_entries(reader, inputs, [entry], {}, set(), {})
+    assert exc.value.statement is older and exc.value.reason == "remainder"

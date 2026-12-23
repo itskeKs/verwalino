@@ -983,8 +983,9 @@ def _block_entries(placement, inputs, movements, pins, marks, lam):
         sign = 1 if pid == mid else -1
         if sum(cash.values(), ZERO) != expected or any(
                 amount * sign * credits[b] < 0 or abs(amount) > abs(credits[b]) for b, amount in cash.items()):
-            holder = max((x for x in others if x.blocked and (mid in x.cash_of or pid in x.cash_of)),
-                         key=lambda x: (x.finalized_at, str(x.id)))
+            block_holders = [x for x in others if x.blocked and (mid in x.cash_of or pid in x.cash_of)]
+            holder = (max(block_holders, key=lambda x: (x.finalized_at, str(x.id))) if block_holders
+                      else placement._holder(rows[mid], others))
             raise RecordRefusal(R6, holder, owner_id=rows[mid].owner_profile_id, reason=REMAINDER,
                                 field="levy_paid" if rows[mid].payment_type == LEVY else "paid_advances")
         return cash
