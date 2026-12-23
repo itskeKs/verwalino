@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from tests.weg_statement import statement_block
 from tests.test_m4_weg import _seed_weg, _create_and_finalize_plan
 from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
@@ -60,6 +61,7 @@ async def retained_anna(api, property_id):
     return person, booked.json()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('command', ['request-deletion', 'anonymize'])
 async def test_real_repayment_retains_anna_while_incidental_eva_is_anonymized(
@@ -116,6 +118,7 @@ async def isolated_reserve_admin(seed_data, rent_world):
         yield api, seed
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('command', ['request-deletion', 'anonymize'])
 async def test_person_erasure_preserves_a_known_longer_person_name_in_both_copies(
@@ -275,6 +278,7 @@ async def test_person_erasure_includes_reductions_and_restorations_but_not_simil
     assert await reserve_erasure_rows(migrator_session, seed_data['org_b_id']) == foreign_before
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_person_erasure_context_does_not_authorize_direct_financial_mutation(
         client_a_admin, seed_data, app_rw_session, migrator_session):
@@ -539,6 +543,7 @@ async def test_ledger_separates_planned_from_cash_and_requires_override_reason(c
     assert (await api.get(path)).json()['closing_balance'] == '20000.00'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_ledger_keeps_readable_payment_references_on_draft_and_frozen_reads(client_a_admin, seed_data):
     api = client_a_admin
@@ -586,6 +591,7 @@ async def test_hidden_reserve_history_has_the_same_answer_as_a_missing_run(clien
     assert hidden.json() == missing.json()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_reserve_history_helper_refuses_missing_properties(client_a_admin, seed_data, app_rw_session):
     import uuid
@@ -797,6 +803,7 @@ async def test_split_reserve_uses_the_owners_plan_totals_across_units_and_coowne
     assert ledger['contributions_total'] == expected
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('hausgeld,reserve,expected,late,closing', [
     ('4200.00', '3600.00', '3600.00', '1600.00', '5200.00'),
@@ -957,6 +964,7 @@ async def asset_report_of(api, w, year):
         assert finalized.status_code == 200, finalized.text
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('late_kind,expected', [
     ('reserve-storno', '-1661.54'),
@@ -1015,6 +1023,7 @@ async def test_a_booking_after_the_year_is_listed_once_by_the_report_that_counts
     }] if late_kind == 'reserve-storno' else [])
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_annual_statement_and_the_asset_report_of_one_period_are_one_statement_of_the_history(
         client_a_admin, seed_data, migrator_session):
@@ -1048,6 +1057,7 @@ async def test_the_annual_statement_and_the_asset_report_of_one_period_are_one_s
     assert (await api.get(f"/api/weg-settlements/{w['run']}")).json() == statement
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_late_booking_that_one_report_lists_is_in_the_opening_of_the_next_and_not_listed_again(
         client_a_admin, seed_data, migrator_session):
@@ -1091,6 +1101,7 @@ async def test_a_late_booking_that_one_report_lists_is_in_the_opening_of_the_nex
     assert await migrator_session.scalar(query, {'id': report}) == payload
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('financing, funded', [
     ('draft', '0.00'), ('split', '1000.00'), ('reversed', '0.00'),
@@ -1130,9 +1141,7 @@ async def test_owner_costs_use_net_reserve_financing_of_the_active_receipt_chain
     expected = Decimal('7000.00') - Decimal(funded)
     assert Decimal(statement['total_cost']) == expected
     for key, share in [('owner_a', Decimal('0.6')), ('owner_b', Decimal('0.4'))]:
-        line = next(row for row in statement['lines'] if row['line_type'] == 'OWNER_COST_TOTAL'
-                    and row['addressee_owner_profile_id'] == w[key])
-        assert Decimal(line['amount']) == expected * share
+        assert Decimal(statement_block(statement, w[key])['owner_cost_total']) == expected * share
     payload = await migrator_session.scalar(text('SELECT snapshot_payload FROM settlement_run WHERE id=CAST(:id AS uuid)'),
         {'id': w['run']})
     position = next(row for row in payload['inputs']['cost_positions'] if row['cost_entry_id'] == receipt)
@@ -1143,6 +1152,7 @@ async def test_owner_costs_use_net_reserve_financing_of_the_active_receipt_chain
     assert ledger['overrides_total'] == ('200.00' if financing == 'adjusted' else '0.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_finalized_unfinanced_statement_keeps_its_amounts_hash_and_pdf_after_late_financing(
         client_a_admin, seed_data, migrator_session):
@@ -1162,6 +1172,7 @@ async def test_finalized_unfinanced_statement_keeps_its_amounts_hash_and_pdf_aft
         {'id': w['run']}) == payload
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_receipt_financing_batch_does_not_expose_foreign_or_missing_costs(
         client_a_admin, client_b_admin, seed_data, app_rw_session):
@@ -1196,6 +1207,7 @@ async def test_hausgeld_uses_only_its_frozen_reserve_share_and_reversal_net_cash
     assert (await api.get(path)).json()['contributions_total'] == '0.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -1292,6 +1304,7 @@ async def ownership_plan(api, w, year, reserve='365.00'):
     return plan
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_buyer_hausgeld_uses_unit_ratio_and_allows_attestation_compute_and_finalize(ownership_world):
     w = ownership_world
@@ -1519,6 +1532,7 @@ async def test_imported_opening_blocks_overlapping_half_and_full_year_creation(
     assert (await api.get(f'/api/weg-settlements/{report}/reserve-ledger')).json()['opening_balance'] == '1000.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('evidence', ['ledger', 'payout', 'statement'])
 async def test_populated_reserve_downgrade_refuses_without_losing_state(client_a_admin, seed_data, evidence):
@@ -1581,6 +1595,7 @@ async def test_populated_reserve_downgrade_refuses_without_losing_state(client_a
         engine.dispose()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("correction_finalized", [False, True])
 async def test_late_storno_and_hausgeld_keep_original_ratio_and_are_carried_once(client_a_admin, seed_data, correction_finalized):
@@ -1628,6 +1643,7 @@ async def test_late_storno_and_hausgeld_keep_original_ratio_and_are_carried_once
     assert (await api.get(f"/api/weg-settlements/{w['run']}/reserve-ledger")).json()['closing_balance'] == '100.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_late_payout_can_be_funded_and_its_later_storno_keeps_the_evidence(client_a_admin, seed_data):
     api = client_a_admin
@@ -1672,6 +1688,7 @@ async def test_late_payout_can_be_funded_and_its_later_storno_keeps_the_evidence
             assert response.status_code == 201, response.text
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_typed_reserve_totals_require_reason_and_persist_an_audited_delta(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -1693,6 +1710,7 @@ async def test_typed_reserve_totals_require_reason_and_persist_an_audited_delta(
     assert audits == 1
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_new_override_invalidates_coverage_and_cannot_be_edited(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -1760,6 +1778,7 @@ async def test_withdrawal_requires_cash_cost_and_registered_resolution(client_a_
     assert (await api.get(path)).json()['withdrawals_total'] == '1000.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_reversed_payout_retains_cash_and_evidence_without_blocking_finalization(client_a_admin, seed_data):
     api = client_a_admin
@@ -1862,6 +1881,7 @@ async def test_unassigned_reserve_accepts_zero_partial_and_full_signed_payment(c
     assert duplicate.json()['detail']['code'] == 'RESERVE_ASSIGNMENT_REQUIRED'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_reserve_payer_without_cost_or_plan_lines_is_listed_with_notice(client_a_admin, seed_data):
     api = client_a_admin
@@ -1891,6 +1911,7 @@ def pdf_text(data):
         return '\n'.join(page.extract_text() or '' for page in document.pages)
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('family', ['weg', 'asset'])
 async def test_negative_reserve_is_explicitly_flagged_in_pdf(client_a_admin, seed_data, family):
@@ -2017,6 +2038,7 @@ async def test_typed_withdrawal_correction_requires_both_references(client_a_adm
     assert accepted.status_code == 201, accepted.text
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_opening_import_is_only_allowed_in_first_ledger_year(client_a_admin, seed_data):
     api = client_a_admin
@@ -2033,6 +2055,7 @@ async def test_opening_import_is_only_allowed_in_first_ledger_year(client_a_admi
     assert refused.json()['detail']['code'] == 'RESERVE_OPENING_IMPORT_ONLY'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_earlier_draft_blocks_opening_import_and_carry_equals_frozen_closing(client_a_admin, seed_data):
     api = client_a_admin
@@ -2085,6 +2108,7 @@ async def imported_reserve_draft(api, w, *, split=False):
     return transaction['id'], assigned.json()['payments'][0]['id']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('evidence_part', ['none', 'cost', 'register'])
 async def test_legacy_import_release_deletes_draft_and_allows_retyping(client_a_admin, client_b_admin, seed_data, migrator_session, evidence_part):
@@ -2113,6 +2137,7 @@ async def test_legacy_import_release_deletes_draft_and_allows_retyping(client_a_
     assert response.json()['payments'][0]['status'] == 'booked'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('state', ['booked', 'evidenced', 'ledger', 'booking_stamp', 'split'])
 async def test_imported_payout_release_refuses_bound_states(client_a_admin, seed_data, monkeypatch, state):
@@ -2146,6 +2171,7 @@ async def test_imported_payout_release_refuses_bound_states(client_a_admin, seed
     assert next(row for row in page.json()['items'] if row['id'] == transaction)['status'] == 'ZUGEORDNET'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', ['release', 'without_reset', 'movement', 'ledger', 'booking_stamp', 'evidenced', 'booked', 'split'])
 async def test_database_only_releases_unbooked_unbacked_import_without_ledger(client_a_admin, seed_data, migrator_session, case):
@@ -2182,6 +2208,7 @@ async def test_database_only_releases_unbooked_unbacked_import_without_ledger(cl
                 await migrator_session.execute(statement, {'id': draft})
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_opening_reattestation_records_only_the_difference_and_stays_first_year_only(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -2252,6 +2279,7 @@ async def test_imported_opening_blocks_creation_of_an_earlier_period(
     assert (await api.get(f"/api/weg-settlements/{later.json()['id']}/reserve-ledger")).json()['opening_balance'] == '5000.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_earliest_import_carries_exact_frozen_closing_through_later_years(client_a_admin, seed_data):
     api = client_a_admin
@@ -2339,6 +2367,7 @@ async def test_attestation_maps_opening_database_refusals(monkeypatch, constrain
     assert refused.value.detail['code'] == code
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_unchanged_opening_reattestation_refreshes_stale_cash_coverage(client_a_admin, seed_data):
     api = client_a_admin
@@ -2359,6 +2388,7 @@ async def test_unchanged_opening_reattestation_refreshes_stale_cash_coverage(cli
     assert [row['amount'] for row in ledger['entries'] if row.get('component') == 'OPENING'] == ['5000.00']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('sibling_type', ['WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT'])
 async def test_draft_with_finalized_sibling_accepts_unchanged_opening_and_non_reserve_attestation(
@@ -2428,6 +2458,7 @@ async def test_same_day_ledger_entries_keep_creation_order_across_reads(client_a
             'First correction', 'Same timestamp, lower ID', 'Second correction']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('database_backstop', [False, True])
 async def test_correction_period_keeps_finalized_opening_but_accepts_evidenced_corrections(
@@ -2499,6 +2530,7 @@ async def test_opening_refuses_earlier_or_overlapping_period_on_both_input_paths
     assert refused.json()['detail']['code'] == 'RESERVE_OPENING_IMPORT_ONLY'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reserve_fields', [False, True])
 async def test_finalized_attestation_uses_reserve_code_only_for_reserve_fields(client_a_admin, seed_data, reserve_fields):
@@ -2776,6 +2808,7 @@ async def test_typed_withdrawal_target_without_evidence_is_refused(client_a_admi
     assert response.json()['detail']['code'] == 'RESERVE_DERIVED_TOTAL_READ_ONLY'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_compute_keeps_its_guard_for_historical_unbacked_payouts(client_a_admin, seed_data, monkeypatch):
     from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
@@ -3127,6 +3160,7 @@ async def test_funding_cap_refusal_message_uses_the_shared_remaining_receipt_amo
     assert response.json()['detail']['message'] == 'Sie können diesem Kostenbeleg noch höchstens 1.000,00 € als Rücklagenentnahme zuordnen.'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('family', ['', '/asset-reports'])
 async def test_correction_draft_retains_superseded_engine_version_until_computed(client_a_admin, seed_data, family, monkeypatch):
@@ -3157,6 +3191,7 @@ async def test_correction_draft_retains_superseded_engine_version_until_computed
     assert computed.json()['engine_version'] == 'm4.2.0'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('family', ['', '/asset-reports'])
 async def test_correction_invalidates_stored_draft_computation_before_refetch(client_a_admin, seed_data, family):
@@ -3448,6 +3483,7 @@ async def test_random_unit_cash_ratios_use_the_canonical_sql_and_exact_reversals
             {'units': units, 'planned': json.dumps(planned), 'owners': json.dumps(owners)}) is None
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_zero_reserve_plan_keeps_zero_planned_rows_and_allows_finalization(client_a_admin, seed_data):
     api = client_a_admin
@@ -3582,6 +3618,7 @@ async def test_partial_period_unit_correction_uses_the_covering_frozen_plan(clie
     assert (await api.get(path)).json()['contributions_total'] == '600.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('boundary', ['api', 'database'])
 async def test_zero_adjustment_is_refused_without_invalidating_computation(client_a_admin, seed_data, app_rw_session, boundary):
@@ -4100,6 +4137,7 @@ async def test_reduce_contribution_correction_to_new_headroom_then_delete_remain
     assert ledger['contributions_total'] == '100.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_concurrent_finalization_refuses_reduction_with_the_finalized_message(client_a_admin, seed_data, monkeypatch):
     import asyncio
@@ -4152,6 +4190,7 @@ async def test_concurrent_finalization_refuses_reduction_with_the_finalized_mess
     assert not any(row.get('reverses_entry_id') == w['entry'] for row in ledger['entries'])
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('operation', ['reduce', 'delete'])
 async def test_contribution_reduction_requires_reason_hides_foreign_ids_and_freezes_period(client_a_admin, client_b_admin, seed_data, operation):
@@ -4211,6 +4250,7 @@ async def test_database_refuses_direct_mutation_of_contribution_original_as_app_
         assert refused.value.orig.__cause__.constraint_name == 'reserve_ledger_append_only'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case,constraint', [('above_headroom', 'reserve_contribution_exceeds_booked'),
     ('increase', 'reserve_contribution_exceeds_booked'), ('blank_reason', 'reserve_correction_reason_required'),
@@ -4289,6 +4329,7 @@ async def test_opening_override_accepts_only_an_unambiguous_delta_or_paired_tota
     assert response.json()['detail']['code'] == 'RESERVE_INPUT_INVALID'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('operation', ['reduce', 'delete'])
 @pytest.mark.parametrize('finalized_parent', [False, True])
@@ -4318,6 +4359,7 @@ async def test_contribution_reduction_hides_foreign_and_unknown_entries_before_f
     assert responses[0] == responses[1]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_database_refuses_reducing_a_frozen_original_through_another_scope(
         client_a_admin, seed_data, migrator_session, app_rw_session):
@@ -4380,6 +4422,7 @@ async def retention_loop():
     return asyncio.get_running_loop()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('erase', ['anna', 'eva'])
 def test_external_retention_setup_preserves_the_original_privacy_assertions(
         retention_loop, client_a_admin, client_b_admin, client_unauth, seed_data, monkeypatch, erase, rent_world, export_store):
@@ -4782,6 +4825,7 @@ def own_rows(ledger):
     return [row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_correction_draft_takes_back_its_own_corrections_one_by_one_in_the_order_the_funding_allows(
         client_a_admin, seed_data, app_rw_session):
@@ -4869,6 +4913,7 @@ async def audit_events(session, run, action):
         WHERE entity_id=CAST(:run AS uuid) AND action=:action ORDER BY occurred_at"""), {'run': run, 'action': action})).all()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('family', ['statement', 'report', 'ordinary'])
 @pytest.mark.parametrize('kind', ['withdrawal', 'negative adjustment', 'positive adjustment'])
@@ -4943,6 +4988,7 @@ async def insert_counter(session, seed, run, entry, *, component, amount, reason
     return None
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('route', ['delete', 'reduce'])
 async def test_an_inherited_correction_cannot_be_taken_back_by_the_correction_draft(
@@ -4986,6 +5032,7 @@ async def test_an_entry_that_a_finalized_vermoegensbericht_lists_is_not_taken_ba
         'reserve_period_finalized', 'reserve_correction_inherited')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_payment_link_is_not_taken_back_and_nothing_is_written(client_a_admin, seed_data, app_rw_session):
     """A FUNDING is 0,00 € and repeats the payment's own Kostenbeleg and Beschluss; a counter-entry of one is impossible."""
@@ -5023,6 +5070,7 @@ async def test_a_payment_assignment_is_not_taken_back_either(client_a_admin, see
     assert await insert_counter(app_rw_session, seed_data, w['run'], assignment, component='CONTRIBUTION', amount='-1.00') == 'reserve_contribution_reduction_invalid'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_counter_entry_and_an_entry_taken_back_are_refused_with_the_sentences_of_today(client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
@@ -5044,6 +5092,7 @@ async def test_a_counter_entry_and_an_entry_taken_back_are_refused_with_the_sent
     assert len(await counters_of(api, draft, entry)) == 1
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reason', [None, '', '   '])
 async def test_a_take_back_needs_a_reason_in_the_service_and_in_the_guard(client_a_admin, seed_data, app_rw_session, reason):
@@ -5059,6 +5108,7 @@ async def test_a_take_back_needs_a_reason_in_the_service_and_in_the_guard(client
                                 reason=reason or '') == 'reserve_correction_reason_required'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('component,amount,partial', [('WITHDRAWAL', '100.00', '-40.00'), ('ADJUSTMENT', '-50.00', '20.00')])
 async def test_a_partial_change_of_a_withdrawal_or_adjustment_is_refused_in_the_service_and_in_the_guard(
@@ -5075,6 +5125,7 @@ async def test_a_partial_change_of_a_withdrawal_or_adjustment_is_refused_in_the_
     assert await insert_counter(app_rw_session, seed_data, w['draft'], entry, component=component, amount=partial) == 'reserve_amount_invalid'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_run_that_is_finalized_meanwhile_refuses_the_take_back_in_the_service_and_in_the_guard(
         client_a_admin, seed_data, app_rw_session):
@@ -5095,6 +5146,7 @@ async def add_entry_after_finalization(api, w, run):
     return await api.post(f'/api/weg-settlements/{run}/reserve-ledger/overrides', json=evidence_body(w, 'WITHDRAWAL', '1.00'))
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_funding_order_holds_when_the_relying_correction_belongs_to_another_run(client_a_admin, seed_data, app_rw_session):
     """A positive Sonstige Korrektur of the draft of 2026 relies on the Entnahmekorrektur of the correction draft of 2025."""
@@ -5118,6 +5170,7 @@ async def test_the_funding_order_holds_when_the_relying_correction_belongs_to_an
     assert (await take_back(api, w['draft'], withdrawal)).status_code == 201
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_sibling_cost_funding_does_not_change_the_adjustment_limit(client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
@@ -5130,6 +5183,7 @@ async def test_sibling_cost_funding_does_not_change_the_adjustment_limit(client_
     assert await funding_of(app_rw_session, seed_data, sibling['cost']) == Decimal('900.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_partial_room_refuses_the_whole_adjustment_with_the_exact_german_amount(client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
@@ -5148,6 +5202,7 @@ async def test_partial_room_refuses_the_whole_adjustment_with_the_exact_german_a
                                 amount='-120.00') == 'reserve_payout_evidence_required'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_cost_entry_that_was_corrected_after_the_entry_was_written_does_not_trap_it(client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
@@ -5228,6 +5283,7 @@ async def assert_funding_and_closing(api, w, session, seed, expected):
     return funding
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('boundary', ['service', 'guard'])
 async def test_an_out_of_order_take_back_cannot_exceed_funding_before_the_adjustment(
@@ -5256,6 +5312,7 @@ async def test_an_out_of_order_take_back_cannot_exceed_funding_before_the_adjust
 
 
 # Hand values for state S. The ceiling is 500 after correction and 1000 without it.
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gross,order,steps', [
     ('100.00', ('A', 'W1', 'W2'), [('500.00', funding_refusal('0,00 €')), ('0.00', None), ('0.00', withdrawals_refusal('400,00 €'))]),
@@ -5295,6 +5352,7 @@ async def test_every_order_of_take_backs_keeps_funding_between_zero_and_the_amou
         previous = funding
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_taking_back_a_negative_adjustment_lowers_a_funding_above_a_lowered_gross_amount(
         client_a_admin, seed_data, app_rw_session, migrator_session):
@@ -5311,6 +5369,7 @@ async def test_taking_back_a_negative_adjustment_lowers_a_funding_above_a_lowere
     await assert_funding_and_closing(api, w, app_rw_session, seed, '0.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('correction', ['open', 'rejected', 'raised'])
 async def test_only_a_confirmed_raise_moves_the_take_back_bound(
@@ -5335,6 +5394,7 @@ async def test_only_a_confirmed_raise_moves_the_take_back_bound(
     await assert_funding_and_closing(api, w, app_rw_session, seed, '500.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('history,steps', [
     ('W900 -W900 W500 A400 W400 K100', [('A400', 500, '0,00 €')]),
@@ -5405,6 +5465,7 @@ async def check_adjustment_bound(api, seed, w, session, migrator, entry, amount,
     assert await funding_of(session, seed, w['cost']) == Decimal(expected)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_take_back_after_a_payout_uses_the_adjustments_room(client_a_admin, seed_data, app_rw_session, migrator_session):
     api = client_a_admin
@@ -5423,6 +5484,7 @@ async def second_draft(api, w):
     return await statement(api, w, 2026, plan=await plan(api, w, 2026, '16000.00'), finalized=False)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_take_back_excludes_another_drafts_withdrawals(client_a_admin, seed_data, app_rw_session, migrator_session):
     api = client_a_admin
@@ -5440,6 +5502,7 @@ async def test_take_back_excludes_another_drafts_withdrawals(client_a_admin, see
     assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('link_first', [False, True])
 async def test_take_back_keeps_a_linked_payout_with_its_own_evidence(
@@ -5460,6 +5523,7 @@ async def test_take_back_keeps_a_linked_payout_with_its_own_evidence(
     await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, entry, 600, None, 900)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_take_back_class_x_prime_across_two_drafts(client_a_admin, seed_data, app_rw_session, migrator_session):
     api = client_a_admin
@@ -5473,6 +5537,7 @@ async def test_take_back_class_x_prime_across_two_drafts(client_a_admin, seed_da
     await check_take_back(api, other, withdrawal, withdrawals_refusal('100,00 €'), migrator_session)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_take_back_discards_settled_funding_above_the_bound(client_a_admin, seed_data, app_rw_session, migrator_session):
     api = client_a_admin
@@ -5485,6 +5550,7 @@ async def test_take_back_discards_settled_funding_above_the_bound(client_a_admin
     await check_adjustment_bound(api, seed_data, w, app_rw_session, migrator_session, first, 100, 0, 900)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('earliest_first', [True, False])
 async def test_take_back_class_y_depends_on_which_withdrawal_goes_first(
@@ -5510,6 +5576,7 @@ async def test_take_back_class_y_depends_on_which_withdrawal_goes_first(
         assert await funding_of(app_rw_session, seed_data, w['cost']) == 0
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_take_back_bound_counts_the_entries_of_a_finalized_statement_and_a_booked_payout(
         client_a_admin, seed_data, app_rw_session, migrator_session):
@@ -5529,6 +5596,7 @@ async def test_the_take_back_bound_counts_the_entries_of_a_finalized_statement_a
     assert await funding_of(app_rw_session, seed_data, lowered) == Decimal('100.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gross', ['80.00', '50.00'], ids=['above-funding', 'below-funding'])
 async def test_a_take_back_is_not_trapped_by_a_gross_amount_that_was_lowered_after_the_entries(client_a_admin, seed_data, app_rw_session, gross):
@@ -5561,6 +5629,7 @@ async def test_a_take_back_is_not_trapped_by_a_gross_amount_that_was_lowered_aft
     assert (await finalize_declared(api, {**w, 'cost': lowered}, draft))['status'] == 'finalized'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_guard_decides_the_lowered_gross_amount_like_the_service(client_a_admin, seed_data, app_rw_session):
     """The same state at the database: the withdrawal first is refused for its funding, the positive correction first is accepted."""
@@ -5575,6 +5644,7 @@ async def test_the_guard_decides_the_lowered_gross_amount_like_the_service(clien
     assert await insert_counter(app_rw_session, seed_data, draft, positive, component='ADJUSTMENT', amount='-30.00') is None
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_raised_gross_amount_creates_room_for_a_take_back(client_a_admin, seed_data, app_rw_session):
     """K 1.000,00 €: W 1.000,00 (funding 1.000,00), +500,00 (500,00), W 500,00 (1.000,00). Taking back the +500,00 would give
@@ -5593,6 +5663,7 @@ async def test_a_raised_gross_amount_creates_room_for_a_take_back(client_a_admin
     assert await funding_of(app_rw_session, seed, raised) == Decimal('1500.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('order', ['ABW', 'BAW', 'AWB', 'BWA', 'WAB', 'WBA'])
 @pytest.mark.parametrize('lowered', [False, True])
@@ -5627,6 +5698,7 @@ async def test_two_positive_adjustments_can_restore_the_same_amount_held_in_eith
         await assert_funding_and_closing(api, w, app_rw_session, seed_data, expected)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reverse_order', [True, False], ids=['last-in-first-out', 'out-of-order'])
 async def test_two_cost_corrections_preserve_the_same_peak_for_both_adjustments(
@@ -5665,6 +5737,7 @@ async def test_two_cost_corrections_preserve_the_same_peak_for_both_adjustments(
         await assert_funding_and_closing(api, {**w, 'cost': second}, app_rw_session, seed, funding)
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_the_figures_it_corrects(
         client_a_admin, seed_data, migrator_session):
@@ -5708,6 +5781,7 @@ async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_
     assert (await api.post(f"/api/weg-settlements/{w['run_2026']}/finalize", json=declared(w))).status_code == 200
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_corrected_statement_is_byte_equal_after_the_first_entry_and_after_each_take_back(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -5723,6 +5797,7 @@ async def test_the_corrected_statement_is_byte_equal_after_the_first_entry_and_a
     assert await frozen_root() == before
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_foreign_organization_and_another_property_find_nothing_to_take_back(client_a_admin, client_b_admin, seed_data):
     from uuid import uuid4
@@ -5742,6 +5817,7 @@ async def test_a_foreign_organization_and_another_property_find_nothing_to_take_
     assert len(await counters_of(api, w['draft'], entry)) == 0
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_take_back_asks_for_the_right_of_adding_an_entry_and_a_read_only_role_is_refused(
         client_a_admin, client_a_readonly, seed_data, monkeypatch):
@@ -5777,6 +5853,7 @@ async def test_a_take_back_asks_for_the_right_of_adding_an_entry_and_a_read_only
     assert (adding.status_code, adding.json()) == (taking.status_code, taking.json())
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_two_take_backs_of_one_entry_write_one_counter_entry_and_the_second_is_told(client_a_admin, seed_data):
     import asyncio
@@ -5790,6 +5867,7 @@ async def test_two_take_backs_of_one_entry_write_one_counter_entry_and_the_secon
     assert len(await counters_of(api, w['draft'], entry)) == 1
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_take_back_and_the_deletion_of_the_draft_leave_one_winner(client_a_admin, seed_data):
     import asyncio
@@ -5802,6 +5880,7 @@ async def test_a_take_back_and_the_deletion_of_the_draft_leave_one_winner(client
     assert len(await counters_of(api, w['draft'], entry)) == 1
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_take_back_and_the_finalization_of_the_draft_are_serialized(client_a_admin, seed_data):
     import asyncio
@@ -5842,6 +5921,7 @@ async def contribution_world(api, seed, family):
     return w
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('family', ['statement', 'report'])
 async def test_a_unit_contribution_correction_of_a_correction_draft_is_reduced_restored_and_taken_back(
@@ -5883,6 +5963,7 @@ async def test_a_unit_contribution_correction_of_a_correction_draft_is_reduced_r
     assert Decimal((await ledger_of(api, following))['opening_balance']) == start
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_person_erasure_scrubs_the_reason_of_a_take_back_in_the_ledger_and_in_its_audit_event(
         client_a_admin, seed_data, migrator_session):
@@ -5929,6 +6010,7 @@ async def ceiling_of(session, seed, w):
         {'org': seed['org_a_id'], 'cost': uuid.UUID(w['cost'])})
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_ceiling_without_a_countable_item_keeps_standing_funding_and_returns_zero_for_empty_history(
         client_a_admin, seed_data, migrator_session):
@@ -5944,6 +6026,7 @@ async def test_the_ceiling_without_a_countable_item_keeps_standing_funding_and_r
         await probe.rollback()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_simultaneous_movements_count_as_one_step(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -6009,6 +6092,7 @@ async def test_draft_reserve_history_survives_an_organization_round_trip(
         assert (await history(import_target['org'], cost))[0] == 300
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_revision_0252_reads_legacy_funding_without_rewriting_entries(client_a_admin, seed_data, migrator_session):
     from importlib import import_module
@@ -6163,6 +6247,7 @@ async def test_revision_0227_refuses_a_function_text_that_is_not_its_own_and_wri
         await savepoint.rollback()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_revision_0227_downgrade_refuses_while_a_withdrawal_has_been_taken_back(client_a_admin, seed_data, migrator_session):
     from importlib import import_module
@@ -6404,6 +6489,7 @@ async def teil_take_back_world(api, seed, migrator_session):
     return w
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('boundary', ['service', 'guard'])
 async def test_a_teil_abrechnungskreis_refuses_the_out_of_order_take_back_the_same_way(
@@ -6426,6 +6512,7 @@ async def test_a_teil_abrechnungskreis_refuses_the_out_of_order_take_back_the_sa
     await assert_funding_and_closing(api, w, app_rw_session, seed, '500.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_figures_it_corrects_after_the_take_backs(
         worker_tenant, migrator_session, app_rw_session):
@@ -6490,6 +6577,7 @@ async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_f
     assert (await teil_finalize(api, w, run_2026, cost['id']))['status'] == 'finalized'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_unit_contribution_correction_of_a_teil_abrechnungskreis_is_reduced_restored_and_taken_back_through_the_api(
         worker_tenant, migrator_session):

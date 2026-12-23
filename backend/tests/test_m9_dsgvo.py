@@ -836,6 +836,7 @@ async def test_a_finalized_statement_block_binds_both_frozen_owners_after_correc
         await rent_db.rollback()
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_computed_statement_restricts_both_former_owners_after_correction(rent_world, rent_db, export_store, monkeypatch):
     from app.services import weg_settlement_service

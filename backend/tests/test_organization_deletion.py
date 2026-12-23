@@ -539,6 +539,7 @@ async def test_erasure_deletes_recorded_ai_provider_confirmations(rent_world, re
     await rent_db.rollback()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('scoped', [False, True], ids=['unscoped', 'immutable-scope-bindings'])
 async def test_erasure_keeps_payment_retention_conditional_with_or_without_scope_bindings(
         rent_world, reserve_erasure_db, app_rw_session, scoped):

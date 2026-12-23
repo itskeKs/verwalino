@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
+from tests.weg_statement import statement_block
 from tests.bdd.steps.browser_common import capture_amount_form, choose, fill_date, native, resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
@@ -441,7 +442,7 @@ def compute_next_year(world, weg_balance):
 @then("the successor's 2027 statement shows Hausgeld gezahlt 1900 euros against a plan Soll of 4800 euros")
 def successor_2027_statement(weg_balance):
     w = weg_balance
-    owner = owner_row(w['statement_2027'], w['successor'])
+    owner = statement_block(w['statement_2027'], w['successor'])
     # Unit 2 (400 of 1000 MEA) has 4800 euros of the 12000 euro plan; Clara owns it all of 2027.
     assert (owner['plan_soll'], owner['paid'], owner['account_balance']) == ('4800.00', '1900.00', '2900.00')
 
@@ -449,7 +450,7 @@ def successor_2027_statement(weg_balance):
 @then('the 2026 and 2027 statements together credit exactly the 1900 euros received')
 def two_years_credit_what_was_received(weg_balance):
     w = weg_balance
-    credited = sum((Decimal(owner_row(w[key], w['successor'])['paid']) for key in ('statement', 'statement_2027')),
+    credited = sum((Decimal(statement_block(w[key], w['successor'])['paid']) for key in ('statement', 'statement_2027')),
                    Decimal('0.00'))
     assert credited == Decimal('1900.00')
 
@@ -772,10 +773,11 @@ def dated_annual_periods(world, dated_owners):
     world.run(attest_fixture(world.actor, 'settlement', w['run'], values))
     response = world.act('POST', f"/api/weg-settlements/{w['run']}/finalize", json=values)
     assert response.status_code == 200, response.text
-    results = {o['owner_profile_id']: o for o in response.json()['owner_results']}
+    run = response.json()
     for oid, start, end in [(w['owners'][1], '2026-01-01', '2026-06-30'),
                              (w['buyer'], '2026-07-01', '2026-12-31')]:
-        assert results[oid]['ownership_periods'] == [{'unit_number': '2', 'valid_from': start, 'valid_to': end}]
+        block = statement_block(run, oid)
+        assert block['unit_number'] == '2' and block['period'] == {'start': start, 'end': end}
 
 
 @given(parsers.parse('Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and {costs:d} euro costs'),
@@ -841,15 +843,15 @@ def compute_dated_soll(world, dated_soll):
 
 
 def dated_owner(dated_soll, key):
-    return owner_row(dated_soll['statement'], dated_soll[key])
+    return statement_block(dated_soll['statement'], dated_soll[key])
 
 
 @then("Anna's Hausgeld Soll is 6000 euros and she has no Abrechnungsspitze")
 def anna_dated_soll(dated_soll):
     owner = dated_owner(dated_soll, 'anna')
     # Anna sold on 30.06.: she bears no cost of the unit and receives none of its Spitze (#899).
-    assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze'], owner['units']) == (
-        '0.00', '6000.00', '0.00', [])
+    assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze'], owner.get('unit')) == (
+        '0.00', '6000.00', '0.00', None)
 
 
 @then("Bernd's Hausgeld Soll is 6000 euros and his Abrechnungsspitze is 0 euros")
@@ -857,19 +859,20 @@ def bernd_dated_soll(dated_soll):
     owner = dated_owner(dated_soll, 'bernd')
     assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze']) == (
         '12000.00', '6000.00', '0.00')
-    assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owner['units']] == [('1', '0.00', '0.00')]
+    assert owner['unit']['unit_number'] == '1' and owner['unit']['abrechnungsspitze'] == '0.00'
 
 
 @then(parsers.parse("Anna has no Abrechnungsspitze and Bernd's is {spitze:d} euros for unit 1"))
 def sold_unit_spitze(dated_soll, spitze):
     expected = f'{spitze}.00'
     anna, bernd = dated_owner(dated_soll, 'anna'), dated_owner(dated_soll, 'bernd')
-    assert (anna['abrechnungsspitze'], anna['units']) == ('0.00', [])
+    assert (anna['abrechnungsspitze'], anna.get('unit')) == ('0.00', None)
     assert bernd['abrechnungsspitze'] == expected
     # One amount for the unit, the owner on the key date, the last day of the statement year (31.12.2026).
-    assert bernd['units'] == [{
+    assert bernd['unit'] == {
+        'unit_id': bernd['unit_id'], 'since': '2026-07-01',
         'unit_number': '1', 'key_date': '2026-12-31', 'cost_total': f'{12000 + spitze}.00', 'plan_reserve_soll': '0.00',
-        'plan_advance': '12000.00', 'levy_soll': '0.00', 'abrechnungsspitze': expected, 'amount': expected}]
+        'plan_advance': '12000.00', 'levy_soll': '0.00', 'abrechnungsspitze': expected}
     assert dated_soll['statement']['balance'] == expected
 
 
@@ -1476,8 +1479,7 @@ def cross_year_one_total(cross_year_weg, total):
 def cross_year_owner_share(world, cross_year_weg, first, second):
     w = cross_year_weg
     for year, amount in ((2024, first), (2025, second)):
-        owner = next(row for row in w[f'statement_{year}']['owner_results']
-                     if row['owner_profile_id'] == w['owner'])
+        owner = statement_block(w[f'statement_{year}'], w['owner'])
         assert owner['owner_cost_total'] == f'{amount}.00'
 
 
@@ -1739,12 +1741,14 @@ def history_shows_the_correction(world, co_owned):
     assert len(response.json()) == 4  # Bernd and Carla's three entries
 
 
-@then("Anna's cost share is 500 euros and Bernd's and Carla's are 250 euros each")
+@then("Anna's unit costs 500 euros and Bernd and Carla's unit costs 500 euros once")
 def co_owned_cost_shares(co_owned):
-    costs = {name: next(o for o in co_owned['statement']['owner_results']
-                        if o['owner_profile_id'] == oid)['owner_cost_total']
-             for name, oid in co_owned['owners'].items()}
-    assert costs == {'Anna': '500.00', 'Bernd': '250.00', 'Carla': '250.00'}
+    owners, run = co_owned['owners'], co_owned['statement']
+    assert len(run['block_results']) == 2
+    assert statement_block(run, owners['Anna'])['owner_cost_total'] == '500.00'
+    joint = statement_block(run, owners['Bernd'])
+    assert joint is statement_block(run, owners['Carla'])
+    assert joint['owner_cost_total'] == '500.00'
 
 
 @then('the calculation is refused in German because the shares of unit 2 do not add up')
@@ -1877,7 +1881,7 @@ def owner_row(statement, owner):
 
 def levy_figure(statement, owner, key='levy_soll'):
     """The owner's levy figure; a statement without levy figures reports none, which is zero."""
-    return Decimal(owner_row(statement, owner).get(key) or '0.00')
+    return Decimal(statement_block(statement, owner).get(key) or '0.00')
 
 
 def levy_soll(statement, owner):
@@ -1948,7 +1952,7 @@ def compute_with_levy(world, weg_balance):
 @then(parsers.parse("Anna's Spitze is {anna} euros and Berta's is {berta} euros"))
 def levy_spitzen(weg_balance, anna, berta):
     w = weg_balance
-    assert [owner_row(w['statement'], owner)['abrechnungsspitze'] for owner in w['owners']] == [
+    assert [statement_block(w['statement'], owner)['abrechnungsspitze'] for owner in w['owners']] == [
         f'{Decimal(anna):.2f}', f'{Decimal(berta):.2f}']
     # The owners' Spitzen add up to the run's total: costs - plan Soll - levies.
     assert Decimal(w['statement']['balance']) == Decimal(anna) + Decimal(berta)
@@ -1965,7 +1969,7 @@ def levy_figures(weg_balance, anna_soll, berta_soll, anna_paid, berta_paid):
 @then(parsers.parse("Anna's payment is {anna} euros and Berta's is {berta} euros"))
 def levy_payment_amounts(weg_balance, anna, berta):
     w = weg_balance
-    assert [owner_row(w['statement'], owner)['payment_amount'] for owner in w['owners']] == [
+    assert [statement_block(w['statement'], owner)['payment_amount'] for owner in w['owners']] == [
         f'{Decimal(anna):.2f}', f'{Decimal(berta):.2f}']
 
 
@@ -2003,10 +2007,13 @@ def levy_follows_the_due_date_owner(weg_balance, berta, clara):
         Decimal('3000.00'), Decimal(berta), Decimal(clara)]
 
 
-@then('the levy Soll is 500 euros for Anna and 250 euros each for Bernd and Carla')
+@then('the levy Soll is 500 euros for Anna and 500 euros jointly for Bernd and Carla')
 def co_owners_share_the_levy(co_owned):
-    soll = {name: levy_soll(co_owned['statement'], owner) for name, owner in co_owned['owners'].items()}
-    assert soll == {'Anna': 500, 'Bernd': 250, 'Carla': 250}
+    owners, run = co_owned['owners'], co_owned['statement']
+    assert levy_soll(run, owners['Anna']) == 500
+    joint = statement_block(run, owners['Bernd'])
+    assert joint is statement_block(run, owners['Carla'])
+    assert joint['levy_soll'] == '500.00'
 
 
 @then('the levy Soll is 3000 euros for Anna and 2000 euros once for Berta')

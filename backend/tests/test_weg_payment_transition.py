@@ -706,6 +706,7 @@ DERIVED = {name: case for name, case in ONCE.items()
            if case[0][0][1] in (HV, RN) and name != 'reserve-share-of-january-paid-in-december'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(DERIVED))
 async def test_the_derived_paid_hausgeld_counts_each_payment_once_across_a_year_counted_by_the_assigned_month(
@@ -721,6 +722,7 @@ async def test_the_derived_paid_hausgeld_counts_each_payment_once_across_a_year_
     assert _frozen_paid(frozen, w['anna']) + Decimal(paid) == _received(_rows(payments), date(2025, 1, 1), date(2026, 12, 31))
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.12.0', 'm4.16.0'])
 @pytest.mark.parametrize('case', ['december-paid-in-january', 'january-paid-in-december', 'partial-payments-either-side-of-the-year-end'])
@@ -734,6 +736,7 @@ async def test_a_property_whose_previous_year_is_counted_by_value_date_is_comput
     assert await _derived(api, run_2026) == {w['anna']: format(_received(_rows(payments), *YEAR_2026), '.2f')}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_property_without_a_previous_statement_is_computed_as_before(client_a_admin, seed_data):
     api = client_a_admin
@@ -746,6 +749,7 @@ async def test_a_property_without_a_previous_statement_is_computed_as_before(cli
     assert await _derived(api, await _next_statement_run(api, w)) == {w['anna']: '600.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.3.0', None])
 async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_the_calculation_where_a_payment_needs_them(
@@ -764,6 +768,7 @@ async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_the_cal
     assert 'Abrechnung 01.01.2025 bis 31.12.2025' in detail['message'] and 'korrigieren' in detail['message']
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.3.0', None])
 async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_nothing_where_no_payment_needs_them(
@@ -777,6 +782,7 @@ async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_nothing
     assert await _derived(api, await _next_statement_run(api, w)) == {w['anna']: '700.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payer_with_a_caught_up_payment_belongs_to_the_statement_and_the_finalized_year_keeps_its_bytes(
         client_a_admin, seed_data):
@@ -813,6 +819,7 @@ async def test_a_payer_with_a_caught_up_payment_belongs_to_the_statement_and_the
     assert (await api.get(f'/api/weg-settlements/{run_2025}/pdf')).content == frozen_pdf
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_year_after_the_transition_counts_by_value_date_and_a_correction_of_it_keeps_the_caught_up_payment(
         client_a_admin, seed_data):
@@ -834,6 +841,7 @@ async def test_the_year_after_the_transition_counts_by_value_date_and_a_correcti
     assert await _derived(api, correction.json()['id']) == {w['anna']: '1200.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_statements_credits_stop_counting_when_its_correction_is_finalized(client_a_admin, seed_data):
     # While the correction of 2025 is a draft, the finalized 2025 stands and with it what it froze: the statement of 2026
@@ -856,6 +864,7 @@ async def test_a_statements_credits_stop_counting_when_its_correction_is_finaliz
     assert await _derived(api, run_2026) == {w['anna']: '1300.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_co_owners_do_not_see_each_others_payments_around_the_year_end(client_a_admin, seed_data):
     api = client_a_admin
@@ -870,6 +879,7 @@ async def test_co_owners_do_not_see_each_others_payments_around_the_year_end(cli
     assert await _derived(api, await _next_statement_run(api, w)) == {anna: '0.00', carla: '2500.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_statement_of_another_accounting_scope_is_no_predecessor(client_a_admin, seed_data, app_rw_session):
     from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
@@ -914,6 +924,7 @@ async def test_finalized_statements_of_one_period_resolve_to_the_smallest_id_as_
         assert found.engine_version == str(min(keys))
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_credited_once_across_both_years(
         client_a_admin, seed_data):
@@ -936,6 +947,7 @@ async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_cre
     assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), w['anna']) == Decimal('600.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_received_in_the_finalized_year_and_reversed_afterwards_is_credited_once_across_both_years(
         client_a_admin, seed_data):
@@ -957,6 +969,7 @@ async def test_a_payment_received_in_the_finalized_year_and_reversed_afterwards_
     assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), w['anna']) == Decimal('600.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_of_the_finalized_year_reversed_and_booked_again_for_a_month_of_that_year_is_credited_once(
         client_a_admin, seed_data):
@@ -976,6 +989,7 @@ async def test_a_payment_of_the_finalized_year_reversed_and_booked_again_for_a_m
     assert await _derived(api, run_2026) == {w['anna']: '0.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_of_the_finalized_year_booked_after_its_finalization_is_caught_up_once_and_not_again_by_the_next_year(
         client_a_admin, seed_data):
@@ -990,6 +1004,7 @@ async def test_a_payment_of_the_finalized_year_booked_after_its_finalization_is_
     assert await _derived(api, await _next_statement_run(api, w, year=2027)) == {w['anna']: '0.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_former_owner_whose_payment_of_the_finalized_year_was_booked_after_its_finalization_is_on_the_statement(
         client_a_admin, seed_data):
@@ -1006,6 +1021,7 @@ async def test_a_former_owner_whose_payment_of_the_finalized_year_was_booked_aft
     assert _figures(statement, w['anna']) == ('0.00', '600.00', '-600.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('payments,credited,computes', [
     # 2025 froze 500,00; the booked payments make 600,00.
@@ -1038,6 +1054,7 @@ async def test_a_finalized_year_that_cannot_be_reproduced_from_the_payments_refu
         assert 'Hausgeld' in detail['message'] and 'korrigieren Sie diese Abrechnung' in detail['message']
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_former_owner_whose_only_payment_the_finalized_year_counted_is_not_on_the_statement(
         client_a_admin, seed_data):
@@ -1056,6 +1073,7 @@ async def test_a_former_owner_whose_only_payment_the_finalized_year_counted_is_n
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_former_owner_whose_counted_payment_was_reversed_afterwards_stays_on_the_statement_with_the_credit_taken_back(
         client_a_admin, seed_data):
@@ -1072,6 +1090,7 @@ async def test_a_former_owner_whose_counted_payment_was_reversed_afterwards_stay
     assert await _derived(api, run_2026) == {w['anna']: '-600.00', bernd: '0.00'}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_payload_freezes_the_previous_period_whenever_the_year_before_counted_by_the_assigned_month(
         client_a_admin, seed_data):

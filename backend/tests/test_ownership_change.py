@@ -18,6 +18,7 @@ from app.core.security import create_session_token
 from app.main import app
 from app.models.ownership_history import OwnershipHistory
 from app.repositories.ownership_history_repo import OwnershipHistoryRepository
+from tests.weg_statement import statement_block
 from tests.conftest import MIGRATOR_SYNC_URL
 from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture
@@ -236,6 +237,7 @@ async def test_unit_dunning_cannot_use_a_foreign_plan_or_a_foreign_unit(
     assert response.status_code == 404, response.text
 
 
+@pytest.mark.engine_m4_19
 async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_the_key_date(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     seed_financial_inputs(w)
@@ -518,6 +520,7 @@ async def input_owner_draft(api, world):
     return response.json()["id"]
 
 
+@pytest.mark.engine_m4_20
 async def test_input_owners_include_buyer_missing_from_frozen_plan(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     run = await input_owner_draft(api, w)
@@ -538,8 +541,8 @@ async def test_input_owners_include_buyer_missing_from_frozen_plan(client_a_admi
     await attest_fixture(api, "settlement", run, values)
     finalized = await api.post(f"/api/weg-settlements/{run}/finalize", json=values)
     assert finalized.status_code == 200, finalized.text
-    totals = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
-              for line in finalized.json()["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
+    totals = {w[key]: Decimal(statement_block(finalized.json(), w[key])['owner_cost_total'])
+              for key in ('seller', 'buyer')}
     # The buyer, missing from the frozen plan, owns the unit on 31.12.: the year's cost is his; the seller keeps her
     # Hausgeld block of the plan and no cost (#899; was 181.00 / 184.00 by days).
     assert totals == {w["seller"]: Decimal("0.00"), w["buyer"]: Decimal("365.00")}
@@ -890,14 +893,18 @@ async def run_settlement(api, w, run, action="compute"):
     return await api.post(f"/api/weg-settlements/{run}/{action}", json=values)
 
 
-def owner_costs(statement, w):
-    lines = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
-             for line in statement["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
-    return {owner: lines[w[owner]] for owner in ("seller", "buyer")}
+def assert_joint_cost(statement, w):
+    block, = statement['block_results']
+    assert set(block['owner_profile_ids']) == {w['seller'], w['buyer']}
+    assert block['owner_cost_total'] == '365.00'
 
 
+@pytest.mark.parametrize('legacy_pdf', [
+    pytest.param(True, marks=pytest.mark.engine_m4_19, id='legacy-pdf'),
+    pytest.param(False, marks=pytest.mark.engine_m4_20, id='blocks'),
+])
 async def test_corrections_apply_to_the_next_settlement_and_never_change_a_finalized_one(
-    client_a_admin, ownership_world,
+    client_a_admin, ownership_world, legacy_pdf,
 ):
     w, api = ownership_world, client_a_admin
     seed_financial_inputs(w)
@@ -913,24 +920,36 @@ async def test_corrections_apply_to_the_next_settlement_and_never_change_a_final
     buyer = (await correct(api, buyer, mea_share="50")).json()
     computed = await run_settlement(api, w, run)
     assert computed.status_code == 200, computed.text
-    assert owner_costs(computed.json(), w) == {"seller": Decimal("182.50"), "buyer": Decimal("182.50")}
+    if legacy_pdf:
+        assert sorted(row['owner_cost_total'] for row in computed.json()['owner_results']) == ['182.50', '182.50']
+    else:
+        assert_joint_cost(computed.json(), w)
     finalized = await run_settlement(api, w, run, "finalize")
     assert finalized.status_code == 200, finalized.text
-    frozen, pdf = finalized.json(), (await api.get(f"/api/weg-settlements/{run}/pdf")).content
+    frozen = finalized.json()
+    if legacy_pdf:
+        pdf = await api.get(f"/api/weg-settlements/{run}/pdf")
+        assert pdf.status_code == 200
     # The real shares were 75 and 25: correct both after the settlement was finalized.
     assert (await correct(api, seller, mea_share="75")).status_code == 201
     assert (await correct(api, buyer, mea_share="25")).status_code == 201
     assert (await api.get(f"/api/weg-settlements/{run}")).json() == frozen
-    assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf
+    if legacy_pdf:
+        assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf.content
     # A second statement of the period is refused (#1067); the correction of the finalized one is the next computation.
     corrected = await api.post(f"/api/settlements/{run}/correction")
     assert corrected.status_code == 201, corrected.text
     second = corrected.json()["id"]
     statement = await run_settlement(api, w, second)
     assert statement.status_code == 200, statement.text
-    assert owner_costs(statement.json(), w) == {"seller": Decimal("273.75"), "buyer": Decimal("91.25")}
+    if legacy_pdf:
+        costs = {row['owner_profile_id']: row['owner_cost_total'] for row in statement.json()['owner_results']}
+        assert costs == {w['seller']: '273.75', w['buyer']: '91.25'}
+    else:
+        assert_joint_cost(statement.json(), w)
 
 
+@pytest.mark.engine_m4_20
 async def test_a_corrected_start_date_closes_the_ownership_gap_of_the_settlement(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     seed_financial_inputs(w)
@@ -945,7 +964,8 @@ async def test_a_corrected_start_date_closes_the_ownership_gap_of_the_settlement
     assert statement.status_code == 200, statement.text
     # The buyer owns the unit on 31.12.: the whole cost of 365.00 is his, the seller's days no longer split it (#899;
     # was 181.00 / 184.00 by the days of each).
-    assert owner_costs(statement.json(), w) == {"seller": Decimal("0.00"), "buyer": Decimal("365.00")}
+    assert statement_block(statement.json(), w["seller"])["owner_cost_total"] == "0.00"
+    assert statement_block(statement.json(), w["buyer"])["owner_cost_total"] == "365.00"
 
 
 async def draft_plan_advances(api, w, year):

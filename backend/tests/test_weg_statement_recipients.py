@@ -293,6 +293,7 @@ async def recipients_of(db, run):
     return [(str(unit), str(owner), name, amount) for unit, owner, name, amount in rows]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_owner_on_the_day_of_the_resolution_receives_the_spitze(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -328,6 +329,7 @@ async def test_the_owner_on_the_day_of_the_resolution_receives_the_spitze(client
         k: v for k, v in w['statement'].items() if k not in link_and_recipients}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_pdf_names_the_recipient_and_the_day(client_a_admin, seed_data):
     api = client_a_admin
@@ -348,6 +350,7 @@ async def test_the_pdf_names_the_recipient_and_the_day(client_a_admin, seed_data
     assert 'vorläufig' not in content and 'Eigentümer am 31.12.2026' not in content
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('ends,buyer_from,day,recipient_of', [
     ('2027-04-19', '2027-04-20', '2027-04-20', 'clara'),  # a sale from the day of the resolution: the buyer
@@ -370,6 +373,7 @@ async def test_the_day_of_the_resolution_decides_the_recipient(
         (expected, {'clara': 'Clara Roth', 'bernd': 'Bernd Neu', 'anna': 'Anna Alt'}[recipient_of], Decimal('1500.00'))]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_credit_goes_to_the_owner_of_the_day(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -383,6 +387,7 @@ async def test_a_credit_goes_to_the_owner_of_the_day(client_a_admin, seed_data, 
     assert await recipients_of(migrator_session, w['run']) == [(w['unit'], w['clara'], 'Clara Roth', Decimal('-1200.00'))]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_day_without_an_owner_refuses_the_link_and_freezes_nothing(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -419,6 +424,7 @@ async def ownership_rows(api, w):
     return {row['owner_profile_id']: row for row in (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()}
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('costs,spitze', [('13500.00', '1500.00'), ('10800.00', '-1200.00')])
 async def test_a_sole_owner_of_the_day_with_a_stale_share_refuses_the_link_until_it_is_corrected(
@@ -459,6 +465,7 @@ async def test_a_sole_owner_of_the_day_with_a_stale_share_refuses_the_link_until
     assert await recipients_of(migrator_session, w['run']) == [(w['unit'], w['anna'], 'Anna Alt', Decimal(spitze))]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_co_owner_shares_that_no_longer_add_up_on_the_day_refuse_the_link_with_their_sum(
         client_a_admin, seed_data, migrator_session):
@@ -476,6 +483,7 @@ async def test_co_owner_shares_that_no_longer_add_up_on_the_day_refuse_the_link_
     assert await recipients_of(migrator_session, w['run']) == []
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_stale_sole_owner_share_of_another_organizations_unit_with_the_same_number_is_never_read(
         client_a_admin, client_b_admin, seed_data, migrator_session):
@@ -498,6 +506,7 @@ async def test_a_stale_sole_owner_share_of_another_organizations_unit_with_the_s
     assert sorted(amount for *_, amount in await recipients_of(migrator_session, w['run'])) == [Decimal('750.00')] * 2
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_co_owners_of_the_day_receive_their_shares_of_the_cent(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -518,6 +527,7 @@ async def test_co_owners_of_the_day_receive_their_shares_of_the_cent(client_a_ad
         (first, Decimal('750.01')), (second, Decimal('750.00'))])
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_correction_links_its_own_resolution_and_freezes_its_own_recipients(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -547,6 +557,7 @@ async def test_a_correction_links_its_own_resolution_and_freezes_its_own_recipie
     assert await recipients_of(migrator_session, w['run']) == first
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_an_ownership_correction_after_the_link_moves_no_recipient(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -565,6 +576,7 @@ async def test_an_ownership_correction_after_the_link_moves_no_recipient(client_
     assert 'Clara Roth' in pdf and 'Einheit 1: Eigentümer am 20.04.2027' in pdf
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_statement_of_an_engine_before_the_spitze_per_unit_freezes_no_recipients(
         client_a_admin, seed_data, migrator_session, monkeypatch):
@@ -612,6 +624,7 @@ async def as_administrator(db, seed_data):
     await db.execute(text("SELECT set_config('app.current_user_id', :user, true)"), {'user': str(seed_data['user_a_admin_id'])})
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_recipients_are_frozen_and_only_the_owners_of_the_day_can_be_written(
         client_a_admin, seed_data, migrator_session, app_rw_session):
@@ -642,6 +655,7 @@ async def test_recipients_are_frozen_and_only_the_owners_of_the_day_can_be_writt
     assert await recipients_of(db, w['run']) == [(w['unit'], w['clara'], 'Clara Roth', Decimal('1500.00'))]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_link_cannot_be_committed_without_the_whole_spitze_of_every_unit_given_to_owners(
         client_a_admin, seed_data, app_rw_session):
@@ -671,6 +685,7 @@ async def test_a_link_cannot_be_committed_without_the_whole_spitze_of_every_unit
             raise _Undo
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_later_transaction_adds_no_recipient_to_a_linked_statement(
         client_a_admin, seed_data, migrator_session, app_rw_session):
@@ -701,6 +716,7 @@ async def test_a_later_transaction_adds_no_recipient_to_a_linked_statement(
 # ---------------------------------------------------------------------------
 # Retention: a recipient is bound like the addressee of a dated document (#207)
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_frozen_recipient_is_retained_with_the_statement(worker_tenant, seed_data, migrator_session):
     # The planner works the whole organization and its time grows with the square of the retained rows (#296): it plans an

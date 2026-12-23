@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.repositories.settlement_repo import SettlementRunRepository
 from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.weg_settlement_service import AssetReportInputs, WegSettlementService
+from tests.weg_statement import statement_block
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_m4_weg import _seed_weg
@@ -122,7 +123,7 @@ async def read_run(api, run):
 
 
 async def paid_of_anton(api, w, run):
-    return next(row['paid'] for row in (await read_run(api, run))['owner_results'] if row['owner_profile_id'] == w['owner_a'])
+    return statement_block(await read_run(api, run), w['owner_a'])['paid']
 
 
 async def finalized_2025(api, seed_data):
@@ -194,6 +195,7 @@ async def audit_rows(session, org):
     return await session.scalar(text('SELECT count(*) FROM audit_event WHERE organization_id=:org'), {'org': org})
 
 
+@pytest.mark.engine_m4_20
 async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_draft_and_follows_it_once_it_is_finalized(
         client_a_admin, seed_data, migrator_session):
     api = client_a_admin
@@ -232,6 +234,7 @@ async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_d
     assert (await read_run(api, w['root']))['snapshot_sha256'] == root_before['snapshot_sha256']
 
 
+@pytest.mark.engine_m4_20
 async def test_the_next_year_finalizes_with_the_figures_of_the_old_year_once_the_correction_draft_is_deleted(
         client_a_admin, seed_data):
     api = client_a_admin
@@ -250,6 +253,7 @@ async def test_the_next_year_finalizes_with_the_figures_of_the_old_year_once_the
     assert (await api.get(f"/api/weg-settlements/{w['draft']}")).status_code == 404
 
 
+@pytest.mark.engine_m4_20
 async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_is_not_deleted_and_the_next_year_waits_for_it(
         client_a_admin, seed_data):
     """The way out by deleting is closed on purpose when the draft has entries of its own in the reserve ledger (#1116,
@@ -277,6 +281,7 @@ async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_is_not_
     assert (await finalize_answer(api, w, w['run_2026'])).status_code == 200
 
 
+@pytest.mark.engine_m4_20
 async def test_a_correction_of_the_later_year_is_refused_alike(client_a_admin, seed_data):
     """2026 finalized first (no correction yet), then 2025 gets a correction draft: a correction of 2026 waits for it too."""
     api = client_a_admin
@@ -296,6 +301,7 @@ async def test_a_correction_of_the_later_year_is_refused_alike(client_a_admin, s
 # ---------------------------------------------------------------------------
 # Vermögensbericht: user check (c), and a Vermögensbericht as the year before
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_a_vermoegensbericht_of_the_next_year_calculates_but_is_refused_until_the_correction_draft_of_2025_is_settled(
         client_a_admin, seed_data):
     api = client_a_admin
@@ -315,6 +321,7 @@ async def test_a_vermoegensbericht_of_the_next_year_calculates_but_is_refused_un
     assert done.status_code == 200, done.text
 
 
+@pytest.mark.engine_m4_20
 async def test_a_vermoegensbericht_finalizes_with_the_old_opening_once_the_correction_draft_is_deleted(
         client_a_admin, seed_data):
     api = client_a_admin
@@ -328,6 +335,7 @@ async def test_a_vermoegensbericht_finalizes_with_the_old_opening_once_the_corre
     assert done.status_code == 200, done.text
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('refused_kind,message', [(WEG, STATEMENT_AFTER_REPORT), (REPORT, REPORT_AFTER_REPORT)],
                          ids=['jahresabrechnung-after-vermoegensbericht', 'vermoegensbericht-after-vermoegensbericht'])
 async def test_a_statement_after_a_vermoegensbericht_with_a_correction_draft_is_refused_naming_the_report(
@@ -355,12 +363,14 @@ async def test_a_statement_after_a_vermoegensbericht_with_a_correction_draft_is_
 # ---------------------------------------------------------------------------
 # Not refused
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_a_year_before_without_a_correction_is_no_reason_to_refuse(client_a_admin, seed_data):
     api = client_a_admin
     w = await with_2026(api, await finalized_2025(api, seed_data))
     assert (await finalize_answer(api, w, w['run_2026'])).status_code == 200
 
 
+@pytest.mark.engine_m4_20
 async def test_the_first_year_of_a_reserve_is_not_refused_for_a_year_that_does_not_exist(client_a_admin, seed_data):
     api = client_a_admin
     w = _seed_weg(seed_data)
@@ -368,6 +378,7 @@ async def test_the_first_year_of_a_reserve_is_not_refused_for_a_year_that_does_n
     assert (await finalize_answer(api, w, run)).status_code == 200
 
 
+@pytest.mark.engine_m4_20
 async def test_a_correction_draft_two_years_before_is_not_the_year_before(client_a_admin, seed_data):
     """2024 and 2025 are finalized, then 2024 gets a correction draft: 2025 is the year before 2026, and it has none."""
     api = client_a_admin
@@ -386,6 +397,7 @@ async def test_a_correction_draft_two_years_before_is_not_the_year_before(client
         '2024-01-01', draft_2024)
 
 
+@pytest.mark.engine_m4_20
 async def test_a_draft_that_was_never_finalized_is_not_a_correction_draft(client_a_admin, seed_data):
     """A draft statement of 2025 (no finalized statement, no correction) is no year before whose figures could change."""
     api = client_a_admin
@@ -547,6 +559,7 @@ async def wait_for(holder, blocker, count):
     raise AssertionError(f'{count} requests never waited for the financial-inputs lock')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('first', ['correction', 'finalization'])
 async def test_a_correction_and_the_finalization_of_the_next_year_that_wait_for_the_lock_are_decided_in_the_order_they_got_it(
         client_a_admin, seed_data, first):

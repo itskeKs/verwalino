@@ -177,6 +177,8 @@ def _diagnostic_connection_factory(factory):
 
 
 def pytest_configure(config):
+    for pin in ("engine_m4_19", "engine_m4_20"):
+        config.addinivalue_line("markers", f"{pin}: WEG annual statement engine")
     if target_url():
         return
 
@@ -221,13 +223,36 @@ def pytest_runtest_makereport(item, call):
     yield
 
 
+@contextmanager
+def statement_engine(item):
+    """Both compute and finalize enter this service method, including corrections."""
+    from app.services import weg_settlement_service as service
+
+    pins = [version for mark, version in (("engine_m4_19", "m4.19.0"), ("engine_m4_20", "m4.20.0"))
+            if item.get_closest_marker(mark)]
+    if pins:
+        assert len(pins) == 1, "Conflicting WEG statement engines"
+        with patch.object(service, "ENGINE_VERSION", pins[0]):
+            yield
+        return
+
+    async def unpinned(*args, **kwargs):
+        pytest.fail("WEG statement requires engine_m4_19 or engine_m4_20")
+
+    with patch.object(service.WegSettlementService, "_compute_weg_engine", unpinned):
+        yield
+
+
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_protocol(item):
     global _current_test_item
     previous, _current_test_item = _current_test_item, item
     item._lock_dump_emitted = False
     try:
-        yield
+        # Keep the pin outside fixture setup and teardown. A historical replay can
+        # undo its own monkeypatch early or leave it to pytest at the end.
+        with statement_engine(item):
+            yield
     finally:
         _current_test_item = previous
 

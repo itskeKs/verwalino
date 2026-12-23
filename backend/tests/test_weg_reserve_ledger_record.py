@@ -17,6 +17,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+import pytest
 import psycopg2
 from psycopg2.extras import Json
 from sqlalchemy import text
@@ -109,6 +110,7 @@ def names_naming(ledger, *ids) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- 1. an asset report of a period
+@pytest.mark.engine_m4_19
 async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_back_and_the_next_statement_does_not_list_it_again(
         client_a_admin, seed_data, clock):
     """Story S, but 2026 is a Vermögensbericht (its plan 2026 exists, no Jahresabrechnung 2026 is made).
@@ -148,6 +150,7 @@ async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_ba
 
 
 # ------------------------------------------------------------------------------------------------ 2. the copy of the statement
+@pytest.mark.engine_m4_19
 async def test_an_asset_report_of_a_period_with_a_statement_shows_exactly_its_frozen_ledger(client_a_admin, seed_data, clock):
     """The Vermögensbericht of a year that a finalized Jahresabrechnung covers copies its reserve ledger: the entries, the opening
     and the closing, in the draft and once finalized (`test_finalized_year_freezes_cash_and_carries_closing_into_next_period` and
@@ -190,6 +193,7 @@ def make_v01(run, opening="0.00", closing="250.00") -> None:
         cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
 
 
+@pytest.mark.engine_m4_19
 async def test_a_statement_of_before_the_reserve_ledger_opens_the_year_after_it_and_lists_the_late_share_that_no_ledger_listed(
         client_a_admin, seed_data, clock):
     """A statement of v0.1.x lists no reserve rows (`L` = 0 for every movement) and has the balances of its reserve development.
@@ -235,6 +239,7 @@ async def compute_with_roster(api, run):
     return await api.post(f"/api/weg-settlements/{run}/compute", json=values)
 
 
+@pytest.mark.engine_m4_19
 async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignment_and_its_storno_is_taken_back_by_the_assignment(
         client_a_admin, seed_data, clock):
     """Row 45. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and has no Soll, and pays Hausgeld 600,00
@@ -312,6 +317,7 @@ async def frozen_of(rent_db, run):
     return row
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_computed_after_it_gives_the_source_rows(
         rent_world, import_target, rent_db, export_store, clock):
     """Story S exported and imported into an empty organization.
@@ -379,6 +385,7 @@ async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_
         assert balances(target[key]) == balances(source[key])
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_a_counter_entry_with_its_movement_and_period_and_a_correction_computed_after_it_keeps_both_rows(
         rent_world, import_target, rent_db, export_store, clock):
     """Row C2 (an older ledger's late split row, countered by the first statement of the new engine) exported and imported.
@@ -452,6 +459,7 @@ async def whole_property_scope(api, seed, part):
     return {**part, "scope": scope["id"], "bank_giro": bank["id"]}
 
 
+@pytest.mark.engine_m4_19
 async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_and_the_whole_property_scope_lists_none_of_it(
         worker_tenant, clock):
     """Row 17: story S in a Teil-Abrechnungskreis (its own account), and beside it a whole-property scope of the same property
@@ -520,6 +528,7 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     assert not [e for e in _payload(whole_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
 
 
+@pytest.mark.engine_m4_19
 async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_never_the_whole_property_scope_beside_it(
         worker_tenant, clock):
     """Row 17 for #1122: a Teil-Abrechnungskreis (its own account) and beside it a whole-property scope of the same property, both
@@ -580,6 +589,7 @@ def refused_naming_2026(response, report=False) -> None:
                       "message": OPENING_2026.format(this=this, that=that)}
 
 
+@pytest.mark.engine_m4_19
 async def test_a_typed_opening_of_v01_that_is_not_the_closing_of_the_year_before_refuses_every_reader_until_that_year_is_corrected(
         client_a_admin, seed_data, clock):
     """Before the reserve ledger (v0.1.x) the manager typed the opening of every statement; the sum of the standing statements cannot
@@ -657,6 +667,7 @@ async def test_a_typed_opening_of_v01_that_is_not_the_closing_of_the_year_before
     assert (balances(report_ledger), report_ledger["opening_corrections"]) == (("1500.00", "1500.00"), "0.00")
 
 
+@pytest.mark.engine_m4_19
 async def test_a_typed_opening_of_one_reserve_does_not_refuse_the_statement_of_another_reserve_of_the_property(
         worker_tenant, clock):
     """Two reserves of one property (row 17's world): a Teil-Abrechnungskreis with its own reserve and account, and a whole-property

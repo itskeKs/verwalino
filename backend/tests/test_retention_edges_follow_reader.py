@@ -735,6 +735,7 @@ def test_the_ownership_rows_of_a_statement_raised_by_its_resolution_link_are_kep
         assert history == {owner["history"]: END_2029 for owner in owners}
 
 
+@pytest.mark.engine_m4_19
 async def test_the_app_freezes_names_so_ownership_rows_keep_their_original_end(
         rent_world, rent_db):  # noqa: F811
     w = rent_world

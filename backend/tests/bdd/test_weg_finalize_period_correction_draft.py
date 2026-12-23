@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.weg_statement import statement_block
 from tests.bdd.test_weg_standing_statement import (
     book, draft_statement, finalize_statement, finalized_plan, one_owner_property, correction_of)
 from tests.financial_coverage_helpers import attest_fixture
@@ -118,5 +119,5 @@ def finalized(world, weg):
 
 @then(parsers.parse('the 2025 statement still shows {paid:d} euros paid'))
 def statement_still_paid(world, weg, paid):
-    owners = world.act('GET', f"/api/weg-settlements/{weg['run_2025']}").json()['owner_results']
-    assert [row['paid'] for row in owners] == [f'{paid}.00']
+    run = world.act('GET', f"/api/weg-settlements/{weg['run_2025']}").json()
+    assert statement_block(run, weg['owner'])['paid'] == f'{paid}.00'

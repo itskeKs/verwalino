@@ -91,11 +91,12 @@ async def pay(api, w, amount, day='03-10', owner='B', unit=2, kind=HV, month=Non
     return pid
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('case', ['B2', 'legacy', 'B3', 'B4', 'B9', 'B10', 'B14', 'B15', 'B28'])
 async def test_block_statement(client_a_admin, monkeypatch, clock, case):
     api = client_a_admin
-    if case != 'legacy':
-        monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    if case == 'legacy':
+        monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.19.0')
     clock(at('2026-12-30'))
     w = await world(api, case)
     u, v = w['units'][2:]
@@ -517,6 +518,7 @@ async def test_former_coowner_keeps_the_joint_block_despite_current_sibling_hold
     assert (entry.block, entry.paid) == (ua.Block(U3, START), Decimal('.01'))
 
 
+@pytest.mark.engine_m4_19
 async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data, migrator_session, monkeypatch, clock):
     from uuid import uuid4
 
