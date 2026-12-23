@@ -768,7 +768,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
         <form onSubmit={submit} noValidate>
-          <label className="select-caption-stack">Letzter Eigentumstag<DateField className={inputClassName} required min={ownership.valid_from} max="9999-12-30" value={lastDay} disabled={saving} onChange={event => setLastDay(event.target.value)} /></label>
+          <label>Letzter Eigentumstag<DateField className={inputClassName} required min={ownership.valid_from} max="9999-12-30" value={lastDay} disabled={saving} onChange={event => setLastDay(event.target.value)} /></label>
           {error && <p role="alert" className="error-text">{error}</p>}
           <div className="form-actions">
             <button type="submit" className="btn btn--primary" disabled={saving}>Eigentum beenden</button>
