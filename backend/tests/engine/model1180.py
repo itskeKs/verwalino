@@ -923,8 +923,30 @@ def _allocate_type(items):
                 moved[row] += delta
                 if lot[0] is not None:
                     changes[row][lot[0]] = changes[row].get(lot[0], ZERO) + delta
-    for i, delta in moved.items():
-        if delta:
+    # #1501: independently price each refund at every event using the
+    # money actually present that day, including surplus later withdrawn.
+    charges = [it for it in items if it["soll"] > 0]
+    if claims and any(a < 0 for it in charges for _, a in it["changes"]):
+        days = {d for it in items for d, _ in it["changes"]} | {items[i]["due"] for i in claims}
+        previous = defaultdict(lambda: ZERO)
+        for day in sorted(days):
+            cash = sum((max(ZERO, sum(a for d, a in it["changes"] if d <= day) - it["soll"])
+                        for it in charges), ZERO)
+            cash += sum(a for it in items if it["year"] is None and it["due"] is None
+                        for d, a in it["changes"] if d <= day)
+            for i in claims:
+                if items[i]["due"] > day:
+                    break
+                paid = min(cash, items[i]["open"])
+                cash -= paid
+                # Preserve the dates of receipts already applied before the refund.
+                if day == items[i]["due"]:
+                    previous[i] = sum(a for d, a in changes[i].items() if d < day)
+                changes[i][day] = paid - previous[i]
+                previous[i] = paid
+    for i in set(moved) | set(claims):
+        delta = moved[i]
+        if delta or changes[i]:
             it = items[i]
             it["open"] = it["open"] - delta
             it["changes"] = tuple(sorted((x, a) for x, a in changes[i].items() if a))
@@ -1522,7 +1544,7 @@ def check_reader_agreement(t, ledger, D, sts):
 
 def surplus_removed_after_refund(st: Settled) -> Decimal:
     """Residual R-1: a surplus that a refund without a year counted and that an OUT with a period removes later. The
-    readers see only the surplus left at the end, so from the refund to the OUT they show the refund open by this."""
+    principal uses the surviving surplus. Interest also counts the temporary cover (#1501)."""
     removed = ZERO
     for v in sorted({row[4] for row in st.basis.pinned if row[3] < 0}):
         before = surplus_of(st.basis, pinned_cover(st.basis, out_until=v - ONE_DAY))
@@ -2718,7 +2740,8 @@ def new_ledgers():
         "31.03.2026",
         {"HG03": 400, "R20.03": 0, "~interest": "1.72"},
     )
-    # N10 residual R-1: an OUT with a period removes a surplus that a refund counted
+    # N10: 200 - 100 covers the refund until 6 July. 50 survives from February.
+    # The other 50 bears 26 days at the model's flat rate: 50 x 6.27% x 26 / 365 = 0.22.
     yield (
         "N10",
         _ledger(
@@ -2730,7 +2753,8 @@ def new_ledgers():
             ],
         ),
         "31.07.2026",
-        {"HG02": 0, "R25.06": 50},
+        {"HG02": 0, "R25.06": 50, "~interest": "0.22",
+         "~changes:R25.06": "10.02.:+50.00 25.06.:+50.00 06.07.:-50.00"},
     )
     # N11 receipt on the refund's day (the allowed same-day gap)
     yield (

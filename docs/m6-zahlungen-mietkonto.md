@@ -338,6 +338,15 @@ owners, or 9 for a unit with usage type `GEWERBE`. Each segment accrues
 rounded running totals so they reconcile to the frozen item amount. Interest accrues on the
 overdue principal only, the principal that is left after a surplus of its calendar year and payment type was set off (§1.4): 600,00 EUR rent due 4 March 2026 and an April rent paid with 1.000,00 EUR on 10 April 2026 leave 200,00 EUR open and accrue 600,00 EUR for 36 days and 200,00 EUR for 22 days to 1 May at 6.27%, 4,47 EUR.
 
+A refund without a period keeps its value date as its due date. For both owners and tenants,
+a surplus of the same payment type covers the oldest refunds first. If an outgoing payment
+takes that cover back, the newly uncovered amount bears interest from that payment's value date.
+A later receipt stops interest on the part it covers that day. For example, 900,00 EUR paid
+against March Hausgeld of 400,00 EUR covers a refund of 500,00 EUR on 10 March 2026.
+Taking back 500,00 EUR against March on 10 September leaves 500,00 EUR open. Through 1 October
+the interest is 500,00 × 6,52 % × 22 / 365 = 1,96 EUR. Existing drafts and issued notices
+keep their stored amounts.
+
 The premium follows from the usage of the unit, not from the tenant. Decision #30 allows 9 points
 only for a debtor who is not a consumer, and the software takes a unit of usage `GEWERBE` to mean
 exactly that; every other unit gets 5 points (owner decision of 2026-11-22 on #815). There is no

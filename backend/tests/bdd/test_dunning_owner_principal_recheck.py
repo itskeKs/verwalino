@@ -85,10 +85,10 @@ def prepared_levy_notice(world, day):
     prepared(world, 6, day)
 
 
-def book(world, amount, payment_type, value_date, month):
+def book(world, amount, payment_type, value_date, month, *, direction="IN"):
     case = world.data["case"]
     payment = create(world, "/api/payments", {
-        "bank_account_id": case["account"], "direction": "IN", "amount": amount, "value_date": value_date,
+        "bank_account_id": case["account"], "direction": direction, "amount": amount, "value_date": value_date,
         "payment_type": payment_type, "owner_profile_id": case["owner"], "period_year": 2026, "period_month": month})
     assert world.act("POST", f"/api/payments/{payment['id']}/book").status_code == 200, world.describe_response()
 

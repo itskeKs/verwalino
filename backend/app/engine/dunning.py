@@ -420,6 +420,62 @@ def _split_yearless(item: OpenItem, as_of: date) -> Iterable[OpenItem]:
         yield replace(item, ist=amount, open_amount=-amount, payment_changes=tuple(receipts))
 
 
+def _temporary_surplus(items: list[OpenItem]) -> dict[date, Decimal]:
+    """Changes in assigned surplus later taken back (#1501), excluding the lots allocated to principal.
+
+    OUT consumes the newest money first. Looking backwards, the lowest surplus from a day
+    onwards is exactly the part of that day's surplus that survives all subsequent OUTs.
+    """
+    zero = Decimal("0.00")
+    changes: dict[date, Decimal] = {}
+    for item in items:
+        if item.period_year is None or item.soll <= zero:
+            continue
+        balance = item.ist - item.soll
+        surviving = max(balance, zero)
+        temporary = zero
+        for day, delta in reversed(item.payment_changes):
+            balance -= delta
+            surplus = max(balance, zero)
+            surviving = min(surviving, surplus)
+            before = surplus - surviving
+            if temporary != before:
+                changes[day] = changes.get(day, zero) + temporary - before
+            temporary = before
+        if temporary:  # undated money was there before every dated claim
+            changes[date.min] = changes.get(date.min, zero) + temporary
+    return {day: amount for day, amount in changes.items() if amount}
+
+
+def _date_refund_cover(items: list[OpenItem], refunds: list[int], available: dict[date, Decimal]) -> None:
+    """Give temporary money to the oldest outstanding refunds, without changing any final share."""
+    zero = Decimal("0.00")
+    for index in refunds:
+        if not available:
+            break
+        item = items[index]
+        receipts = dict(item.payment_changes)
+        # Work back from the final share so undated receipts already count.
+        need = item.open_amount + sum(receipts.values(), zero)
+        if not need:
+            continue
+        cash = covered = zero
+        # Permanent receipts reduce need first. Pass any unused cover on to
+        # the next refund, including money released again by a later receipt.
+        for day in sorted(available.keys() | receipts.keys() | {item.due_date}):
+            cash += available.get(day, zero)
+            need -= receipts.get(day, zero)
+            now = min(cash, need) if day >= item.due_date else zero
+            delta = now - covered
+            covered = now
+            if delta:
+                receipts[day] = receipts.get(day, zero) + delta
+                available[day] = available.get(day, zero) - delta
+                if not available[day]:
+                    del available[day]
+        items[index] = replace(item, payment_changes=tuple(sorted((d, a) for d, a in receipts.items() if a)))
+
+
 def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
     """Allocate one payment type. Positions can draw on one year, refunds on every year (#1439)."""
     zero = Decimal("0.00")
@@ -514,11 +570,14 @@ def _allocate_type(items: list[OpenItem], annual: bool) -> list[OpenItem]:
                 if lot.day is not None:
                     changes[row][lot.day] = changes[row].get(lot.day, zero) + delta
 
+    refunds = [i for i in claims if items[i].period_year is None]
+    temporary = _temporary_surplus(items) if refunds else {}
     for index, delta in enumerate(moved):
         if delta:
             item = items[index]
             items[index] = replace(item, ist=item.ist + delta, open_amount=item.open_amount - delta,
                                    payment_changes=tuple(sorted((d, a) for d, a in changes[index].items() if a)))
+    _date_refund_cover(items, refunds, temporary)
     return items
 
 
