@@ -111,9 +111,10 @@ Each item becomes an issue only when the owner picks it up:
 
 ## Outcomes
 
-### selfhost-install: An operator installs Verwalino on their own server or laptop with one command, creates the first organization in the browser, keeps the data in a host directory they can back up, and receives password-reset and invitation mails. [release-critical]
+### selfhost-install: An operator installs Verwalino on their own server or laptop with one command, creates the first organization in the browser, keeps the data in a host directory they can back up, and receives password-reset and invitation mails.
 
 - #6 requires #63
+- hold until the owner resumes the self-hosting work
 
 ### org-lifecycle: An administrator exports the organization's data, restores it on another installation however large the archive is, and has the organization erased on leaving, with retention and erasure dates that hold across the turn of the year. [release-critical]
 

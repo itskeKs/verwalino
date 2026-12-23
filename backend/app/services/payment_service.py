@@ -40,6 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine import payment_blocks
 from app.engine.payment_blocks import BlockInputs, UnitOwnersUnknown, block_of_month, record_parts
 from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.engine.booking_day import booking_date
@@ -1292,6 +1293,14 @@ class PaymentService:
             if error.status_code == 409 and isinstance(error.detail, dict) and error.detail.get('code') == 'hausgeld_plan_ambiguous':
                 raise HTTPException(422, error.detail) from error
             raise
+        if len(basis.credits) > payment_blocks.MAX_RECORD_PAYMENTS:
+            raise HTTPException(422, {
+                'code': 'weg_payment_record_too_large',
+                'message': f'Für diese Liegenschaft sind {len(basis.credits):,} Eigentümerzahlungen gebucht. '.replace(',', '.')
+                           + f'Die Zahlungsübersicht der Abrechnung wird für höchstens {payment_blocks.MAX_RECORD_PAYMENTS:,} '.replace(',', '.')
+                           + 'Zahlungen berechnet. '
+                           'Bitte wenden Sie sich an den Betreiber dieser Verwalino-Installation.',
+            })
         claims = {unit: list(rows) for unit, rows in basis.claims.items()}
         missing = set()
         for pid, shares in basis.credits.items():
