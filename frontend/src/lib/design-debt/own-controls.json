@@ -14,12 +14,6 @@
     },
     {
       "file": "components/ui/date-field.css",
-      "selector": ".ui-date-calendar button.ui-date-nav",
-      "check": "radius",
-      "reason": "Date control geometry belongs to the protected shared date field."
-    },
-    {
-      "file": "components/ui/date-field.css",
       "selector": "@media (max-width: 767px), (pointer: coarse)",
       "check": "width",
       "reason": "Date control geometry belongs to the protected shared date field."
@@ -45,12 +39,6 @@
     {
       "file": "components/ui/date-field.css",
       "selector": ".today .ui-date-calendar button.ui-date-nav:not(:disabled):is(:hover, :active)",
-      "check": "today",
-      "reason": "Only token renames are permitted in the shared date field during F1."
-    },
-    {
-      "file": "components/ui/date-field.css",
-      "selector": ".today .ui-date-calendar button.ui-date-nav",
       "check": "today",
       "reason": "Only token renames are permitted in the shared date field during F1."
     }

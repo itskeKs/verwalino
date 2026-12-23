@@ -94,7 +94,7 @@ it("uses the shared typeface and square radii in Tailwind", async () => {
   // @ts-expect-error The CommonJS build configuration has no type declarations.
   const { default: { theme } } = await import("../../tailwind.config.cjs");
   expect(theme.spacing).toMatchObject({ 2: "8px", 11: "44px" });
-  expect(parseFloat(theme.extend.fontSize.xs)).toBeGreaterThanOrEqual(14);
+  expect(theme.extend.fontSize.xs).toBe("14px");
   expect(theme.extend.fontFamily.sans[0]).toMatch(/^"?Source Sans 3/);
   expect(Object.keys(theme.borderRadius)).toEqual(expect.arrayContaining(["none", "sm", "DEFAULT", "md", "lg", "xl", "2xl", "3xl", "full"]));
   expect(Object.values(theme.borderRadius).every(value => value === "0")).toBe(true);
@@ -146,9 +146,12 @@ function attribute(node: ts.JsxOpeningLikeElement, name: string) {
   return node.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name)?.getText() ?? "";
 }
 
+const integrity = ':where(button, .btn, .badge, th, [role="tab"], nav a, summary, .app-nav-link)';
+
 it("protects control labels from inherited emergency wrapping", () => {
-  const rule = declarationsFor(':where(button, .btn, .badge, th, [role="tab"], nav a, nav summary, .app-nav-link)');
-  expect([rule.get("overflow-wrap"), rule.get("word-break")]).toEqual(["normal", "normal"]);
+  const rule = declarationsFor(integrity);
+  expect(rule.get("hyphens")).toBe("manual !important");
+  expect([rule.get("overflow-wrap"), rule.get("word-break")]).toEqual(["normal !important", "normal !important"]);
 });
 
 function returnedButtons(body: ts.ConciseBody, components: Set<string>) {
@@ -202,9 +205,10 @@ it("groups adjacent actions and lets badges inherit their size", () => {
   expect(issues).toEqual([]);
 });
 
-it("keeps structural defaults weak and the text floor global", () => {
-  // Invisible carriers reserve intrinsic width without adding a second control.
-  const carriers = new Map([
+it("keeps structural defaults weak and limits important declarations", () => {
+  // Protect fixed labels from emergency wraps. Invisible carriers reserve intrinsic width.
+  const invariants = new Map([
+    ["../index.css " + integrity, ["overflow-wrap", "word-break", "hyphens"]],
     ["../components/ui/select.css .ui-select > select", ["height","min-height"]],
     ["../components/ui/select.css .ui-select > .ui-select-carrier", ["font-weight"]],
     ["../components/ui/date-field.css .ui-date > .ui-date-carrier", ["width","height","min-width","min-height","padding"]],
@@ -214,10 +218,7 @@ it("keeps structural defaults weak and the text floor global", () => {
     const key = file + " " + rule.selector;
     if (/\[\s*style/i.test(rule.selector)) issues.push(key);
     rule.walkDecls(d => {
-      if (d.important && !carriers.get(key)?.includes(d.prop)) issues.push(key);
-      const size = d.value.match(/^([\d.]+)(rem|px)$/);
-      if (d.prop === "font-size" && size && Number(size[1]) * (size[2] === "rem" ? 15 : 1) < 14 &&
-          !/\.theme-mini-/.test(rule.selector)) issues.push(key);
+      if (d.important && !invariants.get(key)?.includes(d.prop)) issues.push(key);
     });
     if (file === "../index.css") for (const selector of rule.selectors) {
       if (/^:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
@@ -226,5 +227,48 @@ it("keeps structural defaults weak and the text floor global", () => {
         issues.push(selector);
     }
   });
+  expect(issues).toEqual([]);
+});
+
+it("keeps literal text sizes at 14px even in unseeded states", () => {
+  const issues: string[] = [];
+  function check(file: string, value: string) {
+    // The app root is 15px. A relative size must also work inside a 14px hint.
+    const sizes = value.matchAll(/(?:^|[\s,(])([\d.]+)(px|rem|em|%)(?=$|[\s,/)]|!)/gi);
+    const scale = { px: 1, rem: 15, em: 14, "%": .14 };
+    for (const size of sizes) {
+      if (Number(size[1]) * scale[size[2].toLowerCase() as keyof typeof scale] < 14)
+        issues.push(file + " " + value);
+    }
+  }
+  for (const [file, css] of Object.entries(styles)) postcss.parse(css).walkDecls(/^font(-size)?$/, d => {
+    if (file === "../index.css" && d.parent?.type === "rule" &&
+        [":where(.theme-mini-nav span)", ":where(.theme-option--warm .theme-mini-nav span)"].includes(d.parent.selector)) return;
+    check(file, d.value);
+  });
+  for (const [file, source] of Object.entries(sources)) {
+    if (/\b(?:fontSize|font-size|font)\b/.test(source)) {
+      const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+      function literal(node: ts.Expression) {
+        if (ts.isStringLiteralLike(node)) check(file, node.text);
+        else if (ts.isNumericLiteral(node)) check(file, node.text + "px");
+        else if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) literal(node.expression);
+        else if (ts.isConditionalExpression(node)) {
+          literal(node.whenTrue);
+          literal(node.whenFalse);
+        }
+      }
+      function visit(node: ts.Node) {
+        if (ts.isPropertyAssignment(node) && /^(fontSize|font-size|font)$/.test(node.name.getText().replace(/["']/g, "")))
+          literal(node.initializer);
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(node.left) && /^(fontSize|font)$/.test(node.left.name.text))
+          literal(node.right);
+        ts.forEachChild(node, visit);
+      }
+      visit(tree);
+    }
+    for (const match of source.matchAll(/\btext-\[(?:length:)?([^\]]+)\]/g)) check(file, match[1]);
+  }
   expect(issues).toEqual([]);
 });

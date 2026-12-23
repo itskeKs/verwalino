@@ -958,7 +958,7 @@ export function MeetingDetailPage() {
                 {res.votes_abstain_mea && <span> | MEA Enthaltung: {res.votes_abstain_mea}</span>}
                 {res.majority_type && <span> | Mehrheitsart: {res.majority_type}</span>}
               </div>
-              <div className="actions" style={{ marginTop: "0.4rem" }}>
+              <div className="actions">
                 {isHeld && (
                   <button
                     className="btn btn--small"

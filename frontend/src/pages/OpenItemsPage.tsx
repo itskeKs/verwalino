@@ -269,7 +269,7 @@ export function OpenItemsPage() {
               {getTenantName(r.lease.tenant_profile_id)}
               <span
                 style={{
-                  fontSize: "0.85rem",
+                  fontSize: "14px",
                   fontWeight: 400,
                   color: "var(--text-muted)",
                   marginLeft: "0.5rem",

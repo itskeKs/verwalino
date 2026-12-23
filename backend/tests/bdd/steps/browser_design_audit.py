@@ -39,7 +39,7 @@ AUDIT = r"""names => {
   const button = '.btn,button:not([class])';
   const scope = e => e.closest('dialog,[role=dialog],.app-main,main,header.app-topbar,nav') || document.body;
   const controls = all(button + ',input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),.ui-select-trigger,.ui-date-entry').filter(e => e.closest('dialog,[role=dialog],.app-main,main'));
-  const interactive = all('button,.btn,[role=button],.today-quick-action,.app-topbar a,input:not([type=checkbox],[type=radio],[type=hidden]),textarea,select,summary')
+  const interactive = all('button,.btn,[role=button],.today-quick-action,a[href],.link,input:not([type=checkbox],[type=radio],[type=hidden]),textarea,select,summary')
     .filter(e => !e.matches('.ui-select-carrier,.ui-date-carrier'));
   const buttons = controls.filter(e => e.matches(button));
   const groups = new Map();
@@ -157,7 +157,8 @@ AUDIT = r"""names => {
         const left = rect(main).left + parseFloat(style(main).paddingLeft);
         for (const e of all('.app-main *')) {
           const box = rect(e);
-          if (box.right <= right+.5 && box.left >= left-.5) continue;
+          const modal = e.closest('dialog:modal, :popover-open');
+          if (modal ? box.left >= -.5 && box.right <= innerWidth+.5 : box.right <= right+.5 && box.left >= left-.5) continue;
           if (e.closest('table')) debt.push('table overflow ' + e.localName);
           else fail(e,'bounds',[box.left,box.right,left,right]);
         }
@@ -174,7 +175,7 @@ AUDIT = r"""names => {
       for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
         const wrapper = field.closest('.ui-select,.ui-date') || field;
         const label = field.labels?.[0] || wrapper.closest('label');
-        if (!label || !visible(label)) continue;
+        if (!label || !visible(label) || field.closest('[role=dialog],dialog') !== label.closest('[role=dialog],dialog')) continue;
         const box = rect(field);
         const s = style(label);
         let bottom;
@@ -202,7 +203,7 @@ AUDIT = r"""names => {
       }
     },
     words() {
-      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,nav summary,.app-nav-link')) {
+      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link')) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
@@ -227,7 +228,9 @@ AUDIT = r"""names => {
         const width = main.clientWidth - parseFloat(style(main).paddingInlineStart) - parseFloat(style(main).paddingInlineEnd);
         if (box.width > width + .5) fail(e,'control width',box.width);
         if (!e.matches('button,.btn,summary,.today-quick-action,.app-topbar a')) continue;
-        const label = content(e);
+        // Measure the painted value box for ellipsized selects and the icon for screen-reader-labelled actions.
+        const painted = e.querySelector(':scope > .ui-select-value, :scope > svg:has(+ .sr-only)');
+        const label = painted ? rect(painted) : content(e);
         if (!label.width) continue;
         let left = 0, right = innerWidth;
         for (let p = e.parentElement; p; p = p.parentElement) {
@@ -240,17 +243,47 @@ AUDIT = r"""names => {
       }
     },
     touching() {
-      const controls = interactive;
-      const boxes = controls.map(rect);
-      controls.forEach((e,i) => {
+      const containers = 'form,fieldset,dialog,[role=dialog]';
+      const fields = 'label,fieldset,.form-grid,.select-caption-stack,input,textarea,.ui-date,.ui-select';
+      for (const parent of all(`${containers},:is(${containers}) *,:has(> .actions, > label)`)) {
+        if (parent.matches('label,table,thead,tbody,tr,select,.ui-date,.ui-select')) continue;
+        const inside = parent.closest(containers);
+        const blocks = [...parent.children].filter(e => visible(e) && rect(e).height &&
+          !e.matches('.ui-select-carrier,.ui-date-carrier') &&
+          !['inline','contents'].includes(style(e).display) && !['absolute','fixed'].includes(style(e).position));
+        for (let i=1;i<blocks.length;i++) {
+          const prev=blocks[i-1], next=blocks[i], a=rect(prev), b=rect(next);
+          if (!inside && !next.matches(fields + ',.actions,.form-actions') && !prev.matches(fields)) continue;
+          // A separate caption and its control are one field. The captions check owns their 6px gap.
+          if (prev.matches('label,legend') && next.matches('input,textarea,.ui-date,.ui-select')) continue;
+          if (a.right>b.left && b.right>a.left && b.top>=a.top && b.top-a.bottom<8)
+            fail(next,'block '+prev.innerText.slice(0,20)+' to '+next.innerText.slice(0,20),b.top-a.bottom);
+        }
+      }
+      // Inline links may occupy several disjoint line fragments.
+      // For targets in different panes only the painted portions can touch.
+      // Within a pane keep testing even the rows below the fold.
+      const boxes = interactive.map(e => {
+        let pane = e.parentElement;
+        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        const full = [...e.getClientRects()];
+        const clipped = pane ? full.map(r => ({
+          left:r.left, right:r.right, top:Math.max(r.top,rect(pane).top), bottom:Math.min(r.bottom,rect(pane).bottom)
+        })).filter(r => r.bottom > r.top) : full;
+        return {pane,full,clipped};
+      });
+      interactive.forEach((e,i) => {
         for (let j=0;j<i;j++) {
-          const other=controls[j], a=boxes[i], b=boxes[j];
+          const other=interactive[j];
           const composite = e.closest('.ui-select,.ui-date');
           if (scope(e)!==scope(other) || (composite && composite.contains(other))) continue;
           if (other.contains(e) || e.contains(other)) continue;
-          const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
-          if ((x<0 && y<8) || (y<0 && x<8))
-            fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
+          const view = boxes[i].pane === boxes[j].pane ? 'full' : 'clipped';
+          for (const a of boxes[i][view]) for (const b of boxes[j][view]) {
+            const x=Math.max(a.left-b.right,b.left-a.right), y=Math.max(a.top-b.bottom,b.top-a.bottom);
+            if ((x<0 && y<8) || (y<0 && x<8))
+              fail(e,'gap '+(e.innerText || e.placeholder)+' to '+(other.innerText || other.placeholder || other.localName),Math.max(x,y));
+          }
         }
       });
     },
@@ -468,6 +501,188 @@ def browser_inbox_records(world, seed_data):
     prepare_reviewer(world, seed_data["user_a_admin_id"])
 
 
+# Only reviewed, non-mutating openers may be clicked. Repeated names are distinct
+# controls (for example the invitation and protocol editors on a meeting).
+OPENERS = {
+    "/abrechnungen": ["+ Neue Abrechnung", "BK-Sammellauf"],
+    "/abrechnungen/:runId": ["Ändern", "Strukturierte Eingaben anzeigen", "Freigegebene Belege auswählen"],
+    "/aufgaben": ["Aufgabe anlegen", "Bearbeiten"],
+    "/bankkonten": ["+ Neues Bankkonto", "Bankkonto bearbeiten"],
+    "/bankkonten/:id/umsaetze": ["Kontoauszug importieren"],
+    "/berechtigungen/:scopeId": ["Altzahlungen prüfen"],
+    "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
+    "/berichte": ["DATEV-Export öffnen"],
+    "/briefe": ["Neue Vorlage"],
+    "/kosten": ["+ Neue Kostenposition"],
+    "/kosten/:entryId": ["Korrektur erstellen"],
+    "/mahnungen": ["+ Neue Mahnung"],
+    "/mandate": ["Neues Mandat"],
+    "/mandate/:mandateId": ["Mandat bearbeiten"],
+    "/objekte": ["CSV-Stammdaten importieren", "+ Neues Objekt", "Bearbeiten"],
+    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten"],
+    "/objekte/:propertyId/einheiten/:unitId": [
+        "Haushalt bearbeiten",
+        "Zähler anlegen",
+        "+ Eigentum",
+        "+ Mietvertrag",
+        "Bearbeiten / beenden",
+        "Miete ändern ab …",
+        "Staffelmiete anlegen",
+        "Indexmiete berechnen",
+        "Mietvertrag erstellen",
+        "Übergabeprotokoll",
+        "Korrigieren",
+        "Eigentum beenden",
+    ],
+    "/offene-posten": ["Mahnlauf öffnen"],
+    "/personen": ["+ Neue Person", "Bearbeiten"],
+    "/personen/:personId": ["Als Dienstleister kennzeichnen"],
+    "/teilungserklaerung/import/:importId/review": ["Übernahme vorbereiten"],
+    "/users": ["Problem melden", "Benutzer bearbeiten", "Passwort zurücksetzen", "Zweiten Faktor zurücksetzen"],
+    "/vermoegensberichte": ["+ Neuer Vermögensbericht"],
+    "/versammlungen": ["+ Neue Versammlung"],
+    "/versammlungen/:meetingId": ["Bearbeiten"],
+    "/weg-abrechnungen": ["+ Neue WEG-Abrechnung"],
+    "/weg-abrechnungen/:draft": [
+        "Korrektur erfassen",
+        "Freigegebene Belege auswählen",
+        "Nachfolger des Wirtschaftsplans prüfen",
+    ],
+    "/wirtschaftsplaene": ["+ Neuer Wirtschaftsplan", "Plan aus Vorjahres-Ist"],
+    "/wirtschaftsplaene/:planId": ["+ Position", "Freigegebene Belege auswählen", "Hausgeld buchen"],
+    "/zahlungen": ["+ Neue Zahlung", "SEPA-Lastschrift öffnen"],
+    "/zahlungen/:paymentId": ["Bearbeiten"],
+}
+
+
+# Navigation, retrieval, immediate mutations and confirmation prompts. Never
+# infer safety from a verb: "Korrektur erstellen" can also write a new record.
+OTHER_BUTTONS = {
+    "/": ["Alle", "Meine Aufgaben", "Fristen"],
+    "/abrechnungen/:runId": ["Aus Zahlungen ableiten", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"],
+    "/altquellen": ["Liste neu laden"],
+    "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
+    "/bankkonten": ["Bankkonto beenden"],
+    "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
+    "/belege": ["Hochladen"],
+    "/belege/:docId": ["Integrität prüfen"],
+    "/berechtigungen": ["Status und Bestand neu laden"],
+    "/berechtigungen/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
+    "/berechtigungen/bestand": [
+        "Zugriffsmodus erneut laden",
+        "Bestand aktualisieren",
+        "Budgetregel erneut laden",
+        "Neuen Prüfstand erfassen",
+        "Gespeicherte Prüfstände laden",
+    ],
+    "/berechtigungen/pruefungen": ["Liste neu laden", "Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/mahnungen": ["Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/mandate": ["Quarantäne neu laden"],
+    "/berechtigungen/pruefungen/quellen": ["Liste neu laden"],
+    "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
+    "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
+    "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/freigaben-vorbereiten": [
+        "Zugriffsmodus erneut laden",
+        "Bestand aktualisieren",
+        "Budgetregel erneut laden",
+        "Neuen Prüfstand erfassen",
+        "Gespeicherte Prüfstände laden",
+    ],
+    "/gebaeudedaten-rechte/:domainId": ["Widerrufen"],
+    "/kautionen": ["Aktualisieren"],
+    "/klaerungsfaelle": ["Fälle aktualisieren"],
+    "/klaerungsfaelle/:caseId": ["Fall aktualisieren", "Abschlussprüfung aktualisieren"],
+    "/kontaktdaten-rechte/:domainId": ["Widerrufen"],
+    "/kosten": ["CSV herunterladen"],
+    "/mahnquarantaene": ["Quarantäne neu laden"],
+    "/mahnungen/:dunningId": ["Erneut laden"],
+    "/mandate/:mandateId": ["Unterlagen neu laden"],
+    "/mandatsquarantaene": ["Quarantäne neu laden"],
+    "/mietkonto": ["Abrufen"],
+    "/objekte/:propertyId": ["Objekt löschen"],
+    "/objekte/:propertyId/einheiten/:unitId": [
+        "Einheit löschen",
+        "Mietvertrag löschen",
+        "Vertragsdokumente anzeigen",
+    ],
+    "/objekte/:propertyId/wissen": ["Verlauf anzeigen"],
+    "/offene-posten": ["Offene Posten laden"],
+    "/personen/:personId": [
+        "Person löschen",
+        "Als Eigentümer kennzeichnen",
+        "Löschung beantragen (Art. 17)",
+        "Anonymisieren",
+        "Daten anzeigen (Art. 15)",
+    ],
+    "/posteingang": ["Liste aktualisieren"],
+    "/posteingang/:batchId": ["Stand aktualisieren"],
+    "/posteingang/belege/:documentRefId": ["Belege aktualisieren"],
+    "/quellenfreigaben": ["Liste neu laden"],
+    "/teilungserklaerung/import/:importId": ["Import starten"],
+    "/teilungserklaerung/import/:importId/review": [
+        "Sichere Vorschläge akzeptieren (1)",
+        "Akzeptieren",
+        "Korrektur speichern",
+        "Klärung anfordern",
+        "Ablehnen",
+    ],
+    "/users": ["Daten exportieren", "Organisation löschen"],
+    "/vermoegensberichte/:runId": ["PDF herunterladen"],
+    "/versammlungen/:meetingId": [
+        "Versandhistorie neu laden",
+        "In Beschluss-Sammlung",
+        "Einladung als PDF",
+        "Niederschrift-PDF",
+    ],
+    "/weg-abrechnungen/:draft": ["Entwurf löschen", "Aus Zahlenstand übernehmen", "Berechnen", "Finalisieren"],
+    "/weg-abrechnungen/:runId": ["Rücklage des Objekts", "PDF herunterladen"],
+    "/wirtschaftsplaene": ["Abbrechen"],
+    "/wirtschaftsplaene/:planId": ["Berechnen", "Finalisieren", "PDF herunterladen", "Korrektur erstellen"],
+    "/zahlungen": ["CSV herunterladen"],
+    "/zahlungen/:paymentId": ["Buchen", "Entwurf verwerfen"],
+    "/zuordnungen/:versionId": ["Zuordnung neu laden"],
+    "/zweiter-faktor": ["Zweiten Faktor einrichten"],
+}
+
+
+async def opened_checks(page, pattern, checks):
+    buttons = page.get_by_role("button").and_(page.locator("button:enabled"))
+    candidates = buttons.filter(visible=True)
+    names = await candidates.evaluate_all("""buttons => buttons
+        .filter(b => !(b.form && b.type === 'submit'))
+        .map(b => b.getAttribute('aria-label') || b.innerText.trim() || b.title)""")
+    failures = []
+    actions = []
+    for position, name in enumerate(names):
+        if name in OPENERS.get(pattern, []) or name in {"Passwort ändern", "Kalender öffnen"}:
+            actions.append((name, names[:position].count(name)))
+        elif name in OTHER_BUTTONS.get(pattern, []) or name in {
+            "Abmelden", "Navigation umschalten",
+        }:
+            continue
+        elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
+            continue
+        elif pattern == "/teilungserklaerung/import/:importId/review" and re.match(r"Quelle auf Seite [0-9]+: ", name):
+            continue  # Opens the original PDF in a frame.
+        elif pattern == "/weg-abrechnungen/:runId" and re.match(r"Einheit [0-9]+ · ", name):
+            continue
+        else:
+            failures.append(f"unclassified button {name!r}")
+    for index, (name, occurrence) in enumerate(actions):
+        if index and actions[index - 1][0] not in {"Passwort ändern", "Kalender öffnen"}:
+            await page.reload(wait_until="networkidle")
+        button = candidates.and_(page.get_by_role("button", name=name, exact=True)).nth(occurrence)
+        assert not await button.evaluate("b => !!b.form && b.type === 'submit'")
+        await button.click()
+        await page.wait_for_load_state("networkidle")
+        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
+        if name in {"Passwort ändern", "Kalender öffnen"}:
+            await page.keyboard.press("Escape")
+            await page.get_by_role("dialog").wait_for(state="hidden")
+    return failures
+
+
 @then(parsers.parse('the router paths of the "{family}" data pass the design checks "{names}"'))
 @browser_step
 async def route_checks(browser_world, family, names):
@@ -542,6 +757,8 @@ async def route_checks(browser_world, family, names):
             if family == "weg" and pattern == unit:
                 await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
+            route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern
+            failures.extend(f"{pattern}: {item}" for item in await opened_checks(page, route, checks))
         finally:
             if pattern in gates:
                 await page.unroute(f"**/api/{endpoint}")

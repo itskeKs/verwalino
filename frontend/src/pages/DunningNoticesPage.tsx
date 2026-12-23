@@ -462,7 +462,7 @@ export function DunningNoticesPage() {
             <p>Der Zeitraumsaldo enthält auch noch nicht fällige Beträge. Die Hauptforderung und mögliche Verzugszinsen werden beim Anlegen zum gewählten Stichtag ermittelt.</p>
             <p>Die Fälligkeit einzelner Posten können Sie im Mietkonto prüfen.</p>
           </section>}
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "1rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "1rem" }}>
             Beim Anlegen werden die überfälligen Posten und gegebenenfalls Verzugszinsen ermittelt.
             Es entsteht ein Entwurf, der separat ausgegeben werden kann. Der E-Mail-Versand ist erst nach der Ausgabe möglich.
           </p>
@@ -773,10 +773,10 @@ export function DunningNoticesPage() {
                   <tr key={n.id}>
                     <td>{formatDate(n.issue_date)}</td>
                     <td>{getRecipientName(n)}</td>
-                    <td style={{ fontSize: "0.85rem" }}>{getRecipientType(n)}</td>
+                    <td style={{ fontSize: "14px" }}>{getRecipientType(n)}</td>
                     <td>
                       Stufe {n.level}
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
                         {LEVEL_LABELS[n.level] ?? ""}
                       </div>
                     </td>

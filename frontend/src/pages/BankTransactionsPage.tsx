@@ -377,7 +377,7 @@ function AccountTransactions({ id }: { id: string }) {
         <h2>Kontoauszug importieren</h2>
         <p>Datei auswählen, Vorschau prüfen und anschließend ausdrücklich übernehmen.</p>
         <label>Kontoauszug<input type="file" accept=".csv,text/csv,.xml,application/xml,text/xml,.zip,application/zip" disabled={busy && preview !== null} onChange={event => changeFile(event.target.files?.[0] ?? null)} /></label>
-        <button type="button" className="btn" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
+        <button type="button" className="btn mt-4" disabled={!file || busy} onClick={() => void runImport(true)}>{busy ? "Bitte warten…" : "Vorschau erstellen"}</button>
         {importError && <p role="alert" className="error-text">{importError}</p>}
         {preview && <div>
           <h3>Importvorschau</h3>
@@ -440,7 +440,7 @@ function AccountTransactions({ id }: { id: string }) {
       </div>}
       {loading && items.length === 0 ? <p>Lade Umsätze…</p> : items.length === 0 ? !listError && (status === "" ? <p className="empty-hint">Keine Umsätze vorhanden.</p> : <div className="empty-hint">
         <p>Keine Umsätze mit Status {STATUS_LABELS[status]}.</p>
-        <p className="actions mt-1">
+        <p className="actions mt-4">
           {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>

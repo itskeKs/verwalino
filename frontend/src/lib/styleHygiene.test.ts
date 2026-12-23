@@ -373,6 +373,9 @@ it.each(['flex-row', '!block', 'md:flex-col', 'w-1/2', 'gap-1', 'items-baseline'
 // Exact rules of the shared layouts. Keeping this list selector-specific also
 // catches new local rules added under an otherwise familiar form container.
 const sharedWrapperRules = new Set([
+  // Zero-specificity defaults for whole rows, below the caption classes.
+  ':where(form, fieldset)',
+  ':where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date)))',
   ':where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))',
   // This grid spaces the two fields. Each child label owns its caption spacing.
   '.declaration-document-main',

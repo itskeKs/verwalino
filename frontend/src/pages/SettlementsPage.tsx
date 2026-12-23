@@ -499,7 +499,7 @@ export function SettlementsPage() {
                       : "—"}
                   </td>
                   <td data-label="Typ">{run.run_type}</td>
-                  <td data-label="Ergebnis" className="settlement-money" style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
+                  <td data-label="Ergebnis" className="settlement-money min-[900px]:text-right" style={{ fontFamily: "var(--mono)" }}>
                     {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
                   </td>
                   <td data-label="Status">

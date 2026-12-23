@@ -674,7 +674,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
-            <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
+            <button className="btn btn--primary" disabled={busy} onClick={handleFinalize}>
               Finalisieren
             </button>
           </div>

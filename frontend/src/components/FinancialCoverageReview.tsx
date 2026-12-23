@@ -52,7 +52,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
     } catch (err) { setError(formatError ? formatError(err, "Datengrundlage konnte nicht gespeichert werden. Bitte erneut versuchen.") : err instanceof ApiError ? err.message : String(err)); }
     finally { setBusy(false); }
   }
-  return <section className="card" aria-label="Datengrundlage bestätigen">
+  return <section className="card grid gap-4" aria-label="Datengrundlage bestätigen">
     <h2>Datengrundlage bestätigen</h2>
     <p>Fehlende Werte sind unbekannt. Auch 0,00 und leere Listen benötigen eine vollständige Prüfung für den Abrechnungszeitraum.</p>
     <label>Grundlage der Prüfung<textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Zum Beispiel: Kontoauszüge Januar bis Dezember vollständig geprüft" /></label>

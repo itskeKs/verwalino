@@ -160,7 +160,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         </div></td>
       </tr>)}</tbody>
     </table>}
-    {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
+    {canWrite && <button type="button" className="btn mt-4" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
     {selected && <section aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
       {historyLoading && <p>Ablesungen werden geladen …</p>}
@@ -174,7 +174,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}
       </>}
     </section>}
-    {form && canWrite && <form onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
+    {form && canWrite && <form className="mt-4" onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
       <h3>{form === "reading" ? "Stand erfassen" : form === "create" ? "Zähler anlegen" : "Zähler bearbeiten"}</h3>
       {formError && <p role="alert">{formError}</p>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>

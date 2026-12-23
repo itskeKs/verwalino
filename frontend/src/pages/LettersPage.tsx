@@ -134,7 +134,7 @@ export function LettersPage() {
         </Select></label>
         <label>Stichtag *<DateField aria-label="Stichtag *" required value={asOf} disabled={!!busy} onChange={event => { if (!lock.current) { invalidateIssue(); setAsOf(event.target.value); } }} /></label>
       </div>
-      {!loading && !loadError && templates.length === 0 && <p>Noch keine Vorlagen vorhanden.</p>}
+      {!loading && !loadError && templates.length === 0 && <p className="mt-4">Noch keine Vorlagen vorhanden.</p>}
       {canWrite ? <div className="actions" style={{ marginTop: "1rem" }}>
         <button className="btn" disabled={!!busy || !!editor || loading || !!loadError} onClick={() => openEditor(null)}>Neue Vorlage</button>
         <button className="btn" disabled={!template || !!busy || !!editor || loading || !!loadError} onClick={() => openEditor(templateId)}>Vorlage bearbeiten</button>

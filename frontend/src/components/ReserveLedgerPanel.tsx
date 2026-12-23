@@ -210,7 +210,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             <label>Verbleibender Korrekturbetrag *<input required inputMode="decimal" value={reducedTo} onChange={event => setReducedTo(event.target.value)} /></label>
             <div>
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
-              <p id={reductionReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={reductionReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {reductionError && <p role="alert" className="error-text">{reductionError}</p>}
           </fieldset>
@@ -232,7 +232,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
             <div>
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
-              <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={takeBackReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {takeBackError && <p role="alert" className="error-text">{takeBackError}</p>}
           </fieldset>
@@ -275,7 +275,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <p aria-live="polite">Differenz: {openingDifference === null ? 'Bitte geben Sie einen gültigen Gesamtbestand ein.' : `${cents(openingDifference) > 0n ? '+' : ''}${formatMoney(centsFromDecimal(openingDifference))}`}</p></>}
         <div>
           <label>Begründung *<textarea required maxLength={2000} aria-describedby={reasonHintId} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <p id={reasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+          <p id={reasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
         </div>
         {formError && <p role="alert" className="error-text">{formError}</p>}
       </fieldset>

@@ -113,7 +113,12 @@ exceptions in `lib/design-debt/`.
 system-ui and sans-serif. The root is 15 px with 1.5 line height. Labels, buttons,
 cells and headers use 1 rem. Hints, counts and tags use 14 px.
 The shared text floor is 14 px, including calendar weekdays and the design save status.
-The decorative theme miniatures are exempt. The rendered audit checks the same floor for inline page styles. Phone fields use 16 px.
+Only the decorative „Einstellungen“ theme miniatures are exempt. The source guard in
+`designFoundation.test.ts` checks CSS sizes and font shorthands, inline TypeScript and JSX
+styles, the Tailwind `text-xs` mapping and arbitrary text sizes. It uses the app's 15 px
+root for rem and a 14 px parent for relative sizes. The browser audit checks computed
+text sizes again after opening forms and dialogs, including inherited and variable sizes.
+Phone fields use 16 px.
 Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
 falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
 Text uses break-word with automatic German heading hyphenation where supported.
@@ -127,9 +132,11 @@ Single-line fields, select triggers and date entries are 44 px high. Buttons and
 have a 44 px minimum. The zero-specificity base sizes `.btn` and classless buttons to their
 content on both axes with a 100% width limit. Long labels wrap inside the button with
 8 px of padding above and below. Never clip or truncate an action label.
-Buttons, badges, table headers, tabs and navigation labels wrap only at spaces
+Buttons, summaries, badges, table headers, tabs and navigation labels wrap only at spaces
 and hyphens. Keep each word intact even inside free text that allows emergency
-wrapping. Stack the group or let its cell grow to fit a long word.
+wrapping. An unlayered rule sets `overflow-wrap: normal`, `word-break: normal` and
+`hyphens: manual` with `!important` directly on these targets so inherited wrapping and
+ordinary component rules cannot split a word. Stack the group or let its cell grow to fit a long word.
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
@@ -141,8 +148,20 @@ scrolls horizontally. In `.action-table` each record stacks with its column labe
 and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
 „Heute“ separates the full-row action from the record values so long task titles
 can wrap. Adjacent row targets leave 8 px between them.
-A stacked label or legend leaves 6 px from the caption content box to the field border. Grid rows have a 16 px
-gap and action groups wrap with 8 px gaps. Cards use 20 px padding, 16 px below
+Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
+targets along the axis that separates them. Measure each fragment of an inline link
+against nearby controls, excluding the surrounding prose.
+
+A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
+stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
+to the first field and above an `.actions` group following a sibling. The zero-specificity
+base supplies these defaults. Keep at least 8 px between consecutive visible blocks,
+including paragraphs, captions of different fields and action groups. Action groups wrap
+with 8 px gaps. The synthetic „Zähler anlegen“ example shows the same 16 px gap
+above the actions at [1280 px](docs/assets/design/foundation/meter-1280.png)
+and [360 px](docs/assets/design/foundation/meter-360.png).
+
+Cards use 20 px padding, 16 px below
 900 px. Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.
 

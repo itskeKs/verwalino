@@ -398,7 +398,7 @@ export function DunningNoticeDetailPage() {
           <strong>GoBD:</strong> Diese Mahnung ist ausgestellt und unveränderbar.
           Die gespeicherten Inhalte dürfen nicht nachträglich geändert werden. Die Ausstellung allein ist kein Zustellnachweis.
           {notice.issued_at && (
-            <div style={{ marginTop: "0.25rem", fontSize: "0.82rem" }}>
+            <div style={{ marginTop: "0.25rem", fontSize: "14px" }}>
               Ausgestellt am: {issuedAt}
             </div>
           )}

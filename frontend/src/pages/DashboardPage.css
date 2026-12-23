@@ -24,6 +24,7 @@
 .today-heading h1 { margin-block: 1px; }
 .today-totals {
   display: grid;
+  gap: 8px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-block: 1px solid hsl(var(--ui-border));
 }
@@ -106,7 +107,7 @@
 }
 .today-row[aria-current="true"] + .today-record-fields, .today-row:hover + .today-record-fields { background: hsl(var(--accent)); }
 .today-row[aria-current="true"] + .today-record-fields { box-shadow: inset 3px 0 hsl(var(--primary)); }
-.today-record-fields small { display: block; color: hsl(var(--muted-foreground)); font-size: .95em; }
+.today-record-fields small { display: block; color: hsl(var(--muted-foreground)); font-size: 14px; }
 .today-row-assignee { color: hsl(var(--muted-foreground)); }
 .today-row-assignee > span { display: none; }
 .today-row-arrow { display: grid; width: 44px; height: 44px; place-content: center; color: hsl(var(--primary)); }
@@ -186,7 +187,7 @@
 .today-quick-action:hover { background: hsl(var(--accent)); }
 
 /* The shell and work overview follow TODAY_BAR_MIN_WIDTH in navigation.ts. */
-[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
+[data-layout="mobile"] .today-context { flex-wrap: wrap; gap: 8px; padding-block: 4px; }
 [data-layout="mobile"] .today-org { flex-basis: 100%; }
 [data-layout="mobile"] .today-property { flex-basis: 100%; }
 [data-layout="mobile"] .today-long-date, [data-layout="mobile"] .today-subtitle { display: none; }

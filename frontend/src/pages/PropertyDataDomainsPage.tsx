@@ -128,9 +128,9 @@ export function PropertyDataDomainsPage() {
   if (session?.role !== "OWNER_ADMIN") return <p className="error-text">Zugriff nur für Inhaber/Admin.</p>;
   return <div className="paged-list scope-setup"><h1>Gemeinsame Gebäudedaten</h1>
     <p>Diese Freigaben bestimmen bei aktivem Quellschutz den Zugriff auf Gebäudedaten und Quellen. Den aktuellen Zustand und die nächsten Schritte finden Sie unter Berechtigungen.</p>
-    <p><Link to="/kontaktdaten-rechte">Kontaktdaten-Rechte vorbereiten</Link></p>
-    <p><Link to="/altquellen">Bereits zugeordnete Altquellen prüfen</Link></p>
-    <p><Link to="/berechtigungen/pruefungen/quellen">Eigene Originale prüfen und für den Datenbereich freigeben</Link></p>
+    <p className="mb-2"><Link to="/kontaktdaten-rechte">Kontaktdaten-Rechte vorbereiten</Link></p>
+    <p className="mb-2"><Link to="/altquellen">Bereits zugeordnete Altquellen prüfen</Link></p>
+    <p className="mb-2"><Link to="/berechtigungen/pruefungen/quellen">Eigene Originale prüfen und für den Datenbereich freigeben</Link></p>
     <p><Link to="/berechtigungen">Berechtigungen</Link></p>
     <p>Finanzielle Berechtigungen werden separat in den <Link to="/berechtigungen/teamrechte">Abrechnungsbereichen</Link> verwaltet.</p>
     {domainId ? <DomainGrants key={domainId} domainId={domainId} /> : <DomainList />}

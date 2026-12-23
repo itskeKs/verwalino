@@ -738,7 +738,7 @@ export function CostEntryDetailPage() {
       {correcting && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Korrekturversion erstellen</h2>
-          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
             {entry.status === "rejected" && counted
               ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."

@@ -480,5 +480,5 @@ export function UsersPage() {
   }, [hash, ownerAdmin]);
 
   return <div className="paged-list"><h1>Benutzer</h1>{session?.role === "OWNER_ADMIN"
-    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>}</div>;
+    ? <React.Fragment key={`${session.organization_id}:${session.user_id}:${session.role}`}><OrganizationDataCard /><p className="mb-4"><Link to="/berechtigungen">Berechtigungen verwalten</Link></p><UserAdministration actorId={session.user_id} /></React.Fragment> : <p className="error-text">Zugriff nur für Inhaber/Admin.</p>}</div>;
 }

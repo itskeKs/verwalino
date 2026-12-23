@@ -143,7 +143,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   }
 
   if (!isWrite) return null;
-  return <section className="card" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
+  return <section className="card grid gap-4" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
     <h2>CSV-Stammdatenimport</h2>
     <p>Objekte (property), Einheiten (unit) und Kontakte (person) neu anlegen. Bestehende Datensätze werden nicht verändert.
       Kontakte werden ausschließlich als Personen angelegt, ohne Profile, Mietverträge oder geerbte Objektfreigaben.</p>

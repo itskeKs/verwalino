@@ -31,6 +31,7 @@
   --ui-border: 114 9.090909% 78.431373%;
   --ui-input: 114 9% 50.5%;
   --radius: 0;
+  --form-row-gap: 16px;
   --gutter: clamp(16px, 2.8vw, 40px);
   --sans: "Source Sans 3 Variable", "Source Sans 3", system-ui, sans-serif;
   font-family: var(--sans);
@@ -65,10 +66,6 @@
     width: fit-content;
     max-width: 100%;
     white-space: normal;
-  }
-  :where(button, .btn, .badge, th, [role="tab"], nav a, nav summary, .app-nav-link) {
-    overflow-wrap: normal;
-    word-break: normal;
   }
   .ui-date { align-self: start; }
   button, summary { min-height: 44px; }
@@ -177,7 +174,7 @@
 .theme-mini-columns { display: grid; grid-template-columns: 1.3fr 1fr; gap: 9px; }
 :where(.theme-mini-columns > div) { display: grid; gap: 10px; padding: 12px; background: #fff; border: 1px solid #dce3ec; border-radius: 7px; }
 :where(.theme-mini-columns span) { display: block; width: 100%; height: 12px; background: #eaf0fd; border-radius: 3px; }
-.theme-option--warm .theme-mini { background: #f5f3ee; color: #fff; grid-template-columns: 1fr; grid-template-rows: 29px 1fr; padding: 0; gap: 0; }
+.theme-option--warm .theme-mini { background: #f5f3ee; color: #fff; grid-template-columns: 1fr; grid-template-rows: 29px 1fr; padding: 0; gap: 8px; }
 .theme-option--warm .theme-mini-nav { background: #123f40; border-radius: 0; flex-direction: row; align-items: center; padding: 5px 13px; gap: 12px; }
 :where(.theme-option--warm .theme-mini-nav span) { font-size: 9px; margin-left: -5px; margin-right: 10px; }
 .theme-option--warm .theme-mini-work { padding: 12px 17px; }
@@ -263,7 +260,15 @@ body {
 h3 { font-size: 1.1rem; font-weight: 600; }
 .amount, td { font-variant-numeric: tabular-nums; }
 .amount { white-space: nowrap; }
-small { font-size: 14px; }
+small, sub, sup { font-size: 14px; }
+kbd, pre, samp { font-size: inherit; }
+
+/* Text integrity is invariant even inside emergency-wrapping tables and cards. */
+:where(button, .btn, .badge, th, [role="tab"], nav a, summary, .app-nav-link) {
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  hyphens: manual !important;
+}
 
 h1 {
   font-size: 2.3rem;
@@ -510,15 +515,35 @@ label, legend, .search-choice :is(label, legend) {
   align-content: start;
   gap: 6px;
 }
-legend { margin-bottom: 6px; }
+legend { margin-bottom: 8px; }
+
+:where(li:has(> a) + li:has(> a), p:has(a) + details) {
+  margin-block-start: 8px;
+}
 
 /* --- Forms --- */
+
+:where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date))) {
+  row-gap: var(--form-row-gap);
+}
+:where(form, fieldset) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+:where(:not(form, fieldset, .form-grid) > * + .actions),
+:where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid) > :is(h1,h2,h3,h4,p,label) + :is(label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
+:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row) > label + :is(p,button,fieldset)),
+:where(:not(form,fieldset) > fieldset + p),
+:where(p:has(a) + .list-back-link, p:has(a) + div > .list-back-link:first-child) {
+  margin-block-start: var(--form-row-gap);
+}
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   min-width: 0;
-  gap: 16px;
+  gap: var(--form-row-gap);
 }
 
 .form-grid > * {
@@ -560,6 +585,7 @@ label.select-caption-stack, label.select-caption-row,
 :where(:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) textarea) { line-height: 1.5; }
 .form-grid .select-caption-stack, .search-choice.select-caption-stack { row-gap: 6px; }
 .search-choice.select-caption-stack legend { margin-bottom: 6px; }
+:is(.select-caption-stack, .public-auth-field) > :where(:is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), .ui-select, .ui-date) + :is(p, label)) { margin-top: 10px; }
 .form-grid.select-caption-grid :is(label, .search-choice) { row-gap: 6px; }
 .select-caption-row {
   display: flex;
@@ -586,6 +612,7 @@ label.select-caption-stack, label.select-caption-row,
     width: 100%;
   }
   .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { width: 100%; }
+  .select-caption-row > :where(label + label) { margin-top: 10px; }
   .select-caption-row.actions { row-gap: 8px; }
 }
 
@@ -682,7 +709,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 .declaration-import-section :is(legend, label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row) {
   display: block;
-  margin-bottom: 0.4rem;
+  margin-bottom: 8px;
 }
 
 .declaration-import-section :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {
@@ -858,6 +885,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .candidate-decision {
+  row-gap: 0;
   margin: 0.75rem 0 0;
 }
 
@@ -865,6 +893,9 @@ label.select-caption-stack, label.select-caption-row,
   font-weight: 600;
   padding: 0 0.25rem;
 }
+
+.candidate-decision > .empty-hint { margin-top: 16px; }
+:where(.declaration-evidence-list .actions) { margin-block: 8px; }
 
 :where(.candidate-decision label),
 :where(.candidate-decision textarea) {
@@ -875,7 +906,7 @@ label.select-caption-stack, label.select-caption-row,
 :where(.candidate-decision label) {
   font-size: 14px;
   font-weight: 500;
-  margin: 0.65rem 0 6px;
+  margin: 16px 0 6px;
 }
 
 :where(.candidate-decision textarea) {
@@ -904,7 +935,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   padding: 20px;
 }
 .dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
-.dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 6px; }
+.dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 8px; }
 .dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .dialog-footer { flex: none; background: hsl(var(--background)); }
 .dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }
@@ -923,7 +954,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   border: 0;
 }
 
-:where(.declaration-publication-audience legend) { font-weight: 600; margin-bottom: 0.5rem; }
+:where(.declaration-publication-audience legend) { font-weight: 600; margin-bottom: 8px; }
 .declaration-publication-choice { display: flex; align-items: baseline; gap: 0.5rem; }
 :where(.declaration-publication-choice input) { flex: none; }
 .declaration-publication-field { display: grid; gap: 0.35rem; }
@@ -940,7 +971,8 @@ dialog, .dialog-content, .declaration-approval-dialog {
 
 .declaration-approval-summary {
   display: grid;
-  gap: 0.5rem;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 :where(.declaration-approval-summary div) {

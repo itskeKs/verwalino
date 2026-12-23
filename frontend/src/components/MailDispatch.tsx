@@ -122,7 +122,7 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {data && (loading || loadError) && <p>Die angezeigte Versandhistorie ist möglicherweise veraltet. Versand ist bis zur Aktualisierung gesperrt.</p>}
     {data?.blocker && <BlockerNote blocker={data.blocker} />}
     {sendError && <p role="alert" className="error-text">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</p>}
-    <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
+    <button type="button" className="btn mt-4" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
     {data && canSend && !data.blocker && <div className="mt-4 select-caption-row actions">
       <div className="select-caption-row">
         <label htmlFor={selectId}>E-Mail-Empfänger</label>

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import scenarios
 
-from tests.bdd.steps.browser_design_audit import AUDIT
+from tests.bdd.steps.browser_design_audit import AUDIT, opened_checks
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.feature"))
 
@@ -36,6 +36,9 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("bounds", '<main><button style="width:757px">Staffelmiete anlegen</button></main>'),
     ("touching", '<main><div><input></div><div><a class="btn">Apply</a></div></main>'),
     ("touching", '<main><button>One</button><button>Two</button></main>'),
+    ("touching", '<form><p style="margin:0">Note</p><label style="display:grid">Name<input></label></form>'),
+    ("touching", '<fieldset><label style="display:grid">Name<input></label><div class="actions">Next</div></fieldset>'),
+    ("touching", '<main><a href="/">Link</a><button>Next</button></main>'),
     ("textsize", '<p style="font-size:12px">Hint</p>'),
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
@@ -64,6 +67,24 @@ async def probe(page, name, markup):
         </div></main>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
     assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+
+
+@pytest.mark.browser
+def test_unclassified_form_opener_fails_closed(browser_world):
+    browser_world.run(check_openers(browser_world.page))
+
+
+async def check_openers(page):
+    await page.set_content("""
+        <form><button>Speichern</button></form>
+        <button onclick="this.remove()">Neues Formular</button>
+        <button aria-label="Zähler anlegen" onclick="document.querySelector('form').innerHTML =
+          '&lt;p style=font-size:12px&gt;Small hint&lt;/p&gt;'">Open</button>
+    """)
+    errors = await opened_checks(page, "/objekte/:propertyId", "textsize")
+    assert "unclassified button 'Neues Formular'" in errors
+    assert any("Zähler anlegen" in error and "textsize" in error for error in errors)
+    assert await page.get_by_text("Neues Formular").count() == 1
 
 
 @pytest.mark.no_db
