@@ -495,6 +495,7 @@ def test_snapshot_sources_are_read_once_and_only_record_ends_rise_in_the_loop():
     """Each pass reads the cached IDs and current deadlines, without revisiting source tables."""
     with migrator() as connection:
         head = definition(connection)
+    head = importlib.import_module("migrations.versions.0251_settlement_line_unit").patched(head, reverse=True)
     head = importlib.import_module("migrations.versions.0250_retention_cost_links_follow_their_invoice").patched(head, reverse=True)
     before, loop = head.split("      LOOP\n        changes:=0;\n")
     assert before.count("CREATE TEMP TABLE organization_retention_snapshot ") == 1
