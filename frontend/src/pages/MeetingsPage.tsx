@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -61,6 +63,7 @@ export function MeetingsPage() {
   const navigate = useNavigate();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -72,7 +75,7 @@ export function MeetingsPage() {
 
   const reload = useCallback(() => {
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     const pId = propertyFilter || undefined;
 
     Promise.all([listMeetings(pId), listProperties()])
@@ -86,9 +89,9 @@ export function MeetingsPage() {
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
-          setError("Nicht authentifiziert. Bitte erneut anmelden.");
+          setLoadError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setLoadError(String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -145,32 +148,16 @@ export function MeetingsPage() {
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Eigentümerversammlungen</h1>
+    <div className="weg-page grid gap-6">
+      <div className="actions justify-between">
+        <h1>Eigentümerversammlungen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Versammlung
         </button>
       </div>
 
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+      <div className="actions">
         <Select
           aria-label="Objektfilter"
           value={propertyFilter}
@@ -201,7 +188,7 @@ export function MeetingsPage() {
       {error && <p className="error-text">{error}</p>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neue Versammlung anlegen</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
@@ -289,14 +276,11 @@ export function MeetingsPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade…</p>
-      ) : meetings.length === 0 ? (
-        <p className="empty-hint">Keine Versammlungen vorhanden.</p>
-      ) : (
-        <div className="card">
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table pinned-actions">
+      <ListState loading={loading} error={loadError} retry={reload}
+        empty={meetings.length === 0 ? "Keine Versammlungen vorhanden." : null} />
+      {!loading && !loadError && meetings.length > 0 && (
+        <div className="card grid gap-4">
+          <DataTable wide>
               <thead>
                 <tr>
                   <th>Datum</th>
@@ -332,8 +316,7 @@ export function MeetingsPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         </div>
       )}
     </div>

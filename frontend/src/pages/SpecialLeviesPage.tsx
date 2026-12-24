@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState } from "react";
@@ -194,7 +196,7 @@ export default function SpecialLeviesPage() {
     const reference = resolutions.find(item => item.id === row.resolution_id);
     if (row.resolution_id) return <p>Beschluss: {reference ? <Link to={reference.href}>{formatDate(reference.date)} · {reference.top === null ? "ohne TOP" : `TOP ${reference.top}`}</Link> : resolutionsLoading ? "Lade Beschluss…" : "Beschluss nicht verfügbar."}</p>;
     return <><p>ohne Beschlussbezug</p>
-      {canWrite && prepareScope === row.accounting_scope_id && prepareValid && <div>
+      {canWrite && prepareScope === row.accounting_scope_id && prepareValid && <div className="grid gap-4">
         <label className="select-caption-stack">Beschluss einmalig zuordnen<Select className="w-full min-w-0" value={linkChoices[row.id] ?? ""} disabled={pending || !!resolutionError}
           onChange={event => setLinkChoices(items => ({ ...items, [row.id]: event.target.value }))}>{resolutionOptions()}</Select></label>
         <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Betrag, Fälligkeit und Anteile bleiben unverändert.</p>
@@ -211,14 +213,14 @@ export default function SpecialLeviesPage() {
     const unit = context?.units.find(item => item.id === id);
     return unit ? `Wohnung ${unit.number}${unit.location ? ` · ${unit.location}` : ""}` : "Einheit nicht verfügbar";
   }
-  return <div>
+  return <div className="weg-page grid gap-6">
     <h1>Sonderumlagen</h1>
     <p><Link to="/mietkonto">Eigentümerkonto</Link> · <Link to="/mahnungen">Mahnungen</Link></p>
     <p className="muted">Die Anteile werden beim Anlegen serverseitig nach MEA festgeschrieben. Fällige Beträge erscheinen im Eigentümerkonto und im bestehenden Mahnwesen.</p>
     {contextError && <div role="alert">{contextError} <button className="btn" onClick={() => setContextRevision(v => v + 1)}>Stammdaten erneut laden</button></div>}
     {!context && !contextError && <p role="status">Lade Stammdaten…</p>}
-    <div className="card mb-4 select-caption-row actions">
-      <label className="select-caption-row">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
+    <div className="card grid gap-4 select-caption-grid">
+      <label className="select-caption-stack">WEG-Objekt *<Select aria-label="WEG-Objekt *" value={propertyId} disabled={!context} onChange={e => changeProperty(e.target.value)}>
         <option value="">-- WEG-Objekt wählen --</option>
         {context?.properties.filter(item => item.management_type === "WEG" || item.management_type === "MISCH").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select></label>
@@ -226,7 +228,7 @@ export default function SpecialLeviesPage() {
       <button className="btn" disabled={!propertyId || !readScope || !readValid || loading || pending} onClick={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}>Aktualisieren</button>
     </div>
     {resolutionError && <p role="alert" className="error-text">{resolutionError} <button className="btn" onClick={() => setResolutionRevision(value => value + 1)}>Beschlüsse erneut laden</button></p>}
-    {canWrite && propertyId && <form className="card mb-4 select-caption-column select-caption-grid" onSubmit={create} onChange={() => setSaved(false)}>
+    {canWrite && propertyId && <form className="card grid gap-4 select-caption-grid" onSubmit={create} onChange={() => setSaved(false)}>
       <h2>Sonderumlage anlegen</h2>
       <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} label={prepareScopeLabel} onChange={id => { generation.current++; setPrepareScope(id); setScopeMissing(false); }} onValidityChange={setPrepareValid} />
       {scopeMissing && <p role="alert" className="error-text">Bitte den {prepareScopeLabel} wählen.</p>}
@@ -240,17 +242,17 @@ export default function SpecialLeviesPage() {
       {saved && <p role="status">Sonderumlage gespeichert.</p>}
     </form>}
     {error && <p role="alert" className="error-text">{error.message}</p>}
-    {listError && <p role="alert" className="error-text">{listError.message}</p>}
-    {loading && <p role="status">Lade Sonderumlagen…</p>}
+    <ListState loading={loading} error={listError?.message ?? null}
+      retry={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}
+      empty={readScope && readValid && rows.length === 0 ? "Keine Sonderumlagen vorhanden." : null} />
     {!readScope && <p>Bitte WEG-Objekt und Abrechnungskreis wählen.</p>}
     {readScope && !readValid && <p role="alert">Bitte einen verfügbaren Abrechnungskreis wählen.</p>}
-    {readScope && readValid && !loading && !listError && rows.length === 0 && <p>Keine Sonderumlagen vorhanden.</p>}
-    {readScope && readValid && !listError && rows.map(row => <section className="card mb-4" key={row.id} id={`sonderumlage-${row.id}`}>
+    {readScope && readValid && !listError && rows.map(row => <section className="card grid gap-4" key={row.id} id={`sonderumlage-${row.id}`}>
       <h2>Sonderumlage · {formatMoney(centsFromDecimal(row.amount))}</h2><p>Fällig am {formatDate(row.due_date)}</p>
       {resolutionLink(row)}
-      <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th>Anteil</th></tr></thead>
+      <DataTable><thead><tr><th>Eigentümer</th><th>Einheit</th><th>MEA</th><th>Anteil</th></tr></thead>
         <tbody>{row.allocations.map((item, index) => <tr key={`${item.owner_profile_id}-${item.unit_id}-${index}`}><td>{ownerLabel(item.owner_profile_id)}</td><td>{unitLabel(item.unit_id)}</td><td>{formatMeaNumber(item.mea)}</td><td>{formatMoney(centsFromDecimal(item.amount))}</td></tr>)}</tbody>
-      </table></div>
+      </DataTable>
     </section>)}
   </div>;
 }

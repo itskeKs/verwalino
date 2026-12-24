@@ -1,3 +1,6 @@
+import { useConfirm } from "../components/ui/useConfirm";
+import { DataTable } from "../components/ui/table";
+import { Notice } from "../components/ui/notice";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
@@ -49,6 +52,7 @@ const LINE_LABELS: Record<string, string> = {
 };
 
 export function AssetReportDetailPage() {
+  const confirm = useConfirm();
   const { runId } = useParams<{ runId: string }>();
   const [run, setRun] = useState<WegRun | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -138,24 +142,29 @@ export function AssetReportDetailPage() {
     }
   }
 
-  function handleFinalize() {
-    if (build().refusal || window.confirm("Vermögensbericht finalisieren? Danach unveränderbar (GoBD).")) send(finalizeAssetReport);
+  async function handleFinalize() {
+    if (build().refusal || await confirm({
+      title: "Vermögensbericht finalisieren?",
+      description: "Danach unveränderbar (GoBD).",
+      action: "Finalisieren",
+      destructive: true,
+    })) send(finalizeAssetReport);
   }
 
   function itemEditor(items: AssetItemIn[], set: (v: AssetItemIn[]) => void, title: string) {
     return (
-      <div style={{ marginTop: "1rem" }}>
-        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{title} <span style={{ fontSize: "14px", color: "var(--text-muted)" }}>(Verwalter-Angabe)</span></h3>
+      <div className="grid gap-4">
+        <h3 className="text-base">{title} <span className="text-sm text-muted-foreground">(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
-          <div className="actions" key={idx} style={{ marginBottom: "0.4rem" }}>
+          <div className="actions" key={idx}>
             <input type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
-            <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} style={{ maxWidth: "140px" }}
+            <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} className="min-w-0"
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, amount: e.target.value }; set(n); }} />
-            <button className="btn btn--small" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
+            <button className="btn btn--small" aria-label="Position entfernen" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
           </div>
         ))}
-        <button className="btn btn--small" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
+        <button className="btn btn--small justify-self-start" onClick={() => set([...items, { label: "", amount: "" }])}>+ Position</button>
       </div>
     );
   }
@@ -166,11 +175,11 @@ export function AssetReportDetailPage() {
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="weg-page grid gap-6">
+      <p>
         <Link to="/vermoegensberichte" className="link">&larr; Alle Vermögensberichte</Link>
       </p>
-      <h1 style={{ marginTop: 0 }}>
+      <h1>
         Vermögensbericht{" "}
         <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
           {STATUS_LABELS[run.status] ?? run.status}
@@ -180,36 +189,36 @@ export function AssetReportDetailPage() {
       <WegDraftDelete key={`delete-${run.id}`} run={run} disabled={busy} />
 
       {actionError && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
+        <Notice tone="error">
           <strong>Fehler:</strong> {actionError}
           {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
-        </div>
+        </Notice>
       )}
       {isFinalized && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#fff8e1", borderColor: "#ffcc02" }}>
+        <Notice tone="warning">
           <strong>GoBD:</strong> Finalisiert und unveränderbar.
-          {run.snapshot_sha256 && <div style={{ marginTop: "0.5rem", fontSize: "14px" }}>Snapshot SHA-256: <code>{run.snapshot_sha256}</code></div>}
-        </div>
+          {run.snapshot_sha256 && <div className="text-sm">Snapshot SHA-256: <code className="break-all">{run.snapshot_sha256}</code></div>}
+        </Notice>
       )}
 
       <DocumentAddressees addressees={run.addressees} />
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4">
         <h2>Übersicht</h2>
-        <table className="info-table"><tbody>
-          <tr><td>Objekt</td><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
-          <tr><td>Stichtag</td><td>{formatDate(run.period_end)}</td></tr>
-          <tr><td>Engine-Version</td><td><code>{run.engine_version}</code></td></tr>
-          {run.finalized_at && <tr><td>Finalisiert am</td><td>{formatDateTime(run.finalized_at)}</td></tr>}
-        </tbody></table>
+        <DataTable><tbody>
+          <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
+          <tr><th scope="row">Stichtag</th><td>{formatDate(run.period_end)}</td></tr>
+          <tr><th scope="row">Engine-Version</th><td><code>{run.engine_version}</code></td></tr>
+          {run.finalized_at && <tr><th scope="row">Finalisiert am</th><td>{formatDateTime(run.finalized_at)}</td></tr>}
+        </tbody></DataTable>
       </div>
 
       <ReserveLedgerPanel key={`ledger-${run.id}`} runId={run.id} propertyId={run.property_id} status={run.status} disabled={busy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
         onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id)); }} />
       {isDraft && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Vermögenswerte erfassen</h2>
-          <p style={{ fontSize: "14px", color: "var(--text-muted)" }}>
+          <p className="text-sm text-muted-foreground">
             Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Der Anfangsbestand kann im ersten Rücklagenjahr mit Begründung importiert werden. Bitte prüfen Sie alle Kontostände zum Stichtag.
             Forderungen/Verbindlichkeiten sind manuelle Verwalter-Angaben (kein Buchungssaldo).
           </p>
@@ -236,11 +245,11 @@ export function AssetReportDetailPage() {
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
-          <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeAssetReport)}>
+          <div className="form-actions">
+            <button className="btn" disabled={busy} onClick={() => send(computeAssetReport)}>
               {busy ? "Berechnen…" : "Berechnen"}
             </button>
-            <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
+            <button className="btn btn--primary" disabled={busy} onClick={handleFinalize}>
               Finalisieren
             </button>
           </div>
@@ -248,7 +257,7 @@ export function AssetReportDetailPage() {
       )}
 
       {isFinalized && (
-        <div style={{ marginBottom: "1.5rem" }}>
+        <div>
           <button className="btn btn--primary" onClick={() => runId && window.open(assetReportPdfUrl(runId), "_blank")}>PDF herunterladen</button>
         </div>
       )}
@@ -256,10 +265,10 @@ export function AssetReportDetailPage() {
       <FinancialCorrectionControls key={run.id} run={run} />
 
       {run.lines.length > 0 && (
-        <div className="card">
+        <div className="card grid gap-4">
           <h2>Vermögensaufstellung</h2>
-          <table className="data-table">
-            <thead><tr><th>Position</th><th style={{ textAlign: "right" }}>Betrag</th></tr></thead>
+          <DataTable>
+            <thead><tr><th>Position</th><th className="numeric">Betrag</th></tr></thead>
             <tbody>
               {run.lines.map((l, index) => {
                 const isClosing = l.line_type === "RESERVE_CLOSING";
@@ -272,16 +281,16 @@ export function AssetReportDetailPage() {
                       <td>
                         {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]
-                          ? <span style={{ color: "var(--text-muted)" }}> — {l.label}</span> : null}
-                        {note ? <div style={{ fontSize: "14px", color: "var(--text-muted)", fontStyle: "italic" }}>{note}</div> : null}
+                          ? <span className="text-muted-foreground"> — {l.label}</span> : null}
+                        {note ? <div className="text-sm text-muted-foreground italic">{note}</div> : null}
                       </td>
-                      <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.amount))}</td>
+                      <td className="numeric">{formatMoney(centsFromDecimal(l.amount))}</td>
                     </tr>
                   </Fragment>
                 );
               })}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

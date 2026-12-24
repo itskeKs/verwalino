@@ -1,3 +1,5 @@
+import { ListState } from "./ui/list-state";
+import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
 import { reserveCostOptions, reserveResolutionOptions } from '../lib/reserveEvidence';
@@ -147,11 +149,11 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
 
   const takenBack = new Set(ledger?.entries.filter(entry => entry.reverses_entry_id && entry.component !== 'CONTRIBUTION').map(entry => entry.reverses_entry_id));
 
-  return <section className="card" style={{ marginBottom: '1rem' }} aria-label="Rücklagenbuch">
+  return <section className="card grid gap-4" aria-label="Rücklagenbuch">
     <h2>Erhaltungsrücklage · Rücklagenbuch</h2>
     <p>Ist-Bewegungen nach Wertstellung. Geplante Zuführungen erhöhen den verfügbaren Bestand erst mit der Zahlung.</p>
-    {error && <p role="alert">{error} <button className="btn" onClick={() => setVersion(v => v + 1)}>Erneut laden</button></p>}
-    {!ledger && !error && <p>Rücklagenbuch wird geladen…</p>}
+    <ListState loading={!ledger && !error} error={error} retry={() => setVersion(v => v + 1)}
+      empty={ledger?.entries.length === 0 ? "Keine Einzelbewegungen in diesem Rücklagenstand." : null} />
     {ledger && <>
       {status === 'finalized' && <p>Finalisierter Rücklagenstand · unveränderbarer Snapshot{ledger.booking_basis === 'LEGACY_SNAPSHOT' ? ' (historische manuelle Erfassung)' : ''}.</p>}
       {ledger.overdrawn && <p role="alert" className="error-text">Die Rücklage ist überzogen. Bitte prüfen Sie die Finanzierung und die Belege.</p>}
@@ -165,15 +167,14 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           ['Sonstige Korrekturen', ledger.overrides_total],
           ...(ledger.late_cash_total && ledger.late_cash_total !== '0.00' ? [[labels.LATE_CASH, ledger.late_cash_total]] : []),
           ['Endbestand', ledger.closing_balance]] as const).map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd style={{ margin: 0, fontFamily: 'var(--mono)' }}>{value === null ? 'Historisch nicht erfasst' : formatMoney(centsFromDecimal(value))}</dd></div>)}
+          <div className="grid gap-2" key={label}><dt>{label}</dt><dd>{value === null ? 'Historisch nicht erfasst' : formatMoney(centsFromDecimal(value))}</dd></div>)}
       </dl>
-      <div>
-        <table className="data-table reserve-ledger-table"><thead><tr><th>Datum</th><th>Art / Beleg</th><th>Betrag</th></tr></thead>
+      <DataTable><thead><tr><th>Datum</th><th>Art / Beleg</th><th>Betrag</th></tr></thead>
           <tbody>{ledger.entries.map((entry, index) => {
             const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
             return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
-            <td data-label="Datum" style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
-            <td data-label="Art / Beleg" style={{ overflowWrap: 'break-word' }}>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
+            <td data-label="Datum">{formatDate(entry.date)}</td>
+            <td data-label="Art / Beleg">{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
@@ -190,10 +191,8 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
                   setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
                 }}>Korrektur zurücknehmen</button>}</div>}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
-            </td><td data-label="Betrag" style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
-          </tr>; })}</tbody></table>
-      </div>
-      {ledger.entries.length === 0 && <p>Keine Einzelbewegungen in diesem Rücklagenstand.</p>}
+            </td><td data-label="Betrag">{formatMoney(centsFromDecimal(entry.amount))}</td>
+          </tr>; })}</tbody></DataTable>
       {!readOnly && <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {
         if (component === 'OPENING') setAmount(amountInputValue(ledger.opening_balance));
         setOpen(true);
@@ -208,9 +207,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
             <p>Einheit: {reduction?.unit_number}. Verbleibende Korrektur: {formatMoney(centsFromDecimal(reduction?.current_amount ?? '0.00'))}.</p>
             <label>Verbleibender Korrekturbetrag *<input required inputMode="decimal" value={reducedTo} onChange={event => setReducedTo(event.target.value)} /></label>
-            <div>
+            <div className="grid gap-4">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
-              <p id={reductionReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={reductionReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {reductionError && <p role="alert" className="error-text">{reductionError}</p>}
           </fieldset>
@@ -230,9 +229,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <fieldset disabled={saving || disabled} onFocus={revealFocusedField} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
             <p>{takeBack?.component ? componentLabels[takeBack.component] ?? takeBack.component : ''} · {formatMoney(centsFromDecimal(takeBack?.amount ?? '0.00'))}
               {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
-            <div>
+            <div className="grid gap-4">
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
-              <p id={takeBackReasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+              <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
             {takeBackError && <p role="alert" className="error-text">{takeBackError}</p>}
           </fieldset>
@@ -273,9 +272,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <ReserveEvidenceFields propertyId={propertyId} cost={cost} register={register} onChange={(cost, register) => { setCost(cost); setRegister(register); }} />}
         {component === 'OPENING' && <><p>Anfangsbestand korrigieren: Dies ist nur im ersten Rücklagenjahr vor der Finalisierung zulässig. Aktueller Anfangsbestand: {ledger && formatMoney(centsFromDecimal(ledger.opening_balance))}.</p>
           <p aria-live="polite">Differenz: {openingDifference === null ? 'Bitte geben Sie einen gültigen Gesamtbestand ein.' : `${cents(openingDifference) > 0n ? '+' : ''}${formatMoney(centsFromDecimal(openingDifference))}`}</p></>}
-        <div>
+        <div className="grid gap-4">
           <label>Begründung *<textarea required maxLength={2000} aria-describedby={reasonHintId} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <p id={reasonHintId} className="mt-4 text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+          <p id={reasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
         </div>
         {formError && <p role="alert" className="error-text">{formError}</p>}
       </fieldset>

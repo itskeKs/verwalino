@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -24,6 +26,7 @@ export function AssetReportsPage() {
   const navigate = useNavigate();
   const [runs, setRuns] = useState<WegRun[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -34,9 +37,10 @@ export function AssetReportsPage() {
 
   const reload = useCallback(() => {
     setLoading(true);
+    setLoadError(null);
     Promise.all([listWegRuns("VERMOEGENSBERICHT"), listProperties()])
       .then(([r, pr]) => { setRuns(r); setProperties(pr); })
-      .catch((err) => setError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)))
+      .catch((err) => setLoadError(err instanceof ApiError && err.status === 401 ? "Nicht authentifiziert." : String(err)))
       .finally(() => setLoading(false));
   }, []);
 
@@ -62,16 +66,16 @@ export function AssetReportsPage() {
   }
 
   return (
-    <div>
-      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
-        <h1 style={{ margin: 0 }}>Vermögensberichte</h1>
+    <div className="weg-page grid gap-6">
+      <div className="actions justify-between">
+        <h1>Vermögensberichte</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neuer Vermögensbericht</button>
       </div>
 
       {error && <p className="error-text">{error}</p>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neuen Vermögensbericht anlegen</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
@@ -96,13 +100,11 @@ export function AssetReportsPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade…</p>
-      ) : runs.length === 0 ? (
-        <p className="empty-hint">Keine Vermögensberichte vorhanden.</p>
-      ) : (
-        <div className="card">
-          <table className="data-table action-table">
+      <ListState loading={loading} error={loadError} retry={reload}
+        empty={runs.length === 0 ? "Keine Vermögensberichte vorhanden." : null} />
+      {!loading && !loadError && runs.length > 0 && (
+        <div className="card grid gap-4">
+          <DataTable>
             <thead><tr><th>Stichtag</th><th>Objekt</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {runs.map((r) => (
@@ -114,7 +116,7 @@ export function AssetReportsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

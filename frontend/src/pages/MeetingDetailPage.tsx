@@ -1,3 +1,6 @@
+import { useConfirm } from "../components/ui/useConfirm";
+import { DataTable } from "../components/ui/table";
+import { Notice } from "../components/ui/notice";
 import { Select } from "../components/ui/select";
 /**
  * Meeting detail page -- Versammlungs-Detailansicht with:
@@ -71,7 +74,7 @@ const RESULT_CSS: Record<string, string> = {
 
 /** The confirmation of "Versammlung löschen": a planned meeting goes with its TOPs and Beschlüsse, so it names them. */
 function deleteMeetingConfirmation(topCount: number, resolutionCount: number): string {
-  const base = "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden.";
+  const base = "Nur geplante Versammlungen können gelöscht werden.";
   const parts = [
     topCount > 0 ? (topCount === 1 ? "1 TOP" : `${topCount} TOPs`) : null,
     resolutionCount > 0 ? (resolutionCount === 1 ? "1 Beschluss" : `${resolutionCount} Beschlüsse`) : null,
@@ -98,6 +101,7 @@ function emptyResolutionForm(meetingId: string): ResolutionCreate {
 }
 
 export function MeetingDetailPage() {
+  const confirm = useConfirm();
   const { meetingId } = useParams<{ meetingId: string }>();
 
   const [meeting, setMeeting] = useState<Meeting | null>(null);
@@ -231,10 +235,12 @@ export function MeetingDetailPage() {
 
   async function handleMarkHeld() {
     if (!meetingId) return;
-    const confirmed = window.confirm(
-      "Versammlung als durchgeführt markieren? Danach können nur noch das Protokoll bearbeitet werden. " +
-        "TOPs und Beschlüsse können nicht mehr geändert werden.",
-    );
+    const confirmed = await confirm({
+      title: "Versammlung als durchgeführt markieren?",
+      description: "Danach kann nur noch das Protokoll bearbeitet werden. TOPs und Beschlüsse können nicht mehr geändert werden.",
+      action: "Als durchgeführt markieren",
+      destructive: true,
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -256,7 +262,12 @@ export function MeetingDetailPage() {
 
   async function handleDelete() {
     if (!meetingId) return;
-    const confirmed = window.confirm(deleteMeetingConfirmation(agendaItems.length, resolutions.length));
+    const confirmed = await confirm({
+      title: "Versammlung löschen?",
+      description: deleteMeetingConfirmation(agendaItems.length, resolutions.length),
+      action: "Löschen bestätigen",
+      destructive: true,
+    });
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -345,7 +356,12 @@ export function MeetingDetailPage() {
   }
 
   async function handleDeleteTop(itemId: string) {
-    const confirmed = window.confirm("TOP löschen?");
+    const confirmed = await confirm({
+      title: "TOP löschen?",
+      description: "",
+      action: "Löschen bestätigen",
+      destructive: true,
+    });
     if (!confirmed) return;
     setActionError(null);
     try {
@@ -401,7 +417,12 @@ export function MeetingDetailPage() {
   }
 
   async function handleDeleteResolution(resId: string) {
-    const confirmed = window.confirm("Beschluss löschen?");
+    const confirmed = await confirm({
+      title: "Beschluss löschen?",
+      description: "",
+      action: "Löschen bestätigen",
+      destructive: true,
+    });
     if (!confirmed) return;
     setActionError(null);
     try {
@@ -464,24 +485,15 @@ export function MeetingDetailPage() {
   if (!meeting) return <p className="error-text">Versammlung nicht gefunden.</p>;
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="weg-page grid gap-6">
+      <p>
         <ListBackLink to="/versammlungen" className="link">
           &larr; Alle Versammlungen
         </ListBackLink>
       </p>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>
+      <div className="actions justify-between">
+        <h1>
           Versammlung {formatDate(meeting.meeting_date)}{" "}
           <span
             className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}
@@ -493,67 +505,53 @@ export function MeetingDetailPage() {
       </div>
 
       {actionError && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
+        <Notice tone="error">
           <strong>Fehler:</strong> {actionError}
-        </div>
+        </Notice>
       )}
 
       {meeting.invitation_short_notice && (
-        <p role="note" className="card">
+        <Notice tone="warning">
           Hinweis: Weniger als drei Wochen bis zur Versammlung (§ 24 Abs. 4 WEG).
           Zugang und Einhaltung der Einladungsfrist sind gesondert zu prüfen.
-        </p>
+        </Notice>
       )}
 
       {/* Held notice */}
       {isHeld && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#e8f5e9",
-            borderColor: "#a5d6a7",
-          }}
-        >
+        <Notice tone="success">
           Diese Versammlung ist als durchgeführt markiert.
           TOPs und Beschlüsse sind nicht mehr änderbar.
           Nur das Protokoll kann noch bearbeitet werden.
-        </div>
+        </Notice>
       )}
 
       {/* Overview card */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4">
         <h2>Übersicht</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
             <tr>
-              <td>Objekt</td>
+              <th scope="row">Objekt</th>
               <td>{getPropertyName(meeting.property_id)}</td>
             </tr>
             <tr>
-              <td>Datum</td>
+              <th scope="row">Datum</th>
               <td>{formatDate(meeting.meeting_date)}</td>
             </tr>
             <tr>
-              <td>Typ</td>
+              <th scope="row">Typ</th>
               <td>
                 {MEETING_TYPE_LABELS[meeting.meeting_type] ??
                   meeting.meeting_type}
               </td>
             </tr>
             <tr>
-              <td>Ort</td>
+              <th scope="row">Ort</th>
               <td>{meeting.location || "—"}</td>
             </tr>
             <tr>
-              <td>Status</td>
+              <th scope="row">Status</th>
               <td>
                 <span className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}>
                   {STATUS_LABELS[meeting.status] ?? meeting.status}
@@ -561,20 +559,13 @@ export function MeetingDetailPage() {
               </td>
             </tr>
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {/* Invitation text */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "0.5rem",
-          }}
-        >
-          <h2 style={{ margin: 0 }}>Einladungstext</h2>
+      <div className="card grid gap-4">
+        <div className="actions justify-between">
+          <h2>Einladungstext</h2>
           {isPlanned && !editingInvitation && (
             <button
               className="btn btn--small"
@@ -588,14 +579,14 @@ export function MeetingDetailPage() {
           )}
         </div>
         {editingInvitation ? (
-          <div>
+          <div className="grid gap-4">
             <textarea
               rows={5}
               style={{ width: "100%" }}
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
-            <div className="actions" style={{ marginTop: "0.5rem" }}>
+            <div className="actions">
               <button
                 className="btn btn--primary"
                 onClick={saveInvitation}
@@ -612,7 +603,7 @@ export function MeetingDetailPage() {
             </div>
           </div>
         ) : (
-          <p style={{ whiteSpace: "pre-wrap", color: meeting.invitation_text ? undefined : "var(--text-muted)" }}>
+          <p className={meeting.invitation_text ? "whitespace-pre-wrap" : "whitespace-pre-wrap text-muted-foreground"}>
             {meeting.invitation_text || "Kein Einladungstext hinterlegt."}
           </p>
         )}
@@ -621,16 +612,9 @@ export function MeetingDetailPage() {
       {meeting.id === meetingId && <MailDispatch kind="invitation" documentId={meeting.id} />}
 
       {/* Protocol text */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "0.5rem",
-          }}
-        >
-          <h2 style={{ margin: 0 }}>Protokoll (Niederschrift)</h2>
+      <div className="card grid gap-4">
+        <div className="actions justify-between">
+          <h2>Protokoll (Niederschrift)</h2>
           {!editingProtocol && (
             <button
               className="btn btn--small"
@@ -644,14 +628,14 @@ export function MeetingDetailPage() {
           )}
         </div>
         {editingProtocol ? (
-          <div>
+          <div className="grid gap-4">
             <textarea
               rows={8}
               style={{ width: "100%" }}
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
-            <div className="actions" style={{ marginTop: "0.5rem" }}>
+            <div className="actions">
               <button
                 className="btn btn--primary"
                 onClick={saveProtocol}
@@ -668,23 +652,16 @@ export function MeetingDetailPage() {
             </div>
           </div>
         ) : (
-          <p style={{ whiteSpace: "pre-wrap", color: meeting.protocol_text ? undefined : "var(--text-muted)" }}>
+          <p className={meeting.protocol_text ? "whitespace-pre-wrap" : "whitespace-pre-wrap text-muted-foreground"}>
             {meeting.protocol_text || "Noch kein Protokoll erfasst."}
           </p>
         )}
       </div>
 
       {/* Agenda Items (TOPs) */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "0.75rem",
-          }}
-        >
-          <h2 style={{ margin: 0 }}>Tagesordnungspunkte (TOPs)</h2>
+      <div className="card grid gap-4">
+        <div className="actions justify-between">
+          <h2>Tagesordnungspunkte (TOPs)</h2>
           {isPlanned && (
             <button
               className="btn btn--small"
@@ -698,12 +675,6 @@ export function MeetingDetailPage() {
         {showTopForm && (
           <form
             onSubmit={handleCreateTop}
-            style={{
-              marginBottom: "1rem",
-              padding: "0.75rem",
-              background: "var(--bg-content)",
-              borderRadius: "4px",
-            }}
             className="form-grid"
           >
             <label>
@@ -746,14 +717,10 @@ export function MeetingDetailPage() {
         {agendaItems.length === 0 ? (
           <p className="empty-hint">Noch keine Tagesordnungspunkte angelegt.</p>
         ) : (
-          <div>
+          <div className="grid gap-4">
             {agendaItems.map((item) => (
               <div
-                key={item.id}
-                style={{
-                  padding: "0.75rem",
-                  borderBottom: "1px solid var(--border)",
-                }}
+                key={item.id} className="border-b border-border py-4"
               >
                 {editingTopId === item.id ? (
                   <div className="form-grid">
@@ -790,55 +757,28 @@ export function MeetingDetailPage() {
                     </div>
                   </div>
                 ) : (
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      gap: "0.5rem",
-                    }}
-                  >
-                    <div>
+                  <div className="grid gap-4">
+                    <div className="grid min-w-0 gap-2 break-words">
                       <strong>TOP {item.item_number}:</strong> {item.title}
                       {item.description && (
-                        <div
-                          style={{
-                            fontSize: "14px",
-                            color: "var(--text-muted)",
-                            marginTop: "0.15rem",
-                          }}
-                        >
+                        <div className="text-sm text-muted-foreground">
                           {item.description}
                         </div>
                       )}
                       {/* Resolutions under this TOP */}
                       {resolutionsForTop(item.id).length > 0 && (
-                        <div style={{ marginTop: "0.5rem" }}>
+                        <div className="grid gap-4">
                           {resolutionsForTop(item.id).map((res) => (
                             <div
-                              key={res.id}
-                              style={{
-                                padding: "0.5rem",
-                                marginTop: "0.25rem",
-                                background: "#fafafa",
-                                borderRadius: "4px",
-                                border: "1px solid var(--border)",
-                                fontSize: "14px",
-                              }}
+                              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words"
                             >
-                              <div style={{ marginBottom: "0.25rem" }}>
+                              <div>
                                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
                                   {RESULT_LABELS[res.result] ?? res.result}
                                 </span>
                               </div>
-                              <div style={{ whiteSpace: "pre-wrap" }}>{res.wording}</div>
-                              <div
-                                style={{
-                                  marginTop: "0.25rem",
-                                  fontSize: "14px",
-                                  color: "var(--text-muted)",
-                                }}
-                              >
+                              <div className="whitespace-pre-wrap">{res.wording}</div>
+                              <div className="text-sm text-muted-foreground">
                                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
                                 {res.votes_yes_mea && (
                                   <span> | MEA Ja: {formatMeaNumber(res.votes_yes_mea)}</span>
@@ -853,9 +793,7 @@ export function MeetingDetailPage() {
                                   <span> | Mehrheitsart: {res.majority_type}</span>
                                 )}
                               </div>
-                              <div className="actions"
-                                style={{
-                                  marginTop: "0.4rem" }}>
+                              <div className="actions">
                                 {isHeld && (
                                   <button
                                     className="btn btn--small"
@@ -874,8 +812,7 @@ export function MeetingDetailPage() {
                                 )}
                                 {isPlanned && (
                                   <button
-                                    className="btn btn--small"
-                                    style={{ color: "#b71c1c" }}
+                                    className="btn btn--danger btn--small"
                                     onClick={() =>
                                       handleDeleteResolution(res.id)
                                     }
@@ -889,9 +826,7 @@ export function MeetingDetailPage() {
                         </div>
                       )}
                     </div>
-                    <div className="actions"
-                      style={{
-                        flexShrink: 0 }}>
+                    <div className="actions">
                       {isPlanned && (
                         <>
                           <button
@@ -907,8 +842,7 @@ export function MeetingDetailPage() {
                             Bearbeiten
                           </button>
                           <button
-                            className="btn btn--small"
-                            style={{ color: "#b71c1c" }}
+                            className="btn btn--danger btn--small"
                             onClick={() => handleDeleteTop(item.id)}
                           >
                             Löschen
@@ -926,33 +860,19 @@ export function MeetingDetailPage() {
 
       {/* Resolutions without TOP */}
       {resolutionsWithoutTop().length > 0 && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Beschlüsse ohne TOP-Zuordnung</h2>
           {resolutionsWithoutTop().map((res) => (
             <div
-              key={res.id}
-              style={{
-                padding: "0.5rem",
-                marginBottom: "0.5rem",
-                background: "#fafafa",
-                borderRadius: "4px",
-                border: "1px solid var(--border)",
-                fontSize: "14px",
-              }}
+              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words"
             >
-              <div style={{ marginBottom: "0.25rem" }}>
+              <div>
                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
                   {RESULT_LABELS[res.result] ?? res.result}
                 </span>
               </div>
-              <div style={{ whiteSpace: "pre-wrap" }}>{res.wording}</div>
-              <div
-                style={{
-                  marginTop: "0.25rem",
-                  fontSize: "14px",
-                  color: "var(--text-muted)",
-                }}
-              >
+              <div className="whitespace-pre-wrap">{res.wording}</div>
+              <div className="text-sm text-muted-foreground">
                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
                 {res.votes_yes_mea && <span> | MEA Ja: {formatMeaNumber(res.votes_yes_mea)}</span>}
                 {res.votes_no_mea && <span> | MEA Nein: {formatMeaNumber(res.votes_no_mea)}</span>}
@@ -973,8 +893,7 @@ export function MeetingDetailPage() {
                 )}
                 {isPlanned && (
                   <button
-                    className="btn btn--small"
-                    style={{ color: "#b71c1c" }}
+                    className="btn btn--danger btn--small"
                     onClick={() => handleDeleteResolution(res.id)}
                   >
                     Löschen
@@ -988,9 +907,9 @@ export function MeetingDetailPage() {
 
       {/* Resolution creation form */}
       {showResolutionForm && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Neuen Beschluss erfassen</h2>
-          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+          <p className="text-sm text-muted-foreground">
             Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
           </p>
           <form onSubmit={handleCreateResolution} className="select-caption-grid form-grid">
@@ -1103,7 +1022,6 @@ export function MeetingDetailPage() {
               <button
                 type="button"
                 className="btn btn--small"
-                style={{ marginBottom: "0.5rem" }}
                 onClick={() => setShowMeaFields(!showMeaFields)}
               >
                 {showMeaFields
@@ -1183,9 +1101,7 @@ export function MeetingDetailPage() {
       )}
 
       {/* Action buttons */}
-      <div className="actions"
-        style={{
-          marginBottom: "1.5rem" }}>
+      <div className="actions">
         {isPlanned && (
           <>
             <button
@@ -1198,16 +1114,15 @@ export function MeetingDetailPage() {
                 : "Als durchgeführt markieren"}
             </button>
             <button
-              className="btn btn--small"
+              className="btn"
               onClick={() => openResolutionForm()}
             >
               + Beschluss (ohne TOP)
             </button>
             <button
-              className="btn"
+              className="btn btn--danger"
               onClick={handleDelete}
               disabled={actionLoading}
-              style={{ color: "#b71c1c" }}
             >
               Versammlung löschen
             </button>

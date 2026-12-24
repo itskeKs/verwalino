@@ -36,11 +36,11 @@ export function FinancialCorrectionControls({ run }: { run: WegRun }) {
     } catch { if (alive.current) setError('Der Ausgang ist derzeit nicht prüfbar. Bitte erneut versuchen.'); }
     finally { if (alive.current) setBusy(false); }
   }
-  return <section className="card space-y-3" aria-label="Finanzvorgang korrigieren">
+  return <section className="card grid gap-4" aria-label="Finanzvorgang korrigieren">
     <h2>Korrektur</h2>
     {successor ? <Link className="link" to={base + successor}>Korrekturvorgang öffnen</Link> : <>
       <p>Ein neuer Entwurf übernimmt Objekt und Zeitraum. Eingaben, Datengrundlage und Berechnung müssen erneut geprüft werden. Das festgeschriebene Original bleibt erhalten.</p>
-      {!unknown && <><label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Neuen Korrekturentwurf für diesen Vorgang anlegen.</label>
+      {!unknown && <><label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Neuen Korrekturentwurf für diesen Vorgang anlegen.</label>
         <div className="actions">
           <button className="btn" disabled={busy || !confirmed} onClick={() => void create()}>Korrekturentwurf anlegen</button>
         </div></>}
@@ -87,7 +87,7 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
       } else setError('Keine bestätigte Antwort erhalten. Dieselbe Auswahl erneut senden, um ihren Ausgang festzustellen.');
     } finally { if (alive.current) setBusy(false); }
   }
-  return <section className="card min-w-0 space-y-3" aria-label="Korrigierten Wirtschaftsplan auswählen">
+  return <section className="card grid gap-4 min-w-0" aria-label="Korrigierten Wirtschaftsplan auswählen">
     <h2>Wirtschaftsplan prüfen</h2>
     <div className="actions">
       <button className="btn" disabled={disabled || busy || !!pending} onClick={() => void load()}>Nachfolger des Wirtschaftsplans prüfen</button>
@@ -96,11 +96,11 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
     {preview?.successor_id && <>
       <p>Festgeschriebener Nachfolger für {preview.plan_year} · {formatDate(preview.period_start)} bis {formatDate(preview.period_end)}</p>
       <a className="link" href={`/wirtschaftsplaene/${preview.successor_id}`} target="_blank" rel="noreferrer">Nachfolger prüfen</a>
-      <fieldset disabled={disabled || busy || !!pending} className="min-w-0 space-y-3">
+      <fieldset disabled={disabled || busy || !!pending} className="grid min-w-0 gap-4">
         <legend>Nachfolger übernehmen</legend>
         <p>Die bisherige Entwurfsberechnung wird zurückgesetzt. Prüfen Sie anschließend Zahlungen und Datengrundlage und berechnen Sie erneut.</p>
-        <label className="block">Grundlage der Auswahl<textarea className="block w-full" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Nachfolger und seine Soll-Vorschüsse für diesen Abrechnungskontext geprüft.</label>
+        <label className="select-caption-stack">Grundlage der Auswahl<textarea className="block w-full" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Nachfolger und seine Soll-Vorschüsse für diesen Abrechnungskontext geprüft.</label>
         <button className="btn" disabled={disabled || busy || !!pending || !confirmed || !reason.trim()} onClick={() => void apply()}>Geprüften Wirtschaftsplan übernehmen</button>
       </fieldset>
     </>}

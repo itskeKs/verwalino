@@ -1,3 +1,6 @@
+import { DataTable } from "./ui/table";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
+import { categoryLabel, apportionabilityLabel, wegDistributionLabel } from "../lib/domainLabels";
 import { Select } from "./ui/select";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -139,18 +142,18 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
     } finally { busyRef.current = false; if (live.current) { setBusy(false); setCreating(false); } }
   }
   if (!canWrite) return null;
-  return <section className="card" aria-label="Plan aus Vorjahres-Ist">
+  return <section className="card grid gap-4" aria-label="Plan aus Vorjahres-Ist">
     <button type="button" className="btn" aria-expanded={open} disabled={creating || uncertain} onClick={() => { invalidate(); setOpen(!open); }}>Plan aus Vorjahres-Ist</button>
-    {open && <div>
+    {open && <div className="grid gap-4">
       <h2>Plan aus Vorjahres-Ist vorbereiten</h2>
       <p>Nur ein Vorschlag: keine Berechnung, Bestätigung der Datengrundlage, Beschlussfassung oder Finalisierung. Rücklagenzuführung separat prüfen; sie ist keine Kostenposition.</p>
       {policyError && <p role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button className="btn" disabled={uncertain || busy} onClick={() => { invalidate(); setPolicyRevision(value => value + 1); }}>Berechtigung erneut prüfen</button></p>}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.required && <p>Vorjahres-Lesekreis und neuer Vorbereitungskreis sind ausdrücklich und unabhängig auszuwählen.</p>}
-      <fieldset disabled={creating || uncertain} className="select-caption-column" style={{ border: 0, padding: 0 }}>
-        <div className="select-caption-row">
-          <label className="select-caption-row">Objekt für Vorjahresplan<Select value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setSourceScope(null); setTargetScope(null); setSourceValid(true); setTargetValid(true); }}><option value="">Bitte wählen</option>{choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
-          <label className="select-caption-row">Zieljahr<input inputMode="numeric" value={year} placeholder="z. B. 2027" onChange={e => { invalidate(); setYear(e.target.value); }} /></label>
+      <fieldset disabled={creating || uncertain} className="grid gap-4" style={{ border: 0, padding: 0 }}>
+        <div className="form-grid select-caption-grid">
+          <label className="select-caption-stack">Objekt für Vorjahresplan<Select value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setSourceScope(null); setTargetScope(null); setSourceValid(true); setTargetValid(true); }}><option value="">Bitte wählen</option>{choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
+          <label className="select-caption-stack">Zieljahr<input inputMode="numeric" value={year} placeholder="z. B. 2027" onChange={e => { invalidate(); setYear(e.target.value); }} /></label>
         </div>
         <p>{validYear ? "Der neue Plan beginnt im Zieljahr. Der Abrechnungszeitraum richtet sich nach dem Objekt." : "Bitte geben Sie das Zieljahr als ganze Zahl von 2 bis 9998 an."}</p>
         {propertyId && <>
@@ -161,27 +164,30 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
         <button type="button" className="btn" disabled={!inputValid || busy || uncertain} onClick={() => void preview()}>Vorjahres-Ist prüfen</button>
       </fieldset>
       {busy && <p role="status">{creating ? "Plan wird angelegt…" : "Vorjahres-Ist wird geprüft…"}</p>}
-      {current && <section aria-label="Vorjahresvorschlag">
+      {current && <section className="grid gap-4" aria-label="Vorjahresvorschlag">
         <h3>Ist-Kosten {current.data.source_year}</h3><p>{formatDate(current.data.period_start)} bis {formatDate(current.data.period_end)}</p>
         <p>{current.data.footnote}</p>
         <fieldset disabled={busy || uncertain} style={{ border: 0, padding: 0 }}>
-          <table className="data-table"><thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Jahresbetrag (EUR)</th></tr></thead><tbody>{current.data.planned_costs.map((row, i) => <tr key={row.category_id}>
-            <td>{row.category_code} {row.label}<div>{row.cost_group}</div></td><td>MEA</td>
+          <DataTable><thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Jahresbetrag (EUR)</th></tr></thead><tbody>{current.data.planned_costs.map((row, i) => <tr key={row.category_id}>
+            <td>{categoryLabel(row)}<div>{apportionabilityLabel(row.cost_group)}</div></td><td>{wegDistributionLabel(row.distribution_key)}</td>
             <td><input aria-label={`${row.label} – Jahresbetrag`} inputMode="decimal" value={amounts[i] ?? ""} onChange={e => { setConfirming(false); setAmounts(previous => previous.map((value, index) => index === i ? e.target.value : value)); }} /></td>
-          </tr>)}</tbody></table>
+          </tr>)}</tbody></DataTable>
           <label>Rücklagenzuführung – Vorschlag<input inputMode="decimal" value={reserve} onChange={e => { setConfirming(false); setReserve(e.target.value); }} /></label>
           {read.refusal && <p role="alert">{read.refusal.message}</p>}
           {moneyValid && costTotal !== null && total !== null && <><p>Kosten ohne Rücklage: {formatMoney(centsFromDecimal(costTotal))}</p><p>Kosten und Rücklage: {formatMoney(centsFromDecimal(total))}</p></>}
           <button type="button" className="btn btn--primary" disabled={!inputValid || !moneyValid || busy || uncertain} onClick={() => setConfirming(true)}>Plan aus Vorjahr anlegen</button>
         </fieldset>
       </section>}
-      {confirming && current && total !== null && <div role="dialog" aria-modal="true" aria-label="Plan aus Vorjahr anlegen" className="card">
-        <h3>Plan aus Vorjahr anlegen</h3><p>Entwurf für {planYear} mit {formatMoney(centsFromDecimal(total))} einschließlich Rücklage anlegen? Es erfolgt keine Berechnung oder Bestätigung.</p>
-        <div className="actions">
-          <button className="btn btn--primary" disabled={busy} onClick={() => void create()}>Plan aus Vorjahr anlegen</button>
-          <button className="btn" onClick={() => setConfirming(false)}>Abbrechen</button>
-        </div>
-      </div>}
+      {confirming && current && total !== null && <Dialog open onOpenChange={setConfirming}>
+        <DialogContent>
+          <DialogTitle>Plan aus Vorjahr anlegen</DialogTitle>
+          <DialogDescription>Entwurf für {planYear} mit {formatMoney(centsFromDecimal(total))} einschließlich Rücklage anlegen? Es erfolgt keine Berechnung oder Bestätigung.</DialogDescription>
+          <DialogFooter>
+            <button className="btn btn--primary" disabled={busy} onClick={() => void create()}>Plan aus Vorjahr anlegen</button>
+            <button className="btn" onClick={() => setConfirming(false)}>Abbrechen</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
       {error && <p role="alert" className="error-text">{error}</p>}
       {uncertain && !creating && <p>Ergebnis ungewiss. Vor einer weiteren Anlage zuerst die <Link to="/wirtschaftsplaene">Planliste prüfen</Link>. Dieser Auftrag wird nicht wiederholt.</p>}
     </div>}

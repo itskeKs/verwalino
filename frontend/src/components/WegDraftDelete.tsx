@@ -1,3 +1,4 @@
+import { useConfirm } from "./ui/useConfirm";
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client';
@@ -16,6 +17,7 @@ function question(run: WegRun): string {
 
 /** Shared deletion action for the two WEG report families, and the notice that its result leaves on the statement it opens. */
 export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disabled?: boolean }) {
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
@@ -31,7 +33,12 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
   if (run.status !== 'draft') return notice ? <p role="status">{notice}</p> : null;
 
   async function remove() {
-    if (!window.confirm(question(run))) return;
+    if (!await confirm({
+      title: question(run),
+      description: "",
+      action: "Löschen bestätigen",
+      destructive: true,
+    })) return;
     setBusy(true); setError(null);
     try {
       await deleteWegDraft(run.id, run.run_type === 'VERMOEGENSBERICHT');
@@ -49,7 +56,7 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
     }
   }
 
-  return <div className="card" style={{ marginBottom: '1rem' }}>
+  return <div className="card grid gap-4">
     {run.delete_restriction ? <p>{run.delete_restriction.message}</p>
       : !refused && <button className="btn btn--danger" disabled={disabled || busy} onClick={remove}>
         {busy ? 'Wird gelöscht…' : 'Entwurf löschen'}

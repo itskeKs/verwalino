@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -53,6 +55,7 @@ export function EconomicPlansPage() {
   const navigate = useNavigate();
   const [plans, setPlans] = useState<EconomicPlan[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -84,14 +87,14 @@ export function EconomicPlansPage() {
 
   const reload = useCallback(() => {
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     Promise.all([listEconomicPlans(), listProperties()])
       .then(([pl, pr]) => {
         setPlans(pl);
         setProperties(pr);
       })
       .catch((err) =>
-        setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)),
+        setLoadError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)),
       )
       .finally(() => setLoading(false));
   }, []);
@@ -122,9 +125,9 @@ export function EconomicPlansPage() {
   }
 
   return (
-    <div>
-      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
-        <h1 style={{ margin: 0 }}>Wirtschaftspläne</h1>
+    <div className="weg-page grid gap-6">
+      <div className="actions justify-between">
+        <h1>Wirtschaftspläne</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>
           + Neuer Wirtschaftsplan
         </button>
@@ -135,7 +138,7 @@ export function EconomicPlansPage() {
       {error && <p className="error-text">{error}</p>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neuen Wirtschaftsplan anlegen</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
@@ -183,13 +186,11 @@ export function EconomicPlansPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Lade…</p>
-      ) : plans.length === 0 ? (
-        <p className="empty-hint">Keine Wirtschaftspläne vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table pinned-actions">
+      <ListState loading={loading} error={loadError} retry={reload}
+        empty={plans.length === 0 ? "Keine Wirtschaftspläne vorhanden." : null} />
+      {!loading && !loadError && plans.length > 0 && (
+        <div className="card grid gap-4">
+          <DataTable wide>
             <thead>
               <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
             </thead>
@@ -199,13 +200,13 @@ export function EconomicPlansPage() {
                   <td>{p.plan_year}</td>
                   <td>{propName(p.property_id)}</td>
                   <td>{formatDate(p.period_start)} bis {formatDate(p.period_end)}</td>
-                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
+                  <td className="numeric">{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
                   <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? p.status}</span></td>
                   <td><Link to={`/wirtschaftsplaene/${p.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

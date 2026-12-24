@@ -18,5 +18,5 @@ export function CorrectionDraftLink({ draftId }: { draftId: string }) {
     );
     return () => { active = false; };
   }, [draftId]);
-  return path ? <p style={{ margin: "0.5rem 0 0" }}><Link to={path} className="link">Korrekturentwurf öffnen</Link></p> : null;
+  return path ? <p><Link to={path} className="link">Korrekturentwurf öffnen</Link></p> : null;
 }

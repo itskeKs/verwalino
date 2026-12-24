@@ -23,6 +23,10 @@ export function distributionLabel(value: string | null) {
   return value ? DISTRIBUTION_KEY_LABELS[fromDbDistributionKey(value)] ?? "Unbekannter Schlüssel" : "—";
 }
 
+export function wegDistributionLabel(value: string | null) {
+  return value === "MEA" ? "Miteigentumsanteile" : distributionLabel(value);
+}
+
 // Categories are supplied by the organization, including custom labels.
 export function categoryLabel(category: { label: string } | undefined) {
   return category?.label ?? "Unbekannte Kostenart";

@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -83,16 +85,16 @@ function WegList({ session }: { session: LoginResponse | null }) {
   }
 
   return (
-    <div className="today settlement-journey weg-settlement-journey">
-      <div className="actions" style={{ justifyContent: "space-between", marginBottom: "1rem" }}>
-        <h1 style={{ margin: 0 }}>WEG-Jahresabrechnungen</h1>
+    <div className="weg-page grid gap-6 weg-settlement-journey">
+      <div className="actions justify-between">
+        <h1>WEG-Jahresabrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>
 
       {error && <p role="alert" className="error-text">{error}</p>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neue WEG-Jahresabrechnung anlegen</h2>
           <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
@@ -133,14 +135,12 @@ function WegList({ session }: { session: LoginResponse | null }) {
         </div>
       )}
 
-      {loadError ? <><p role="alert" className="error-text">{loadError}</p><button className="btn" onClick={reload}>Erneut laden</button></> : loading ? (
-        <p>Lade…</p>
-      ) : runs.length === 0 ? (
-        <p className="empty-hint">Keine WEG-Abrechnungen vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
-            <thead><tr><th>Zeitraum</th><th>Objekt</th><th style={{ textAlign: "right" }}>Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
+      <ListState loading={loading} error={loadError} retry={reload}
+        empty={runs.length === 0 ? "Keine WEG-Abrechnungen vorhanden." : null} />
+      {!loading && !loadError && runs.length > 0 && (
+        <div className="card grid gap-4">
+          <DataTable wide>
+            <thead><tr><th>Zeitraum</th><th>Objekt</th><th className="numeric">Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
             <tbody>
               {runs.map((r) => {
                 const context = wegSettlementContext(r, properties);
@@ -148,13 +148,13 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 <tr key={r.id}>
                   <td data-label="Zeitraum">{context.period}</td>
                   <td data-label="Objekt">{context.property}</td>
-                  <td data-label="Σ Abrechnungsspitze" className="weg-money" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
+                  <td data-label="Σ Abrechnungsspitze" className="numeric">{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
                   <td data-label="Status"><span className={`badge weg-status ${STATUS_CSS[r.status] ?? ""}`}>{wegStatus(r)}</span></td>
                   <td data-label="Aktion"><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>
               ); })}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>
