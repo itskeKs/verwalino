@@ -2089,11 +2089,27 @@ Issued PDF renderings in A4 format
 [before](docs/assets/design/dunning-settings/pdf-before.png) and
 [after](docs/assets/design/dunning-settings/pdf-after.png).
 
-The WEG settlement detail follows this contract: `settlement-detail` wraps long owner
-names and the complete snapshot SHA-256. Each individual statement uses its own
-`overflow-x-auto` container, natural column widths and unbroken monetary values;
-the table scrolls within the card at 360 px. The owner balance above it keeps its
-wrapping labels and fully visible amounts without horizontal scrolling.
+### WEG plans, levies, statements, reports and meetings
+
+The six WEG lists and their detail pages use `DataTable`. Below 900 px each row
+stacks its labels and values. The wide individual statement stacks below 1024 px.
+Plan, meeting and asset report overviews use row headings. The owner balance wraps
+its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
+
+The plan editor shows the category name, including „historische Kategorie“ where
+applicable, and the German distribution key, for example „Miteigentumsanteile“.
+The category ID and code stay out of the caption. Hausgeld choices use written
+months such as „März 2027“. Paged property, person and scope choices retain the
+server's case-insensitive order without German collation.
+
+Forms follow the shared rhythm. Captions sit 6 px above controls, related controls
+8 px apart, fields 16 px apart and sections 24 px apart. The container owns each
+gap, including in the coverage review and mail history. Meeting status and the
+§ 24 Abs. 7 WEG explanation use `Notice`. The app asks before booking Hausgeld,
+finalizing a plan, statement or report, creating a correction plan, marking a meeting
+as held or deleting a draft, meeting, TOP or resolution. For irreversible actions
+„Abbrechen“ is the primary button and comes first. The previous-year proposal
+uses the shared dialog with „Plan aus Vorjahr anlegen“ first.
 
 Synthetic long-owner statements from the test database, at 1280 px and 360 px wide
 (the capture height fits the entire owner card):
@@ -2115,20 +2131,15 @@ source copy. The original computed screenshots above remain the baseline; #401 r
 Soll and paid-source changes have separate before/after captures.
 
 
-The economic-plan detail gives `Hausgeld-Vorschüsse je Eigentümer` and
-`Geplante Kosten (berechnet)` separate `overflow-x-auto` containers. Owner names
-and cost labels wrap; annual, monthly and planned monetary values stay unbroken.
-At 360 px each table scrolls within its card while the page stays within the
-viewport. Desktop retains every column and value. Finalized plans also wrap the
-complete snapshot SHA-256 inside its card; the stored snapshot is unchanged.
+The plan tables „Hausgeld-Vorschüsse je Eigentümer“ and „Geplante Kosten (berechnet)“
+stack on phones. Owner names and cost labels wrap. Desktop retains every column.
 
 The `monatlich` cell of an owner-advance row shows the Hausgeld installments the owner
 account charges, not the stored first installment alone: the annual advance split into one
 installment per plan month (largest remainder, the spare cents to the first months), as one
 amount when all are equal and otherwise as one line per run of equal installments with its
-months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
-date and size formats"). The amounts stay unbroken and the column scrolls with its table at
-360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+months in muted small text (`83,34 € (Januar–April)`, `83,33 € (Mai–Dezember)`, formats in "Number, money,
+date and size formats"). At 360 px the installments stack under the column label. The plan PDF keeps abbreviated month names and prints the amounts with `EUR` in its `Monatlich (Hausgeld)` column.
 
 The advance column of an owner-advance row is headed `Jahresvorschuss` for a twelve-month plan and
 `Vorschuss im Zeitraum` for a shorter one; the plan PDF heads its plan-amount column `Planbetrag (Jahr)`
@@ -2616,7 +2627,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
-| Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
+| Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Januar–April)` above `83,33 € (Mai–Dezember)`; month names `Januar Februar März April Mai Juni Juli August September Oktober November Dezember`; a single month is named alone (`333,34 € (Juli)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
@@ -2793,7 +2804,7 @@ refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüs
 `Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
 loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
 refusal the page loads the plan again and replaces what it shows; any other failed request leaves
-the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+the shown plan as the server holds it. The “Fehler:” notice is scrolled into view
 (`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
 buttons that raise it sit below it. A finalized plan is never touched by a refusal.
 
@@ -3479,8 +3490,8 @@ field bounds and console health.
 ### Empty WEG draft deletion (#199)
 
 WEG annual-settlement and asset-report details share `WegDraftDelete`. An empty
-draft displays the destructive “Entwurf löschen” action below the title. Native
-confirmation asks “Diesen leeren Entwurf endgültig löschen?”. Successful deletion
+draft displays the destructive “Entwurf löschen” action below the title. The app
+asks “Diesen leeren Entwurf endgültig löschen?”. Successful deletion
 returns to the corresponding list. A draft with dependencies shows the server's
 German structured refusal message in place of the action. A conflict discovered
 after confirmation appears as an alert and removes the now-unavailable action;
@@ -3701,8 +3712,8 @@ keyboard, so the focus ring shows where the page moved the focus, the form and t
 list, calculated, finalised and linked states were taken after a fresh load without a ring. „Berechnen“ on the
 untouched draft is refused by the page because the paid Hausgeld fields are blank (`after-refusal-*`);
 the calculation followed „Aus Zahlenstand übernehmen“ and a saved „Datengrundlage bestätigen“.
-„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ is a
-`window.confirm`, which a capture does not show: the „finalize“ captures are taken right before the click with the
+„WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.“ appears in the
+app dialog. The earlier „finalize“ captures show the moment before the click with the
 focus on „Finalisieren“. The refusal capture after the question was taken while the saved data basis held 4.799,00 € for
 Berta Vollständig and the form sent 4.800,00 €; the finalised and linked captures followed a data basis saved with the
 amounts of the form. The „no accepted resolution“ capture answers the meeting list with an empty list: the hint at the
@@ -3929,7 +3940,7 @@ Rücklagenbuch is the card of every draft, with the draft caption, not the froze
 The card at the top of a draft statement (`WegDraftDelete`, shared by `WegSettlementDetailPage` and `AssetReportDetailPage`) offers
 „Entwurf löschen“ (`btn btn--danger`) on the draft of a correction as on any other draft, where it showed the server's sentence
 „Nur nicht ersetzte Entwürfe können gelöscht werden.“ before. A correction draft carries `corrected_run_id` in its detail response and
-the `window.confirm` names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
+the app dialog names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
 Die finalisierte Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen?
 Der finalisierte Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“ (`formatDate`); the question of an
 ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On success the page opens the corrected statement (`/weg-abrechnungen/{id}`
@@ -4285,13 +4296,11 @@ Unlinked historical levy cards show “ohne Beschlussbezug”. A writer who sele
 the same prepare scope can use “Beschluss einmalig zuordnen” and “Beschluss
 zuordnen”. The hint explains that the reference is permanent and the amount,
 due date and shares remain unchanged. After confirmation, the form becomes the
-resolution link, for example “15.05.2026 · TOP 3”. The fixed allocation table scrolls
-inside its card on narrow screens.
+resolution link, for example “15.05.2026 · TOP 3”. The allocation table stacks inside its card on phones.
 
 In the Beschluss-Sammlung, disclosed levy links sit beneath the wording, for
 example “Sonderumlage 1.200,00 €, fällig 01.07.2026”. They open the levy card in its
-explicit read scope. Existing horizontal register-table scrolling remains in use
-at 360 px. Register access alone grants no financial disclosure.
+explicit read scope. The register table stacks at 360 px. Register access alone grants no financial disclosure.
 
 | Resolution levy | Desktop | 360 px |
 | --- | --- | --- |
@@ -4382,9 +4391,9 @@ scrolled to its heading, and the refusal sits under „PLZ“. No new component 
 „Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
 werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
 werden mit gelöscht.“, „1 TOP … wird mit gelöscht.“ for a single one, „Beschluss“/„Beschlüsse“ and „TOP“/„TOPs“ by
-count) in the browser's confirmation. A refusal (the meeting was held, or a Beschluss is in the Beschluss-Sammlung) is
-the API's German message in the page's red „Fehler:“ box; the page has no text of its own for it. The confirmation is
-the browser's own dialog and cannot be captured; its text is asserted in `MeetingDetailPage.test.tsx` and in the
+count) in the app dialog. If the meeting was held or a Beschluss is in the Beschluss-Sammlung,
+the page displays the API's German refusal in an error notice. The dialog text is asserted
+in `MeetingDetailPage.test.tsx` and in the
 browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
 test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
 the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
@@ -5163,7 +5172,7 @@ not offered as 0,00); nobody can pay it, and “Alle offenen Monate auswählen�
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
 disabled until an account, a payer and at least one valid month are chosen and shows the count and the
-total next to it. The native confirmation names count, total, unit and payer (“12 Zahlungen über
+total next to it. The app dialog names count, total, unit and payer (“12 Zahlungen über
 zusammen 480,00 € für Einheit 2, gezahlt von Carla Brandt, buchen? Nach der Buchung sind die Zahlungen unveränderbar
 (GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows the status line
 “12 Zahlungen über 480,00 € gebucht.” with the link “Zahlungen ansehen” (payment list filtered by
