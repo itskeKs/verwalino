@@ -72,7 +72,8 @@ when the input changes or a previous command has completed successfully. Member
 selection uses `GET /api/users/page?eligible_for_scope=true`, excluding inactive
 and unassigned users. Scope, mandate, owner and unit choices use bounded searches.
 The new `/api/mandates/page` and `/api/owner-profiles/page` contracts share the
-existing 50-default/200-maximum actor/query/filter-bound cursor semantics.
+existing 50-default/200-maximum actor/query/filter-bound cursor semantics and
+[German alphabetical order with UUID ties](selector-pages.md#bounded-master-data-selectors).
 
 ## Concurrency and rollback
 
