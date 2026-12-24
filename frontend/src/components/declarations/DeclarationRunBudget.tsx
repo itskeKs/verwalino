@@ -9,6 +9,8 @@ const STAGE_TITLES: Record<DeclarationRunStage['stage'], string> = {
 };
 
 const number = (value: number | null | undefined) => value?.toLocaleString('de-DE');
+// A term and its value are one caption-and-field group: 6 px apart, like every caption above its field.
+const pair = 'grid gap-1.5';
 
 // The usage vocabulary is shared by the stages and the total of a run: reported, reserved, both, or unknown.
 // Unknown usage has no cost row: there is nothing to price, and a number there would read as a known zero.
@@ -17,18 +19,18 @@ export function UsageRows({ usage, runtime, inFlight = false }: { usage: Usage; 
   const status = usage.usage_status;
   return <>
     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
-      {status === 'UNKNOWN' ? <div><dt>Tokenverbrauch</dt><dd>Tokenverbrauch unbekannt</dd></div> : <>
+      {status === 'UNKNOWN' ? <div className={pair}><dt>Tokenverbrauch</dt><dd>Tokenverbrauch unbekannt</dd></div> : <>
         {(status === 'REPORTED' || status === 'PARTIAL') && <>
-          <div><dt>{status === 'PARTIAL' ? 'Gemeldete Eingabetoken' : 'Eingabetoken'}</dt><dd>{number(usage.reported_input_tokens)}</dd></div>
-          <div><dt>{status === 'PARTIAL' ? 'Gemeldete Ausgabetoken' : 'Ausgabetoken'}</dt><dd>{number(usage.reported_output_tokens)}</dd></div>
+          <div className={pair}><dt>{status === 'PARTIAL' ? 'Gemeldete Eingabetoken' : 'Eingabetoken'}</dt><dd>{number(usage.reported_input_tokens)}</dd></div>
+          <div className={pair}><dt>{status === 'PARTIAL' ? 'Gemeldete Ausgabetoken' : 'Ausgabetoken'}</dt><dd>{number(usage.reported_output_tokens)}</dd></div>
         </>}
         {(status === 'RESERVED' || status === 'PARTIAL') && <>
-          <div><dt>{status === 'PARTIAL' ? 'Konservativ erfasste Eingabetoken' : 'Reservierte Eingabetoken'}</dt><dd>{number(usage.input_tokens)}</dd></div>
-          <div><dt>{status === 'PARTIAL' ? 'Konservativ erfasste Ausgabetoken' : 'Reservierte Ausgabetoken'}</dt><dd>{number(usage.output_tokens)}</dd></div>
+          <div className={pair}><dt>{status === 'PARTIAL' ? 'Konservativ erfasste Eingabetoken' : 'Reservierte Eingabetoken'}</dt><dd>{number(usage.input_tokens)}</dd></div>
+          <div className={pair}><dt>{status === 'PARTIAL' ? 'Konservativ erfasste Ausgabetoken' : 'Reservierte Ausgabetoken'}</dt><dd>{number(usage.output_tokens)}</dd></div>
         </>}
       </>}
-      {runtime !== undefined && <div><dt>Laufzeit</dt><dd>{Math.round(runtime).toLocaleString('de-DE')} s</dd></div>}
-      {status !== 'UNKNOWN' && <div><dt>{status === 'REPORTED' ? 'Geschätzte Kosten' : 'Konservative Kostenschätzung'}</dt><dd>{usage.estimated_cost_usd === null ? 'kein Preis bekannt' : `${Number(usage.estimated_cost_usd).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:6})} USD`}</dd></div>}
+      {runtime !== undefined && <div className={pair}><dt>Laufzeit</dt><dd>{Math.round(runtime).toLocaleString('de-DE')} s</dd></div>}
+      {status !== 'UNKNOWN' && <div className={pair}><dt>{status === 'REPORTED' ? 'Geschätzte Kosten' : 'Konservative Kostenschätzung'}</dt><dd>{usage.estimated_cost_usd === null ? 'kein Preis bekannt' : `${Number(usage.estimated_cost_usd).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:6})} USD`}</dd></div>}
     </dl>
     {status === 'RESERVED' && <p className="text-sm text-muted-foreground">{inFlight
       ? 'Reserviert für den Aufruf, der gerade läuft. Nach dessen Abschluss wird der Verbrauch der Stufe zugeordnet.'
