@@ -294,7 +294,8 @@ export function CostEntryDetailPage() {
     }
   }
 
-  if (loading || error) return <ListState loading={loading} error={error} retry={reload} empty={null} />;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (error && !entry) return <ListState loading={false} error={error} retry={reload} empty={null} />;
   if (!entry) return <p className="error-text">Kostenposition nicht gefunden.</p>;
 
   const editable = isEditable(entry.status);
@@ -322,6 +323,8 @@ export function CostEntryDetailPage() {
         </h1>
       </div>
 
+      {/* A failed reload keeps the loaded entry and says so above it. */}
+      {error && <ListState loading={false} error={error} retry={reload} empty={null} />}
       {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for confirmed entries */}

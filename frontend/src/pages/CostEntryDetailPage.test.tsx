@@ -273,3 +273,14 @@ it("offers a retry when the linked receipts cannot be loaded", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByText("Keine Belege vorhanden.")).toBeVisible();
 });
+it("keeps the loaded entry and shows the error as a notice when a later reload fails", async () => {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => {
+    if (id === "c") throw new ApiError(503, "Kostenposition derzeit nicht verfügbar.");
+    return structuredClone(version("a", "confirmed", "100.00", "b", "c"));
+  });
+  showAt("a");
+  fireEvent.click(await screen.findByRole("link", { name: "Zur bestätigten Version" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Kostenposition derzeit nicht verfügbar.");
+  expect(screen.getByRole("heading", { name: "Details" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
+});
