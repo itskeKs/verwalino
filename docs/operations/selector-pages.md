@@ -48,13 +48,23 @@ or in a new tab has no list address and links back to the unfiltered list.
 `/api/units/page` return `{items, next_cursor}`. `limit` defaults to 50 and must be
 1–200. `q` is a literal, case-insensitive search string (maximum 100 characters);
 SQL wildcard characters remain literal. Units optionally filter by `property_id`.
-Rows sort by normalized display key and UUID, so equal names are not skipped.
+Pages sort by the display key in German alphabetical order (DIN 5007-1).
+For example, Adler, Ärmel, Oswald, Özdemir and Zimmermann appear in that order.
+Case breaks ties after letters and accents, with lowercase first. Equal keys
+sort by UUID. Digits compare one at a time.
 
 Continuation cursors are signed, expire after 24 hours and are bound to the
 organization, actor, endpoint, search and filter. Invalid/reused cursors return
-422. Each request reevaluates current database visibility; a cursor is not an
+422. Cursors issued before the switch to German order return 422 with
+`Invalid or expired page cursor`. Start again from the first page.
+Each request reevaluates current database visibility; a cursor is not an
 access grant or a frozen database snapshot. Existing list endpoints keep their
 response shape while their consumers migrate incrementally.
+
+PostgreSQL uses `de-DE-x-icu` only for page ordering and cursor comparisons.
+An ICU upgrade can reorder pages and log a collation version mismatch. No
+index, constraint or stored value depends on this page order. After checking
+the upgrade, `ALTER COLLATION "de-DE-x-icu" REFRESH VERSION` clears the warning.
 
 Property/person/user pages use the new contracts. The property selector on bank
 accounts searches a bounded page and preserves an existing selection by fetching
