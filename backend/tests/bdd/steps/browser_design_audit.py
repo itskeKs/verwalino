@@ -482,8 +482,8 @@ FAMILIES = {
         "/objekte/:propertyId/wissen": "property", "/objekte/:propertyId/teilungserklaerung/import": "property",
         "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
         "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
-        "/berechtigungen/teamrechte/:scopeId": "scope", "/kosten/:entryId": "cost",
-        "/belege/:docId": "receipt", "/versammlungen/:meetingId": "register_meeting",
+        "/berechtigungen/teamrechte/:scopeId": "scope",
+        "/versammlungen/:meetingId": "register_meeting",
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
         "/wirtschaftsplaene/:planId": "plan",
     },
@@ -494,13 +494,18 @@ FAMILIES = {
         "/teilungserklaerung/import/:importId": "source_draft", "/gebaeudedaten-rechte/:domainId": "source_domain",
         "/berechtigungen/pruefungen/quellen/:reviewId": "source_review", "/quellenfreigaben/:reviewId": "source_review",
     },
+    "costs": {"/kosten/:entryId": "cost", "/belege/:docId": "receipt"},
+    "review": {
+        "/klaerungsfaelle/:caseId": "case", "/zuordnungen/:versionId": "mapping",
+        "/posteingang/belege/:documentRefId": "ref",
+    },
     "inbox": {"/posteingang/:batchId": "batch"},
 }
 EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
-    "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
-    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
+    "/teilungserklaerung/import/:importId/review": "P1",
+    "/mahnungen/:dunningId": "P2",
 }
 
 
@@ -559,8 +564,10 @@ OPENERS = {
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
     "/berichte": ["DATEV-Export öffnen"],
     "/briefe": ["Neue Vorlage"],
+    "/belege/:docId": ["Integrität prüfen", "Kostenposition erstellen"],
+    "/posteingang/belege/:documentRefId": ["Originalseiten ansehen"],
     "/kosten": ["+ Neue Kostenposition"],
-    "/kosten/:entryId": ["Korrektur erstellen"],
+    "/kosten/:entryId": ["Bearbeiten", "Korrektur erstellen", "Neue Korrektur erstellen"],
     "/mahnungen": ["+ Neue Mahnung"],
     "/mandate": ["Neues Mandat"],
     "/mandate/:mandateId": ["Mandat bearbeiten"],
@@ -613,7 +620,7 @@ OTHER_CONTROLS = {
     "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
-    "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
+    "/belege/:docId": ["Dokument ansehen", "Version erstellen"],
     "/berechtigungen": ["Status und Bestand neu laden"],
     "/berechtigungen/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
     "/berechtigungen/bestand": [
@@ -643,7 +650,7 @@ OTHER_CONTROLS = {
     "/klaerungsfaelle/:caseId": ["Fall aktualisieren", "Abschlussprüfung aktualisieren"],
     "/kontaktdaten-rechte/:domainId": ["Widerrufen"],
     "/kosten": ["Details", "CSV herunterladen"],
-    "/kosten/:entryId": ["Ansehen"],
+    "/kosten/:entryId": ["Ansehen", "Bestätigen", "Verwerfen"],
     "/mahnquarantaene": ["Quarantäne neu laden"],
     "/mahnungen": ["Details"],
     "/mahnungen/:dunningId": ["Erneut laden"],
@@ -670,7 +677,13 @@ OTHER_CONTROLS = {
     ],
     "/posteingang": ["Klärungsfälle öffnen", "Stapel öffnen", "Liste aktualisieren"],
     "/posteingang/:batchId": ["Original herunterladen", "Belege und Vorschläge ansehen", "Stand aktualisieren"],
-    "/posteingang/belege/:documentRefId": ["Belege aktualisieren"],
+    "/posteingang/belege/:documentRefId": [
+        "Belege aktualisieren", "Aufteilung aktualisieren", "Original zur Prüfung öffnen",
+        "Aufteilung abbrechen", "Vorschläge aktualisieren", "Zuordnung aktualisieren",
+        "Zuordnungshinweise aktualisieren", "Feldprüfungen aktualisieren", "Vergleiche aktualisieren",
+        "Kontextprüfungen aktualisieren", "Aufteilungen aktualisieren", "Behandlung aktualisieren",
+        "Übernahme aktualisieren", "Auszüge neu laden",
+    ],
     "/quellenfreigaben": ["Liste neu laden"],
     "/teilungserklaerung/import/:importId": ["Import starten"],
     "/teilungserklaerung/import/:importId/review": [
@@ -707,7 +720,7 @@ DISCLOSURES = {
     "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
     "Zuordnungen und Freigabekennungen", "Weitere Bereiche", "Übersicht", "Stammdaten",
     "Kosten & Belege", "Abrechnungen", "WEG", "Versammlungen", "Zahlungen", "Verwaltung",
-    "Persönlich", "Erweitert",
+    "Persönlich", "Erweitert", "Weiteren Seitenbereich anlegen",
 }
 
 
@@ -824,7 +837,13 @@ async def route_checks(browser_world, family, names):
         paths[unit] = None
         required[unit] = 'td button:has-text("Eigentum beenden")'
         paths["/weg-abrechnungen/:draft"] = "correction"
+    if family == "costs":
+        paths.update(dict.fromkeys(["/kosten", "/belege"]))
+    if family == "review":
+        paths.update(FAMILIES["inbox"])
+        paths.update(dict.fromkeys(["/posteingang", "/klaerungsfaelle"]))
     if family == "work":
+        paths.update(FAMILIES["costs"])
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
     for pattern, key in paths.items():

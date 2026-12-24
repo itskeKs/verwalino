@@ -84,7 +84,8 @@ async def _open_source(browser_world, first=None, last=None):
     if first is not None:
         option = (await native(page.locator("#logical-source"))).locator("option").filter(has_text=f"Seiten {first}–{last}")
         await choose(page.locator("#logical-source"), await option.get_attribute("value"))
-    await expect(page.get_by_text("Lade Verarbeitungsstand und Fundstellen…")).to_have_count(0)
+    await expect(_proposals(page)).to_be_visible()
+    await expect(_proposals(page).get_by_text("Wird geladen …", exact=True)).to_have_count(0)
     return page.get_by_role("region", name="Extraktionsvorschläge")
 
 
