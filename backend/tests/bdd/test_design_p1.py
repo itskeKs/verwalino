@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, scenarios, then
 
-from tests.bdd.steps.browser_common import browser_step, confirm_in_app, value_cell
+from tests.bdd.steps.browser_common import browser_step, choose, confirm_in_app, value_cell
 from tests.bdd.steps.browser_design_audit import audit
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p1.feature"))
@@ -30,7 +30,10 @@ async def check_rows(browser_world):
     await unobscured(page.get_by_role("rowheader", name="Fläche", exact=True))
     await unobscured(value_cell(page, data["people"][0].name).first)
     await page.get_by_role("button", name="+ Mietvertrag", exact=True).click()
-    await expect(page.get_by_role("combobox", name="Mieter *", exact=True)).to_contain_text(data["people"][0].name)
+    # The form preselects the organization's first tenant, and a shared installation keeps the tenants of earlier runs.
+    tenant = page.get_by_role("combobox", name="Mieter *", exact=True)
+    await choose(tenant, label=data["people"][0].name)
+    await expect(tenant).to_contain_text(data["people"][0].name)
 
 
 async def unobscured(cell):

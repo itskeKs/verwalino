@@ -556,7 +556,7 @@ async def foundation_screen(browser_world, screen):
     if screen == "list-error":
         await page.route("**/api/properties/page*", lambda route: route.fulfill(status=500, json={"detail": "Interner Serverfehler"}))
         await browser_world.visit("/objekte")
-        await page.locator(".error-text").first.wait_for()
+        await page.get_by_role("alert").filter(has_text="Interner Serverfehler").wait_for()
     elif screen in ("Passwort ändern", "Benutzer bearbeiten", "Aufgabe anlegen"):
         await page.get_by_role("button", name=screen, exact=True).first.click()
         dialog = page.get_by_role("dialog", name=screen, exact=True)
