@@ -54,11 +54,24 @@ const importLabels: Record<string, string> = {
   construction_year: "Baujahr",
   reference_type: "Art", district: "Grundbuchbezirk", cadastral_district: "Gemarkung", field_number: "Flur", parcel: "Flurstück",
   sheet: "Grundbuchblatt", details: "Einzelheiten", assignment_type: "Art der Zuordnung", designation: "Bezeichnung",
-  description: "Beschreibung", unit_subject_key: "Einheit",
+  description: "Beschreibung", unit_subject_key: "Einheit", type: "Typ",
+  // Document relations and the rules of the reading model (backend/app/declarations/schemas.py): the rule itself,
+  // its scope and its effect. Any key the backend adds needs its label here; the test of the same name in the
+  // backend (test_declaration_candidate_labels.py) fails until it has one.
+  relation_type: "Art der Beziehung", target_document_key: "Bezogenes Dokument",
+  subject_key: "Gegenstand", title: "Titel", topic: "Thema", summary: "Zusammenfassung", scope: "Geltungsbereich", effect: "Wirkung",
+  proposed_status: "Gültigkeit", valid_from: "Gültig ab", valid_to: "Gültig bis", supersedes_subject_keys: "Ablösungen",
+  conflicts_with_subject_keys: "Konflikte", clarification_needed: "Klärungsbedarf", alternatives: "Abweichende Fassungen",
+  all_units: "Alle Einheiten", unit_subject_keys: "Einheiten", building_parts: "Gebäudeteile", participant_groups: "Betrifft",
+  additional_scope: "Außerdem", obligation: "Pflicht", entitlement: "Berechtigung", responsibility: "Verantwortung",
+  allocation_formula: "Verteilungsformel", exceptions: "Ausnahmen", consequence: "Folge", administrative_note: "Hinweis für die Verwaltung",
+  declared_complete: "Vollständig angegeben", parts: "Teile", basis: "Grundlage", share: "Anteil", applies_to: "Gilt für",
+  label: "Bezeichnung", value: "Wert",
 };
 
+/** The German label of a stored key; a key without one stays visible under its own name instead of a bare "Angabe". */
 export function masterImportLabel(key: string) {
-  return importLabels[key] ?? "Angabe";
+  return Object.hasOwn(importLabels, key) ? importLabels[key] : `Weitere Angabe „${key.replaceAll("_", " ")}“`;
 }
 
 export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = {

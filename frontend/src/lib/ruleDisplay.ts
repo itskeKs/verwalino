@@ -1,5 +1,5 @@
 import { formatDate, formatDecimal } from "./format";
-import { knowledgeStatusLabels } from "./domainLabels";
+import { knowledgeStatusLabels, masterImportLabel } from "./domainLabels";
 import type { KnowledgeStatus } from "../api/types";
 
 export interface DisplayRow {
@@ -14,6 +14,24 @@ const texts = (value: unknown): string[] => (Array.isArray(value) ? value : [val
 /** The model's subject keys read `unit:1` or `rule:heating`: the part after the colon names the thing. */
 const keyName = (key: string) => key.includes(":") ? key.slice(key.indexOf(":") + 1) : key;
 
+/** Any stored value as German words, for what the schema does not name: nothing is dropped and a key keeps a label. */
+export function plainText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "boolean") return value ? "Ja" : "Nein";
+  if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join(", ");
+  if (isObject(value)) {
+    return Object.entries(value).map(([key, item]) => [key, plainText(item)]).filter(([, text]) => text)
+      .map(([key, text]) => `${masterImportLabel(key)}: ${text}`).join(" · ");
+  }
+  return String(value);
+}
+
+/** The entries of a stored object that the schema has no place for, as labelled rows. */
+export function extraRows(value: Json, known: readonly string[]): DisplayRow[] {
+  return Object.entries(value).filter(([key]) => !known.includes(key))
+    .map(([key, item]) => ({ label: masterImportLabel(key), value: plainText(item) })).filter(row => row.value);
+}
+
 function share(value: unknown): string {
   if (!isObject(value)) return "";
   if (value.kind === "PERCENTAGE") return `${formatDecimal(String(value.value))} %`;
@@ -21,44 +39,46 @@ function share(value: unknown): string {
   return value.value === undefined || value.value === null ? "" : formatDecimal(String(value.value));
 }
 
+const SCOPE_KEYS = ["all_units", "unit_subject_keys", "building_parts", "participant_groups", "additional_scope"] as const;
+
 /** Who a rule applies to, as one sentence fragment list instead of the stored flags. */
 export function ruleScopeText(scope: Json | null | undefined): string {
   if (!scope) return "Nicht angegeben";
-  const known = ["all_units", "unit_subject_keys", "building_parts", "participant_groups", "additional_scope"];
   const parts = [
     scope.all_units === true ? "Alle Einheiten" : "",
     texts(scope.unit_subject_keys).length ? `Einheiten ${texts(scope.unit_subject_keys).map(keyName).join(", ")}` : "",
     texts(scope.building_parts).length ? `Gebäudeteile ${texts(scope.building_parts).join(", ")}` : "",
     texts(scope.participant_groups).length ? `Betrifft ${texts(scope.participant_groups).join(", ")}` : "",
     texts(scope.additional_scope).length ? `Außerdem ${texts(scope.additional_scope).join(", ")}` : "",
-    // A stored scope with more than the schema's parts keeps what it says.
-    ...Object.entries(scope).filter(([key]) => !known.includes(key)).map(([, value]) => texts(value).join(", ")),
+    // A stored scope with more than the schema's parts keeps what it says, under its own label.
+    ...extraRows(scope, SCOPE_KEYS).map(row => `${row.label}: ${row.value}`),
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "Nicht angegeben";
 }
 
 function formulaText(value: unknown): string {
-  if (!isObject(value) || !Array.isArray(value.parts)) return "";
-  const parts = value.parts.filter(isObject).map(part => {
+  if (!isObject(value) || !Array.isArray(value.parts)) return plainText(value);
+  const parts = value.parts.map(part => {
+    if (!isObject(part)) return plainText(part);
     const applies = texts(part.applies_to);
-    return `${part.label ?? ""}${part.basis ? ` (${part.basis})` : ""}: ${share(part.share)}${applies.length ? `, gilt für ${applies.join(", ")}` : ""}`;
+    return `${part.label ?? ""}${part.basis ? ` (${part.basis})` : ""}: ${share(part.share) || plainText(part.share)}${applies.length ? `, gilt für ${applies.join(", ")}` : ""}`;
   });
   return `${parts.join("; ")}${value.declared_complete === false ? " · nicht vollständig angegeben" : ""}`;
 }
 
-/** The effect of a rule as labelled rows; a part the rule does not state has no row. */
+// The effect parts the schema names, in the order a reader takes them in; anything else the effect holds follows.
+const EFFECT_KEYS = ["obligation", "entitlement", "consequence", "administrative_note", "allocation_formula", "responsibility", "exceptions"] as const;
+
+/** The effect of a rule as labelled rows; a part the rule does not state has no row, a part the schema does not know keeps its own. */
 export function ruleEffectRows(effect: Json | null | undefined): DisplayRow[] {
   if (!effect) return [];
-  const rows: [string, string][] = [
-    ["Pflicht", typeof effect.obligation === "string" ? effect.obligation : ""],
-    ["Berechtigung", typeof effect.entitlement === "string" ? effect.entitlement : ""],
-    ["Folge", typeof effect.consequence === "string" ? effect.consequence : ""],
-    ["Hinweis für die Verwaltung", typeof effect.administrative_note === "string" ? effect.administrative_note : ""],
-    ["Verteilungsformel", formulaText(effect.allocation_formula)],
-    ["Verantwortung", texts(effect.responsibility).join("; ")],
-    ["Ausnahmen", texts(effect.exceptions).join("; ")],
-  ];
-  return rows.filter(([, value]) => value).map(([label, value]) => ({ label, value }));
+  const text = (key: string): string => {
+    const value = effect[key];
+    if (key === "allocation_formula") return formulaText(value);
+    if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join("; ");
+    return typeof value === "string" ? value : plainText(value);
+  };
+  return [...EFFECT_KEYS.map(key => ({ label: masterImportLabel(key), value: text(key) })), ...extraRows(effect, EFFECT_KEYS)].filter(row => row.value);
 }
 
 /** Status and validity period of a rule in one line. */

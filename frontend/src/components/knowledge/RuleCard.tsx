@@ -18,7 +18,7 @@ export function RuleCard({ rule, onSource }: { rule: PropertyRule; onSource: (so
     {expanded && <div id={detailsId} className="knowledge-rule-expanded">
       <dl className="knowledge-rule-details">
         <div><dt>Geltungsbereich</dt><dd>{ruleScopeText(rule.scope)}</dd></div>
-        {ruleEffectRows(rule.effect).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+        {ruleEffectRows(rule.effect).map((row, index) => <div key={index}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
         <div><dt>Gültigkeit</dt><dd>{knowledgeStatusLabels[rule.status]}</dd></div>
       </dl>
       {rule.sources.length > 0 && <div className="knowledge-sources">

@@ -89,7 +89,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
                 <section><h4>Vorschlag</h4><p>{view.proposed}</p></section>
               </div> : <div className="declaration-value-grid">
                 <section><h4>Vorschlag</h4>{view.rows.length > 0
-                  ? <dl className="declaration-rule-details">{view.rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
+                  ? <dl className="declaration-rule-details">{view.rows.map((row, index) => <div key={index}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
                   : <p>—</p>}</section>
               </div>}
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>

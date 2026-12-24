@@ -1,7 +1,7 @@
 import type { DeclarationCandidate } from "../api/types";
 import { formatDate, formatDecimal } from "./format";
-import { managementLabel, masterImportLabel, ruleTopicLabel, usageLabel } from "./domainLabels";
-import { keyName, ruleEffectRows, ruleScopeText, ruleValidityText, type DisplayRow } from "./ruleDisplay";
+import { knowledgeStatusLabels, managementLabel, masterImportLabel, ruleTopicLabel, usageLabel } from "./domainLabels";
+import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, type DisplayRow } from "./ruleDisplay";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -41,6 +41,7 @@ export function factText(field: string | null, fact: unknown): string {
   if (kind === "DECIMAL") return `${formatDecimal(String(value))}${typeof fact.unit === "string" && fact.unit ? ` ${fact.unit}` : field === "area" || field === "heated_area" ? " m²" : ""}`;
   if (kind === "INTEGER") return String(value);
   if (value === undefined || value === null) return "—";
+  if (isObject(value) || Array.isArray(value)) return plainText(value);
   const text = String(value);
   if (field === "management_type") return managementLabel(text);
   if (field === "usage_type") return usageLabel(text);
@@ -58,11 +59,46 @@ export interface CandidateView {
   rows: DisplayRow[];
 }
 
+/** The listed fields in their order, then every other field of the proposal under its own label: nothing is dropped. */
 function factRows(value: Json, order: string[], unitName: (key: string) => string): DisplayRow[] {
-  return order.filter(field => value[field] !== undefined && value[field] !== null).map(field => ({
+  const fields = [...order, ...Object.keys(value).filter(field => !order.includes(field))];
+  return fields.filter(field => value[field] !== undefined && value[field] !== null).map(field => ({
     label: masterImportLabel(field),
     value: field === "unit_subject_key" ? unitName(factText(field, value[field])) : factText(field, value[field]),
   }));
+}
+
+const RULE_KEYS = [
+  "subject_key", "title", "topic", "summary", "scope", "effect", "proposed_status", "valid_from", "valid_to",
+  "supersedes_subject_keys", "conflicts_with_subject_keys", "clarification_needed",
+] as const;
+
+/** The rows of one rule (or of one alternative of it). A key the schema does not know follows, under its own label. */
+function ruleRows(rule: Json, subjectKey: string, withTitle: boolean): DisplayRow[] {
+  const rows: DisplayRow[] = [];
+  const handled = new Set<string>();
+  const take = (key: string, ok: boolean) => { if (ok) handled.add(key); return ok; };
+  const text = (key: string) => typeof rule[key] === "string";
+  // The title is the heading of a single rule and a row of each alternative of a conflict.
+  if (take("title", text("title")) && withTitle) rows.push({ label: masterImportLabel("title"), value: String(rule.title) });
+  // The subject of a rule is its candidate's subject: shown only where it differs.
+  if (take("subject_key", text("subject_key")) && keyName(String(rule.subject_key)) !== keyName(subjectKey)) rows.push({ label: masterImportLabel("subject_key"), value: keyName(String(rule.subject_key)) });
+  if (take("topic", text("topic"))) rows.push({ label: masterImportLabel("topic"), value: ruleTopicLabel(String(rule.topic)) });
+  if (take("summary", text("summary"))) rows.push({ label: masterImportLabel("summary"), value: String(rule.summary) });
+  if (take("scope", isObject(rule.scope))) rows.push({ label: masterImportLabel("scope"), value: ruleScopeText(rule.scope as Json) });
+  if (take("effect", isObject(rule.effect))) rows.push(...ruleEffectRows(rule.effect as Json));
+  const validity = ruleValidityText(rule.proposed_status, rule.valid_from, rule.valid_to);
+  if (validity) rows.push({ label: masterImportLabel("proposed_status"), value: validity });
+  // A status or date that the validity line cannot read stays visible as an entry of its own.
+  take("proposed_status", rule.proposed_status == null || (typeof rule.proposed_status === "string" && Object.hasOwn(knowledgeStatusLabels, rule.proposed_status)));
+  for (const key of ["valid_from", "valid_to"]) take(key, rule[key] == null || typeof rule[key] === "string");
+  const names = (value: unknown) => (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string").map(keyName).join(", ");
+  for (const key of ["supersedes_subject_keys", "conflicts_with_subject_keys"] as const) {
+    if (take(key, Array.isArray(rule[key]) && (rule[key] as unknown[]).every(item => typeof item === "string")) && names(rule[key])) rows.push({ label: masterImportLabel(key), value: names(rule[key]) });
+  }
+  if (take("clarification_needed", typeof rule.clarification_needed === "boolean") && rule.clarification_needed) rows.push({ label: masterImportLabel("clarification_needed"), value: "Ja" });
+  // What no row above showed: an entry of the wrong type, and every key the schema does not name.
+  return [...rows, ...extraRows(rule, RULE_KEYS.filter(key => handled.has(key)))];
 }
 
 /** Everything the review shows of one proposal, in German words and with no stored code or JSON. */
@@ -74,7 +110,7 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
       const number = factText("number", proposed.number);
       const location = proposed.location ? factText("location", proposed.location) : "";
       return { ...base, heading: `Einheit ${number}${location ? ` · ${location}` : ""}`.replace("Einheit —", "Einheit"),
-        rows: factRows(proposed, ["number", "location", "building_part", "usage_type", "area", "heated_area", "mea"], unitName) };
+        rows: factRows(proposed, ["number", "location", "building_part", "usage_type", "type", "area", "heated_area", "mea"], unitName) };
     }
     case "LEGAL_REFERENCE":
       return { ...base, heading: proposed.reference_type ? `Rechtlicher Bezug: ${factText("reference_type", proposed.reference_type)}` : "Rechtlicher Bezug",
@@ -84,26 +120,28 @@ export function candidateView(candidate: DeclarationCandidate, documentTitles: R
         rows: factRows(proposed, ["assignment_type", "designation", "unit_subject_key", "location", "description", "details"], unitName) };
     case "DOCUMENT_RELATION": {
       const source = documentTitles.get(candidate.subject_key);
-      const target = documentTitles.get(String(proposed.target_document_key ?? ""));
+      const key = String(proposed.target_document_key ?? "");
+      const target = documentTitles.get(key) ?? key;
+      const type = String(proposed.relation_type ?? "");
       return { ...base, heading: source ? `Dokumentbeziehung: ${source}` : "Dokumentbeziehung", rows: [
-        { label: "Art", value: RELATION_LABELS[String(proposed.relation_type)] ?? "Beziehung" },
-        ...(target ? [{ label: "Bezogenes Dokument", value: target }] : []),
+        { label: "Art", value: RELATION_LABELS[type] ?? (type ? `Beziehung „${codeText(type)}“` : "Beziehung") },
+        ...(target ? [{ label: masterImportLabel("target_document_key"), value: target }] : []),
+        ...extraRows(proposed, ["relation_type", "target_document_key"]),
       ] };
     }
     case "RULE": {
-      const alternatives = Array.isArray(proposed.alternatives) ? proposed.alternatives.filter(isObject) : [proposed];
-      const rule = alternatives[0] ?? {};
-      const rows: DisplayRow[] = alternatives.length > 1 ? [{ label: "Abweichende Fassungen", value: `${alternatives.length}` }] : [];
-      if (typeof rule.topic === "string") rows.push({ label: "Thema", value: ruleTopicLabel(rule.topic) });
-      if (typeof rule.summary === "string") rows.push({ label: "Zusammenfassung", value: rule.summary });
-      if (isObject(rule.scope)) rows.push({ label: "Geltungsbereich", value: ruleScopeText(rule.scope) });
-      if (isObject(rule.effect)) rows.push(...ruleEffectRows(rule.effect));
-      const validity = ruleValidityText(rule.proposed_status, rule.valid_from, rule.valid_to);
-      if (validity) rows.push({ label: "Gültigkeit", value: validity });
-      const names = (value: unknown) => (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string").map(keyName).join(", ");
-      if (names(rule.supersedes_subject_keys)) rows.push({ label: "Ablösungen", value: names(rule.supersedes_subject_keys) });
-      if (names(rule.conflicts_with_subject_keys)) rows.push({ label: "Konflikte", value: names(rule.conflicts_with_subject_keys) });
-      return { ...base, heading: typeof rule.title === "string" ? `Regel: ${rule.title}` : "Regel", rows };
+      const { alternatives, ...rest } = proposed;
+      if (!Array.isArray(alternatives)) {
+        return { ...base, heading: typeof proposed.title === "string" ? `Regel: ${proposed.title}` : "Regel", rows: ruleRows(proposed, candidate.subject_key, false) };
+      }
+      // Conflicting readings of one rule: every reading is a block of rows of its own, so that none is hidden behind the first.
+      const rows = alternatives.flatMap((item, index): DisplayRow[] => {
+        const prefix = (row: DisplayRow) => ({ label: `Fassung ${index + 1} · ${row.label}`, value: row.value });
+        return isObject(item) ? ruleRows(item, candidate.subject_key, true).map(prefix) : [prefix({ label: "Angabe", value: plainText(item) })];
+      });
+      const first = alternatives.find(isObject);
+      return { ...base, heading: `${typeof first?.title === "string" ? `Regel: ${first.title}` : "Regel"} · ${alternatives.length} abweichende Fassungen`,
+        rows: [...rows, ...extraRows(rest, [])] };
     }
     case "UNIT_FIELD":
       return { ...base, single: true, heading: `Einheit ${keyName(candidate.subject_key)}: ${masterImportLabel(candidate.field_key ?? "")}`,
