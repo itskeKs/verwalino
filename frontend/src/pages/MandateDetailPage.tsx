@@ -1,4 +1,5 @@
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { DataTable } from "../components/ui/table";
 import { useConfirm } from "../components/ui/useConfirm";
 import { clearFileInput } from "../components/ui/form-control";
@@ -170,9 +171,8 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
     } catch (err) { setError(String(err)); } finally { setArchiving(false); }
   }
 
-  if (loading) return <p className="text-sm text-muted-foreground">Lade…</p>;
-  if (error && !mandate) return <Notice tone="error">{error}</Notice>;
-  if (!mandate) return <Notice tone="error">Mandat nicht gefunden.</Notice>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!mandate) return <ListState loading={false} error={error ?? "Mandat nicht gefunden."} retry={reload} empty={null} />;
 
   return (
     <div className="grid gap-6">
@@ -277,7 +277,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
             <p>Original und Zuordnung bleiben erhalten. Archivierte Unterlagen können weiterhin mit Exportrecht geöffnet werden.</p>
           </form>}
           {error ? null : docs.length === 0 ? (
-            <p className="empty-hint">Keine zugänglichen Unterlagen für diese Auswahl.</p>
+            <ListState loading={false} error={null} retry={reload} empty="Keine zugänglichen Unterlagen für diese Auswahl." />
           ) : (
             <DataTable wide>
                 <thead>

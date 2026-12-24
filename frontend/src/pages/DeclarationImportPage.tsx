@@ -1,4 +1,5 @@
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { FileField } from "../components/ui/file-field";
 import { Select } from "../components/ui/select";
 import { DeclarationImportStatus, DeclarationImportTarget } from "../components/declarations/DeclarationImportStatus";
@@ -396,7 +397,7 @@ export function DeclarationImportPage() {
     return (
       <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
-        {errorLine || <p className="declaration-import-live" role="status">Import wird geladen…</p>}
+        <ListState loading={!statusError} error={statusError} retry={() => navigate(0)} empty={null} />
       </main>
     );
   }

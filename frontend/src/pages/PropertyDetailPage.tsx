@@ -1,4 +1,5 @@
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { managementLabel, usageLabel, usageLabels } from "../lib/domainLabels";
 import { areaDecimal, formatDecimal } from "../lib/format";
 import { DataTable } from "../components/ui/table";
@@ -234,9 +235,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     unitsHeading.current?.focus({ preventScroll: true });
   };
 
-  if (loading && !property) return <p>Lade…</p>;
-  if (error && !property) return <Notice tone="error">{error}</Notice>;
-  if (!property) return <Notice tone="error">Objekt nicht gefunden.</Notice>;
+  if (loading && !property) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!property) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={reload} empty={null} />;
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
   const documentCount = knowledge?.documents.length ?? 0;
@@ -431,7 +431,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       )}
 
       {units.length === 0 ? (
-        <p className="empty-hint">Keine Einheiten vorhanden.</p>
+        <ListState loading={false} error={null} retry={reload} empty="Keine Einheiten vorhanden." />
       ) : (
         <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>

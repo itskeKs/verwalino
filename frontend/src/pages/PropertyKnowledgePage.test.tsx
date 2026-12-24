@@ -90,6 +90,34 @@ describe("Dokumente & Wissen", () => {
     expect(screen.getByRole("link", { name: "PDF separat öffnen" })).toHaveAttribute("href", "/api/properties/property-1/documents/document-1/content#page=7");
   });
 
+  it("titles every topic of a rule in German, lists rules of topics that read alike once, and states the scope as a sentence", async () => {
+    const rule = (id: string, topic: string, extra = {}) => ({
+      ...overview.rules_by_topic.REPAIRS[0], id, topic, title: `Titel ${id}`, ...extra,
+    });
+    const scope = { all_units: true, unit_subject_keys: [], building_parts: ["Haus A"], participant_groups: ["Eigentümer"], additional_scope: [] };
+    vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({
+      ...overview,
+      rules_by_topic: {
+        heating_costs: [rule("a", "heating_costs", { scope, effect: { obligation: "Nach Verbrauch", exceptions: ["Leerstand", "Stellplätze"] } })],
+        heating: [rule("b", "heating")],
+        ALLOCATION_KEYS: [rule("c", "ALLOCATION_KEYS")],
+        elevator_costs: [rule("d", "elevator_costs")],
+        modell_erfindung_xyz: [rule("e", "modell_erfindung_xyz")],
+        Hausordnung: [rule("f", "Hausordnung")],
+      },
+    });
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Dokumente & Wissen" });
+    const topics = screen.getAllByRole("heading", { level: 3 }).filter(heading => heading.id.startsWith("knowledge-topic-")).map(heading => heading.textContent);
+    expect(topics).toEqual(["Heizung", "Verteilerschlüssel", "Aufzug", "Weitere Regelungen", "Hausordnung"]);
+    const card = screen.getByRole("article", { name: "Regel Titel a" });
+    expect(within(card).getByText("Alle Einheiten · Gebäudeteile Haus A · Betrifft Eigentümer")).toBeVisible();
+    expect(within(card).getByText("Nach Verbrauch")).toBeVisible();
+    expect(within(card).getByText("Leerstand; Stellplätze")).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/all_units|exceptions:|[a-z]+_[a-z]+|ALLOCATION/);
+  });
+
   it.each([[1, 1, "1 Dokument · 1 Regel", "1 Seite"], [2, 3, "2 Dokumente · 1 Regel", "3 Seiten"]])(
     "counts %i documents in the right number with their pages", async (documents, pages, counts, pageText) => {
       vi.spyOn(knowledgeApi, "getPropertyKnowledge").mockResolvedValue({

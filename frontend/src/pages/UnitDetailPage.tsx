@@ -349,9 +349,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     }
   }
 
-  if (loading && !unit) return <p>Lade…</p>;
-  if (error && !unit) return <Notice tone="error">{error}</Notice>;
-  if (!unit || !property) return <Notice tone="error">Einheit nicht gefunden.</Notice>;
+  if (loading && !unit) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!unit || !property) return <ListState loading={false} error={error ?? "Einheit nicht gefunden."} retry={reload} empty={null} />;
 
   return (
     <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
@@ -464,7 +463,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {ownerships.length === 0 ? (
-        <p className="empty-hint">Keine Eigentumshistorie vorhanden.</p>
+        <ListState loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." />
       ) : (
         <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
@@ -547,7 +546,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               Noch keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
             </p>
           )}
-          {leaseFormError && <p id="lease-form-error" role="alert" className="error-text">{leaseFormError}</p>}
+          {leaseFormError && <div id="lease-form-error"><Notice tone="error">{leaseFormError}</Notice></div>}
           <form onSubmit={handleLeaseSubmit} className="select-caption-grid form-grid">
             <label>
               <span>Mieter *</span>
@@ -645,7 +644,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {leases.length === 0 ? (
-        <p className="empty-hint">Keine Mietverträge vorhanden.</p>
+        <ListState loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." />
       ) : (
         <><div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>

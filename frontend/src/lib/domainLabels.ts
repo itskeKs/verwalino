@@ -51,6 +51,10 @@ const importLabels: Record<string, string> = {
   management_type: "Verwaltungsart", number: "Nummer", area: "Fläche", heated_area: "Beheizte Fläche",
   usage_type: "Nutzungsart", first_name: "Vorname", last_name: "Nachname", email: "E-Mail",
   phone: "Telefon", company_name: "Firma",
+  construction_year: "Baujahr",
+  reference_type: "Art", district: "Grundbuchbezirk", cadastral_district: "Gemarkung", field_number: "Flur", parcel: "Flurstück",
+  sheet: "Grundbuchblatt", details: "Einzelheiten", assignment_type: "Art der Zuordnung", designation: "Bezeichnung",
+  description: "Beschreibung", unit_subject_key: "Einheit",
 };
 
 export function masterImportLabel(key: string) {
@@ -68,3 +72,20 @@ export const reviewStatusLabels: Record<DeclarationCandidate["review_status"], s
 export const operationLabels: Record<DeclarationCandidate["operation"], string> = {
   CREATE: "Anlegen", UPDATE: "Ändern", KEEP: "Beibehalten",
 };
+
+// The topic of a rule is a free text of the reading model (up to 100 characters); these are the ones it uses. Several
+// spellings share one heading, so that the rules of one subject are listed once.
+const ruleTopicLabels: Record<string, string> = {
+  heating: "Heizung", heating_costs: "Heizung", hot_water_costs: "Warmwasser", allocation_keys: "Verteilerschlüssel",
+  elevator: "Aufzug", elevator_costs: "Aufzug", aufzug_sonderverteilung: "Aufzug", repairs: "Instandhaltung", repair: "Instandhaltung",
+  maintenance_access: "Zugang und Wartung", parking_costs: "Stellplätze", unit_allocation: "Zuordnung der Einheiten",
+  kosten: "Kosten", other: "Sonstige Angaben", sonstige_relevante_information: "Sonstige Angaben",
+};
+export const OTHER_RULE_TOPIC = "Weitere Regelungen";
+
+/** A readable German heading for a rule topic: a topic the model already wrote in words stays, a code is looked up. */
+export function ruleTopicLabel(topic: string) {
+  const known = ruleTopicLabels[topic.toLowerCase()];
+  if (known) return known;
+  return /^\p{Lu}\p{Ll}/u.test(topic) && !topic.includes("_") ? topic : OTHER_RULE_TOPIC;
+}

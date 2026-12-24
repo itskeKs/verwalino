@@ -1,4 +1,5 @@
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { DataTable } from "../components/ui/table";
 /**
  * Person detail page -- shows contact info, bank data, and role profiles.
@@ -149,9 +150,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     }
   }
 
-  if (loading && !person) return <p>Lade…</p>;
-  if (error && !person) return <Notice tone="error">{error}</Notice>;
-  if (!person) return <Notice tone="error">Person nicht gefunden.</Notice>;
+  if (loading && !person) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!person) return <ListState loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />;
 
   const hasOwner = ownerProfiles.length > 0;
   const hasTenant = tenantProfiles.length > 0;

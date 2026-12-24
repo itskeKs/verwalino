@@ -96,7 +96,7 @@ describe("Teilungserklärung review", () => {
   it("preserves additional details when a proposed value is structured", async () => {
     mockReviewData([candidate({ proposed_value_json: { value: "Erdgeschoss", location: "Vorderhaus" } })]);
     renderReview();
-    expect(await screen.findByText(/Vorderhaus/, { selector: "pre" })).toBeVisible();
+    expect(await screen.findByText(/Lage: Vorderhaus/)).toBeVisible();
   });
 
   it.each([
@@ -187,6 +187,54 @@ describe("Teilungserklärung review", () => {
     expect(screen.getByText("Gültigkeit")).toBeVisible();
     expect(screen.getByText("Ablösungen")).toBeVisible();
     expect(screen.getByText("Konflikte")).toBeVisible();
+  });
+
+  it("names every kind of proposal in German words and shows its values as labelled rows, never as stored text", async () => {
+    const text = (value: string) => ({ kind: "TEXT", value });
+    const rule = { subject_key: "rule:heating", title: "Heizkosten", topic: "heating_costs", summary: "Verteilung der Heizkosten",
+      scope: { all_units: true, unit_subject_keys: [], building_parts: [], participant_groups: ["Eigentümer"], additional_scope: [] },
+      effect: { obligation: "Abrechnung nach Verbrauch", responsibility: ["WEG-Verwaltung"], exceptions: ["Leerstand"],
+        allocation_formula: { declared_complete: true, parts: [{ label: "Verbrauch", basis: "Messwerte", share: { kind: "PERCENTAGE", value: "70.5" }, applies_to: [] }] } },
+      proposed_status: "EFFECTIVE", valid_from: "2026-01-01", supersedes_subject_keys: ["rule:old"], conflicts_with_subject_keys: [] };
+    mockReviewData([
+      candidate({ id: "year", field_key: "construction_year", proposed_value_json: { kind: "INTEGER", value: 1998 } }),
+      candidate({ id: "type", field_key: "management_type", proposed_value_json: text("WEG") }),
+      candidate({ id: "legal", candidate_type: "LEGAL_REFERENCE", subject_key: "legal_reference:1", field_key: null,
+        proposed_value_json: { reference_type: text("GRUNDBUCH"), district: text("München"), sheet: text("1234") } }),
+      candidate({ id: "unit", candidate_type: "UNIT_CREATE", subject_key: "unit:1", field_key: null, proposed_value_json: {
+        number: text("Wohnung 1"), location: text("EG links"), usage_type: text("WOHNUNG"), area: { kind: "DECIMAL", value: "75.50", unit: "m²" },
+        mea: { kind: "MEA", numerator: 250, denominator: 1000 } } }),
+      candidate({ id: "area", candidate_type: "UNIT_FIELD", subject_key: "unit:2", field_key: "area", operation: "UPDATE",
+        previous_value_json: { kind: "DECIMAL", value: "61.50", unit: "m²" }, proposed_value_json: { kind: "DECIMAL", value: "62.00", unit: "m²" } }),
+      candidate({ id: "scale", candidate_type: "MEA_RESCALE", subject_key: "property:1", field_key: "mea_denominator", operation: "UPDATE",
+        previous_value_json: { kind: "INTEGER", value: 1000 }, proposed_value_json: { kind: "INTEGER", value: 10000 } }),
+      candidate({ id: "assignment", candidate_type: "ASSIGNMENT", subject_key: "assignment:1", field_key: null, proposed_value_json: {
+        assignment_type: text("STELLPLATZ"), designation: text("Stellplatz 3"), unit_subject_key: text("unit:1") } }),
+      candidate({ id: "relation", candidate_type: "DOCUMENT_RELATION", subject_key: "document-1", field_key: null,
+        proposed_value_json: { relation_type: "AMENDS", target_document_key: "document-1" } }),
+      candidate({ id: "rule", candidate_type: "RULE", subject_key: "rule:heating", field_key: null, proposed_value_json: rule }),
+    ]);
+    renderReview();
+
+    await screen.findByRole("heading", { name: "Stammdaten" });
+    const cards = [...document.querySelectorAll<HTMLElement>("article.declaration-candidate")];
+    expect(cards.map(card => card.querySelector("h3")?.textContent)).toEqual([
+      "Baujahr", "Verwaltungsart", "Rechtlicher Bezug: Grundbuch", "Einheit Wohnung 1 · EG links", "Einheit 2: Fläche", "Neue MEA-Skala",
+      "Zuordnung: Stellplatz 3", "Dokumentbeziehung: Teilungserklärung Watelerstraße", "Regel: Heizkosten",
+    ]);
+    const values = cards.map(card => card.querySelector(".declaration-value-grid")?.textContent ?? "");
+    expect(values).toEqual([
+      "Alter Wert—Vorschlag1998",
+      "Alter Wert—VorschlagWEG",
+      "VorschlagArtGrundbuchGrundbuchbezirkMünchenGrundbuchblatt1234",
+      "VorschlagNummerWohnung 1LageEG linksNutzungsartWohnungFläche75,50 m²Miteigentumsanteil250 / 1000",
+      "Alter Wert61,50 m²Vorschlag62,00 m²",
+      "Alter Wert1000Vorschlag10000",
+      "VorschlagArt der ZuordnungStellplatzBezeichnungStellplatz 3EinheitWohnung 1",
+      "VorschlagArtÄndertBezogenes DokumentTeilungserklärung Watelerstraße",
+      "VorschlagThemaHeizungZusammenfassungVerteilung der HeizkostenGeltungsbereichAlle Einheiten · Betrifft EigentümerPflichtAbrechnung nach VerbrauchVerteilungsformelVerbrauch (Messwerte): 70,5 %VerantwortungWEG-VerwaltungAusnahmenLeerstandGültigkeitGeltend · ab 01.01.2026Ablösungenold",
+    ]);
+    expect(values.join(" ")).not.toMatch(/[{}"]|_|WOHNUNG|STELLPLATZ|GRUNDBUCH|heating|75\.50/);
   });
 
   it("shows the hints that belong to no proposal above the proposals, and nothing else there", async () => {

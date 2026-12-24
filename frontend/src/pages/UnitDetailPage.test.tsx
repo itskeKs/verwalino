@@ -485,8 +485,9 @@ it("couples the selected contract and its history exactly", async () => {
 it("shows history loading/error, disables changes and retries GET", async () => {
   let finish!: (response: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })); show();
-  expect(await screen.findByText("Wird geladen …")).toBeVisible();
-  expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
+  // The page's own loading line goes first; wait for the lease table, whose history is still loading.
+  expect(await screen.findByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
+  expect(screen.getByText("Wird geladen …")).toBeVisible();
   finish(new Response(JSON.stringify({ detail: "Verlauf nicht erreichbar" }), { status: 500 }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Verlauf nicht erreichbar");
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));

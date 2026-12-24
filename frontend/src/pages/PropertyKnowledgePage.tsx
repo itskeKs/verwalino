@@ -1,11 +1,13 @@
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getPropertyKnowledge, propertyDocumentContentUrl, queryPropertyKnowledge } from "../api/endpoints";
-import type { KnowledgeAnswerOut, KnowledgeSource, PropertyKnowledgeOverview } from "../api/types";
+import type { KnowledgeAnswerOut, KnowledgeSource, PropertyKnowledgeOverview, PropertyRule } from "../api/types";
 import { ApiError } from "../api/client";
 import { countOf } from "../lib/format";
+import { ruleTopicLabel } from "../lib/domainLabels";
 import { PropertyDocuments } from "../components/knowledge/PropertyDocuments";
 import { RuleCard } from "../components/knowledge/RuleCard";
 import { KnowledgeSearch } from "../components/knowledge/KnowledgeSearch";
@@ -60,23 +62,32 @@ export function PropertyKnowledgePage() {
     } finally { setAsking(false); }
   }
 
-  if (loading) return <p>Lade Gebäudewissen…</p>;
-  if (error || !overview || !propertyId) return <Notice tone="error">{error ?? "Objekt nicht gefunden."}</Notice>;
+  if (loading) return <ListState loading error={null} retry={load} empty={null} />;
+  if (error || !overview || !propertyId) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={load} empty={null} />;
 
-  const rules = Object.entries(overview.rules_by_topic);
+  // The topic is a free text of the reading model: rules of topics that read alike share one heading.
+  const topics = new Map<string, PropertyRule[]>();
+  for (const [topic, topicRules] of Object.entries(overview.rules_by_topic)) {
+    const label = ruleTopicLabel(topic);
+    topics.set(label, [...(topics.get(label) ?? []), ...topicRules]);
+  }
+  const shownTopics = [...topics].map(([label, topicRules]) => [label, topicRules.filter((rule) => showHistory || (rule.status !== "SUPERSEDED" && rule.status !== "RETRACTED"))] as const)
+    .filter(([, topicRules]) => topicRules.length > 0);
+  const ruleCount = [...topics.values()].flat().length;
   return <div className="knowledge-page grid !gap-6 [&>*]:!my-0">
     <p><Link to={`/objekte/${propertyId}`} className="link">← Zum Objekt</Link></p>
     <div className="knowledge-page-heading">
       <div><h1>Dokumente &amp; Wissen</h1><p>Freigegebene Teilungserklärungsdaten mit nachvollziehbaren Quellen.</p></div>
-      <span className="knowledge-counts">{countOf(overview.documents.length, "Dokument", "Dokumente")} · {countOf(rules.flatMap(([, topicRules]) => topicRules).length, "Regel", "Regeln")}</span>
+      <span className="knowledge-counts">{countOf(overview.documents.length, "Dokument", "Dokumente")} · {countOf(ruleCount, "Regel", "Regeln")}</span>
     </div>
     <PropertyDocuments documents={overview.documents} relations={overview.document_relations} />
 
     <section className="knowledge-section grid !gap-4 [&>*]:!my-0" aria-labelledby="knowledge-rules-heading">
       <div className="knowledge-section-heading"><h2 id="knowledge-rules-heading">Geltende Regeln</h2><button type="button" className="btn btn--small" aria-pressed={showHistory} onClick={() => setShowHistory((value) => !value)}>{showHistory ? "Verlauf ausblenden" : "Verlauf anzeigen"}</button></div>
-      {!rules.length ? <p className="empty-hint">Noch keine freigegebenen Regeln vorhanden.</p> : rules.map(([topic, topicRules]) => <section key={topic} className="knowledge-topic" aria-labelledby={`knowledge-topic-${topic}`}>
-        <h3 id={`knowledge-topic-${topic}`}>{topic === "REPAIRS" ? "Instandhaltung" : topic === "HEATING" ? "Heizung" : topic}</h3>
-        {topicRules.filter((rule) => showHistory || (rule.status !== "SUPERSEDED" && rule.status !== "RETRACTED")).map((rule) => <RuleCard key={rule.id} rule={rule} onSource={openSource} />)}
+      <ListState loading={false} error={null} retry={load} empty={shownTopics.length ? null : "Noch keine freigegebenen Regeln vorhanden."} />
+      {shownTopics.map(([label, topicRules], index) => <section key={label} className="knowledge-topic" aria-labelledby={`knowledge-topic-${index}`}>
+        <h3 id={`knowledge-topic-${index}`}>{label}</h3>
+        {topicRules.map((rule) => <RuleCard key={rule.id} rule={rule} onSource={openSource} />)}
       </section>)}
     </section>
 
@@ -100,7 +111,7 @@ export function PropertyKnowledgePage() {
         <DialogDescription>{selectedSource.section} {selectedSource.printed_page ? ` · gedruckte Seite ${selectedSource.printed_page}` : ""}</DialogDescription>
         <p>{selectedSource.quote}</p>
         {viewerError && <Notice tone="error">Das PDF konnte nicht geladen werden. Die Quellenangaben bleiben verfügbar.</Notice>}
-        <DialogFooter><button type="button" className="btn btn--primary" onClick={() => { setViewerError(false); setViewerKey((value) => value + 1); }}>PDF neu laden</button><a className="btn btn--small" href={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} target="_blank" rel="noreferrer">PDF separat öffnen</a></DialogFooter>
+        <DialogFooter><button type="button" className="btn btn--primary" onClick={() => { setViewerError(false); setViewerKey((value) => value + 1); }}>PDF neu laden</button><a className="btn" href={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} target="_blank" rel="noreferrer">PDF separat öffnen</a></DialogFooter>
         <iframe key={viewerKey} title={`Originalquelle: ${selectedSource.document_title}`} src={propertyDocumentContentUrl(propertyId, selectedSource.document_id, selectedSource.pdf_page)} onError={() => setViewerError(true)} onErrorCapture={() => setViewerError(true)} />
       </DialogContent>
     </Dialog>}

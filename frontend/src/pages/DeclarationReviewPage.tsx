@@ -19,6 +19,8 @@ import type { DecisionLock } from "../components/declarations/CandidateDecision"
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
+import { factText } from "../lib/candidateDisplay";
+import { keyName } from "../lib/ruleDisplay";
 
 const GROUPS = [
   ["Stammdaten", "master"],
@@ -117,6 +119,12 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
     [preview],
   );
+  // An assignment names its unit by the key of the unit's proposal; show the number the proposal carries.
+  const unitName = useMemo(() => {
+    const numbers = new Map(candidates.filter(candidate => candidate.candidate_type === "UNIT_CREATE")
+      .map(candidate => [candidate.subject_key, factText("number", candidate.proposed_value_json?.number)]));
+    return (key: string) => numbers.get(key) ?? keyName(key);
+  }, [candidates]);
   const grouped = useMemo(() => {
     const initial: Record<GroupKey, DeclarationCandidate[]> = { master: [], units: [], assignments: [], rules: [], clarifications: [] };
     for (const candidate of candidates) initial[groupFor(candidate)].push(candidate);
@@ -227,7 +235,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
         </div>
         {preview && <span className="badge badge--review">Entwurfsstand {preview.draft_revision}</span>}
       </div>
-      {budgetError && <p role="alert">Der Verbrauch konnte nicht geladen werden.</p>}
+      {budgetError && <Notice tone="error">Der Verbrauch konnte nicht geladen werden.</Notice>}
       <DeclarationRunBudget runs={importDetails?.runs ?? []} />
       <ListState loading={loading} error={error} retry={() => void reload()}
         empty={candidates.length ? null : "Es liegen keine Vorschläge zur Prüfung vor."} />
@@ -248,6 +256,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               draftRevision={preview.draft_revision}
               decisionLock={decisionLock}
               documentTitles={documentTitles}
+              unitName={unitName}
               onSaved={handleSaved}
               onStale={reload}
               onBulkAccept={handleBulkAccept}

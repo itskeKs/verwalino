@@ -1,14 +1,8 @@
 import { knowledgeStatusLabels } from "../../lib/domainLabels";
+import { ruleEffectRows, ruleScopeText } from "../../lib/ruleDisplay";
 import { useId, useState } from "react";
 import type { KnowledgeSource, PropertyRule } from "../../api/types";
 import { KnowledgeSourceButton } from "./KnowledgeSourceButton";
-
-function displayValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (Array.isArray(value)) return value.map(displayValue).join(", ");
-  if (typeof value === "object") return Object.entries(value as Record<string, unknown>).map(([key, item]) => `${key}: ${displayValue(item)}`).join(" · ");
-  return String(value);
-}
 
 export function RuleCard({ rule, onSource }: { rule: PropertyRule; onSource: (source: KnowledgeSource) => void }) {
   const [expanded, setExpanded] = useState(true);
@@ -23,9 +17,8 @@ export function RuleCard({ rule, onSource }: { rule: PropertyRule; onSource: (so
     </header>
     {expanded && <div id={detailsId} className="knowledge-rule-expanded">
       <dl className="knowledge-rule-details">
-        <div><dt>Geltungsbereich</dt><dd>{displayValue(rule.scope)}</dd></div>
-        <div><dt>Regelung</dt><dd>{displayValue(rule.effect)}</dd></div>
-        <div><dt>Ausnahmen</dt><dd>{displayValue(rule.effect.exceptions)}</dd></div>
+        <div><dt>Geltungsbereich</dt><dd>{ruleScopeText(rule.scope)}</dd></div>
+        {ruleEffectRows(rule.effect).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
         <div><dt>Gültigkeit</dt><dd>{knowledgeStatusLabels[rule.status]}</dd></div>
       </dl>
       {rule.sources.length > 0 && <div className="knowledge-sources">
