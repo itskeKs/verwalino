@@ -324,7 +324,7 @@ export function PropertiesPage() {
             <div className="property-card-heading"><Building2 aria-hidden="true" /><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></div>
             <h2><Link className="link" to={`/objekte/${property.id}`} state={listReturnState}>{property.name}</Link></h2>
             <p className="property-card-address">{[property.street, property.zip_code, property.city].filter(Boolean).join(", ") || "Keine Adresse hinterlegt"}</p>
-            <dl><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>
+            <dl className="property-card-period"><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>
             <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`} state={listReturnState}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)} {...lock}>Bearbeiten</button>}</div>
           </article>)}
         </div></>

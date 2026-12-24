@@ -147,7 +147,8 @@ At phone widths, `.pinned-actions` keeps the last column visible as the data
 scrolls horizontally. In `.action-table` each record stacks with its column labels
 and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
 „Heute“ separates the full-row action from the record values so long task titles
-can wrap. Adjacent row targets leave 8 px between them.
+can wrap. Adjacent row targets leave 8 px between them. On a property card the billing period
+leaves 18 px above and below it, so it never touches the buttons.
 Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
 targets along the axis that separates them. Measure each fragment of an inline link
 against nearby controls, excluding the surrounding prose.

@@ -94,6 +94,14 @@ async def blocks(browser_world):
     retry = page.get_by_role("button", name="Erneut laden")
     await retry.click()
     await page.locator("tbody tr").first.wait_for()
+    await browser_world.visit("/objekte")
+    await page.get_by_role("link", name=data["property"]["name"]).first.wait_for()
+    if page.viewport_size["width"] < 900:
+        # The billing period must not touch the buttons below it.
+        card = page.locator(".property-card").first
+        gap = await card.evaluate("card => card.querySelector('.property-card-actions').getBoundingClientRect().top - "
+                                  "card.querySelector('dl').getBoundingClientRect().bottom")
+        assert gap >= 8, gap
     await browser_world.visit("/objekte/" + data["property"]["id"])
     await page.get_by_role("link", name="Wohnung 1").first.wait_for()
     await page.get_by_role("link", name="Wohnung 1").first.scroll_into_view_if_needed()
