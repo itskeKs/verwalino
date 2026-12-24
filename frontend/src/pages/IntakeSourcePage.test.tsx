@@ -6,6 +6,7 @@ import { IntakeSourcePage } from './IntakeSourcePage';
 import { IntakeBatchPage } from './IntakeBatchPage';
 import { ExceptionDetailPage } from './ExceptionDetailPage';
 import { intakeSessionKey } from '../lib/intakeNavigation';
+import sharedCss from '../index.css?raw';
 import journeyCss from './IntakeJourney.css?raw';
 
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: { organization_id: 'org-1', user_id: 'user-1', role: 'CLERK' } }) }));
@@ -534,7 +535,7 @@ it('uses the responsive split layout and limits emergency wrapping to file names
   expect(journeyCss).not.toMatch(/\.intake-journey\s*\{[^{}]*overflow-wrap/);
   expect(journeyCss).toMatch(/\.intake-filename\s*\{[^{}]*overflow-wrap:\s*anywhere/);
   expect(journeyCss).not.toMatch(/\.intake-filename\s*\{[^{}]*overflow-x:/);
-  expect(journeyCss).toMatch(/input:is\(\[type="checkbox"\], \[type="radio"\]\)\s*\{\s*flex-shrink:\s*0/);
+  expect(sharedCss).toMatch(/:is\(\[type="checkbox"\], \[type="radio"\]\)\s*\{[^}]*flex:\s*none/);
   expect(journeyCss).toMatch(/\.btn\[hidden\]\s*\{\s*display:\s*none/);
   expect(journeyCss).toMatch(/@media \(min-width: 1024px\)\s*\{\s*\.intake-review-grid\s*\{[^{}]*minmax\(0, 1fr\) minmax\(0, 1fr\)/);
   expect(journeyCss).toMatch(/\.intake-review-grid\[data-inspecting="true"\] \.intake-boundaries\s*\{\s*display:\s*none/);

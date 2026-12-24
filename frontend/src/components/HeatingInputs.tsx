@@ -1,3 +1,5 @@
+import { useId, useRef, useState } from "react";
+import { placePopup, positionWithRetry, useAnchoredPopup } from "./ui/popup";
 import { Select } from "./ui/select";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate } from "../api/types";
 import { fractionValid, seventy, sliceKey, useHeatingCandidates } from "../lib/heatingInputs";
@@ -41,9 +43,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
               <option value="AREA">Wohnfläche (gespeicherte Einheitsbasis)</option><option value="HEATED_AREA">Beheizte Fläche (gespeicherte Einheitsbasis)</option>
               <option value="VOLUME">Volumen (manuell je Zeitraum)</option>
             </Select></label>
-            <label>Zählertyp<input type="text" list={`heating-meter-${option.id}`} value={config.meter_type}
-              onChange={event => update(config, { meter_type: event.target.value, slices: [] })} /></label>
-            <datalist id={`heating-meter-${option.id}`}><option value="HEIZUNG" /><option value="WARMWASSER" /></datalist>
+            <MeterType value={config.meter_type} onChange={meter_type => update(config, { meter_type, slices: [] })} />
             <label><input type="checkbox" checked={config.consumption_recorded} onChange={event => update(config, {
               consumption_recorded: event.target.checked, slices: config.slices.map(slice => { const next = { ...slice }; delete next.consumption; return next; }),
             })} />Verbrauch erfasst</label>
@@ -79,4 +79,59 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
       </fieldset>;
     })}
   </section>;
+}
+
+const suggestions = ["HEIZUNG", "WARMWASSER"];
+
+export function MeterType({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const id = useId();
+  const wrapper = useRef<HTMLLabelElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLSpanElement>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const open = active !== null;
+  const close = () => setActive(null);
+  function choose(index: number) {
+    onChange(suggestions[index]);
+    close();
+  }
+  function place(initial = false) {
+    const field = input.current!;
+    return placePopup(field, list.current!, { width: field.getBoundingClientRect().width, overflow: "scroll", initial });
+  }
+  useAnchoredPopup(open, input, list, wrapper, {
+    place, close, start: () => {
+      const fits = positionWithRetry(input.current!, list.current!, place);
+      if (!fits) close();
+      return fits;
+    },
+  });
+  return <label ref={wrapper}>Zählertyp
+    <input ref={input} type="text" role="combobox" aria-label="Zählertyp" autoComplete="off"
+      aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-activedescendant={open && active >= 0 ? id + active : undefined}
+      value={value} onChange={event => { onChange(event.target.value); setActive(-1); }}
+      onClick={() => setActive(-1)} onBlur={close}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          const down = event.key === "ArrowDown";
+          setActive(!open || active < 0 ? (down ? 0 : suggestions.length - 1)
+            : (active + (down ? 1 : -1) + suggestions.length) % suggestions.length);
+        } else if (open && event.key === "Escape") close();
+        else if (open && active >= 0 && event.key === "Enter") choose(active);
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }} />
+    {open && <span ref={list} id={id} role="listbox" aria-label="Vorschläge für Zählertyp" className="ui-select-list"
+      popover={typeof HTMLElement.prototype.showPopover === "function" ? "manual" : undefined}
+      onMouseDown={event => event.preventDefault()}>
+      {suggestions.map((option, index) => <span key={option} id={id + index} role="option"
+        aria-selected={value === option} data-active={index === active} className="ui-select-option"
+        onPointerMove={() => setActive(index)} onClick={event => { event.preventDefault(); choose(index); }}>
+        {option}
+      </span>)}
+    </span>}
+  </label>;
 }

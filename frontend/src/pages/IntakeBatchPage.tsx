@@ -1,3 +1,4 @@
+import { FileField } from "../components/ui/file-field";
 import { formatDateTime } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -69,7 +70,7 @@ function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; b
   return <fieldset disabled={disabled} className="min-w-0 space-y-2">
     {!disabled && item.can_export && item.original_id && <a className="btn" href={intakeApi.content(item.original_id)}>Original herunterladen</a>}
     {item.can_upload && <div className="space-y-2">
-      <label className="block intake-filename">Fehlende Datei erneut auswählen: {item.filename}<input className="block max-w-full" type="file" disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
+      <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
       <button className="btn" disabled={busy || !file} onClick={() => void upload()}>Datei übertragen</button>
     </div>}
     {item.can_retry && <div className="space-y-2">

@@ -293,7 +293,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
             <legend>Gebäudedatenrechte vorbereiten</legend>
             <p>Die Rechte werden mit der Übernahme gespeichert.</p>
             <SourceSecurityNotice key={session.organization_id} />
-            <label className="declaration-publication-choice"><input type="checkbox" checked={audienceEnabled} onChange={(event) => setAudienceEnabled(event.target.checked)} /><span>Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten</span></label>
+            <label><input type="checkbox" checked={audienceEnabled} onChange={(event) => setAudienceEnabled(event.target.checked)} /><span>Für mich Lesen, Bearbeiten, Freigeben und Exportieren vorbereiten</span></label>
             {audienceEnabled && <>
               <div className="declaration-publication-field"><label htmlFor="publication-audience-label">Bezeichnung</label><input id="publication-audience-label" value={audienceLabel} maxLength={255} onChange={(event) => setAudienceLabel(event.target.value)} /></div>
               <div className="declaration-publication-field"><label htmlFor="publication-audience-reason">Begründung</label><textarea id="publication-audience-reason" value={audienceReason} maxLength={2000} onChange={(event) => setAudienceReason(event.target.value)} /></div>

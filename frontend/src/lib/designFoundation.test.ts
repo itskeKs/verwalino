@@ -66,8 +66,10 @@ function violations() {
           if (file !== "index.css" && prop === "font-family") fail(selector, "family");
           if (prop === "border-radius" && value !== "0") fail(selector, "radius");
           const small = prop === "font-size" && parseFloat(value) < (value.endsWith("px") ? 15 : 1);
+          if (local && /^(?:-webkit-|-moz-)?(?:appearance|accent-color|resize)$/.test(prop))
+            fail(selector, "control:" + prop);
           if (local && subject.some(name => shared.test(name)) &&
-            (small || /^(border-radius|outline.*|font-family|(?:min-)?height|appearance|resize|box-shadow)$/.test(prop)))
+            (small || /^(border-radius|outline.*|font-family|(?:min-)?height|box-shadow)$/.test(prop)))
             fail(selector, "control:" + prop);
           if (local && /td\[data-label\]/.test(selector) && prop === "white-space" && value === "normal") fail(selector, "stack");
           if (local && subject.some(name => ["table", "thead", "tbody", "tr", "td", "th", ".info-table", ".data-table"].includes(name))
@@ -124,6 +126,16 @@ it("keeps fields and actions at one height in taller tracks", () => {
   const button = declarationsFor(":where(.btn, button:not([class]))");
   expect([button.get("height"), button.get("width"), button.get("white-space")]).toEqual(["fit-content", "fit-content", "normal"]);
   expect(declarationsFor(".form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))").get("align-content")).toBe("start");
+});
+
+it("puts the message of a refused choice on its own line below the checkbox row", () => {
+  const row = ':where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"]))';
+  const box = declarationsFor(row);
+  // A no-wrap flex row would squeeze the message beside the text.
+  expect([box.get("display"), box.get("grid-template-columns"), box.get("row-gap")]).toEqual(["grid", "auto minmax(0, 1fr)", "0"]);
+  expect(box.get("grid-template-rows")).toBe("minmax(32px, auto) auto");
+  expect(declarationsFor(row + "::after").get("grid-column")).toBe("1 / -1");
+  expect(declarationsFor("[data-field-error]::after").get("flex-basis")).toBe("100%");
 });
 
 it("reserves icon space and leaves structural links to their components", () => {

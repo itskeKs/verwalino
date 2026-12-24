@@ -1065,7 +1065,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
   is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
-  Single-choice fields use the shared Select. Checkboxes and file inputs use native elements.
+  Single-choice fields use the shared Select. Native inputs retain checkbox, radio and file semantics. The app draws their visible controls.
 
 Form-grid tracks, direct children and fieldsets may shrink below their content's
 intrinsic width. Controls stay within their grid cell at 360 px even when
@@ -1074,6 +1074,58 @@ use this shared behavior. Standalone selectors in Reports, Costs, Special
 Levies, Meetings, Resolution Register and Payments are capped at their available
 width while retaining their natural desktop width when it fits. Option text remains complete in the shared list, and focus
 indicators remain visible without horizontal page scrolling.
+
+### Choices, disclosures and field feedback (#1508)
+
+A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
+control. In payment reconciliation, Hausgeld booking and the dunning batch the label
+(`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
+and starts its box at the 12 px inset of the header and cell text.
+The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
+checked and a bar when indeterminate. A selected radio shows a forest dot.
+Hover fills the row with accent, press adds an inset line on muted, keyboard focus
+draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
+destructive inset line; a refused choice shows its message on its own line below the
+row. Main-content summaries have the same minimum height and
+interaction surfaces. A summary or file button that was focused with the keyboard keeps
+`:focus-visible` when the mouse presses it; the press marks it with `data-pointer` (`ui/pointer-focus.ts`) and
+the stylesheet leaves the ring out until the next key press: the ring stays with the keyboard. The handler only sets and clears that
+attribute and never moves focus, so a select, a suggestion list or a date field inside a label keeps its own focus. The chevron mirrors the text inset and turns up on opening. Navigation
+keeps its own disclosure icons.
+
+Number inputs keep their numeric constraints and keyboard behavior without spin
+buttons. Search inputs omit the browser clear button. „Zählertyp“ accepts free
+text and offers „HEIZUNG“ and „WARMWASSER“ in the shared select popup style.
+A click, typing, Down and Up open the suggestions, arrow keys move the highlight, Enter
+accepts it and Escape closes the list without changing the value.
+
+Textareas use the field typography, square corners and 6 px stacked caption gap.
+They grow with their content where the browser supports `field-sizing: content`.
+Otherwise they retain their row height and scroll internally. Neither mode has a resize grip.
+
+The document captures invalid events, cancels browser bubbles and focuses the
+first invalid field. A German message at the field is announced through one
+alert region present only during a refusal. Editing the field removes it, and so does the field
+leaving the page (a closed form, a replaced view or a changed route). Select and calendar carriers
+keep their own feedback, as do forms with `noValidate`. Missing values show
+„Bitte füllen Sie dieses Feld aus.“, malformed email addresses show „Bitte geben
+Sie eine gültige E-Mail-Adresse ein.“ and nonnumeric input shows „Bitte eine Zahl
+eingeben.“ Length and range messages include the relevant limit. Numeric bounds and
+explicit steps use decimal commas, e.g. „Bitte einen gültigen Wert in Schritten von 0,01 eingeben.“
+Patterns use „Bitte das verlangte Format einhalten.“ Other invalid values use „Bitte einen gültigen Wert eingeben.“
+
+| Synthetic control state | 1280 px | 360 px |
+|---|---|---|
+| „Mahneinstellungen“ and the focused interest checkbox | [Desktop](docs/assets/design/own-controls/checked-1280.png) | [Phone](docs/assets/design/own-controls/checked-360.png) |
+| „Meine ausgehenden Freigaben“ | [Desktop](docs/assets/design/own-controls/radio-selected-1280.png) | [Phone](docs/assets/design/own-controls/radio-selected-360.png) |
+| Bank filter beside the property selector | [Desktop](docs/assets/design/own-controls/accounts-1280.png) | [Phone](docs/assets/design/own-controls/accounts-360.png) |
+| Disclosure inset | [Desktop](docs/assets/design/own-controls/disclosure-1280.png) | [Phone](docs/assets/design/own-controls/disclosure-360.png) |
+| Focus on the selected theme | [Desktop](docs/assets/design/own-controls/theme-focus-1280.png) | [Phone](docs/assets/design/own-controls/theme-focus-360.png) |
+| „Dokumente“ in the inbox | [Desktop](docs/assets/design/own-controls/inbox-1280.png) | [Phone](docs/assets/design/own-controls/inbox-360.png) |
+| „Kontoauszug“ with a file | [Desktop](docs/assets/design/own-controls/selected-1280.png) | [Phone](docs/assets/design/own-controls/selected-360.png) |
+| Expanded meeting text | [Desktop](docs/assets/design/own-controls/grown-1280.png) | [Phone](docs/assets/design/own-controls/grown-360.png) |
+| „Baujahr“ below its minimum | [Desktop](docs/assets/design/own-controls/number-0-1280.png) | [Phone](docs/assets/design/own-controls/number-0-360.png) |
+| Empty „Aufgabe anlegen“ | [Desktop](docs/assets/design/own-controls/aufgaben-refused-1280.png) | [Phone](docs/assets/design/own-controls/aufgaben-refused-360.png) |
 
 ### Shared select (#1475)
 
@@ -1100,7 +1152,7 @@ including the Tasks create/edit dialog. Inline captions and fields share a
 wrapping center-aligned flex row with 12 px between columns and 8 px between lines.
 Use one caption arrangement throughout each form, including text, date, and number
 fields. Stacked captions use a 6 px gap and the full field width. Labels directly containing a
-checkbox or radio in form grids, fieldsets and dialogs keep the control vertically
+checkbox or radio anywhere on the page keep the control vertically
 centred beside its wrapping caption with an 8 px gap. Group neighbouring inline
 fields and actions in a shared row with gaps instead of individual margins.
 On phones, grouped labelled fields and buttons fill the available width. On narrow screens the planned-cost table
@@ -2302,8 +2354,14 @@ imports and on a design token nothing reads.
   searches, errors as `role="alert"`, "Weitere laden" for more pages. The full property list
   uses German numeric collation; the paged property and accounting scope selectors retain server
   ordering across pages pending a backend change.
-- **Upload.** Native `<input type="file">` (the browser's own button text is visible) in a `.form-grid`
-  form: `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
+- **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
+  button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
+  below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
+  such as „3 Dateien ausgewählt“. The status follows the input after the selection
+  handler runs, including when a draft takes the files and clears the chooser.
+  A stacked upload leaves 8 px between its caption and the button, and at least 8 px above the caption.
+  The declaration chooser has one clickable legend, „PDF-Dateien auswählen“.
+  The inbox labels its multi-file chooser „Dokumente“. The system chooser still opens on activation. Examples include `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
   preview table and row errors), the mandate upload in `MandateDetailPage.tsx`. These forms have no drag
   and drop or progress bar; controls are disabled while requests run. CSV import and attachments report
   outcomes in `role="status"` lines. `DeclarationImportPage.tsx` shows the form for a draft only; a started
@@ -3149,15 +3207,15 @@ field, and leaves the original row as the only saved unit.
 
 Earlier dashboard due-task captures from that feature remain in `issue-52-before-*`.
 The upload card is captured in
-`detail-upload-360.png` and `detail-upload-desktop.png`. Matching `issue-52-before-*`
-images preserve the baseline on the same data. The dashboard KPI images show the
+`detail-upload-360.png` and `detail-upload-desktop.png`. The `issue-52-before-*`
+images preserve the original baseline. The dashboard KPI images show the
 form with a long property option; its baseline captures are
 [`issue-52-before-dashboard-kpis-desktop.png`](docs/assets/design/issue-52-before-dashboard-kpis-desktop.png)
 and [`issue-52-before-dashboard-kpis-360.png`](docs/assets/design/issue-52-before-dashboard-kpis-360.png).
 These images use 1x device scale.
 
-The screenshots show the app as it is, including the deviations named above (legacy table, native file
-button, ASCII "Strasse"; spelled „Straße“ since #637).
+The two detail upload views were refreshed with synthetic rental data for #1508.
+Older captures preserve the previous file button and the spelling "Strasse" (now „Straße“).
 
 ### Property year mapping aid
 
@@ -3286,7 +3344,7 @@ Payment capture offers “Rücklagenentnahme”, defaults its direction to “Au
 and requires a confirmed cost receipt AND an accepted resolution before booking.
 Its manual form bypasses native browser constraint bubbles so the app's German
 missing-evidence message and structured server refusals reach the alert surface,
-with entered values retained. Other payment types retain native validation.
+with entered values retained. Other payment types retain HTML constraints with the shared German feedback.
 Payout details show the linked cost document number and resolution register
 number with its wording as read-only links to the existing cost and register pages.
 Loading failures identify the unavailable evidence in German and retain the links.

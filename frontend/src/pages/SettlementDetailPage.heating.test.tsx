@@ -29,7 +29,7 @@ function show(role = "OWNER_ADMIN") {
 }
 function change(label: string, value: string) {
   const field = screen.getByLabelText(label);
-  if (field.getAttribute("role") === "combobox") chooseOption(field, value);
+  if (field.matches('button[role="combobox"]')) chooseOption(field, value);
   else fireEvent.change(field, { target: { value } });
 }
 async function activate() {
@@ -145,7 +145,7 @@ it("keeps heating and hot-water configuration independent per cost entry", async
   fireEvent.click(screen.getByLabelText("Intern nach HeizkostenV abrechnen: Warmwasser"));
   const warm = screen.getByRole("group", { name: "Warmwasser" });
   fireEvent.change(warm.querySelector('input[inputmode="decimal"]')!, { target: { value: "0,50" } });
-  fireEvent.change(warm.querySelector('input[list]')!, { target: { value: "WARMWASSER" } });
+  fireEvent.change(warm.querySelector('input[role="combobox"]')!, { target: { value: "WARMWASSER" } });
   await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics: [], external_amounts: [], heating_inputs: [config, { ...config, cost_entry_id: "hot", kind: "HOT_WATER", consumption_fraction: "0.50", meter_type: "WARMWASSER" }] })));

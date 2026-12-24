@@ -1,3 +1,4 @@
+import { FileField } from "../components/ui/file-field";
 import { formatDateTime } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from '../lib/uploads';
 import { useEffect, useRef, useState } from 'react';
@@ -61,15 +62,12 @@ function NewIntake() {
     <h2>Dateien einreichen</h2>
     <p>Bis zu 100 Dateien, jeweils höchstens {formatUploadLimit(maxUploadBytes)}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.</p>
     <fieldset disabled={busy || submitted} className="min-w-0 space-y-3">
-      <label className="block">Dateien auswählen
-        <input className="block max-w-full" type="file" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
-      </label>
+      <FileField caption="Dokumente" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />
       {scope && <p>{scope.label}</p>}
     </fieldset>
     <p className="text-sm text-muted-foreground">Der Hinweis ordnet keine Kosten zu und erteilt keine Freigabe. Der Eingang bleibt Ihnen mit Ihren aktuellen Rechten zugeordnet.</p>
-    {files.length > 0 && <p>{files.length} Datei(en) ausgewählt</p>}
     {progress && <p role="status" className="break-words">{progress}</p>}
     {error && <p role="alert" className="error-text break-words">{error}</p>}
     {batch && <p><Link to={`/posteingang/${batch.id}`}>Gespeicherten Stapel und fehlende Dateien öffnen</Link></p>}

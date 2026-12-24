@@ -55,7 +55,6 @@
   }
   :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { height: 44px; min-height: 44px; }
   textarea { min-height: 88px; padding-block: 8px; }
-  input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
   :focus-visible {
     outline: 3px solid hsl(var(--ring));
     outline-offset: 3px;
@@ -209,7 +208,7 @@
   .app-topbar .topbar-brand { font-size: 1rem; }
 }
 @media (max-width: 899.98px) {
-  :root :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :where(:root textarea), :root .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), :where(:root .form-grid textarea) { font-size: 16px; min-width: 0; }
+  :root :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), :root :is(textarea), :root .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]), :root .form-grid :is(textarea) { font-size: 16px; min-width: 0; }
   .form-grid > *, :where(.form-grid label) { min-width: 0; }
   .theme-options { grid-template-columns: 1fr; gap: 17px; }
   .theme-mini { height: 148px; }
@@ -530,7 +529,7 @@ main details:where([open]) > * + * {
 
 /* --- Forms --- */
 
-:where(form, fieldset, dialog, [role="dialog"], :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date))) {
+:where(form, fieldset, dialog, [role="dialog"], :has(> .ui-file-field), :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date))) {
   row-gap: var(--form-row-gap);
 }
 :where(form, fieldset) {
@@ -539,8 +538,8 @@ main details:where([open]) > * + * {
   align-content: start;
 }
 :where(:not(form, fieldset, .form-grid) > * + .actions),
-:where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid) > :is(h1,h2,h3,h4,p,label) + :is(label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
-:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row) > label + :is(p,button,fieldset)),
+:where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid) > :is(h1,h2,h3,h4,p,label,.ui-file-field) + :is(.ui-file-field:not(.grid > *), label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
+:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row) > :is(label, .ui-file-field) + :is(p,button,fieldset)),
 :where(:not(form,fieldset) > fieldset + p),
 :where(p:has(a) + .list-back-link, p:has(a) + div > .list-back-link:first-child) {
   margin-block-start: var(--form-row-gap);
@@ -570,10 +569,154 @@ main details:where([open]) > * + * {
   gap: 6px;
 }
 
-:where(:is(.form-grid, fieldset, dialog, [role="dialog"]) label):has(> :is([type="checkbox"], [type="radio"])) {
+[type="number"] { appearance: textfield; }
+[type="number"]::-webkit-inner-spin-button,
+[type="number"]::-webkit-outer-spin-button,
+[type="search"]::-webkit-search-cancel-button { appearance: none; display: none; margin: 0; }
+
+textarea {
+  resize: none;
+  field-sizing: content;
+  overflow: auto;
+}
+
+:is([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  background: hsl(var(--card));
+  border: 2px solid hsl(var(--muted-foreground));
+  cursor: pointer;
+}
+[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary));
+}
+[type="checkbox"]:checked::before {
+  content: "";
+  width: 7px;
+  height: 12px;
+  border: solid hsl(var(--primary-foreground));
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+[type="checkbox"]:indeterminate::before {
+  content: "";
+  width: 12px;
+  height: 2px;
+  background: hsl(var(--primary-foreground));
+  transform: none;
+}
+[type="radio"] {
+  clip-path: circle(50%);
+  border: 0;
+  background: radial-gradient(circle closest-side, hsl(var(--card)) 78%, hsl(var(--muted-foreground)) 80%);
+}
+[type="radio"]:checked {
+  background: radial-gradient(circle closest-side, hsl(var(--primary)) 54%, hsl(var(--card)) 56% 78%, hsl(var(--primary)) 80%);
+}
+
+:where(label):has(> :is([type="checkbox"], [type="radio"])),
+summary:where(main details > summary) {
   display: flex;
+  height: fit-content;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  min-width: 0;
+  padding: 6px 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+:where(.property-selector + label):has(> :is([type="checkbox"], [type="radio"])) { align-self: end; }
+/* Leave space around standalone rows. Grid and flex groups supply their own gaps. */
+:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
+  margin-block-start: 8px;
+}
+:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > label:has(> :is([type="checkbox"], [type="radio"])) + *) {
+  margin-block-start: 8px;
+}
+:where(label):has(:is([type="checkbox"], [type="radio"]):enabled):hover,
+:where(main details > summary):hover { background: hsl(var(--accent)); }
+:where(label):has(:is([type="checkbox"], [type="radio"]):enabled):active,
+:where(main details > summary):active {
+  background: hsl(var(--muted));
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+:where(label):has(:is([type="checkbox"], [type="radio"]):focus-visible),
+:where(main details > summary):focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
+}
+/* A press marks its summary (ui/pointer-focus.ts); the next key press clears the mark and the ring returns. */
+summary[data-pointer]:focus-visible { outline: none; }
+label :is([type="checkbox"], [type="radio"]):focus-visible { outline: none; }
+:where(label):has(:is([type="checkbox"], [type="radio"]):disabled) {
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  cursor: not-allowed;
+}
+:is([type="checkbox"], [type="radio"]):disabled { opacity: .6; cursor: not-allowed; }
+:where(label):has(:is([type="checkbox"], [type="radio"]):is([data-refusal], [aria-invalid="true"])) {
+  box-shadow: inset 0 0 0 2px hsl(var(--destructive));
+}
+
+/* The row height comes from the tallest cell, including wrapped content. */
+:where(td:has(> .choice-cell)) {
+  position: relative;
+  min-width: 44px;
+}
+/* The label fills the cell; its padding puts the box at the cell's text inset (12px). */
+.choice-cell {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+
+summary:where(main details > summary) { justify-content: space-between; list-style: none; padding-inline: 12px; }
+:where(main details > summary)::-webkit-details-marker { display: none; }
+:where(main details > summary)::after {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  margin-inline-end: 2px;
+  transform: translateY(-2px) rotate(45deg);
+}
+:where(main details[open] > summary)::after { transform: translateY(2px) rotate(225deg); }
+
+[data-refusal] { border-color: hsl(var(--destructive)); }
+[data-field-error]::after {
+  content: attr(data-field-error);
+  /* Include the existing caption gap in the message box. */
+  margin-block-start: -6px;
+  padding-block-start: 6px;
+  display: block;
+  flex-basis: 100%;
+  color: hsl(var(--destructive));
+  font: 400 1rem/1.5 var(--sans);
+  overflow-wrap: anywhere;
+}
+/* A refused choice keeps its box and text in the first row; the message gets its own line below. */
+:where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"])) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(32px, auto) auto;
+  row-gap: 0;
+}
+:where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"]))::after {
+  grid-column: 1 / -1;
+  margin-block-start: 0;
+  padding-block-start: 4px;
 }
 
 /* Select captions opt in at a field, row, or shared grid. Keep the 6px focus ring clear. */
@@ -627,10 +770,6 @@ label.select-caption-stack, label.select-caption-row,
   .select-caption-row > :is(.ui-select, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { width: 100%; }
   .select-caption-row > :where(label + label) { margin-top: 10px; }
   .select-caption-row.actions { row-gap: 8px; }
-}
-
-:where(.form-grid textarea) {
-  resize: vertical;
 }
 
 .search-choice, .property-selector {
@@ -720,7 +859,7 @@ label.select-caption-stack, label.select-caption-row,
   font-size: 14px;
   font-weight: 500;
 }
-.declaration-import-section :is(legend, label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row) {
+.declaration-import-section :is(legend, label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row, .ui-file-field > label) {
   display: block;
   margin-bottom: 8px;
 }
@@ -731,11 +870,6 @@ label.select-caption-stack, label.select-caption-row,
   color: hsl(var(--foreground));
   font: inherit;
   padding: 0.48rem 0.6rem;
-}
-
-:where(.declaration-import-section input[type="file"]) {
-  display: block;
-  max-width: 100%;
 }
 
 .declaration-document-list {
@@ -968,8 +1102,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 }
 
 :where(.declaration-publication-audience legend) { font-weight: 600; margin-bottom: 8px; }
-:where(.declaration-publication-choice input) { flex: none; }
-.declaration-publication-field { display: grid; gap: 0.35rem; }
+.declaration-publication-field { display: grid; gap: 6px; }
 .declaration-publication-field :is(input, :where(.ui-select-trigger, .ui-select-carrier)), :where(.declaration-publication-field textarea) {
   width: 100%;
   min-width: 0;
@@ -979,7 +1112,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   background: hsl(var(--background));
   font: inherit;
 }
-:where(.declaration-publication-field textarea) { min-height: 5rem; resize: vertical; }
+:where(.declaration-publication-field textarea) { min-height: 5rem; }
 
 .declaration-approval-summary {
   display: grid;
@@ -1111,7 +1244,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 :where(.knowledge-question-form label) { display: grid; gap: 6px; font-weight: 600; }
 .knowledge-search-label :is(input, :where(.ui-select-trigger, .ui-select-carrier)), :where(.knowledge-question-form textarea) { width: 100%; }
 .knowledge-question-form { display: grid; gap: 0.75rem; }
-:where(.knowledge-question-form textarea) { min-height: 5.5rem; resize: vertical; }
+:where(.knowledge-question-form textarea) { min-height: 5.5rem; }
 .knowledge-answer-meta { color: hsl(var(--muted-foreground)); font-size: 14px; }
 
 .knowledge-viewer[open] { display: grid; gap: 16px; overflow: auto; }
@@ -1237,8 +1370,6 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
 :where(.scope-setup .form-grid > button) { justify-self: start; align-self: end; }
 .scope-setup .scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; }
-.scope-setup .form-grid .scope-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
-:where(.scope-setup .form-grid input[type="checkbox"]) { width: auto; }
 
 .source-admission-review .review-decision,
 .source-admission-review .review-reason { margin-block: 1rem; }
@@ -1251,9 +1382,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   background: hsl(var(--background));
   font: inherit;
 }
-:where(.source-admission-review textarea) { width: 100%; resize: vertical; }
-.source-admission-review .review-confirmation { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 1rem; }
-:where(.source-admission-review .review-confirmation input) { flex: none; }
+:where(.source-admission-review textarea) { width: 100%; }
 
 
 /* Reserve evidence must fit long source labels without widening its form. */

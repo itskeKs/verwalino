@@ -356,6 +356,7 @@ def statement_rows(connection, org, run):
     return rows
 
 
+@pytest.mark.engine_m4_19
 async def test_the_link_and_its_owners_are_kept_at_least_to_the_end_of_their_statement(rent_world, rent_db):
     """The statement 2025, finalized through the app, is resolved at a meeting of 20.11.2024: the resolution alone gives 31.12.2032,
     the statement at least 31.12.2033. Later lines and receipts extend the link and its recipient too."""
@@ -369,6 +370,7 @@ async def test_the_link_and_its_owners_are_kept_at_least_to_the_end_of_their_sta
         assert rows["settlement_run_resolution"] == rows["settlement_run_recipient"] == rows["settlement_run"] == {expected}
 
 
+@pytest.mark.engine_m4_19
 async def test_a_statement_finalized_and_linked_through_the_app_ends_the_same_whatever_the_day_of_reading(rent_world, rent_db):
     """The statement 2020 is finalized through the API on the day the test runs, which writes its lines and its computation receipts
     with that day's stamps, and is resolved on 20.04.2021. The lines and receipts raise the statement to their stamped year's end
@@ -391,6 +393,7 @@ async def test_a_statement_finalized_and_linked_through_the_app_ends_the_same_wh
             savepoint.rollback()
 
 
+@pytest.mark.engine_m4_19
 async def test_the_owners_frozen_with_the_link_are_kept_as_long_as_the_link_and_not_to_the_year_of_reading(rent_world, rent_db):
     """A statement of the current engine freezes the owners of each unit on the day of the resolution with its link (#901), in
     `settlement_run_recipient`, which has no date of its own. The statement 2020 is resolved on 20.04.2021: link and recipient are

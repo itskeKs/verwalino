@@ -82,7 +82,7 @@ function CreateScope({ onCreated }: { onCreated: () => void }) {
       <SearchChoice endpoint="/api/mandates/page" value={mandate} onChange={setMandate} label="Mandat (optional)" display={item => `${item.label} (${item.mandate_type})`} />
       <label>Gültig ab<DateField required value={start} onChange={e => setStart(e.target.value)} /></label>
       <label>Gültig bis (optional)<DateField min={start} value={end} onChange={e => setEnd(e.target.value)} /></label>
-      <label className="scope-check"><input type="checkbox" checked={whole} disabled={kind === "SEV"} onChange={e => { setWhole(e.target.checked); setUnits([]); }} /> Gesamtes Objekt</label>
+      <label><input type="checkbox" checked={whole} disabled={kind === "SEV"} onChange={e => { setWhole(e.target.checked); setUnits([]); }} /> Gesamtes Objekt</label>
       {!whole && property && <UnitSelection key={property + kind} propertyId={property} selections={units} onChange={setUnits} sev={kind === "SEV"} />}
       <button className="btn btn--primary" type="submit" disabled={!property || (!whole && !units.length)}>{busy ? "Speichert…" : "Bereich verbindlich anlegen"}</button>
     </fieldset>
@@ -140,7 +140,7 @@ function ScopeGrants({ scopeId }: { scopeId: string }) {
     <form className="card" onSubmit={submit}><h2>Teamfreigabe erteilen</h2>
       <fieldset className="form-grid select-caption-grid" disabled={busy || !scope} style={{ border: 0, minWidth: 0 }}>
         <SearchChoice endpoint="/api/users/page?eligible_for_scope=true" value={user} onChange={setUser} label="Teammitglied" display={item => `${item.display_name} (${item.email})`} required />
-        <div className="scope-capabilities">{Object.entries(caps).map(([value, caption]) => <label className="scope-check" key={value}><input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}</label>)}</div>
+        <div className="scope-capabilities">{Object.entries(caps).map(([value, caption]) => <label key={value}><input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}</label>)}</div>
         <label>Begründung<input required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
         <label>Ablauf (optional, Ortszeit)<DateTimeField value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
         <button className="btn btn--primary" type="submit">Freigabe erteilen</button>

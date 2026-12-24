@@ -194,6 +194,19 @@ async def sign_in_context(browser_world, email, password):
     return context, page
 
 
+# Touch-target requirement: whatever a user presses must be at least 44 x 44 px. A checkbox or radio is drawn as a 20 px
+# shape that sits in its label; a press anywhere on the label (row, padding included) toggles it, so that label is the
+# area to measure. Every other control is its own target. In-page JS expression for the element held in `variable`.
+def pressed_box(variable="el"):
+    return (f"({variable}.matches('input[type=checkbox], input[type=radio]') ? {variable}.labels[0] ?? {variable} : {variable})"
+            ".getBoundingClientRect()")
+
+
+async def assert_touch_target(control: Locator):
+    box = await control.evaluate(f"el => {{ const box = {pressed_box()}; return {{width: box.width, height: box.height}}; }}")
+    assert round(box["width"]) >= 44 and round(box["height"]) >= 44, f"Touch target below 44 px: {box}"
+
+
 async def assert_fits_mobile(page):
     """The closed-drawer phone layout shows the main content without sideways scroll."""
     await page.set_viewport_size({"width": 390, "height": 844})

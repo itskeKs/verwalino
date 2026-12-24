@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
+from tests.weg_statement import statement_block
 from tests.bdd.steps.browser_common import capture_amount_form, choose, native
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
@@ -46,10 +47,8 @@ def split_reserve_receipts(world, split_reserve):
 def split_reserve_owner_amounts(split_reserve):
     w = split_reserve
     for key, amount in [('owner_a', '3600.00'), ('owner_b', '2400.00')]:
-        line = next(row for row in w['result']['lines'] if row['line_type'] == 'RESERVE_CONTRIBUTION'
-                    and row['addressee_owner_profile_id'] == w[key])
-        assert line['amount'] == amount
-        owner = next(row for row in w['result']['owner_results'] if row['owner_profile_id'] == w[key])
+        owner = statement_block(w['result'], w[key])
+        assert owner['subtotal_reserve'] == amount
         assert owner['payment_amount'] == '0.00'
 
 

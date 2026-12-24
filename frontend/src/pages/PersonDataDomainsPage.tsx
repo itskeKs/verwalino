@@ -109,7 +109,7 @@ function DomainGrants({ domainId }: { domainId: string }) {
     <form className="card" onSubmit={submit}><h2>Teamfreigabe vorbereiten</h2>
       <fieldset disabled={busy || !domain} className="form-grid select-caption-grid" style={{ border: 0, minWidth: 0 }}>
         <SearchChoice endpoint="/api/users/page?eligible_for_scope=true" value={member} onChange={setMember} label="Teammitglied" display={item => `${item.display_name} (${item.email})`} required />
-        <div className="scope-capabilities">{Object.entries(capabilities).map(([value, caption]) => <label className="scope-check" key={value}>
+        <div className="scope-capabilities">{Object.entries(capabilities).map(([value, caption]) => <label key={value}>
           <input type="checkbox" checked={selected.includes(value)} disabled={value === "read"} onChange={e => setSelected(e.target.checked ? [...selected, value] : selected.filter(item => item !== value))} /> {caption}
         </label>)}</div>
         <ReasonChoice value={reason} onChange={setReason} />

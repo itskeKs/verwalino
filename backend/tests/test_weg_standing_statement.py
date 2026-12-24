@@ -26,6 +26,7 @@ from app.repositories.settlement_repo import SettlementRunRepository
 from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 from app.services.reserve_ledger_service import ReserveLedgerService
+from tests.weg_statement import statement_block
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_m4_weg import _create_and_finalize_plan, _seed_weg
@@ -96,6 +97,7 @@ async def previous_statement(session, w, start):
 # ---------------------------------------------------------------------------
 # What the user sees: issue #1067, user checks 1 to 3
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('year_before', [True, False], ids=['2024-finalized', 'no-year-before'])
 async def test_the_next_year_calculates_while_a_correction_of_the_previous_year_is_a_draft(
         client_a_admin, seed_data, app_rw_session, year_before):
@@ -123,6 +125,7 @@ async def test_the_next_year_calculates_while_a_correction_of_the_previous_year_
     assert (await api.get(f'/api/weg-settlements/{draft}')).json()['status'] == 'draft'
 
 
+@pytest.mark.engine_m4_20
 async def test_the_previous_statement_of_the_next_year_is_the_finalized_root_while_its_correction_is_a_draft(
         client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
@@ -137,6 +140,7 @@ async def test_the_previous_statement_of_the_next_year_is_the_finalized_root_whi
     assert await previous_statement(app_rw_session, w, date(2027, 1, 1)) is None
 
 
+@pytest.mark.engine_m4_20
 async def test_a_second_statement_of_a_finalized_period_is_refused_while_its_correction_is_still_possible(client_a_admin, seed_data):
     api = client_a_admin
     w = await reserve_world(api, seed_data)
@@ -172,6 +176,7 @@ async def plan_without_reserve(api, w, administration, *, correction_of=None):
     return plan
 
 
+@pytest.mark.engine_m4_20
 async def test_a_draft_correction_books_its_own_reserve_share_when_the_plan_was_corrected(client_a_admin, seed_data):
     """Anton: Hausgeld 11.000,00 € and Rücklagenanteil 1.000,00 € against a Soll of 12.000,00 € (60 % of 20.000,00 €).
 
@@ -206,13 +211,14 @@ async def test_a_draft_correction_books_its_own_reserve_share_when_the_plan_was_
     await attest_fixture(api, 'settlement', draft, paid(w))
     computed = await api.post(f'/api/weg-settlements/{draft}/compute', json=paid(w))
     assert computed.status_code == 200, computed.text
-    anton = next(row for row in computed.json()['owner_results'] if row['owner_profile_id'] == w['owner_a'])
+    anton = statement_block(computed.json(), w['owner_a'])
     assert (anton['plan_soll'], anton['paid']) == ('11400.00', '11400.00')
 
 
 # ---------------------------------------------------------------------------
 # The standing member follows a chain of corrections
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 async def test_the_ledger_opens_with_the_standing_member_of_a_chain_of_corrections(client_a_admin, seed_data, app_rw_session):
     api = client_a_admin
     w = await reserve_world(api, seed_data)
@@ -290,6 +296,7 @@ async def duplicate_chain(session, w, run, *, days_later, closing, draft_correct
     return str(copy), str(draft) if draft else None
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('tie', [False, True], ids=['first-finalized-counts', 'tie-by-id'])
 async def test_two_chains_of_one_period_in_older_data_are_read_by_the_one_finalized_first(
         client_a_admin, seed_data, migrator_session, app_rw_session, tie):
@@ -321,6 +328,7 @@ async def test_two_chains_of_one_period_in_older_data_are_read_by_the_one_finali
     assert (await ledger(api, asset_report))['opening_source_run_id'] == allowed
 
 
+@pytest.mark.engine_m4_20
 async def test_a_draft_correction_of_the_chain_that_does_not_count_cannot_be_finalized(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
     w = await reserve_world(api, seed_data)
@@ -330,6 +338,7 @@ async def test_a_draft_correction_of_the_chain_that_does_not_count_cannot_be_fin
     assert refused.status_code == 409 and refused.json()['detail'] == CONFLICT
 
 
+@pytest.mark.engine_m4_20
 async def test_a_draft_root_of_an_already_finalized_period_cannot_be_finalized(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
     w = await reserve_world(api, seed_data)
@@ -350,6 +359,7 @@ async def test_a_draft_root_of_an_already_finalized_period_cannot_be_finalized(c
 # ---------------------------------------------------------------------------
 # Nothing frozen changes
 # ---------------------------------------------------------------------------
+@pytest.mark.engine_m4_19
 async def test_no_frozen_statement_changes_when_the_standing_rule_is_applied_to_its_chain(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
     w = await reserve_world(api, seed_data)

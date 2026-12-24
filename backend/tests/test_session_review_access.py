@@ -267,6 +267,7 @@ def _chain_0131_projection(head):
     return projected
 
 
+@pytest.mark.engine_m4_19
 async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf(rent_world, rent_db, client_a_admin, seed_data, monkeypatch):
     """Rollback-only whole-chain rehearsal, not a production downgrade strategy."""
     import json

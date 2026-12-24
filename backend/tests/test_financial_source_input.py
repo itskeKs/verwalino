@@ -110,6 +110,7 @@ async def test_hidden_unproven_source_cannot_produce_plan_or_coverage(client_a_a
         await mutate(text('DROP POLICY test_financial_hidden_original ON property_document'), {})
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('family', ['plan','weg','assets'])
 async def test_all_weg_compute_and_finalize_paths_require_complete_sources(client_a_admin, seed_data, m4_seed, family):
     from tests.test_m4_weg import _create_and_finalize_plan

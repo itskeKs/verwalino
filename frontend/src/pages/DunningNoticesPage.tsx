@@ -587,7 +587,7 @@ export function DunningNoticesPage() {
                   />
                 </label>
                 <label>
-                  Mahngebühr (Override)
+                  Mahngebühr (abweichend)
                   <input
                     type="text"
                     inputMode="decimal"
@@ -702,7 +702,7 @@ export function DunningNoticesPage() {
                   />
                 </label>
                 <label>
-                  Mahngebühr (Override)
+                  Mahngebühr (abweichend)
                   <input
                     type="text"
                     inputMode="decimal"

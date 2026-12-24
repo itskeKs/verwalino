@@ -30,6 +30,7 @@ async def prepared_financial(api,seed,kind):
     return target,endpoint+'/'+target,body,'economic_plan' if kind=='plan' else 'settlement_run'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('kind',['rental','plan','weg','asset'])
 async def test_actual_compute_and_finalize_have_exact_distinct_receipts(client_a_admin,m3_seed,m4_seed,kind):
     seed=m3_seed if kind=='rental' else m4_seed
