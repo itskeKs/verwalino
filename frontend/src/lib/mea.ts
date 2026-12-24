@@ -7,6 +7,11 @@ export function formatMeaNumber(value: string): string {
   return new Intl.NumberFormat("de-DE", { maximumFractionDigits: 6 }).format(Number(value));
 }
 
+/** An ownership's MEA share in the same short form; a share that is not recorded shows the empty marker. */
+export function formatMeaShare(value: string | null | undefined): string {
+  return value ? formatMeaNumber(value) : "—";
+}
+
 /** A MEA share of a total: `600 / 1.000`. */
 export function formatMeaFraction(share: string, total: string): string {
   return `${formatMeaNumber(share)} / ${formatMeaNumber(total)}`;

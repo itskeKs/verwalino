@@ -570,7 +570,7 @@ it("T26 ends June 30, preserves source data, persists and requires an explicit b
   expect(ownershipPatches()).toHaveLength(1); expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: "2026-06-30" });
   expect(posts()).toHaveLength(0); expect(screen.getByRole("status")).toHaveTextContent(/30\.06\.2026/);
   const row = screen.getByRole("row", { name: /Anna Alt/ });
-  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(row).toHaveTextContent("125,0000");
+  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^125$/);
   expect(within(row).queryByRole("button", { name: "Eigentum beenden" })).not.toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Korrigieren" })).toBeVisible(); // an ended entry can still be corrected (#668)
   expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
@@ -1081,7 +1081,7 @@ it("#668 shows a corrected entry as corrected with who and when and offers no ac
   const rows = await screen.findAllByRole("row", { name: /Anna Alt/ });
   expect(within(rows[0]).getByText("Korrigiert")).toBeVisible();
   expect(rows[0]).toHaveTextContent(/15\.11\.2026.*Chris Admin/);
-  expect(rows[0]).toHaveTextContent("30,000000");
+  expect(within(rows[0]).getAllByRole("cell")[3]).toHaveTextContent(/^30$/);
   expect(within(rows[0]).queryByRole("button")).not.toBeInTheDocument();
   expect(within(rows[1]).queryByText("Korrigiert")).not.toBeInTheDocument();
   expect(within(rows[1]).getAllByRole("button").map(button => button.textContent)).toEqual(["Eigentum beenden", "Korrigieren"]);

@@ -2475,7 +2475,9 @@ the affected file.
   location, an amount not yet known); never `-` or `–`. A count agrees with its noun: `countOf` in
   `lib/format.ts` gives "1 Kontakt", "2 Kontakte", "1 geeigneter Rückstand".
 - A MEA reads in German notation, without the API's six decimals: "600 / 1.000" (`formatLegalMea` in
-  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). Visible text names no
+  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). An ownership's „MEA-Anteil“ on the
+  unit page and the person page reads "250" (`formatMeaShare`), never "250,000000"; `callSites.test.ts` fails a MEA
+  written through `formatDecimal`. Visible text names no
   developer reference: no id, no ADR number, no bracketed tag such as "[§18]" in a person's GDPR block.
 - Roles have one name each, in `lib/roles.ts`: "Inhaber/Admin", "Sachbearbeiter:in", "Lesender
   Benutzer". The top bar, the users page and the read-only hint of the dashboard read it.

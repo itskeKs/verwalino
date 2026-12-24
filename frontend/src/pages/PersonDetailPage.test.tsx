@@ -176,7 +176,7 @@ it("lists the units the person owns and leaves out corrected rows and other owne
   const rows = await within(card).findAllByRole("row");
   expect(rows.map(row => row.textContent)).toEqual([
     "EinheitVonBisMEA-Anteil",
-    "Einheit 1 · Sonnenhof01.01.2020offen250,000000",
+    "Einheit 1 · Sonnenhof01.01.2020offen250",
     "Einheit 7 · Mietshaus01.07.202131.12.2023—",
   ]);
   expect(within(card).getByRole("link", { name: "Einheit 1 · Sonnenhof" })).toHaveAttribute("href", "/objekte/property/einheiten/unit-1");

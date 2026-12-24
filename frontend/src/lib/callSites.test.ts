@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-// Issue #48: every money, date, datetime and IBAN call site renders through lib/format.ts
+// Issue #48: every money, date, datetime and IBAN call site renders through lib/format.ts, every MEA through lib/mea.ts
 // (DESIGN.md "Number, money, date and size formats"). These are the hand-rolled forms that
 // drifted before; a new occurrence is a call site that bypasses the helpers.
 const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!./format.ts"], {
@@ -15,6 +15,7 @@ const bypasses: [string, RegExp][] = [
   ["toLocaleDateString", /toLocaleDateString/],
   ["a timestamp cut to its ISO date", /_at\.slice\(0, ?10\)/],
   ["an amount followed by EUR", /\}\s+EUR\b|&&\s*["']EUR["']/],
+  ["a MEA written through formatDecimal (lib/mea.ts writes it short)", /formatDecimal\(\s*[\w.?]*(?:\bmea|_mea)\w*\s*\)/],
   ["a raw date or timestamp field", new RegExp(`(?<![=\\w])\\$?\\{\\s*[\\w.?]+\\.(?:${dateFields})\\s*\\}`)],
 ];
 
