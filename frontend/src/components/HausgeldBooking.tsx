@@ -299,7 +299,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                 <button type="button" className="btn btn--primary" disabled={!canBook} onClick={handleBook}>
                   {busy ? "Buchen…" : "Ausgewählte Monate buchen"}
                 </button>
-                {chosen.length > 0 && <span style={{ marginLeft: "0.75rem" }}>{countLabel(chosen.length)} · {formatMoney(total)}</span>}
+                {chosen.length > 0 && <span>{countLabel(chosen.length)} · {formatMoney(total)}</span>}
               </div>
             </>
           )}

@@ -15,7 +15,8 @@ const list = (parts: string[]) => parts.length < 2 ? parts.join('') : `${parts.s
 function ModelSelect({ id, label, value, models, hint, onChange }: {
   id: string; label: string; value: string | null | undefined; models: AiModel[]; hint: string; onChange: (model: AiModel | undefined, id: string | null) => void;
 }) {
-  return <div className="select-caption-stack">
+  return <div className="grid gap-4">
+    <div className="select-caption-stack">
     <Label htmlFor={id}>{label}</Label>
     <Select id={id} className="w-full select-small" value={value ?? ''} aria-describedby={`${id}-hint`} onChange={event => {
       onChange(models.find(item => item.id === event.target.value), event.target.value || null);
@@ -24,7 +25,8 @@ function ModelSelect({ id, label, value, models, hint, onChange }: {
       {value && !models.some(item => item.id === value) && <option value={value}>{value}</option>}
       {models.map(model => <option key={model.id} value={model.id}>{model.id}{model.evaluated ? ' · geprüft' : ''}</option>)}
     </Select>
-    <p id={`${id}-hint`} className="text-sm text-muted-foreground mt-2">{hint}</p>
+    </div>
+    <p id={`${id}-hint`} className="text-sm text-muted-foreground">{hint}</p>
   </div>;
 }
 
@@ -110,32 +112,38 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
               <option value="openai">OpenAI</option><option value="openai_compatible">OpenAI-kompatible API</option><option value="anthropic">Anthropic</option>
             </Select>
           </div>
-          {settings.provider === 'openai_compatible' && <div className="select-caption-stack">
+          {settings.provider === 'openai_compatible' && <div className="grid gap-4">
+            <div className="select-caption-stack">
             <Label htmlFor="ai-base-url">API-Basis-URL</Label>
             <Input id="ai-base-url" type="url" value={settings.base_url ?? ''} maxLength={2048} placeholder="http://localhost:11434/v1" onChange={event => {
               setSettings({...settings, base_url:event.target.value, request_timeout_seconds:null, key_set:false, model:null, document_model:null, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false}); setKey(''); setModels([]); setConfirmation(false); setConfirmationError(null); setMessage('');
             }} aria-describedby="ai-endpoint-info" />
-            <p id="ai-endpoint-info" className="text-sm text-muted-foreground mt-2">Verwenden Sie die API-Adresse einschließlich Pfad, z. B. /v1. Lokale Ziele sind nur im selbst gehosteten Betrieb verfügbar. Auch ein lokaler Dienst benötigt hier einen Schlüsselwert. Prüfen Sie Datenschutz und Speicherregeln des Anbieters.</p>
+            </div>
+            <p id="ai-endpoint-info" className="text-sm text-muted-foreground">Verwenden Sie die API-Adresse einschließlich Pfad, z. B. /v1. Lokale Ziele sind nur im selbst gehosteten Betrieb verfügbar. Auch ein lokaler Dienst benötigt hier einen Schlüsselwert. Prüfen Sie Datenschutz und Speicherregeln des Anbieters.</p>
           </div>}
-          <div className="select-caption-stack">
+          <div className="grid gap-4">
+            <div className="select-caption-stack">
             <Label htmlFor="ai-timeout">Zeitlimit pro Anfrage in Sekunden (optional)</Label>
             <Input id="ai-timeout" type="number" min="1" max="3600" step="1" inputMode="numeric" value={settings.request_timeout_seconds ?? ''} placeholder={settings.provider === 'openai_compatible' ? '180' : undefined} onChange={event => {
               setSettings({...settings, request_timeout_seconds:event.target.value === '' ? null : Number(event.target.value)}); setMessage('');
             }} aria-describedby="ai-timeout-info" />
-            <p id="ai-timeout-info" className="text-sm text-muted-foreground mt-2">Leer lassen für den Anbieterstandard: kompatible APIs 180 Sekunden, OpenAI und Anthropic die bestehenden Funktionsstandards. Möglich sind 1 bis 3600 Sekunden. Das Zeitlimit gilt ab der nächsten Anfrage und wird bei einem Wechsel von Anbieter oder API-Adresse zurückgesetzt.</p>
+            </div>
+            <p id="ai-timeout-info" className="text-sm text-muted-foreground">Leer lassen für den Anbieterstandard: kompatible APIs 180 Sekunden, OpenAI und Anthropic die bestehenden Funktionsstandards. Möglich sind 1 bis 3600 Sekunden. Das Zeitlimit gilt ab der nächsten Anfrage und wird bei einem Wechsel von Anbieter oder API-Adresse zurückgesetzt.</p>
           </div>
           {settings.provider === 'anthropic'  && <p className="text-sm text-muted-foreground">Verwenden Sie einen Anthropic-Schlüssel für einen einzelnen Workspace. Prüfen Sie die Datenaufbewahrung Ihres Vertrags; Verwalino aktiviert keine Zero Data Retention.</p>}
-          <div className="select-caption-stack">
+          <div className="grid gap-4">
+            <div className="select-caption-stack">
             <Label htmlFor="ai-key">API-Schlüssel</Label>
             <Input id="ai-key" type="password" autoComplete="off" spellCheck={false} value={key} maxLength={4096} onChange={event => { setKey(event.target.value); setRemoveKey(false); setConfirmationError(null); setMessage(''); }} aria-describedby="ai-key-status" />
-            <p id="ai-key-status" className="text-sm text-muted-foreground mt-2">{removeKey ? 'Der gespeicherte Schlüssel wird beim Speichern entfernt.' : settings.key_set ? 'Ein Schlüssel ist gespeichert. Leer lassen, um ihn beizubehalten; zum Ersetzen einen neuen eingeben.' : 'Es ist noch kein Schlüssel gespeichert.'} Der gespeicherte Schlüssel wird niemals angezeigt.</p>
-            {settings.key_set && <label className="flex gap-2 items-start mt-3 text-sm"><input type="checkbox" checked={removeKey} onChange={event => {
+            </div>
+            <p id="ai-key-status" className="text-sm text-muted-foreground">{removeKey ? 'Der gespeicherte Schlüssel wird beim Speichern entfernt.' : settings.key_set ? 'Ein Schlüssel ist gespeichert. Leer lassen, um ihn beizubehalten; zum Ersetzen einen neuen eingeben.' : 'Es ist noch kein Schlüssel gespeichert.'} Der gespeicherte Schlüssel wird niemals angezeigt.</p>
+            {settings.key_set && <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={removeKey} onChange={event => {
               setRemoveKey(event.target.checked); setKey(''); setConfirmation(false); setConfirmationError(null); setMessage('');
               if (event.target.checked) setSettings({...settings, import_enabled:false, qa_enabled:false});
             }} />Gespeicherten Schlüssel entfernen und KI-Funktionen ausschalten</label>}
             {settings.key_set && !settings.confirmation_required && !stillRequired && settings.confirmation && !removeKey && !key.trim() ?
-              <p className="text-sm text-muted-foreground mt-3">Bestätigt am {formatDateTime(settings.confirmation.confirmed_at)} von {settings.confirmation.confirmed_by_name}.</p> :
-              confirmationNeeded && <div className="mt-3">
+              <p className="text-sm text-muted-foreground">Bestätigt am {formatDateTime(settings.confirmation.confirmed_at)} von {settings.confirmation.confirmed_by_name}.</p> :
+              confirmationNeeded && <div>
                 {earlierConfirmation && settings.confirmation && <p className="text-sm mt-3 mb-2">Die Bestätigung vom {formatDateTime(settings.confirmation.confirmed_at)} von {settings.confirmation.confirmed_by_name} galt, bevor {list(missing)} ausgewertet wurden. {list(covered)} sind davon nicht betroffen. {list(missing)} werden erst nach einer neuen Bestätigung an den Anbieter übermittelt; bis dahin bleiben sie in Verwalino und können von Hand erfasst werden. Den Schlüssel müssen Sie dafür nicht erneut eingeben.</p>}
                 <label className="flex gap-2 items-start text-sm">
                   <input type="checkbox" checked={confirmation} onChange={event => { setConfirmation(event.target.checked); setConfirmationError(null); setMessage(''); }} />
@@ -157,12 +165,14 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
             <p id="ai-import-info" className="text-sm text-muted-foreground mt-2">Ist dieser Schalter an, übermittelt Verwalino hochgeladene Teilungserklärungen sowie {list(sent)} ohne strukturierte E-Rechnungsdaten (zum Beispiel Scans) an den gewählten Anbieter. {invoices ? 'Rechnungen' : 'E-Rechnungen'} im Format XRechnung oder ZUGFeRD werden direkt gelesen und nicht übermittelt. {list(sent)} werden erst übermittelt, wenn Ihre Organisation den aktuellen Bestätigungstext angenommen hat. Jede Anfrage zählt zum monatlichen Limit; was {invoices && inbox ? 'ein Beleg oder ein Dokument im Posteingang' : invoices ? 'ein Beleg' : 'ein Dokument im Posteingang'} verbraucht hat, steht dort.</p>
           </div> : <label className="flex gap-2 items-start"><input type="checkbox" checked={settings.import_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, import_enabled:event.target.checked}); setMessage(''); }} />Teilungserklärungen importieren</label>}
           <label className="flex gap-2 items-start"><input type="checkbox" checked={settings.qa_enabled} disabled={removeKey} onChange={event => { setSettings({...settings, qa_enabled:event.target.checked}); setMessage(''); }} />Fragen zum Objektwissen</label>
-          <div className="select-caption-stack">
+          <div className="grid gap-4">
+            <div className="select-caption-stack">
             <Label htmlFor="ai-monthly-limit">Monatliches Limit in USD (optional)</Label>
             <Input id="ai-monthly-limit" type="number" min="0" step="0.01" inputMode="decimal" value={limit} onChange={event => { setLimit(event.target.value); setMessage(''); }} aria-describedby="ai-budget-info" />
-            <p id="ai-budget-info" className="text-sm text-muted-foreground mt-2">Leer lassen für kein monatliches Limit. Das Limit gilt pro Kalendermonat (UTC) für Imports und Fragen zusammen, einschließlich laufender Reservierungen. Die Abrechnung erfolgt durch den gewählten Anbieter.</p>
-            {settings.document_model && !documentKnown && <p className="text-sm mt-2">Für das Modell „Dokumente einlesen“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
-            {settings.model && !known && <p className="text-sm mt-2">Für das Modell „Informationen extrahieren“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
+            </div>
+            <p id="ai-budget-info" className="text-sm text-muted-foreground">Leer lassen für kein monatliches Limit. Das Limit gilt pro Kalendermonat (UTC) für Imports und Fragen zusammen, einschließlich laufender Reservierungen. Die Abrechnung erfolgt durch den gewählten Anbieter.</p>
+            {settings.document_model && !documentKnown && <p className="text-sm">Für das Modell „Dokumente einlesen“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
+            {settings.model && !known && <p className="text-sm">Für das Modell „Informationen extrahieren“ ist kein Preis bekannt. Das monatliche Limit wird für dieses Modell nicht durchgesetzt.</p>}
           </div>
           <Button type="submit" disabled={busy}>{busy ? 'Wird gespeichert …' : 'KI-Einstellungen speichern'}</Button>
         </fieldset>

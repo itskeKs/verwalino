@@ -161,13 +161,45 @@ reset (`margin: 0`) and gets the gap; a choice leaves 8 px.
 
 A container spaces its children in one way. A flex or grid container (a form, a fieldset, the dialog body,
 a field grid, an action row, every class that sets `display: flex` or `grid`, and the Tailwind or inline
-`flex` and `grid`) uses `gap`; a margin on its children would add to the gap. Margin rhythm exists only in
-plain block flow, through `--block-flow` (a registered number that does not inherit): it is 1 on the child of every
-parent the gate in `index.css` does not list and 0 on the child of a listed one, and each rhythm margin is
-`calc(var(--block-flow, 1) * gap)`. A new flex or grid rule is added to the list; `blockFlow.test.ts` fails
-until it is. In a form or fieldset no `space-x/y-*` and no margin utility or inline margin sits on the element or
-on its direct children: the grid gap alone is the distance between two fields, so the distance equals the form's
-gap. Keep at least 8 px between consecutive visible blocks,
+`flex` and `grid`) uses `gap`, and the distance between two of its children is that gap and nothing else: a
+margin on a child would add to it. Margin rhythm exists only in plain block flow, through `--block-flow` (a
+registered number that does not inherit): it is 1 on the child of every parent the gate in `index.css` does not list
+and 0 on the child of a listed one. Every margin that a stylesheet sets on the block axis (`margin`,
+`margin-top`, `margin-bottom`, `margin-block`) is `calc(var(--block-flow, 1) * length)`, headings included, so the
+same `h2` keeps its 11 px below it in a card and loses it as a child of a grid.
+
+The gate follows what a parent really is, by name, never by a substring of its class list: the list holds one
+entry for each rule that sets `display: flex` or `grid`, the classes `.flex`, `.inline-flex`, `.grid` and
+`.inline-grid` and an inline `display` style. `flex-1`, `grid-cols-2` or `flex-wrap` on a block do not make it a
+container, and an attribute test on `class` stays out of the list because it makes the browser restyle a whole subtree on
+every class change (toggling a class on 600 table rows cost 17 ms instead of 1 ms). A responsive display utility
+(`sm:`, `md:`, `lg:`, `xl:`, `2xl:` and `min-[Npx]:` with `flex`, `inline-flex`, `grid` or `inline-grid`) is a container from its
+breakpoint on and block flow below it, so each has a media rule after the gate that zeroes its children from there on.
+
+Three guards keep this true. `blockFlow.test.ts` fails when a rule that makes a container is not in the list, when the
+list holds an attribute test on `class`, when a responsive display utility of the sources has no media rule, when a
+stylesheet sets a block margin outside `--block-flow`, and when a source puts `space-x/y-*`, a margin utility or an inline
+margin on a child of a form, a fieldset or any element with a gap (zero and `auto` margins are not distances). The
+`spacing` check of the browser design audit measures every pair of consecutive children of a gap container in
+the rendered page, at 1280 and 360 px, and the `flowgate` check renders a block, a block with `flex-1`, `grid-cols-2` and
+`flex-wrap`, the display classes, an inline display and every responsive variant, and compares each distance with the
+rule above at the current width.
+
+Exactly these rules keep a margin on the block axis, listed with their reasons in
+`frontend/src/lib/gapMarginExceptions.json`, which the test and the audit both read:
+
+- the `legend` of a fieldset, its choice-group and correction variants: a rendered legend is not an item of the
+  fieldset's grid, so the row gap starts below it;
+- a hint or a choice directly under its field in a caption stack or a public sign-in field, a following caption in a
+  `.select-caption-row` below 900 px, and the chosen target of the bank split dialog: the 6 px caption gap plus
+  10 px (or minus 6 px) give the 16 px row distance, which a grid cannot give to one child;
+- the term of a description list (`dd + dt` of the settlement, dunning and WEG overview contexts): the pairs are
+  not fields;
+- the message of a refused field (`[data-field-error]::after`), a pseudo-element and not a child.
+
+The retired theme previews are waived from the `spacing` check by their record in `design-debt/retirement.json`.
+`.select-caption-column` is the one container whose own gap is 8 px (see the Form component); it is uniform inside it.
+Keep at least 8 px between consecutive visible blocks,
 including paragraphs, captions of different fields and action groups.
 In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
 Action groups wrap with 8 px gaps.

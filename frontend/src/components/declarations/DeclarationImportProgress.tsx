@@ -32,7 +32,7 @@ export function DeclarationImportProgress({ steps, receivedAt }: { steps: Declar
         >
           <span
             aria-hidden="true"
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center ${
+            className={`relative top-0.5 flex h-5 w-5 shrink-0 items-center justify-center ${
               step.state === "DONE" ? "text-emerald-700" : step.state === "RUNNING" ? "text-primary" : "text-muted-foreground"
             }`}
           >

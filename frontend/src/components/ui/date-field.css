@@ -88,7 +88,7 @@
   display: grid;
   grid-template-columns: 36px minmax(0, 1.58fr) minmax(0, 1fr) 36px;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: calc(var(--block-flow, 1) * 8px);
   align-items: stretch;
 }
 

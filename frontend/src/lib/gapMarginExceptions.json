@@ -1,0 +1,57 @@
+[
+  {
+    "file": "index.css",
+    "selector": "legend",
+    "reason": "A fieldset's rendered legend is not an item of the fieldset's grid: the row gap starts below it, so the legend keeps its own 8 px (6 px in a caption stack)."
+  },
+  {
+    "file": "index.css",
+    "selector": ".search-choice.select-caption-stack legend",
+    "reason": "The legend of a choice group in a caption stack: 6 px to the first choice, like a caption to its field."
+  },
+  {
+    "file": "index.css",
+    "selector": ":where(.declaration-publication-audience legend)",
+    "reason": "A fieldset's rendered legend is not an item of the fieldset's grid."
+  },
+  {
+    "file": "pages/SettlementJourney.css",
+    "selector": ".correction-group legend",
+    "reason": "A fieldset's rendered legend is not an item of the fieldset's grid."
+  },
+  {
+    "file": "index.css",
+    "selector": ":is(.select-caption-stack, .public-auth-field) > :where(:is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), .ui-select, .ui-date) + :is(p, label))",
+    "reason": "A hint or a choice directly under its field: the stack's 6 px caption gap plus 10 px make the 16 px row distance, which a grid cannot give to one child."
+  },
+  {
+    "file": "index.css",
+    "selector": ".select-caption-row > :where(label + label)",
+    "reason": "Below 900 px the row is a stack: the next caption follows its field at 6 px + 10 px = 16 px, as in a caption stack."
+  },
+  {
+    "file": "pages/BankTransactionsPage.css",
+    "selector": ".bank-split-dialog .bank-selected-target",
+    "reason": "The chosen target is a hint pulled up under its select (16 px row gap - 6 px)."
+  },
+  {
+    "file": "pages/SettlementJourney.css",
+    "selector": ".settlement-context dd + dt",
+    "reason": "Stacked description list: a term stays 3 px from its value and a new pair starts 8 px further down; the pairs are not fields."
+  },
+  {
+    "file": "pages/DunningJourney.css",
+    "selector": ".dunning-journey .dunning-context dd + dt",
+    "reason": "Stacked description list: a term stays 3 px from its value and a new pair starts 8 px further down; the pairs are not fields."
+  },
+  {
+    "file": "pages/WegSettlementJourney.css",
+    "selector": ".weg-overview dd + dt",
+    "reason": "Stacked description list: a term stays 6 px from its value and a new pair starts 6 px further down; the pairs are not fields."
+  },
+  {
+    "file": "index.css",
+    "selector": "[data-field-error]::after",
+    "reason": "The message of a refused field is a pseudo-element, not a child: its -6 px takes the 6 px caption gap into the message box and its padding gives them back."
+  }
+]

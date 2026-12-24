@@ -49,6 +49,11 @@ function violations() {
     const root = postcss.parse(css);
     const fail = (selector: string, check: string) => found.add([file, selector, check].join(" | "));
     root.walkAtRules("media", rule => {
+      // The block-flow gate follows Tailwind's screens for the responsive display utilities (`md:grid`); no layout rule
+      // switches there.
+      const inner = rule.nodes ?? [];
+      const gate = inner.length > 0 && inner.every(node => node.type === "rule" && node.nodes.length === 1 && node.nodes[0].toString() === "--block-flow: 0");
+      if (gate) return;
       for (const part of rule.params.matchAll(/\(([^()]*\bwidth\b[^()]*)\)/gi)) {
         if (!/^(?:min-width:\s*(900|1024)|max-width:\s*(899\.98|1023(?:\.98)?))px$/.test(part[1]))
           fail("@media " + rule.params, "width");

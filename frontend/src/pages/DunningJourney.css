@@ -4,7 +4,7 @@
 .dunning-journey .info-table { table-layout: fixed; width: 100%; }
 .dunning-journey .info-table td { overflow-wrap: anywhere; }
 .dunning-journey .dunning-back { display: inline-flex; align-items: center; min-height: 44px; }
-.dunning-journey .dunning-context p { margin-block: 4px; }
+.dunning-journey .dunning-context p { margin-block: calc(var(--block-flow, 1) * 4px); }
 .dunning-journey .dunning-context dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 12px; }
 .dunning-journey .dunning-context dd { margin: 0; font-weight: 600; }
 @media (max-width: 1023px) {

@@ -157,11 +157,11 @@
   .app-topbar .topbar-role, :where(.topbar-actions :is(a, button) span:not(.topbar-count)) { display: none; }
   .app-topbar .topbar-actions :is(a, .btn) { width: 44px; padding: 0; gap: 4px; }
 }
-.page-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 27px; }
-:where(.page-heading h1) { margin: 5px 0 8px; }
+.page-heading { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: calc(var(--block-flow, 1) * 27px); }
+:where(.page-heading h1) { margin: calc(var(--block-flow, 1) * 5px) 0 calc(var(--block-flow, 1) * 8px); }
 .section-label { color: hsl(var(--muted-foreground)); font-size: 14px; letter-spacing: .09em; text-transform: uppercase; font-weight: 600; }
 .personal-design { max-width: 899.98px; }
-.theme-options { border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 25px 0; min-width: 0; }
+.theme-options { border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: calc(var(--block-flow, 1) * 25px) 0; min-width: 0; }
 .theme-options:disabled { opacity: .65; }
 .theme-option { display: block; min-width: 0; border: 1px solid hsl(var(--ui-border)); border-radius: 0; overflow: hidden; cursor: pointer; background: hsl(var(--card)); }
 .theme-option:has(input:checked) { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
@@ -169,7 +169,7 @@
 .theme-mini-nav { display: flex; flex-direction: column; gap: 11px; background: #e8edf7; border-radius: 6px; padding: 10px; }
 :where(.theme-mini-nav span) { font-size: 8px; font-weight: 650; letter-spacing: -.04em; margin-left: -5px; }
 .theme-mini-work { min-width: 0; padding-top: 7px; }
-.theme-mini-title { display: block; width: 65%; height: 7px; background: #a8b6cb; border-radius: 2px; margin: 4px 0 15px; }
+.theme-mini-title { display: block; width: 65%; height: 7px; background: #a8b6cb; border-radius: 2px; margin: calc(var(--block-flow, 1) * 4px) 0 calc(var(--block-flow, 1) * 15px); }
 .theme-mini-columns { display: grid; grid-template-columns: 1.3fr 1fr; gap: 9px; }
 :where(.theme-mini-columns > div) { display: grid; gap: 10px; padding: 12px; background: #fff; border: 1px solid #dce3ec; border-radius: 7px; }
 :where(.theme-mini-columns span) { display: block; width: 100%; height: 12px; background: #eaf0fd; border-radius: 3px; }
@@ -180,15 +180,15 @@
 :where(.theme-option--warm .theme-mini-columns > div:last-child) { background: #e8ece2; }
 :where(.theme-option--warm .theme-mini-columns span) { background: #dce6da; }
 .theme-option-caption { display: flex; align-items: flex-start; gap: 10px; padding: 18px; }
-:where(.theme-option-caption input) { margin-top: 5px; width: 16px; height: 16px; flex-shrink: 0; }
+:where(.theme-option-caption input) { margin-top: calc(var(--block-flow, 1) * 5px); width: 16px; height: 16px; flex-shrink: 0; }
 :where(.theme-option-caption > div) { flex: 1; min-width: 0; }
 :where(.theme-option-caption strong) { font-size: 1rem; font-weight: 650; }
-:where(.theme-option-caption p) { color: hsl(var(--muted-foreground)); font-size: 14px; margin-top: 5px; line-height: 1.6; }
-:where(.theme-option-caption svg) { margin-top: 3px; flex-shrink: 0; }
+:where(.theme-option-caption p) { color: hsl(var(--muted-foreground)); font-size: 14px; margin-top: calc(var(--block-flow, 1) * 5px); line-height: 1.6; }
+:where(.theme-option-caption svg) { margin-top: calc(var(--block-flow, 1) * 3px); flex-shrink: 0; }
 .theme-save-row { display: flex; align-items: center; gap: 17px; flex-wrap: wrap; }
 :where(.theme-save-row p) { font-size: 14px; color: hsl(var(--muted-foreground)); }
-.property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: 25px; }
-.list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+.property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: calc(var(--block-flow, 1) * 25px); }
+.list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: calc(var(--block-flow, 1) * 20px); }
 :where(.list-search label) { flex: 1; min-width: min(100%,200px); }
 .list-back-link { display: inline-flex; align-items: center; min-height: 44px; }
 .list-search :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .list-search .ui-select { width: 100%; }
@@ -196,11 +196,11 @@
 .property-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .property-cards { display: none; }
 .property-card { background: hsl(var(--card)); padding: 23px; border: 1px solid hsl(var(--ui-border)); border-radius: 0; min-width: 0; }
-:where(.property-card h2) { font-size: 1.05rem; line-height: 1.5; margin: 13px 0 8px; overflow-wrap: anywhere; }
+:where(.property-card h2) { font-size: 1.05rem; line-height: 1.5; margin: calc(var(--block-flow, 1) * 13px) 0 calc(var(--block-flow, 1) * 8px); overflow-wrap: anywhere; }
 .property-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 :where(.property-card-heading svg) { color: hsl(var(--primary)); width: 26px; height: 26px; stroke-width: 1.5; }
 .property-card-address { color: hsl(var(--muted-foreground)); font-size: 14px; overflow-wrap: anywhere; }
-:where(.property-card dl) { display: grid; grid-template-columns: 1fr; gap: 4px; border-top: 1px solid hsl(var(--ui-border)); padding-top: 15px; margin: 18px 0; font-size: 14px; }
+:where(.property-card dl) { display: grid; grid-template-columns: 1fr; gap: 4px; border-top: 1px solid hsl(var(--ui-border)); padding-top: 15px; margin: calc(var(--block-flow, 1) * 18px) 0; font-size: 14px; }
 :where(.property-card dt) { color: hsl(var(--muted-foreground)); }
 :where(.property-card dd) { margin: 0; }
 .property-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -274,7 +274,7 @@ h1 {
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -.025em;
-  margin: 0 0 1.25rem;
+  margin: 0 0 calc(var(--block-flow, 1) * 1.25rem);
 }
 @media (max-width: 899.98px) {
   h1 { font-size: 1.85rem; }
@@ -283,7 +283,7 @@ h1 {
 h2 {
   font-size: 1.35rem;
   font-weight: 600;
-  margin: 0 0 0.75rem;
+  margin: 0 0 calc(var(--block-flow, 1) * 0.75rem);
 }
 
 code {
@@ -518,11 +518,11 @@ label, legend, .search-choice :is(label, legend) {
 legend { margin-bottom: 8px; }
 
 :where(li:has(> a) + li:has(> a), p:has(a) + details) {
-  margin-block-start: 8px;
+  margin-block-start: calc(var(--block-flow, 1) * 8px);
 }
 
 main details:where([open]) > * + * {
-  margin-block-start: 8px;
+  margin-block-start: calc(var(--block-flow, 1) * 8px);
 
   &:where(code) { display: block; }
 }
@@ -540,8 +540,11 @@ main details:where([open]) > * + * {
 /* Sibling margins belong to block flow. A flex or grid container spaces its children with `gap`, and a margin
    on top of that adds to the gap. `--block-flow` is 1 on the child of every parent that is not listed below and
    0 elsewhere (it does not inherit), so a rule that spaces siblings by margin multiplies by it and adds nothing
-   inside a container. The list names every rule of the stylesheets that sets `display: flex` or `grid`; Tailwind
-   and inline display utilities are caught by their names. `src/lib/blockFlow.test.ts` fails when one is missing. */
+   inside a container. The list names every rule of the stylesheets that sets `display: flex` or `grid`, the
+   Tailwind display classes and inline `display` styles; a responsive utility follows in its own media query.
+   Only class and tag selectors may stand in the list: an attribute test on `class` (`[class*="flex"]`,
+   `:not([class])`) makes every class change restyle the whole subtree. `src/lib/blockFlow.test.ts` fails when
+   an entry is missing and when a stylesheet margin bypasses `--block-flow`. */
 @property --block-flow {
   syntax: "<number>";
   inherits: false;
@@ -599,7 +602,7 @@ main details:where([open]) > * + * {
   .actions,
   .form-actions,
   .btn,
-  button:not([class]),
+  button,
   label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)),
   form,
   fieldset,
@@ -708,12 +711,31 @@ main details:where([open]) > * + * {
   .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link,
   .weg-settlement-journey .weg-paid-owner,
   .weg-settlement-journey .weg-owner-balance dl > div,
-  [class*="flex"], [class*="grid"], [style*="flex"], [style*="grid"]
+  .flex, .inline-flex, .grid, .inline-grid,
+  [style*="display: flex"], [style*="display: inline-flex"], [style*="display: grid"], [style*="display: inline-grid"]
 )) > *) {
   --block-flow: 1;
 }
+/* A responsive display utility makes a container from its breakpoint on and is plain block flow below it, so each
+   one zeroes its children only inside its own media query (after the gate, which would give them 1). The screens
+   are Tailwind's; a `min-[Npx]:` variant needs a rule of its own, which blockFlow.test.ts demands. */
+@media (min-width: 640px) {
+  :where(:is(.sm\:flex, .sm\:inline-flex, .sm\:grid, .sm\:inline-grid) > *) { --block-flow: 0; }
+}
+@media (min-width: 768px) {
+  :where(:is(.md\:flex, .md\:inline-flex, .md\:grid, .md\:inline-grid) > *) { --block-flow: 0; }
+}
+@media (min-width: 1024px) {
+  :where(:is(.lg\:flex, .lg\:inline-flex, .lg\:grid, .lg\:inline-grid) > *) { --block-flow: 0; }
+}
+@media (min-width: 1280px) {
+  :where(:is(.xl\:flex, .xl\:inline-flex, .xl\:grid, .xl\:inline-grid) > *) { --block-flow: 0; }
+}
+@media (min-width: 1536px) {
+  :where(:is(.\32xl\:flex, .\32xl\:inline-flex, .\32xl\:grid, .\32xl\:inline-grid) > *) { --block-flow: 0; }
+}
 :where(* + .actions),
-:where(:is(h1,h2,h3,h4,p,label,.ui-file-field) + :is(.ui-file-field, label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
+:where(:is(h1,h2,h3,h4,p,label,.ui-file-field,.form-grid) + :is(.ui-file-field, label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
 :where(p:has(a) + .list-back-link, p:has(a) + div > .list-back-link:first-child) {
   margin-block-start: calc(var(--block-flow, 1) * var(--form-row-gap));
 }
@@ -997,7 +1019,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 :where(.declaration-import-heading h1) {
-  margin-bottom: 0.35rem;
+  margin-bottom: calc(var(--block-flow, 1) * 0.35rem);
 }
 
 .declaration-import-live {
@@ -1011,7 +1033,7 @@ label.select-caption-stack, label.select-caption-row,
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.5rem;
   list-style: none;
-  margin: 1rem 0 1.25rem;
+  margin: calc(var(--block-flow, 1) * 1rem) 0 calc(var(--block-flow, 1) * 1.25rem);
   padding: 0;
   counter-reset: declaration-step;
 }
@@ -1030,7 +1052,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .declaration-import-section {
-  margin-bottom: 1rem;
+  margin-bottom: calc(var(--block-flow, 1) * 1rem);
 }
 
 :where(.declaration-import-section fieldset) {
@@ -1046,7 +1068,9 @@ label.select-caption-stack, label.select-caption-row,
 }
 .declaration-import-section :is(legend, label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row, .ui-file-field > label) {
   display: block;
-  margin-bottom: 8px;
+}
+.declaration-import-section :is(label):not(.select-caption-grid > label, .select-caption-stack, .select-caption-row, .ui-file-field > label) {
+  margin-bottom: calc(var(--block-flow, 1) * 8px);
 }
 
 .declaration-import-section :is(input, :where(.ui-select-trigger, .ui-select-carrier)) {
@@ -1060,7 +1084,7 @@ label.select-caption-stack, label.select-caption-row,
 .declaration-document-list {
   display: grid;
   gap: 0.75rem;
-  margin: 1rem 0;
+  margin: calc(var(--block-flow, 1) * 1rem) 0;
 }
 
 .declaration-document-item {
@@ -1081,7 +1105,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .declaration-document-actions {
-  margin-top: 0.25rem;
+  margin-top: calc(var(--block-flow, 1) * 0.25rem);
 }
 
 /* --- Teilungserklärung review --- */
@@ -1105,12 +1129,12 @@ label.select-caption-stack, label.select-caption-row,
 :where(.declaration-candidate h3),
 :where(.declaration-candidate h4),
 :where(.declaration-evidence h4) {
-  margin-bottom: 0.35rem;
+  margin-bottom: calc(var(--block-flow, 1) * 0.35rem);
 }
 
 .declaration-review-group,
 .declaration-approval-panel {
-  margin-bottom: 1rem;
+  margin-bottom: calc(var(--block-flow, 1) * 1rem);
 }
 
 .declaration-candidate-list {
@@ -1135,7 +1159,6 @@ label.select-caption-stack, label.select-caption-row,
   margin: 0;
 }
 
-.declaration-decision-actions { margin-top: 8px; }
 .declaration-bulk-select,
 .declaration-decision-actions {
   display: flex;
@@ -1152,7 +1175,7 @@ label.select-caption-stack, label.select-caption-row,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
-  margin: 0.75rem 0;
+  margin: calc(var(--block-flow, 1) * 0.75rem) 0;
 }
 
 :where(.declaration-value-grid section),
@@ -1172,14 +1195,14 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .declaration-issues {
-  margin: 0.75rem 0;
+  margin: calc(var(--block-flow, 1) * 0.75rem) 0;
   padding-left: 1.25rem;
 }
 
 .declaration-rule-details {
   display: grid;
   gap: 0.45rem;
-  margin: 0.75rem 0;
+  margin: calc(var(--block-flow, 1) * 0.75rem) 0;
 }
 
 :where(.declaration-rule-details div) {
@@ -1197,7 +1220,7 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .declaration-evidence {
-  margin: 0.75rem 0;
+  margin: calc(var(--block-flow, 1) * 0.75rem) 0;
 }
 
 .declaration-evidence-list {
@@ -1212,13 +1235,12 @@ label.select-caption-stack, label.select-caption-row,
   border: 1px solid hsl(var(--ui-border));
   border-radius: 0;
   height: 420px;
-  margin-top: 0.75rem;
+  margin-top: calc(var(--block-flow, 1) * 0.75rem);
   width: 100%;
 }
 
 .candidate-decision {
-  row-gap: 0;
-  margin: 0.75rem 0 0;
+  margin: calc(var(--block-flow, 1) * 0.75rem) 0 0;
 }
 
 :where(.candidate-decision legend) {
@@ -1226,8 +1248,7 @@ label.select-caption-stack, label.select-caption-row,
   padding: 0 0.25rem;
 }
 
-.candidate-decision > .empty-hint { margin-top: 16px; }
-:where(.declaration-evidence-list .actions) { margin-block: 8px; }
+:where(.declaration-evidence-list .actions) { margin-block: calc(var(--block-flow, 1) * 8px); }
 
 :where(.candidate-decision label),
 :where(.candidate-decision textarea) {
@@ -1238,7 +1259,6 @@ label.select-caption-stack, label.select-caption-row,
 :where(.candidate-decision label) {
   font-size: 14px;
   font-weight: 500;
-  margin: 16px 0 6px;
 }
 
 :where(.candidate-decision textarea) {
@@ -1281,7 +1301,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
-  margin-block: 1rem;
+  margin-block: calc(var(--block-flow, 1) * 1rem);
   padding: 0;
   border: 0;
 }
@@ -1302,7 +1322,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .declaration-approval-summary {
   display: grid;
   gap: 8px;
-  margin-top: 16px;
+  margin-top: calc(var(--block-flow, 1) * 16px);
 }
 
 :where(.declaration-approval-summary div) {
@@ -1397,7 +1417,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   gap: 0.75rem;
 }
 
-:where(.knowledge-topic > h3) { margin: 0.4rem 0 0; }
+:where(.knowledge-topic > h3) { margin: calc(var(--block-flow, 1) * 0.4rem) 0 0; }
 
 .knowledge-rule {
   display: grid;
@@ -1415,7 +1435,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   display: grid;
   gap: 0.45rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0.8rem 0;
+  margin: calc(var(--block-flow, 1) * 0.8rem) 0;
 }
 
 :where(.knowledge-rule-details div) { display: grid; gap: 0.15rem; }
@@ -1516,7 +1536,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 /* Frozen identifiers and long German titles must remain readable on phones. */
 .settlement-detail { min-width: 0; overflow-wrap: anywhere; }
 .settlement-detail .info-table { table-layout: fixed; }
-.weg-owner-balance { min-width: 0; margin-bottom: 1.5rem; }
+.weg-owner-balance { min-width: 0; margin-bottom: calc(var(--block-flow, 1) * 1.5rem); }
 :where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; padding: 0.65rem 0; border-bottom: 1px solid hsl(var(--ui-border)); }
 :where(.weg-owner-balance dt) { flex: 1 1 14rem; }
 :where(.weg-owner-balance dd) { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1549,7 +1569,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .paged-list :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .paged-list .ui-select { max-width: 100%; }
 
 /* Reviewed accounting-scope setup uses the same controls as master-data forms. */
-.scope-setup .card { margin-block: 1rem; }
+.scope-setup .card { margin-block: calc(var(--block-flow, 1) * 1rem); }
 .scope-setup .form-grid { padding: 0; margin-top: calc(var(--block-flow, 1) * 1rem); }
 .scope-setup .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]) { width: 100%; }
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
@@ -1557,7 +1577,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .scope-setup .scope-capabilities { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; }
 
 .source-admission-review .review-decision,
-.source-admission-review .review-reason { margin-block: 1rem; }
+.source-admission-review .review-reason { margin-block: calc(var(--block-flow, 1) * 1rem); }
 :where(.source-admission-review textarea),
 .source-admission-review :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) {
   min-width: 0;
@@ -1589,7 +1609,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .second-factor-settings { max-width: 899.98px; }
 .second-factor-enrolment { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
 .second-factor-secret { font-size: 15px; letter-spacing: .08em; word-break: break-all; }
-.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; padding-left: 20px; margin: 12px 0 18px; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; padding-left: 20px; margin: calc(var(--block-flow, 1) * 12px) 0 calc(var(--block-flow, 1) * 18px); }
 :where(.recovery-codes code) { font-size: 14px; letter-spacing: .06em; }
 @media (max-width: 560px) {
   .recovery-codes { grid-template-columns: minmax(0, 1fr); }

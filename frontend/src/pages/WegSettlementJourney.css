@@ -5,18 +5,18 @@
 .weg-settlement-journey :is(.weg-user-text, .data-table td, .info-table td, p, li, label) { min-width: 0; }
 .weg-settlement-journey :is(.data-table .whitespace-nowrap, .weg-money, .weg-owner-balance dd) { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .weg-review { display: grid; min-width: 0; gap: 16px; }
-.weg-review, .weg-settlement-journey [aria-label="Finanzvorgang korrigieren"] { margin-bottom: 1rem; }
-.weg-settlement-journey [aria-label="Datengrundlage bestätigen"] { margin-block: 1rem; }
+.weg-review, .weg-settlement-journey [aria-label="Finanzvorgang korrigieren"] { margin-bottom: calc(var(--block-flow, 1) * 1rem); }
+.weg-settlement-journey [aria-label="Datengrundlage bestätigen"] { margin-block: calc(var(--block-flow, 1) * 1rem); }
 .weg-review > * { min-width: 0; }
 .weg-review .weg-unit-list { display: grid; align-content: start; gap: 8px; }
 .weg-unit-list .btn { justify-content: flex-start; text-align: left; min-width: 0; }
-.weg-unit-list .weg-user-text { margin-bottom: 6px; overflow-wrap: anywhere; }
-.weg-settlement-journey .weg-paid-owner { margin-block-end: 8px; }
+.weg-unit-list .weg-user-text { margin-bottom: calc(var(--block-flow, 1) * 6px); overflow-wrap: anywhere; }
+.weg-settlement-journey .weg-paid-owner { margin-block-end: calc(var(--block-flow, 1) * 8px); }
 .weg-settlement-journey .weg-unit-list .btn[aria-pressed="true"] { background: hsl(var(--accent)); border-color: hsl(var(--ring)); }
-.weg-review-heading { margin-block: 8px 12px; }
+.weg-review-heading { margin-block: calc(var(--block-flow, 1) * 8px) calc(var(--block-flow, 1) * 12px); }
 .weg-owner-balance dl { margin: 0; }
 .weg-owner-balance dd { max-width: 100%; }
-.weg-settlement-journey .weg-cost-evidence :is(button,h4) { margin-block: 8px; }
+.weg-settlement-journey .weg-cost-evidence :is(button,h4) { margin-block: calc(var(--block-flow, 1) * 8px); }
 .weg-settlement-journey :is(h1,h4)[tabindex="-1"]:focus { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
 .weg-settlement-journey .reserve-ledger-table td { min-width: 0; }
 .weg-settlement-journey .financial-source-row { flex-wrap: wrap; }
@@ -43,12 +43,12 @@
 }
 .weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
 .weg-settlement-journey h1 .weg-status { font-size: 14px; vertical-align: middle; }
-.weg-settlement-journey .weg-resolution .select-caption-stack { margin-block-end: 16px; }
+.weg-settlement-journey .weg-resolution .select-caption-stack { margin-block-end: calc(var(--block-flow, 1) * 16px); }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error) { scroll-margin-block: 8px; }
 .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
 @media (max-width: 899.98px) {
-  .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-block: .75rem; }
+  .weg-settlement-journey .weg-paid-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-block: calc(var(--block-flow, 1) * .75rem); }
   .weg-settlement-journey .weg-owner-balance dt { min-width: 0; }
   .weg-settlement-journey .weg-paid-owner :is(input, :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; }
   .weg-settlement-journey .weg-owner-balance dl > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
