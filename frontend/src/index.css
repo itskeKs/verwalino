@@ -1338,11 +1338,18 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .weg-page :is(.grid, .actions) > * { min-width: 0; }
 .weg-page > .actions, .weg-page .form-actions,
 .weg-page :is(.grid, .actions) > :is(.actions, .form-grid, label, p, fieldset) { margin-block: 0; }
-.weg-page .planned-cost-category { width: 100%; min-width: 0; }
+.weg-page :is(.planned-cost-category, .planned-cost-amount) { width: 100%; min-width: 0; max-width: none; }
 .weg-page :is(.actions, .form-actions) { align-items: stretch; }
+/* A free item of the asset report (label, amount, remove) is an .actions row: its fields fill the line below 900 px
+   like its button, and from 900 px the label takes the rest of the line beside a fixed amount. */
+.weg-item-label { flex: 1 1 12rem; min-width: 0; }
+.weg-item-amount { flex: 1 1 12rem; min-width: 0; }
+@media (min-width: 900px) { .weg-item-amount { flex: 0 0 12rem; } }
 .weg-page :is(.actions, .form-actions) > .btn { white-space: normal; }
-:where(.weg-page .actions > h1) { overflow-wrap: anywhere; }
-.weg-owner-balance { min-width: 0; }
+.weg-owner-balance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.weg-owner-balance > :is(h4, p, dl, ul) { margin: 0; }
+.weg-amount--owed { color: hsl(var(--destructive)); }
+.weg-amount--credit { color: hsl(var(--success-foreground)); }
 :where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid hsl(var(--ui-border)); }
 :where(.weg-owner-balance dt) { flex: 1 1 14rem; }
 :where(.weg-owner-balance dd) { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }

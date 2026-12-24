@@ -1,6 +1,6 @@
 import { DataTable } from "./ui/table";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
-import { categoryLabel, apportionabilityLabel, wegDistributionLabel } from "../lib/domainLabels";
+import { categoryLabel, apportionabilityLabel, distributionLabel } from "../lib/domainLabels";
 import { Select } from "./ui/select";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -169,7 +169,7 @@ export function PreviousPlan({ properties }: { properties: PropertyChoice[] }) {
         <p>{current.data.footnote}</p>
         <fieldset disabled={busy || uncertain} style={{ border: 0, padding: 0 }}>
           <DataTable><thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Jahresbetrag (EUR)</th></tr></thead><tbody>{current.data.planned_costs.map((row, i) => <tr key={row.category_id}>
-            <td>{categoryLabel(row)}<div>{apportionabilityLabel(row.cost_group)}</div></td><td>{wegDistributionLabel(row.distribution_key)}</td>
+            <td>{categoryLabel(row)}<div>{apportionabilityLabel(row.cost_group)}</div></td><td>{distributionLabel(row.distribution_key)}</td>
             <td><input aria-label={`${row.label} – Jahresbetrag`} inputMode="decimal" value={amounts[i] ?? ""} onChange={e => { setConfirming(false); setAmounts(previous => previous.map((value, index) => index === i ? e.target.value : value)); }} /></td>
           </tr>)}</tbody></DataTable>
           <label>Rücklagenzuführung – Vorschlag<input inputMode="decimal" value={reserve} onChange={e => { setConfirming(false); setReserve(e.target.value); }} /></label>

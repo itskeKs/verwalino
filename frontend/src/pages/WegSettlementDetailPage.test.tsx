@@ -109,6 +109,20 @@ it("shows the German spelling of a stored owner-cost note and keeps the payment 
   expect(await screen.findByText("nicht umlagefähig (Eigentümerkosten) · Zahlung 100,00 € von 200,00 €")).toBeVisible();
 });
 
+it.each([["600.00", "weg-amount--owed"], ["-600.00", "weg-amount--credit"], ["0.00", null]])(
+  "gives the Abrechnungsspitze of %s the cue of its sign in the statement table", async (amount, tone) => {
+    install([{ ...draft(), lines: [frozenLine("seller", seller, "100.00"), { ...frozenLine("spitze", seller, amount), line_type: "ABRECHNUNGSSPITZE", label: "Abrechnungsspitze", note: null }] }]);
+    show();
+    const row = (await screen.findByRole("cell", { name: "Abrechnungsspitze" })).closest("tr")!;
+    const figure = row.querySelector('td[data-label="Betrag"] > span')!;
+    expect(figure).toHaveTextContent(/^-?600,00 €$|^0,00 €$/);
+    if (tone) expect(figure).toHaveClass(tone);
+    else expect(figure).not.toHaveAttribute("class");
+    // A cost line carries no sign cue, and the cue is a class of the design tokens, not a colour of the page.
+    expect(screen.getByText("100,00 €")).not.toHaveAttribute("class");
+    expect(figure).not.toHaveAttribute("style");
+  });
+
 it("shows the frozen Hausgeld balance separately from the Spitze, which is provisional without a linked resolution", async () => {
   const run = { ...draft(), status: "finalized" as const,
     lines: [frozenLine("seller", seller, "6400.00")],

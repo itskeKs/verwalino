@@ -106,6 +106,7 @@ it('confirms an empty draft deletion and returns to the report list', async () =
   render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /><Route path="/vermoegensberichte" element={<p>Berichtsliste</p>} /></Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
   expect(screen.getByRole("dialog")).toHaveTextContent("Diesen leeren Entwurf endgültig löschen?");
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Das Löschen kann nicht rückgängig gemacht werden.");
   await confirmInApp("Abbrechen");
 
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);

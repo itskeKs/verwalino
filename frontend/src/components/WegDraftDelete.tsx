@@ -35,7 +35,7 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
   async function remove() {
     if (!await confirm({
       title: question(run),
-      description: "",
+      description: "Das Löschen kann nicht rückgängig gemacht werden.",
       action: "Löschen bestätigen",
       destructive: true,
     })) return;

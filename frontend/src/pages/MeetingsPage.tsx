@@ -149,7 +149,7 @@ export function MeetingsPage() {
 
   return (
     <div className="weg-page grid gap-6">
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>Eigentümerversammlungen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Versammlung

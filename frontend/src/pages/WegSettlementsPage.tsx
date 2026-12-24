@@ -86,7 +86,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
 
   return (
     <div className="weg-page grid gap-6 weg-settlement-journey">
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>WEG-Jahresabrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>

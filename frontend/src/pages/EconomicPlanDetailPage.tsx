@@ -1,7 +1,7 @@
 import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
 import { Notice } from "../components/ui/notice";
-import { categoryLabel, wegDistributionLabel } from "../lib/domainLabels";
+import { categoryLabel, distributionLabel } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
@@ -346,9 +346,9 @@ export function EconomicPlanDetailPage() {
                         {categories.filter(c => c.code !== r.category_code || !r.category_id || c.id === r.category_id).map((c) => <option key={c.id} value={c.code}>{categoryLabel(c)}</option>)}
                       </Select>
                     </td>
-                    <td>{wegDistributionLabel(r.distribution_key)}</td>
+                    <td>{distributionLabel(r.distribution_key)}</td>
                     <td>
-                      <input aria-label={positionLabel(r)} type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
+                      <input aria-label={positionLabel(r)} className="planned-cost-amount" type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
                         aria-invalid={amountError?.field === positionLabel(r)}
                         aria-describedby={amountError?.field === positionLabel(r) ? "economic-plan-amount-error" : undefined}
                         onChange={(e) => { setAmountError(null); setRowAmount(idx, e.target.value); }} />
@@ -435,7 +435,7 @@ export function EconomicPlanDetailPage() {
                 {costLines.map((l) => (
                   <tr key={l.id}>
                     <td>{l.label}{l.note ? <div className="text-sm text-muted-foreground italic">{l.note}</div> : null}</td>
-                    <td>{wegDistributionLabel(l.distribution_key)}</td>
+                    <td>{distributionLabel(l.distribution_key)}</td>
                     <td className="numeric">{formatMoney(centsFromDecimal(l.planned_amount))}</td>
                   </tr>
                 ))}

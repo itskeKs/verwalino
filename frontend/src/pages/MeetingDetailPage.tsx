@@ -358,7 +358,7 @@ export function MeetingDetailPage() {
   async function handleDeleteTop(itemId: string) {
     const confirmed = await confirm({
       title: "TOP löschen?",
-      description: "",
+      description: "Beschlüsse zu diesem TOP bleiben erhalten und stehen danach unter „Beschluss (ohne TOP)“.",
       action: "Löschen bestätigen",
       destructive: true,
     });
@@ -419,7 +419,7 @@ export function MeetingDetailPage() {
   async function handleDeleteResolution(resId: string) {
     const confirmed = await confirm({
       title: "Beschluss löschen?",
-      description: "",
+      description: "Der Beschluss wird endgültig gelöscht. Ein Beschluss, der schon in der Beschluss-Sammlung steht, kann nicht gelöscht werden.",
       action: "Löschen bestätigen",
       destructive: true,
     });
@@ -492,7 +492,7 @@ export function MeetingDetailPage() {
         </ListBackLink>
       </p>
 
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>
           Versammlung {formatDate(meeting.meeting_date)}{" "}
           <span
@@ -564,7 +564,7 @@ export function MeetingDetailPage() {
 
       {/* Invitation text */}
       <div className="card grid gap-4">
-        <div className="actions justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2>Einladungstext</h2>
           {isPlanned && !editingInvitation && (
             <button
@@ -613,7 +613,7 @@ export function MeetingDetailPage() {
 
       {/* Protocol text */}
       <div className="card grid gap-4">
-        <div className="actions justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2>Protokoll (Niederschrift)</h2>
           {!editingProtocol && (
             <button
@@ -660,7 +660,7 @@ export function MeetingDetailPage() {
 
       {/* Agenda Items (TOPs) */}
       <div className="card grid gap-4">
-        <div className="actions justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2>Tagesordnungspunkte (TOPs)</h2>
           {isPlanned && (
             <button
@@ -759,7 +759,7 @@ export function MeetingDetailPage() {
                 ) : (
                   <div className="grid gap-4">
                     <div className="grid min-w-0 gap-2 break-words">
-                      <strong>TOP {item.item_number}:</strong> {item.title}
+                      <div className="min-w-0"><strong>TOP {item.item_number}:</strong> {item.title}</div>
                       {item.description && (
                         <div className="text-sm text-muted-foreground">
                           {item.description}

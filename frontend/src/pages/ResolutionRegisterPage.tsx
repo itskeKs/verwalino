@@ -150,7 +150,7 @@ export function ResolutionRegisterPage() {
 
   return (
     <div className="weg-page grid gap-6">
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>Beschluss-Sammlung</h1>
         {propertyFilter && entries.length > 0 && (
           <button className="btn btn--primary" onClick={handleDownloadPdf}>

@@ -157,9 +157,9 @@ export function AssetReportDetailPage() {
         <h3 className="text-base">{title} <span className="text-sm text-muted-foreground">(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
           <div className="actions" key={idx}>
-            <input type="text" placeholder="Bezeichnung" value={it.label}
+            <input className="weg-item-label" type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
-            <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} className="min-w-0"
+            <input className="weg-item-amount" type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, amount: e.target.value }; set(n); }} />
             <button className="btn btn--small" aria-label="Position entfernen" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
           </div>

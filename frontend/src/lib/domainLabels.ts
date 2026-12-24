@@ -19,12 +19,11 @@ export const runLabels: Record<string, string> = {
   VERMOEGENSBERICHT: "Vermögensbericht",
 };
 
-export function distributionLabel(value: string | null) {
-  return value ? DISTRIBUTION_KEY_LABELS[fromDbDistributionKey(value)] ?? "Unbekannter Schlüssel" : "—";
-}
+// Where a key is read, "MEA" is written out; the selects of the cost forms keep the abbreviation of DISTRIBUTION_KEY_LABELS.
+const DISTRIBUTION_NAMES: Record<string, string> = { ...DISTRIBUTION_KEY_LABELS, MEA: "Miteigentumsanteile" };
 
-export function wegDistributionLabel(value: string | null) {
-  return value === "MEA" ? "Miteigentumsanteile" : distributionLabel(value);
+export function distributionLabel(value: string | null) {
+  return value ? DISTRIBUTION_NAMES[fromDbDistributionKey(value)] ?? "Unbekannter Schlüssel" : "—";
 }
 
 // Categories are supplied by the organization, including custom labels.

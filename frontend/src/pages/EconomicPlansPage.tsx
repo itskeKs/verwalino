@@ -126,7 +126,7 @@ export function EconomicPlansPage() {
 
   return (
     <div className="weg-page grid gap-6">
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>Wirtschaftspläne</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>
           + Neuer Wirtschaftsplan

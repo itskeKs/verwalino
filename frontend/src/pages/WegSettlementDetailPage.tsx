@@ -1,6 +1,6 @@
 import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
-import { wegDistributionLabel } from "../lib/domainLabels";
+import { distributionLabel } from "../lib/domainLabels";
 import { Notice } from "../components/ui/notice";
 import { Select } from "../components/ui/select";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
@@ -87,6 +87,9 @@ function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined, 
     [selected ? `Zahlbetrag des Eigentümers (${Number(o.payment_amount) < 0 ? "Guthaben" : Number(o.payment_amount) > 0 ? "Zahlung" : "ausgeglichen"})` : "Zahlbetrag", o.payment_amount],
   ];
 }
+
+/** The cue of the Abrechnungsspitze: an amount the owner owes reads in the destructive token, a credit in the success token. */
+const spitzeTone = (amount: string) => Number(amount) > 0 ? "weg-amount--owed" : Number(amount) < 0 ? "weg-amount--credit" : undefined;
 
 const PAYMENT_TYPE_NAMES: Record<WegOwnerTakeBack["payment_type"], string> = {
   HAUSGELD_VORSCHUSS: "Hausgeld", RUECKLAGENANTEIL: "Rücklagenanteil", SONDERZAHLUNG: "Sonderumlage",
@@ -550,7 +553,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           <div className="card grid gap-4 weg-owner-statement" key={oid}>
             <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
-              <div key={o.owner_profile_id}>
+              <div className="grid gap-4" key={o.owner_profile_id}>
               {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für {context.owner} und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
               {o.units?.filter(u => selected?.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
@@ -612,10 +615,10 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                             "nicht umlagefähig (Eigentümerkosten)",
                           )}</div> : null}
                         </td>
-                        <td data-label="Schlüssel">{wegDistributionLabel(l.distribution_key)}</td>
+                        <td data-label="Schlüssel">{distributionLabel(l.distribution_key)}</td>
                         <td data-label="Gesamt" className="numeric">{l.total_amount != null ? formatMoney(centsFromDecimal(l.total_amount)) : "—"}</td>
                         <td data-label="Betrag" className="numeric">
-                          {formatMoney(centsFromDecimal(l.amount))}
+                          <span className={isSpitze ? spitzeTone(l.amount) : undefined}>{formatMoney(centsFromDecimal(l.amount))}</span>
                         </td>
                       </tr>
                     );

@@ -67,7 +67,7 @@ export function AssetReportsPage() {
 
   return (
     <div className="weg-page grid gap-6">
-      <div className="actions justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1>Vermögensberichte</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neuer Vermögensbericht</button>
       </div>

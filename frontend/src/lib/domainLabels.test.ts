@@ -16,6 +16,11 @@ it("reads business labels instead of wire values", () => {
     .toEqual(["Fläche", "Aktiv", "Wohnung", "Mietobjekt", "Manuell", "Betriebskostenabrechnung"]);
 });
 
+it("writes the key of the Miteigentumsanteile out wherever a key is read, from one function", () => {
+  expect(distributionLabel("MEA")).toBe("Miteigentumsanteile");
+  expect([distributionLabel("VERBRAUCH"), distributionLabel("EXTERNE_ABRECHNUNG"), distributionLabel(null)]).toEqual(["Verbrauch", "Extern", "—"]);
+});
+
 it("names unknown management, usage, origin and run values in German", () => {
   expect(managementLabel("NEW")).toBe("Unbekannte Verwaltungsart");
   expect(usageLabel("WOHNUNG")).toBe("Wohnung");

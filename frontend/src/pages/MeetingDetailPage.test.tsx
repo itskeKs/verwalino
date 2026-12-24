@@ -78,15 +78,16 @@ function stubMeeting(tops: number, resolutions: number, onDelete?: () => Respons
   }));
 }
 it.each([
-  [1, 0, "TOP löschen?"],
-  [0, 1, "Beschluss löschen?"],
-] as const)("asks before deleting meeting content (%i TOPs, %i resolutions)", async (tops, resolutions, question) => {
+  [1, 0, "TOP löschen?", "Beschlüsse zu diesem TOP bleiben erhalten und stehen danach unter „Beschluss (ohne TOP)“."],
+  [0, 1, "Beschluss löschen?", "Der Beschluss wird endgültig gelöscht. Ein Beschluss, der schon in der Beschluss-Sammlung steht, kann nicht gelöscht werden."],
+] as const)("asks before deleting meeting content (%i TOPs, %i resolutions) and says what follows", async (tops, resolutions, question, consequence) => {
   const remove = vi.fn(() => new Response(null, { status: 204 }));
   stubMeeting(tops, resolutions, remove);
   mount();
   const action = await screen.findByRole("button", { name: "Löschen" });
   fireEvent.click(action);
   expect(screen.getByRole("dialog")).toHaveAccessibleName(question);
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription(consequence);
   await confirmInApp("Abbrechen");
   expect(remove).not.toHaveBeenCalled();
   fireEvent.click(action);
@@ -140,4 +141,24 @@ it("shows the MEA votes of a resolution in German notation", async () => {
   mount();
   const line = await screen.findByText(/MEA Ja:/);
   expect(line.closest("div")).toHaveTextContent("MEA Ja: 600 | MEA Nein: 1.000,5 | MEA Enthaltung: 0");
+});
+
+it.each([
+  ["Begrüßung", "TOP 1: Begrüßung"],
+  ["Verwaltungsbeiratsentlastungsbeschlussfassungsvorbereitungsunterlagen", "TOP 1: Verwaltungsbeiratsentlastungsbeschlussfassungsvorbereitungsunterlagen"],
+])("writes „TOP n:“ and the title %j as one inline heading that wraps inside the card", async (title, heading) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda")) return json([{ ...top(1), title, description: "Beschreibung" }]);
+    if (url.endsWith("/resolutions")) return json([]);
+    return json(meeting);
+  }));
+  mount();
+  const number = await screen.findByText("TOP 1:");
+  // The title is a text of the same element as its number, not a second item of the grid that holds the description.
+  expect(number.parentElement).toHaveTextContent(heading);
+  expect(number.parentElement).not.toHaveClass("grid");
+  expect(number.parentElement).toHaveClass("min-w-0");
+  expect(number.parentElement!.parentElement).toHaveClass("grid");
+  expect(number.parentElement!.parentElement!.children[1]).toHaveTextContent("Beschreibung");
 });
