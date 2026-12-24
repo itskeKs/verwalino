@@ -91,6 +91,7 @@ async def test_failed_payment_save_never_sends_success(t13_seed, client_a_admin,
     assert await app_rw_session.scalar(text('SELECT id FROM payment WHERE id=:id'), {'id': created[0]}) is None
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["economic_plan", "weg", "asset_report"])
 async def test_weg_pdf_available_before_success_response(t13_seed, client_a_admin, kind):
@@ -370,6 +371,7 @@ async def _create_and_finalize_plan(client, property_id, mandate_id, reserve="60
     return plan_id
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_full_weg_journey(t13_seed, journey_client: AsyncClient, app_rw_session):
     client_a_admin = journey_client
@@ -539,6 +541,7 @@ async def test_full_weg_journey(t13_seed, journey_client: AsyncClient, app_rw_se
         assert resp.content.startswith(b"%PDF")
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_pdf_generation_only(t13_seed, journey_client: AsyncClient):
     client_a_admin = journey_client

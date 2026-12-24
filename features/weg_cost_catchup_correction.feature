@@ -5,6 +5,7 @@ Feature: A WEG year stays correctable after a later statement caught its payment
   payment a second time, so the statements in force charge the cost exactly once and never above its amount. Finalized
   statements keep their figures, their digest and their PDF.
 
+  @engine_m4_19
   Scenario: A correction of the year before the statement that caught the payment up charges nothing for it
     Given a WEG with one owner whose annual statements for 2023 and 2024 are finalized
     And the bank payment of 28 December 2023 for a Gartenpflege of 1200 euros is assigned afterwards
@@ -15,6 +16,7 @@ Feature: A WEG year stays correctable after a later statement caught its payment
     Then the finalized annual statements of 2023, 2024 and 2025 keep their digest, figures and PDF
     And the statements in force charge the Gartenpflege of 1200 euros once
 
+  @engine_m4_20
   Scenario: The later year recalculated while the correction of the earlier one is a draft still charges the payment
     Given a WEG with one owner whose annual statements for 2023 and 2024 are finalized
     And the bank payment of 28 December 2023 for a Gartenpflege of 1200 euros is assigned afterwards
@@ -23,6 +25,7 @@ Feature: A WEG year stays correctable after a later statement caught its payment
     When I correct the 2025 annual statement and calculate it
     Then it still charges the Gartenpflege of 1200 euros
 
+  @engine_m4_20
   Scenario: The later year corrected first keeps its payment, and the correction of the year before charges nothing for it
     Given a WEG with one owner whose annual statements for 2023 and 2024 are finalized
     And the bank payment of 28 December 2023 for a Gartenpflege of 1200 euros is assigned afterwards
@@ -33,6 +36,7 @@ Feature: A WEG year stays correctable after a later statement caught its payment
     When I finalize the correction of the 2024 annual statement
     Then the statements in force charge the Gartenpflege of 1200 euros once
 
+  @engine_m4_20
   Scenario: A line assigned after the later statement goes to its own year, and the line that statement caught up to none of the years before it
     Given a WEG with one owner whose annual statements for 2023 and 2024 are finalized
     And the bank payment of 1 May 2023 of 60 euros for a Gartenpflege of 200 euros is assigned afterwards

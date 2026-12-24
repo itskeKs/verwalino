@@ -41,6 +41,7 @@ async def _draft_of_2027(api, seed, clock, per_year):
     return await _draft_run(api, w, plans[2027], 2027)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_one_read_of_a_draft_reserve_ledger_costs_the_same_statements_with_two_hausgeld_payments_a_year_and_with_six(
         client_a_admin, seed_data, app_rw_session, clock):

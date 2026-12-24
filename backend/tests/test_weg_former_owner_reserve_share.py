@@ -39,6 +39,7 @@ from tests.test_weg_payment_transition import (
     AFTER, BEFORE, FINALIZED, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _storno,
     freeze_as_assigned_month_engine, has_payments_to_settle,
 )
+from tests.weg_statement import legacy_engine, statement_block
 
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
 SENTENCE_OF_A_PAYER_WITHOUT_UNIT = ('Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte '
@@ -534,17 +535,36 @@ def _correction_rows(ledger):
     return [(row['amount'], row['owner_profile_id'], row['reason']) for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
 
 
-def _kept(ledger, owner):
-    """What the reserve keeps of the owner's cash: his contribution rows of the period, the payments and their corrections."""
-    return sum((Decimal(row['amount']) for row in ledger['entries']
-                if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id') == owner), Decimal('0.00'))
+def _block_corrections(ledger):
+    return [(row['unit_id'], row['since'], row.get('owner_profile_id'), row['amount'], row['reason'])
+            for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
+
+
+def _owner_rows(ledger, w, owner):
+    """The rows of the owner's cash and the split rows of her group, which are keyed by block and not by owner."""
+    return [row for row in ledger['entries'] if row.get('owner_profile_id') == owner
+            or (row.get('unit_id') == w['unit'] and row.get('since') == '2020-01-01')]
+
+
+def _net_contributions(ledger):
+    """What the reserve keeps of all cash of the period: the contribution rows of every owner net (here only the seller pays)."""
+    return sum((Decimal(row['amount']) for row in ledger['entries'] if row['kind'] == 'CONTRIBUTION'), Decimal('0.00'))
+
+
+def _paid_of(statement, owner):
+    """The paid Hausgeld of the owner on a frozen statement of either engine."""
+    if statement.get('block_results'):
+        return Decimal(statement_block(statement, owner)['paid'])
+    return _frozen_paid(statement, owner)
 
 
 def _frozen_owner(run, owner):
     """The owner's result as the finalized payload froze it."""
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT snapshot_payload->'result'->'owners' FROM settlement_run WHERE id=%s", (run,))
-        return next(row for row in cursor.fetchone()[0] if row['owner_profile_id'] == owner)
+        rows = [row for row in cursor.fetchone()[0] or [] if row['owner_profile_id'] == owner]
+    assert len(rows) == 1, f"Expected one owner row for {owner} in the payload of {run}, got {len(rows)}: a block statement has none"
+    return rows[0]
 
 
 async def _issue_example(api, seed_data):
@@ -565,6 +585,7 @@ async def _issue_example(api, seed_data):
     return w, anna, bernd, payment, run_2025, run_2026
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_reserve_share_paid_by_the_seller_after_the_year_of_the_sale_is_credited_once_in_the_year_it_was_received(
         client_a_admin, seed_data):
@@ -577,12 +598,13 @@ async def test_a_reserve_share_paid_by_the_seller_after_the_year_of_the_sale_is_
     assert _figures(first, anna) == ('6000.00', '0.00', '6000.00')
     assert _figures(first, bernd) == ('6000.00', '0.00', '6000.00')
     assert _figures(second, anna) == ('0.00', '1000.00', '-1000.00')
-    assert second[anna]['ownership_periods'] == [] and second[anna]['payment_amount'] == '-1000.00'
+    assert second[anna]['period'] is None and second[anna]['payment_amount'] == '-1000.00'
     assert _has_no_cost_share(second, anna)
     assert _figures(second, bernd) == ('12000.00', '3000.00', '9000.00')
     assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) == Decimal('1000.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_reserve_ledger_shows_the_sellers_payment_and_its_correction_so_the_reserve_grows_by_none_of_it(
         client_a_admin, seed_data):
@@ -593,40 +615,51 @@ async def test_the_reserve_ledger_shows_the_sellers_payment_and_its_correction_s
     ledger_2026, ledger_2025 = await _ledger(api, run_2026), await _ledger(api, run_2025)
     # The payment in the year of its value date and the correction that takes it out again.
     assert _cash_rows(ledger_2026, payment) == [('CONTRIBUTION', '1000.00', anna)]
-    assert _correction_rows(ledger_2026) == [('-1000.00', anna, FORMER_OWNER_REASON)]
+    assert _block_corrections(ledger_2026) == [(w['unit'], '2020-01-01', None, '-1000.00', FORMER_OWNER_REASON)]
     assert (ledger_2026['contributions_total'], ledger_2026['closing_balance']) == ('0.00', '0.00')
     assert (ledger_2025['contributions_total'], _cash_rows(ledger_2025, payment)) == ('0.00', [])
     # What the statements credit Anna and what the reserve keeps of her cash is the one payment of the bank, once.
-    assert credited + _kept(ledger_2025, anna) + _kept(ledger_2026, anna) == Decimal('1000.00')
+    assert credited + sum(Decimal(book['contributions_total']) for book in (ledger_2025, ledger_2026)) == Decimal('1000.00')
     # The asset report of the period counts it once, too: its ledger is the same computation.
     report = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     assert report.status_code == 201, report.text
     ledger_report = await _ledger(api, report.json()['id'])
     assert (ledger_report['contributions_total'], ledger_report['closing_balance']) == ('0.00', '0.00')
-    assert _correction_rows(ledger_report) == _correction_rows(ledger_2026)
+    assert _block_corrections(ledger_report) == _block_corrections(ledger_2026)
 
 
+ENGINES = [pytest.param('owner-walk', marks=pytest.mark.engine_m4_19), pytest.param('blocks', marks=pytest.mark.engine_m4_20)]
+
+
+@pytest.mark.parametrize('engine', ENGINES)
 @pytest.mark.asyncio
 async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribution_line_and_no_notice_and_says_why(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, engine):
     from tests.test_reserve_ledger import pdf_text
 
+    # The PDF of a statement of m4.19.0 says why the cap does not apply to her; a block statement has no PDF yet (409, part F).
     api = client_a_admin
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.19.0'
-    owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
+    blocks = engine == 'blocks'
+    assert finalized['engine_version'] == ('m4.20.0' if blocks else 'm4.19.0')
+    owners = ({anna: statement_block(finalized, anna), bernd: statement_block(finalized, bernd)} if blocks
+              else {row['owner_profile_id']: row for row in finalized['owner_results']})
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')
     # The reserve development shows no contribution of 2026, she has no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“, and
     # the frozen result carries no notice about the owner assignment for her.
     reserve = [(line['addressee_owner_profile_id'], line['amount']) for line in finalized['lines']
                if line['line_type'] == 'RESERVE_CONTRIBUTION']
     assert reserve == [(None, '0.00')]
-    assert 'reserve_notice' not in _frozen_owner(run_2026, anna)
+    assert not (owners[anna].get('reserve_notice') if blocks else _frozen_owner(run_2026, anna).get('reserve_notice'))
     frozen_ledger = await _ledger(api, run_2026)
-    assert (frozen_ledger['frozen'], frozen_ledger['contributions_total'], _correction_rows(frozen_ledger)) == (
-        True, '0.00', [('-1000.00', anna, FORMER_OWNER_REASON)])
+    corrections = ([(w['unit'], '2020-01-01', None, '-1000.00', FORMER_OWNER_REASON)] if blocks
+                   else [('-1000.00', anna, FORMER_OWNER_REASON)])
+    assert (frozen_ledger['frozen'], frozen_ledger['contributions_total'],
+            _block_corrections(frozen_ledger) if blocks else _correction_rows(frozen_ledger)) == (True, '0.00', corrections)
+    if blocks:
+        return
     text = pdf_text((await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content)
     assert ('Hausgeld-Soll laut Wirtschaftsplan 0,00 EUR\nHausgeld gezahlt 1.000,00 EUR\n'
             'Rückstand / Guthaben aus Hausgeld -1.000,00 EUR') in text[text.index('Anna Alt'):]
@@ -635,17 +668,21 @@ async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribut
     assert _squash(text).count(_squash(SENTENCE_OF_THE_COVER)) == 1
 
 
+@pytest.mark.parametrize('engine', ENGINES)
 @pytest.mark.asyncio
-async def test_a_booking_after_the_finalization_leaves_the_statement_of_the_seller_as_it_was(client_a_admin, seed_data):
-    # GoBD: payload, digest and PDF stay as they were.
+async def test_a_booking_after_the_finalization_leaves_the_statement_of_the_seller_as_it_was(client_a_admin, seed_data, engine):
+    # GoBD: payload, digest and PDF stay as they were (a block statement has no PDF yet).
     api = client_a_admin
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
-    pdf = (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content
+    blocks = engine == 'blocks'
+    pdf = None if blocks else (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content
     await _owner_payment(api, w, bernd, '400.00', HV, '2026-04-01', assigned=(2026, 4))
     reloaded = (await api.get(f'/api/weg-settlements/{run_2026}')).json()
-    assert reloaded['owner_results'] == finalized['owner_results'] and reloaded['snapshot_sha256'] == finalized['snapshot_sha256']
-    assert (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content == pdf
+    key = 'block_results' if blocks else 'owner_results'
+    assert finalized[key] and reloaded[key] == finalized[key] and reloaded['snapshot_sha256'] == finalized['snapshot_sha256']
+    if not blocks:
+        assert (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content == pdf
 
 
 # (payments of Anna, paid in 2025, paid in 2026, what the reserve ledgers of 2025 and of 2026 keep of her cash), by hand.
@@ -661,6 +698,7 @@ SELLER_CASES = {
 }
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(SELLER_CASES))
 async def test_the_statements_of_both_years_credit_a_sellers_reserve_shares_what_the_bank_received(
@@ -681,12 +719,13 @@ async def test_the_statements_of_both_years_credit_a_sellers_reserve_shares_what
     assert (ledger_2025['contributions_total'], ledger_2026['contributions_total']) == (kept_2025, kept_2026)
     # The bank statement: what the statements credit her and what the reserve keeps of her cash is what she paid, once.
     bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s in payments]), date(2025, 1, 1), date(2026, 12, 31))
-    assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) + _kept(ledger_2025, anna) + _kept(ledger_2026, anna) == bank
+    assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) + sum(Decimal(book['contributions_total']) for book in (ledger_2025, ledger_2026)) == bank
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
-async def test_a_reversed_reserve_share_of_a_seller_credits_nothing_and_puts_her_on_no_statement(client_a_admin, seed_data):
-    # 1.000,00 received on 10.01.2026 and reversed: the bank kept nothing, so no statement credits her, 2026 lists only the
+async def test_a_reversed_reserve_share_of_a_seller_leaves_a_zero_block_and_no_roster_entry(client_a_admin, seed_data):
+    # 1.000,00 received on 10.01.2026 and reversed: the bank kept nothing, so no statement credits her, the roster lists only the
     # buyer (nothing to settle), and the reserve ledger shows the payment and its Storno as zero.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
@@ -697,9 +736,11 @@ async def test_a_reversed_reserve_share_of_a_seller_credits_nothing_and_puts_her
     assert await _derived(api, run_2026) == {bernd: '0.00'}
     assert (await _ledger(api, run_2026))['contributions_total'] == '0.00'
     statement = await _compute_statement(api, run_2026)
-    assert list(statement) == [bernd] and _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
+    assert _figures(statement, w['anna']) == ('0.00', '0.00', '0.00')
+    assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_buyer_who_pays_a_reserve_share_before_his_first_year_is_credited_in_the_year_of_the_payment(
         client_a_admin, seed_data):
@@ -717,18 +758,19 @@ async def test_a_buyer_who_pays_a_reserve_share_before_his_first_year_is_credite
     first, second = await _compute_statement(api, run_2025), await _compute_statement(api, run_2026)
     assert _figures(first, anna) == ('12000.00', '0.00', '12000.00')
     assert _figures(first, bernd) == ('0.00', '1000.00', '-1000.00')
-    assert first[bernd]['ownership_periods'] == [] and _has_no_cost_share(first, bernd)
+    assert first[bernd]['period'] is None and _has_no_cost_share(first, bernd)
     assert _figures(second, bernd) == ('12000.00', '0.00', '12000.00')
     assert Decimal(first[bernd]['paid']) + Decimal(second[bernd]['paid']) == Decimal('1000.00')
     # His payment is a contribution of 2025 that the 2025 statement credits to him: the ledger takes it out, so the reserve
     # keeps none of the 1.000,00 and 2026 has nothing of it.
     ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
-    assert _correction_rows(ledger_2025) == [('-1000.00', bernd, FORMER_OWNER_REASON)]
+    assert _block_corrections(ledger_2025) == [(w['unit'], '2026-01-01', None, '-1000.00', FORMER_OWNER_REASON)]
     assert (ledger_2025['contributions_total'], ledger_2026['contributions_total']) == ('0.00', '0.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
-async def test_each_former_co_owner_is_credited_the_reserve_share_that_owner_paid_and_the_buyer_is_unchanged(
+async def test_former_co_owners_receive_one_joint_reserve_credit_and_the_buyer_is_unchanged(
         client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, co_owner=True)
@@ -740,15 +782,16 @@ async def test_each_former_co_owner_is_credited_the_reserve_share_that_owner_pai
     assert await _derived(api, run_2025) == {anna: '0.00', carla: '0.00', bernd: '0.00'}
     assert await _derived(api, run_2026) == {anna: '400.00', carla: '600.00', bernd: '0.00'}
     statement = await _compute_statement(api, run_2026)
-    assert _figures(statement, anna) == ('0.00', '400.00', '-400.00')
-    assert _figures(statement, carla) == ('0.00', '600.00', '-600.00')
+    assert statement[anna] is statement[carla]
+    assert _figures(statement, anna) == ('0.00', '1000.00', '-1000.00')
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
-    # Each payer's own credit leaves the reserve: two corrections, the reserve keeps nothing of the 1.000,00.
+    # The two credits leave the reserve in one correction for the former group.
     ledger = await _ledger(api, run_2026)
-    assert sorted(row[:2] for row in _correction_rows(ledger)) == sorted([('-400.00', anna), ('-600.00', carla)])
+    assert _block_corrections(ledger) == [(w['unit'], '2020-01-01', None, '-1000.00', FORMER_OWNER_REASON)]
     assert ledger['contributions_total'] == '0.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_buyer_who_holds_the_unit_keeps_the_cap_while_the_seller_is_credited_in_full(client_a_admin, seed_data):
     # In 2026 Bernd owes 12.000,00 and pays 12.000,00 of Hausgeld and 1.000,00 of reserve share on 05.03.2026: the Soll is
@@ -769,10 +812,11 @@ async def test_the_buyer_who_holds_the_unit_keeps_the_cap_while_the_seller_is_cr
     # The bank received 14.000,00: 13.000,00 are credited (12.000,00 to Bernd, 1.000,00 to Anna); Bernd's reserve share is
     # above the cover and stays in the reserve, Anna's leaves it with her credit: the reserve keeps 1.000,00.
     ledger = await _ledger(api, run_2026)
-    assert [(amount, owner) for amount, owner, _ in _correction_rows(ledger)] == [('-1000.00', anna)]
+    assert _block_corrections(ledger) == [(w['unit'], '2020-01-01', None, '-1000.00', FORMER_OWNER_REASON)]
     assert ledger['contributions_total'] == '1000.00'
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_an_owner_who_holds_the_unit_without_a_dated_soll_still_gets_no_reserve_credit(client_a_admin, seed_data):
     # Bernd buys on 20.12.2025, after the last due date of the plan: he holds the unit on the key date and owes no installment
@@ -787,12 +831,13 @@ async def test_an_owner_who_holds_the_unit_without_a_dated_soll_still_gets_no_re
     assert await _roster(api, run_2025) == sorted([anna, bernd])
     assert await _derived(api, run_2025) == {anna: '0.00', bernd: '0.00'}
     statement = await _compute_statement(api, run_2025)
-    assert statement[bernd]['plan_soll'] == '0.00' and statement[bernd]['ownership_periods'] != []
+    assert statement[bernd]['plan_soll'] == '0.00' and statement[bernd]['period'] is not None
     # Nothing is credited to him, so the reserve keeps his 500,00 and the ledger corrects nothing.
     ledger = await _ledger(api, run_2025)
     assert (_correction_rows(ledger), ledger['contributions_total']) == ([], '500.00')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_credited_reserve_share_is_credited_by_no_other_statement_and_by_every_copy_of_its_year_once(
         client_a_admin, seed_data):
@@ -814,12 +859,14 @@ async def test_a_credited_reserve_share_is_credited_by_no_other_statement_and_by
     assert correction.status_code == 201, correction.text
     assert await _derived(api, correction.json()['id']) == expected
     frozen = (await api.get(f'/api/weg-settlements/{run_a}')).json()
-    assert (frozen['owner_results'], frozen['snapshot_sha256']) == (finalized['owner_results'], finalized['snapshot_sha256'])
+    assert finalized['block_results'] and (frozen['block_results'], frozen['snapshot_sha256']) == (
+        finalized['block_results'], finalized['snapshot_sha256'])
     run_2027 = await _next_statement_run(api, w, year=2027)
     assert await _roster(api, run_2027) == [bernd]
     assert await _derived(api, run_2027) == {bernd: '0.00'}
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_former_owners_reserve_share_stays_with_its_own_property_and_organization(
         client_a_admin, client_b_admin, seed_data):
@@ -863,6 +910,7 @@ TRANSITION_CASES = {
 }
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(TRANSITION_CASES))
 async def test_the_statement_after_a_year_counted_by_the_assigned_month_credits_a_sellers_reserve_share_once(
@@ -882,13 +930,14 @@ async def test_the_statement_after_a_year_counted_by_the_assigned_month_credits_
     frozen = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
     assert frozen == Decimal(credited)
     # The reserve ledger is read, not assumed: it keeps what 2026 does not credit of her reserve share.
-    kept = _kept(await _ledger(api, run_2026), anna)
+    kept = _net_contributions(await _ledger(api, run_2026))
     assert kept == Decimal(in_the_reserve)
     if adds_up:
         bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s, _ in payments]), date(2025, 1, 1), date(2026, 12, 31))
         assert frozen + Decimal(paid_2026 or '0.00') + kept == bank
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_hausgeld_refund_and_a_reserve_share_of_a_seller_in_the_year_after_the_sale_are_credited_together(
         client_a_admin, seed_data):
@@ -906,10 +955,12 @@ async def test_a_hausgeld_refund_and_a_reserve_share_of_a_seller_in_the_year_aft
     run = await _draft_run(api, w, w['plan'], 2025)
     assert await _derived(api, run) == {anna: '400.00', bernd: '0.00'}
     ledger = await _ledger(api, run)
-    assert _correction_rows(ledger) == [('-500.00', anna, FORMER_OWNER_REASON)]
-    assert (ledger['contributions_total'], _kept(ledger, anna)) == ('0.00', Decimal('0.00'))
+    # Her group's block (the unit since 01.01.2020) is credited the 400,00 and her 500,00 leave the reserve by the block's row.
+    assert _block_corrections(ledger) == [(w['unit'], '2020-01-01', None, '-500.00', FORMER_OWNER_REASON)]
+    assert (ledger['contributions_total'], _net_contributions(ledger)) == ('0.00', Decimal('0.00'))
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(AFTER_THE_FINALIZATION))
 async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that_the_statement_of_that_year_credits(
@@ -938,33 +989,34 @@ async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that
         correction = await api.post(f'/api/settlements/{run_2025}/correction')
         assert correction.status_code == 201, correction.text
         corrected = await _finalize_statement(api, correction.json()['id'])
-        assert _frozen_paid(corrected, anna) == Decimal(paid)
+        assert _paid_of(corrected, anna) == Decimal(paid)
         assert (await _ledger(api, corrected['id']))['closing_balance'] == '1000.00'
         run_2025 = corrected['id']
     assert await _derived(api, run_2026) == {anna: credited, bernd: '0.00'}
     statement = await _compute_statement(api, run_2026)
     assert _figures(statement, anna) == ('0.00', credited, f'-{credited}')
     assert _has_no_cost_share(statement, anna)
-    frozen = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
+    frozen = _paid_of((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
     assert frozen == Decimal(paid)
     ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
     assert (ledger_2025['closing_balance'], ledger_2026['opening_balance']) == (opening, opening)
     assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
-                  for row in ledger_2026['entries'] if row.get('owner_profile_id') == anna) == sorted(expected)
-    # No reserve contribution of hers on the statement: her contribution rows net to 0,00.
-    assert (ledger_2026['contributions_total'], _kept(ledger_2026, anna)) == ('0.00', Decimal('0.00'))
+                  for row in _owner_rows(ledger_2026, w, anna)) == sorted(expected)
+    # No reserve contribution of hers on the statement: the contribution rows net to 0,00.
+    assert (ledger_2026['contributions_total'], _net_contributions(ledger_2026)) == ('0.00', Decimal('0.00'))
     assert ledger_2026['closing_balance'] == '0.00'
     bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s, _ in payments]), date(2025, 1, 1), date(2026, 12, 31))
     assert frozen + Decimal(credited) + Decimal(ledger_2026['closing_balance']) == bank
     # The statement finalizes with her credit, no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“ and no notice for her.
     finalized = await _finalize_statement(api, run_2026)
-    owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
+    owners = {anna: statement_block(finalized, anna)}
     assert _figures(owners, anna) == ('0.00', credited, f'-{credited}')
     assert [(line['addressee_owner_profile_id'], line['amount']) for line in finalized['lines']
             if line['line_type'] == 'RESERVE_CONTRIBUTION'] == [(None, '0.00')]
-    assert 'reserve_notice' not in _frozen_owner(run_2026, anna)
+    assert not owners[anna].get('reserve_notice')
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.3.0', None])
 async def test_a_year_whose_paid_figure_was_typed_in_leaves_the_ledger_of_the_next_year_readable_and_writable(
@@ -984,7 +1036,7 @@ async def test_a_year_whose_paid_figure_was_typed_in_leaves_the_ledger_of_the_ne
     assert await _derived(api, run_2026) == {anna: '1000.00', bernd: '0.00'}
     ledger = await _ledger(api, run_2026)
     assert _cash_rows(ledger, payment) == [('CONTRIBUTION', '1000.00', anna)]
-    assert _correction_rows(ledger) == [('-1000.00', anna, FORMER_OWNER_REASON)]
+    assert _block_corrections(ledger) == [(w['unit'], '2020-01-01', None, '-1000.00', FORMER_OWNER_REASON)]
     assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')
     report = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
@@ -1121,6 +1173,7 @@ def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_of_a_r
     assert Decimal(credited_2025) + Decimal(credited_2026) + Decimal(ledger['closing_balance']) == bank
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
 async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_the_seller_as_far_as_the_finalized_year_credited_it(
@@ -1133,7 +1186,8 @@ async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_
     await _owner_payment(api, w, anna, paid, HV, '2025-06-05', assigned=(2025, 6))
     share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
-    await _finalize_statement(api, run_2025)
+    with legacy_engine():
+        await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {anna: credited_2025})
     reversed_share = await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})
     assert reversed_share.status_code == 201, reversed_share.text
@@ -1147,8 +1201,8 @@ async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_
     ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
     assert (ledger_2025['closing_balance'], ledger_2026['opening_balance']) == (opening, opening)
     assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
-                  for row in ledger_2026['entries'] if row.get('owner_profile_id') == anna) == sorted(expected)
-    assert (ledger_2026['contributions_total'], _kept(ledger_2026, anna), ledger_2026['closing_balance']) == (
+                  for row in _owner_rows(ledger_2026, w, anna)) == sorted(expected)
+    assert (ledger_2026['contributions_total'], _net_contributions(ledger_2026), ledger_2026['closing_balance']) == (
         '0.00', Decimal('0.00'), '0.00')
     # The statements and the reserve add up to the bank's net, once: the share was reversed, so only the Hausgeld is left.
     assert Decimal(credited_2025) + Decimal(credited_2026) + Decimal(ledger_2026['closing_balance']) == Decimal(paid)
@@ -1324,6 +1378,7 @@ def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_forme
     assert Decimal(walk['credit_2025']) + credit + Decimal(ledger['closing_balance']) == _bank(walk)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(WALK))
 async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve_once_whatever_becomes_of_her_reserve_shares(
@@ -1336,7 +1391,8 @@ async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve
     booked = [await _owner_payment(api, w, anna, amount, payment_type, value_date, direction=direction, assigned=assigned)
               for amount, payment_type, direction, value_date, assigned in walk['before']]
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
-    await _finalize_statement(api, run_2025)
+    with legacy_engine():
+        await _finalize_statement(api, run_2025)
     # What the statement of 2025 credits her, by hand; it is frozen as an engine that counted by the assigned month froze it.
     credit_2025 = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
     assert credit_2025 == Decimal(walk['credit_2025'])
@@ -1362,6 +1418,7 @@ async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve
     assert bernd in statement
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_former_owner_whose_share_was_reversed_is_credited_the_share_she_pays_again_in_the_next_year(client_a_admin, seed_data):
     # Soll 6.000,00 paid as Hausgeld; her share of 1.000,00 of 10.06.2025 was booked before 2025 was finalized (m4.11.0) and
@@ -1375,7 +1432,8 @@ async def test_a_former_owner_whose_share_was_reversed_is_credited_the_share_she
     await _owner_payment(api, w, anna, '6000.00', HV, '2025-06-05', assigned=(2025, 6))
     share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
     run_2025 = await _draft_run(api, w, w['plan'], 2025)
-    await _finalize_statement(api, run_2025)
+    with legacy_engine():
+        await _finalize_statement(api, run_2025)
     freeze_as_assigned_month_engine(run_2025, {anna: '6000.00'})
     assert (await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})).status_code == 201
     await _owner_payment(api, w, anna, '1000.00', RN, '2026-01-15', assigned=(2026, 1))

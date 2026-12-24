@@ -110,6 +110,7 @@ def test_named_payments_follow_the_entry_even_after_history_correction():
         assert [(i, line['amount']) for i, row in enumerate(rows) for line in row.get(name, [])] == expected
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize('action', ['pdf', 'link'])
 async def test_block_gate(client_a_admin, seed_data, migrator_session, monkeypatch, action):

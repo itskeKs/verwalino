@@ -10,6 +10,7 @@ Feature: A Vermögensbericht waits for the correction draft of the Jahresabrechn
     And the plan of 2025 is corrected to a Soll of 11500 euros and a correction draft of the 2025 statement is open
     And an asset report for 2025
 
+  @engine_m4_20
   Scenario: The asset report calculates but is not finalized while the Jahresabrechnung of its period has a correction draft
     When I calculate the 2025 asset report
     Then its reserve opens with 0 euros and closes with 0 euros
@@ -17,6 +18,7 @@ Feature: A Vermögensbericht waits for the correction draft of the Jahresabrechn
     Then the asset report is refused until the correction draft of the 2025 statement is finalized or deleted
     And the refusal leads to the correction draft of 2025
 
+  @engine_m4_20
   Scenario: The asset report copies the corrected reserve once the correction is finalized
     Given the correction of the 2025 statement is finalized with a closing balance of 500 euros
     When I calculate the 2025 asset report
@@ -24,6 +26,7 @@ Feature: A Vermögensbericht waits for the correction draft of the Jahresabrechn
     When I finalize the 2025 asset report
     Then it is finalized
 
+  @engine_m4_20
   Scenario: The asset report keeps the reserve of the statement once the correction draft is deleted
     Given the correction draft of the 2025 statement is deleted
     When I calculate the 2025 asset report

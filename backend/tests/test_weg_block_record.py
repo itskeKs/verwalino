@@ -15,6 +15,7 @@ from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import HV, _derived, _draft_run, _finalize_statement, _next_statement_run
 from tests.test_weg_record_rows import _inputs
 from tests.weg_record_clock import at, clock as clock  # noqa: F401
+from tests.weg_statement import legacy_engine
 
 pytestmark = pytest.mark.asyncio
 SINCE = '2020-01-01'
@@ -91,11 +92,12 @@ async def pay(api, w, amount, day='03-10', owner='B', unit=2, kind=HV, month=Non
     return pid
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize('case', ['B2', 'legacy', 'B3', 'B4', 'B9', 'B10', 'B14', 'B15', 'B28'])
 async def test_block_statement(client_a_admin, monkeypatch, clock, case):
     api = client_a_admin
-    if case != 'legacy':
-        monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
+    if case == 'legacy':
+        monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.19.0')
     clock(at('2026-12-30'))
     w = await world(api, case)
     u, v = w['units'][2:]
@@ -517,6 +519,7 @@ async def test_former_coowner_keeps_the_joint_block_despite_current_sibling_hold
     assert (entry.block, entry.paid) == (ua.Block(U3, START), Decimal('.01'))
 
 
+@pytest.mark.engine_m4_20
 async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data, migrator_session, monkeypatch, clock):
     from uuid import uuid4
 
@@ -564,9 +567,9 @@ async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data,
     clock(at('2026-05-01'))
     for scope, _, _ in houses:
         prior = await draft(scope, '2026-01-01', '2026-03-14')
-        await _finalize_statement(api, prior)
+        with legacy_engine():                  # the prior statement was finalized before the block engine, as m4.10.0 froze it
+            await _finalize_statement(api, prior)
         freeze_as_assigned_month_engine(prior, {owner: '90.33'}, 'm4.10.0')
-    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', 'm4.20.0')
     clock(at('2027-05-01'))
     record_blocks = PaymentService.record_blocks
     observed = []

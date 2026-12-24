@@ -51,6 +51,7 @@ async def test_plan_finalization_rechecks_drafts_against_newly_finalized_period(
     assert (await api.get(f"/api/economic-plans/{plans[1]['id']}")).json()["status"] == ("draft" if status == 409 else "finalized")
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.parametrize("first_period,second_period,status", RECHECK_PERIODS)
 async def test_weg_finalization_rechecks_drafts_against_newly_finalized_period(client_a_admin, first_period, second_period, status):
     api = client_a_admin
@@ -100,6 +101,7 @@ async def test_admin_without_plan_dates_keeps_property_period(client_a_admin, ap
     assert (plan["plan_year"], plan["period_start"], plan["period_end"]) == (2025, "2025-04-01", "2026-03-31")
 
 
+@pytest.mark.engine_m4_20
 async def test_plan_transition_closes_gap_after_start_month_change(client_a_admin):
     api = client_a_admin
     data = await period_property(api, month=1)
@@ -291,6 +293,7 @@ async def test_weg_rejects_overlong_period(client_a_admin, april):
     assert answer.status_code == 422, answer.text
 
 
+@pytest.mark.engine_m4_20
 async def test_weg_overlap_checks_only_finalized_runs_for_same_property(client_a_admin, april):
     api = client_a_admin
     plan = await finalized_plan(api, april, "2025-07-01", "2025-09-30")
@@ -332,6 +335,7 @@ async def test_weg_overlap_checks_only_finalized_runs_for_same_property(client_a
         "economic_plan_id": other_plan["id"], "period_start": "2025-08-01", "period_end": "2025-12-31"})
 
 
+@pytest.mark.engine_m4_20
 async def test_weg_overlap_does_not_cross_accounting_contexts(client_a_admin, april, seed_data):
     api = client_a_admin
     plan = await finalized_plan(api, april, "2025-04-01", "2026-03-31")

@@ -85,6 +85,7 @@ Feature: One frame and one look
       | 1280  |
       | 360   |
 
+  @engine_m4_19
   Scenario Outline: Rendered controls on weg routes
     Given an administrator of "Verwaltung Alpha" is signed in
     And a WEG whose annual statement for 2025 is finalized

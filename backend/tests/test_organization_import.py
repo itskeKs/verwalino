@@ -299,6 +299,7 @@ async def test_tenant_statement_supersession_time_survives_archive_round_trip(re
                         'superseded_by_id': ids[correction.json()['id']]}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_its_resolution(
     rent_world, import_target, rent_db, export_store,
 ):
@@ -3130,6 +3131,7 @@ async def test_signed_out_sessions_are_not_exported_and_the_archive_still_import
     assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and_a_later_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store,
 ):
@@ -3182,6 +3184,7 @@ def restored_entry(entry, ids):
             **({'closed_by': ids['settlement_run'][entry['closed_by']]} if 'closed_by' in entry else {})}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_and_a_late_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3244,6 +3247,7 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_statement_names_the_imported_year(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3299,6 +3303,7 @@ async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_st
     assert target['late_bookings'] == [line] and target['paid'] == '1800.00'
 
 
+@pytest.mark.engine_m4_19
 async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_the_imported_statement_names_the_imported_year(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3362,6 +3367,7 @@ async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_th
     assert target['late_bookings'] == [late] and target['refund_takebacks'] == [given_back] and target['paid'] == '1200.00'
 
 
+@pytest.mark.engine_m4_19
 async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after_it_pins_to_the_source_parts(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -3610,6 +3616,7 @@ def test_revision_0236_excludes_the_settings_and_its_downgrade_restores_the_exac
             migration.upgrade()
 
 
+@pytest.mark.engine_m4_20
 async def test_import_remaps_frozen_payment_blocks(rent_world, import_target, rent_db, export_store, monkeypatch):
     from app.engine.canonical import canonical_sha256
     from app.services import weg_settlement_service
