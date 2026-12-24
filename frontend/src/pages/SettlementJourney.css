@@ -5,18 +5,18 @@
 .settlement-context dd { font-weight: 600; margin: 0; }
 .settlement-context dd a { align-items: flex-start; }
 .settlement-form-context { grid-column: 1 / -1; }
-.settlement-journey .settlement-state { margin: calc(var(--block-flow, 1) * 0.75rem) 0 calc(var(--block-flow, 1) * 1rem); }
-.settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: calc(var(--block-flow, 1) * 1rem) 0 calc(var(--block-flow, 1) * .5rem); }
+.settlement-journey .settlement-state { margin: 0.75rem 0 1rem; }
+.settlement-journey .settlement-finalize-note { flex-basis: 100%; margin: 1rem 0 .5rem; }
 .settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; margin: 0; }
 .settlement-journey .settlement-correction-hint a { display: inline; }
-.settlement-context h4 { margin-top: calc(var(--block-flow, 1) * 1rem); }
-.settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { margin-block: calc(var(--block-flow, 1) * .75rem); }
+.settlement-context h4 { margin-top: 1rem; }
+.settlement-journey [aria-label="Datengrundlage bestätigen"] > label:has(textarea) { margin-block: .75rem; }
 .settlement-journey fieldset { min-width: 0; }
 .settlement-journey legend { max-width: 100%; }
 .settlement-journey a { max-width: 100%; min-height: 44px; }
 .settlement-journey a { display: inline-flex; align-items: center; min-width: 0; }
-.settlement-journey .settlement-cost-table button[aria-expanded] { margin-block: calc(var(--block-flow, 1) * 6px); }
-.settlement-journey .settlement-context h3[tabindex="-1"] { margin-block: calc(var(--block-flow, 1) * 6px) calc(var(--block-flow, 1) * 12px); }
+.settlement-journey .settlement-cost-table button[aria-expanded] { margin-block: 6px; }
+.settlement-journey .settlement-context h3[tabindex="-1"] { margin-block: 6px 12px; }
 .settlement-journey .form-actions { flex-wrap: wrap; }
 .settlement-journey .settlement-money { white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .settlement-journey .data-table { width: 100%; table-layout: auto; }

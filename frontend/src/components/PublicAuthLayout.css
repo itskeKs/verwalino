@@ -25,12 +25,12 @@
   font-weight: 600;
 }
 .public-auth-context {
-  margin-top: calc(var(--block-flow, 1) * 36px);
+  margin-top: 36px;
   padding-top: 28px;
   border-top: 1px solid hsl(var(--ui-border));
 }
 .public-auth-context p:first-child {
-  margin-bottom: calc(var(--block-flow, 1) * 10px);
+  margin-bottom: 10px;
   font-size: 1.65rem;
   letter-spacing: -.035em;
   font-weight: 550;
@@ -85,7 +85,7 @@
 .public-auth .public-auth-recovery {
   display: flex;
   width: fit-content;
-  margin: calc(var(--block-flow, 1) * 4px) 0 0 auto;
+  margin: 4px 0 0 auto;
   font-size: 14px;
 }
 .public-auth-footer {

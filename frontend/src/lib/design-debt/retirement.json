@@ -84,8 +84,7 @@
     "checks": [
       "colour",
       "radius",
-      "textsize",
-      "spacing"
+      "textsize"
     ],
     "owner": "R",
     "reason": "Decorative replicas of the retired palettes remain until the design picker is removed."

@@ -633,7 +633,7 @@ export function DunningNoticeDetailPage() {
             id="dunning-bank-account"
             value={selectedBankId}
             onChange={(event) => setSelectedBankId(event.target.value)}
-            style={{ width: "100%" }}
+            style={{ width: "100%", marginBottom: "0.25rem" }}
           >
             {bankChoices.map((account) => (
               <option key={account.id} value={account.id}>

@@ -88,21 +88,17 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
       <legend>Entscheidung</legend>
       <p><strong>Risiko:</strong> {riskText(candidate)}</p>
       {candidate.requires_individual_review && <p>Dieser Vorschlag kann nicht gesammelt freigegeben werden.</p>}
-      <div className="select-caption-stack">
-        <label htmlFor={`candidate-correction-${candidate.id}`}>Korrigierter JSON-Wert</label>
-        <textarea
-          id={`candidate-correction-${candidate.id}`}
-          value={correction}
-          onChange={(event) => setCorrection(event.target.value)}
-          rows={4}
-          aria-describedby={`candidate-correction-help-${candidate.id}`}
-        />
-      </div>
+      <label htmlFor={`candidate-correction-${candidate.id}`}>Korrigierter JSON-Wert</label>
+      <textarea
+        id={`candidate-correction-${candidate.id}`}
+        value={correction}
+        onChange={(event) => setCorrection(event.target.value)}
+        rows={4}
+        aria-describedby={`candidate-correction-help-${candidate.id}`}
+      />
       <p id={`candidate-correction-help-${candidate.id}`} className="empty-hint">Strukturierte Werte wie MEA und Formeln werden als JSON gespeichert.</p>
-      <div className="select-caption-stack">
-        <label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
-        <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
-      </div>
+      <label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
+      <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="actions declaration-decision-actions">
         <button type="button" className="btn btn--primary" disabled={decisionLock.pending} onClick={() => void submit("ACCEPTED")}>Akzeptieren</button>

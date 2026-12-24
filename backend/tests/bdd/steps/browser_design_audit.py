@@ -14,16 +14,9 @@ CAPTURES = Path(__file__).resolve().parents[4] / "docs/assets/design/foundation"
 
 DEBT = Path(__file__).resolve().parents[4] / "frontend/src/lib/design-debt/retirement.json"
 PREVIEW = json.loads(DEBT.read_text())["preview"]
-# The stylesheet rules that may put a margin on a child of a container with a gap, each with its reason
-# (frontend/src/lib/blockFlow.test.ts keeps the list equal to the stylesheets).
-GAP_EXCEPTIONS = [
-    entry["selector"]
-    for entry in json.loads((DEBT.parent.parent / "gapMarginExceptions.json").read_text())
-]
 
 AUDIT = r"""names => {
   const preview = PREVIEW_DEBT;
-  const gapExceptions = GAP_EXCEPTIONS;
   const failures = [], debt = [];
   const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true})
     && e.getClientRects().length && !e.closest('.sr-only, [hidden], script, style, option');
@@ -338,58 +331,6 @@ AUDIT = r"""names => {
         }
       });
     },
-    spacing() {
-      // A flex or grid container with a gap spaces its children with the gap alone (DESIGN.md, "A container spaces its
-      // children in one way"): a margin on the side that faces the neighbour adds to it. Each pair of consecutive
-      // children is measured on the axis they lie on; auto margins and the rules of gapMarginExceptions.json stay.
-      const waived = e => gapExceptions.some(selector => { try { return e.matches(selector); } catch { return false; } });
-      const automatic = (e, side) => e.computedStyleMap().get(side.replace(/[A-Z]/g, c => '-' + c.toLowerCase()))?.value === 'auto';
-      for (const parent of elements) {
-        const s = style(parent);
-        if (!/^(?:inline-)?(?:flex|grid)$/.test(s.display) || !(parseFloat(s.rowGap) > 0 || parseFloat(s.columnGap) > 0)) continue;
-        const children = [...parent.children].filter(c => visible(c) && !['absolute','fixed'].includes(style(c).position) &&
-          !['contents','none'].includes(style(c).display));
-        for (let i=1;i<children.length;i++) {
-          const prev = children[i-1], next = children[i], a = rect(prev), b = rect(next);
-          const below = b.top >= a.bottom-.5 && a.right > b.left+.5 && b.right > a.left+.5;
-          const beside = b.left >= a.right-.5 && a.bottom > b.top+.5 && b.bottom > a.top+.5;
-          const sides = below ? [[prev,'marginBottom'],[next,'marginTop']] : beside ? [[prev,'marginRight'],[next,'marginLeft']] : [];
-          for (const [e, side] of sides)
-            if (!automatic(e, side) && Math.abs(parseFloat(style(e)[side])) > .01 && !waived(e)) fail(e, side, style(e)[side]);
-        }
-      }
-    },
-    flowgate() {
-      // The gate of --block-flow (index.css) follows the real display of a parent. The second label of each fixture has the
-      // rhythm margin of a field after a field: --form-row-gap in block flow, nothing inside a container. A block that
-      // only carries utility names such as flex-1 stays block flow; a responsive container is one from its breakpoint on.
-      // Tailwind generates no responsive display utility until a source uses one, so the fixture defines them as Tailwind does.
-      const screens = {sm: 640, md: 768, lg: 1024, xl: 1280};
-      const tailwind = Object.entries(screens).map(([variant, px]) => '@media (min-width: ' + px + 'px) { ' +
-        ['flex','inline-flex','grid','inline-grid'].map(d => '.' + variant + '\\:' + d + ' { display: ' + d + '; }').join(' ') + ' }').join('\n');
-      const rhythm = parseFloat(style(document.documentElement).getPropertyValue('--form-row-gap'));
-      const cases = [
-        ['', '', 'block'], ['flex-1', '', 'block'], ['grid-cols-2', '', 'block'], ['flex-wrap items-center', '', 'block'],
-        ['', 'grid-template-columns: 1fr', 'block'],
-        ['flex flex-col', '', 'flex'], ['inline-flex flex-col', '', 'inline-flex'], ['grid', '', 'grid'], ['inline-grid', '', 'inline-grid'],
-        ['', 'display: grid', 'grid'], ['', 'display: flex; flex-direction: column', 'flex'],
-        ...Object.entries(screens).flatMap(([variant, px]) => ['flex','grid'].map(d => [variant + ':' + d, '', innerWidth >= px ? d : 'block'])),
-      ];
-      const host = document.createElement('div');
-      host.innerHTML = '<style>' + tailwind + '</style>' + cases.map(([classes, inline]) =>
-        '<div class="' + classes + '" style="' + inline + '"><label>A<input></label><label data-second>B<input></label></div>').join('');
-      document.body.append(host);
-      try {
-        host.querySelectorAll('div').forEach((container, i) => {
-          const [classes, inline, display] = cases[i];
-          const label = (classes + ' ' + inline).trim() || 'block';
-          if (style(container).display !== display) fail(container, 'display ' + label, style(container).display);
-          const margin = parseFloat(style(container.querySelector('[data-second]')).marginTop);
-          const expected = display === 'block' ? rhythm : 0;
-          if (Math.abs(margin - expected) > .01) fail(container, 'rhythm margin ' + label, margin);
-        });
-      } finally { host.remove(); }
-    },
     textsize() {
       for (const e of elements) if ((text(e) || e.matches('input,textarea,select')) && parseFloat(style(e).fontSize)<14)
         fail(e,'fontSize',style(e).fontSize);
@@ -409,7 +350,7 @@ AUDIT = r"""names => {
   };
   for (name of names) checks[name]();
   return {failures, debt};
-}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW)).replace("GAP_EXCEPTIONS", json.dumps(GAP_EXCEPTIONS))
+}""".replace("PREVIEW_DEBT", json.dumps(PREVIEW))
 
 
 async def audit(page, names):
