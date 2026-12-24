@@ -55,7 +55,7 @@ export function KnowledgeSearch({ propertyId, onSource }: { propertyId: string; 
     <label className="knowledge-search-label">Gebäudewissen durchsuchen
       <input value={query} onChange={(event) => onChange(event.target.value)} placeholder="z. B. Heizkosten oder 47.732/1.000.000" />
     </label>
-    {query.trim() && <ListState loading={loading} error={error} retry={() => { setLoading(true); setRevision(value => value + 1); }}
+    {query.trim() && <ListState flush loading={loading} error={error} retry={() => { setLoading(true); setRevision(value => value + 1); }}
       empty={hits.length ? null : "Keine Treffer für diese Suche gefunden."} />}
     {!loading && !error && hits.length > 0 && <ul className="knowledge-hit-list" aria-label="Suchergebnisse">
       {hits.map((hit) => <li key={hit.id}>

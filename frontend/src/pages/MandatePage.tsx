@@ -178,7 +178,7 @@ export function MandatePage() {
         </Card>
       )}
 
-      <ListState loading={loading} error={error} retry={reload} empty={mandates.length ? null : "Noch keine Mandate angelegt."} />
+      <ListState flush loading={loading} error={error} retry={reload} empty={mandates.length ? null : "Keine Mandate vorhanden."} />
       {!loading && !error && mandates.length > 0 && (
         <Card>
           <CardContent className="p-0">

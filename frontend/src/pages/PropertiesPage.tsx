@@ -281,7 +281,7 @@ export function PropertiesPage() {
         </div>
       )}
 
-      <ListState loading={loading && !properties.length} error={page.error} retry={reload}
+      <ListState flush loading={loading && !properties.length} error={page.error} retry={reload}
         empty={properties.length ? null : page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."} />
       {properties.length > 0 && (
         <div className="card grid gap-4 [&>*]:!my-0 paged-table">

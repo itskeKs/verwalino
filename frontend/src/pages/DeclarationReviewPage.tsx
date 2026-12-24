@@ -237,7 +237,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       </div>
       {budgetError && <Notice tone="error">Der Verbrauch konnte nicht geladen werden.</Notice>}
       <DeclarationRunBudget runs={importDetails?.runs ?? []} />
-      <ListState loading={loading} error={error} retry={() => void reload()}
+      <ListState flush loading={loading} error={error} retry={() => void reload()}
         empty={candidates.length ? null : "Es liegen keine Vorschläge zur Prüfung vor."} />
       {!loading && preview && (
         <>

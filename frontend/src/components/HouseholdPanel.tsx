@@ -57,7 +57,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
     <p className="muted">Belegung und Leerstand werden getrennt erfasst. Die Personenzahl gilt ab dem eingetragenen Datum bis zur nächsten Änderung derselben Art. Fehlende Angaben verhindern die Verteilung nach Personen.</p>
     <p className="muted">Für Leerstand wird 1 Person vorgeschlagen. Erst Speichern übernimmt den Wert; der Leerstandsanteil verbleibt beim Eigentümer.</p>
     {editing ? error && <Notice tone="error">{error}</Notice> :
-      <ListState loading={loading} error={error} retry={() => setRetry(value => value + 1)}
+      <ListState flush loading={loading} error={error} retry={() => setRetry(value => value + 1)}
         empty={rows.length ? null : "Keine Haushaltsangaben gespeichert."} />}
     {status && <Notice tone="success">{status}</Notice>}
     {loading ? null : editing ? <form onSubmit={save}>

@@ -85,7 +85,7 @@ export function PropertyKnowledgePage() {
 
     <section className="knowledge-section grid !gap-4 [&>*]:!my-0" aria-labelledby="knowledge-rules-heading">
       <div className={headerRow}><h2 id="knowledge-rules-heading">Geltende Regeln</h2><button type="button" className="btn btn--small" aria-pressed={showHistory} onClick={() => setShowHistory((value) => !value)}>{showHistory ? "Verlauf ausblenden" : "Verlauf anzeigen"}</button></div>
-      <ListState loading={false} error={null} retry={load} empty={shownTopics.length ? null : "Noch keine freigegebenen Regeln vorhanden."} />
+      <ListState flush loading={false} error={null} retry={load} empty={shownTopics.length ? null : "Noch keine freigegebenen Regeln vorhanden."} />
       {shownTopics.map(([label, topicRules], index) => <section key={label} className="knowledge-topic" aria-labelledby={`knowledge-topic-${index}`}>
         <h3 id={`knowledge-topic-${index}`}>{label}</h3>
         {topicRules.map((rule) => <RuleCard key={rule.id} rule={rule} onSource={openSource} />)}

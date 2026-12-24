@@ -476,7 +476,7 @@ export function DeclarationImportPage() {
                     </Select>
                   </label>
                 </div>
-                <p className="empty-hint" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
+                <p className="empty-hint empty-hint--flush" aria-live="polite">{uploadStatusLabel(document.status)}{document.error ? `: ${document.error}` : ""}</p>
                 <div className="actions">
                   {document.status === "ready" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.filter((candidate) => candidate.localId !== document.localId))}>Vor Upload entfernen</button>}
                   {document.status === "error" && <button type="button" className="btn btn--small" disabled={!draftEditable || uploadingBatch} onClick={() => setDocuments((items) => items.map((candidate) => candidate.localId === document.localId ? { ...candidate, status: "ready", error: undefined } : candidate))}>Upload erneut vorbereiten</button>}
@@ -495,7 +495,7 @@ export function DeclarationImportPage() {
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-processing-heading">
         <h2 id="declaration-processing-heading">3. Verarbeitung</h2>
         <p>Für die Extraktion werden die benötigten Dokumentabschnitte vom KI-Anbieter Ihrer Organisation verarbeitet. Die Originaldateien bleiben dem Importentwurf zugeordnet und werden nicht automatisch als Stammdaten übernommen.</p>
-        {!canStart && item?.status === "DRAFT" && <p className="empty-hint">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
+        {!canStart && item?.status === "DRAFT" && <p className="empty-hint empty-hint--flush">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
         <button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
           {starting ? "Import wird gestartet…" : "Import starten"}
         </button>
@@ -503,7 +503,7 @@ export function DeclarationImportPage() {
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
-        <p className="empty-hint">Noch kein abschließendes Ergebnis.</p>
+        <p className="empty-hint empty-hint--flush">Noch kein abschließendes Ergebnis.</p>
       </section>
     </main>
   );

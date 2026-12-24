@@ -115,3 +115,14 @@ it("displays names while submitting month numbers", () => {
   chooseOption(screen.getByRole("combobox"), "12");
   expect(change).toHaveBeenCalledWith("12");
 });
+it("lets a container that owns its gap take the padding off an empty hint", () => {
+  const { rerender } = render(<ListState loading={false} error={null} empty="Keine Einheiten vorhanden." />);
+  expect(screen.getByText("Keine Einheiten vorhanden.")).toHaveClass("empty-hint");
+  expect(screen.getByText("Keine Einheiten vorhanden.")).not.toHaveClass("empty-hint--flush");
+  rerender(<ListState flush loading={false} error={null} empty="Keine Einheiten vorhanden." />);
+  expect(screen.getByText("Keine Einheiten vorhanden.")).toHaveClass("empty-hint", "empty-hint--flush");
+  let padding = "";
+  postcss.parse(indexCss).walkRules(".empty-hint--flush", rule => rule.walkDecls("padding-block", decl => { padding = decl.value; }));
+  expect(padding).toBe("0");
+});
+

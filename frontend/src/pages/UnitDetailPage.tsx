@@ -407,7 +407,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormCard}>
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
-            <p className="empty-hint">
+            <p className="empty-hint empty-hint--flush">
               Noch keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
             </p>
           )}
@@ -466,7 +466,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {ownerships.length === 0 ? (
-        <ListState loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." />
+        <ListState flush loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." />
       ) : (
         <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
@@ -545,7 +545,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>
           {!editingLease && tenantProfiles.length === 0 && (
-            <p className="empty-hint">
+            <p className="empty-hint empty-hint--flush">
               Noch keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
             </p>
           )}
@@ -647,7 +647,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {leases.length === 0 ? (
-        <ListState loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." />
+        <ListState flush loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." />
       ) : (
         <><div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
@@ -1094,7 +1094,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(row.base_rent))}</td><td className="numeric">{advanceCell(row)}</td><td className="numeric">{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
     </DataTable>
-    <ListState loading={loading} error={loadError} retry={() => setRevision(previous => previous + 1)}
+    <ListState flush loading={loading} error={loadError} retry={() => setRevision(previous => previous + 1)}
       empty={rows.length ? null : "Noch keine Mietänderungen."} />
     <div className="actions">
       {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {

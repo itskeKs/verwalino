@@ -131,7 +131,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
       {canWrite && <Button variant="outline" onClick={() => { setError(null); changed(); setHandoverOpen(true); void loadMeters(); }}>Übergabeprotokoll</Button>}
       <Button variant="outline" disabled={loading} onClick={() => { void loadHistory(); }}>Vertragsdokumente anzeigen</Button>
     </div>
-    <ListState loading={loading} error={historyError} retry={() => void loadHistory()}
+    <ListState flush loading={loading} error={historyError} retry={() => void loadHistory()}
       empty={historyOpen && !documents.length ? "Noch keine Vertragsdokumente." : null} />
     {documents.length > 0 && <ul className="grid gap-4 break-words">
       {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer">{row.subject} · PDF öffnen</a></li>)}

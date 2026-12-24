@@ -61,7 +61,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
   return (
     <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="owner-units-heading">
       <h2 id="owner-units-heading">Eigentümer von Einheiten</h2>
-      <ListState loading={!loaded && !failed} error={failed ? "Die Einheiten und das Eigentum konnten nicht geladen werden." : null}
+      <ListState flush loading={!loaded && !failed} error={failed ? "Die Einheiten und das Eigentum konnten nicht geladen werden." : null}
         retry={() => { setFailed(false); setRevision(value => value + 1); }}
         empty={owned.length ? null : "Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist."} />
       {loaded && owned.length > 0 && (

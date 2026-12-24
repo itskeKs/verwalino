@@ -434,7 +434,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       )}
 
       {units.length === 0 ? (
-        <ListState loading={false} error={null} retry={reload} empty="Keine Einheiten vorhanden." />
+        <ListState flush loading={false} error={null} retry={reload} empty="Keine Einheiten vorhanden." />
       ) : (
         <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>

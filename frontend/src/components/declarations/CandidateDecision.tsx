@@ -97,7 +97,7 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
         rows={4}
         aria-describedby={`candidate-correction-help-${candidate.id}`}
       /></div>
-      <p id={`candidate-correction-help-${candidate.id}`} className="empty-hint">Strukturierte Werte wie MEA und Formeln werden als JSON gespeichert.</p>
+      <p id={`candidate-correction-help-${candidate.id}`} className="empty-hint empty-hint--flush">Strukturierte Werte wie MEA und Formeln werden als JSON gespeichert.</p>
       <div className="grid gap-[6px] [&>label]:!my-0"><label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
       <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} /></div>
       {error && <Notice tone="error">{error}</Notice>}

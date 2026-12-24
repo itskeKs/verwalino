@@ -197,7 +197,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       if (mutationLock.current) return;
       setIncludeArchived(e.target.checked); setStatus(null);
     }} /> Archivierte anzeigen</label>
-    <ListState loading={loading} error={listError} retry={() => { if (!pending) void load(); }}
+    <ListState flush loading={loading} error={listError} retry={() => { if (!pending) void load(); }}
       empty={items.length ? null : "Keine Dokumente vorhanden."} />
     {items.length > 0 && <ul aria-label="Dokumentenliste">
       {items.map((item) => <li key={item.id}>

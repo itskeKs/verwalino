@@ -277,7 +277,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
             <p>Original und Zuordnung bleiben erhalten. Archivierte Unterlagen können weiterhin mit Exportrecht geöffnet werden.</p>
           </form>}
           {error ? null : docs.length === 0 ? (
-            <ListState loading={false} error={null} retry={reload} empty="Keine zugänglichen Unterlagen für diese Auswahl." />
+            <ListState flush loading={false} error={null} retry={reload} empty="Keine zugänglichen Unterlagen für diese Auswahl." />
           ) : (
             <DataTable wide>
                 <thead>

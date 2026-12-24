@@ -182,7 +182,8 @@ Named exceptions, and no others:
 - an item that spans several rows of a grid, which is a neighbour of none of them;
 - a grid item narrower than its track (`max-width`, `justify-self`): the distance between
   the tracks counts, not the alignment slack between the boxes;
-- the rendered `legend` of a fieldset, whose margin is the 6 px caption gap.
+- the rendered `legend` of a fieldset, whose margin is 8 px: a legend heads a group, it is no caption of one field, and the
+  `touching` check keeps 8 px between it and the label or control that follows.
 
 A `display: contents` wrapper passes its children to the nearest box, so their distances and
 margins count there. A sticky child is measured where the flow puts it, not where scrolling
@@ -191,8 +192,10 @@ its icon and text 8 px apart. A save confirmation (`Notice` with `sticky`) stays
 scrolling area, so a save far down a detail page still shows it.
 
 Not measured, so a review has to look at them: a margin before the first or after the last
-child of a wrapper, padding used as spacing, the inside of links and buttons, and the margin
-of a single child. The check is a guard with these limits, not a proof of the rhythm.
+child of a wrapper, padding used as spacing, the inside of links and buttons, the margin
+of a single child, and the legend gap (the check exempts a rendered `legend`; one 8 px rule for every fieldset,
+including `.declaration-import-section`, which `touching` holds at its minimum; only a grouped search keeps the
+6 px caption gap between its legend and its search field). The check is a guard with these limits, not a proof of the rhythm.
 
 The header of a page or card with actions is one row for all screens (`headerRow` in
 `lib/utils.ts`): the title on the left, the actions on the right, centred on one line, 16 px
@@ -2283,7 +2286,7 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | `.badge` | Square 14 px tag, weight 600, padding 2 × 8 px. Default ink on muted, primary and info forest on accent, success, warning and destructive on tints, or outline. |
 | `.data-table`, `.info-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
 | `.form-grid`, `.form-full-width`, `.form-actions` | form layout |
-| `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading |
+| `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading. `.empty-hint` has 8 px of padding above and below; inside a container that owns the gap to its neighbours (`grid gap-4`) the hint adds none of it (`empty-hint--flush`, `ListState flush`), so it sits 16 px, not 24 px, from its neighbour. The master data pages (#1514) set it; other groups switch with their pages. |
 | `.link`, `.link-button` | text link; button that looks like a link |
 | `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
 | `.paged-list`, `.paged-list .paged-table` | List page and legacy scrolling wrapper. A direct `.table-wrap` child disables scrolling. |
@@ -2491,7 +2494,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 |---|---|---|
 | Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade…", "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden…". One ellipsis character `…`, never three dots. |
 | Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
-| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Noch keine Mandate angelegt." (16 "Noch keine ..."); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
+| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Keine Mandate vorhanden." (16 "Noch keine ..."); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |

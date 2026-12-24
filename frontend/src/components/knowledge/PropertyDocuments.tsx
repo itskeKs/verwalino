@@ -19,7 +19,7 @@ export function PropertyDocuments({ documents, relations }: PropertyDocumentsPro
   return (
     <section className="knowledge-section grid !gap-4 [&>*]:!my-0" aria-labelledby="knowledge-documents-heading">
       <h2 id="knowledge-documents-heading">Dokumente</h2>
-      {!documents.length ? <ListState loading={false} error={null} retry={() => undefined} empty="Noch keine freigegebenen Dokumente vorhanden." /> : (
+      {!documents.length ? <ListState flush loading={false} error={null} retry={() => undefined} empty="Noch keine freigegebenen Dokumente vorhanden." /> : (
         <ul className="knowledge-document-list">
           {documents.map((document) => {
             const documentRelations = relations.filter((relation) => relation.source_document_id === document.id || relation.target_document_id === document.id);

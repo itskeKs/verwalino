@@ -146,9 +146,13 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     }
   }
   const difference = consumption(readings);
-  return <section aria-label="Zähler" className="grid gap-4 [&>*]:!my-0">
-    <h2>Zähler</h2>
-    <ListState loading={loading} error={listError} retry={() => {
+  return <section aria-label="Zähler" className="card grid gap-4 [&>*]:!my-0">
+    <div className={headerRow}>
+      <h2>Zähler</h2>
+      {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
+    </div>
+    {status && <Notice tone="success">{status}</Notice>}
+    <ListState flush loading={loading} error={listError} retry={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
     {!listError && meters.length > 0 && <DataTable wide aria-label="Zählerliste">
@@ -164,7 +168,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
     {selected && <section className="grid gap-4 [&>*]:!my-0" aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
-      <ListState loading={historyLoading} error={historyError} retry={() => choose(selected)}
+      <ListState flush loading={historyLoading} error={historyError} retry={() => choose(selected)}
         empty={readings.length ? null : "Keine Ablesungen vorhanden."} />
       {!historyLoading && !historyError && <>
         {readings.length > 0 && <DataTable wide aria-label="Ablesungen">
