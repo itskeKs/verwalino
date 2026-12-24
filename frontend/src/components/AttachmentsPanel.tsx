@@ -191,7 +191,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       {uploadError && <p role="alert" className="error-text">{uploadError}</p>}
       <button type="submit" className="btn btn--primary" disabled={pending || (!propertyId && (propertiesLoading || !!propertiesError || properties.length === 0))}>Dokument hochladen</button>
     </form>}
-    <label><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
+    <label className="mb-2"><input type="checkbox" checked={includeArchived} disabled={pending} onChange={(e) => {
       if (mutationLock.current) return;
       setIncludeArchived(e.target.checked); setStatus(null);
     }} /> Archivierte anzeigen</label>

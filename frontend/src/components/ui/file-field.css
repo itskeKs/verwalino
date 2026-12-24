@@ -8,7 +8,7 @@
   font-weight: 400;
   overflow-wrap: anywhere;
 }
-.ui-file-field, label:has(> .ui-file) { display: grid; align-content: start; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ui-file-field, label:has(> .ui-file) { display: grid; align-content: start; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .ui-file-field > label { margin-block: 0; }
 .ui-file-button { position: relative; max-width: 100%; }
 .ui-file .ui-file-button > .ui-file-input[type=file]:is(:enabled, :disabled) {

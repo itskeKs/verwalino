@@ -2330,7 +2330,7 @@ imports and on a design token nothing reads.
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
   such as „3 Dateien ausgewählt“. The status follows the input after the selection
   handler runs, including when a draft takes the files and clears the chooser.
-  Captions follow field spacing with at least 8 px above a stacked upload.
+  A stacked upload leaves 8 px between its caption and the button, and at least 8 px above the caption.
   The declaration chooser has one clickable legend, „PDF-Dateien auswählen“.
   The inbox labels its multi-file chooser „Dokumente“. The system chooser still opens on activation. Examples include `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
   preview table and row errors), the mandate upload in `MandateDetailPage.tsx`. These forms have no drag
