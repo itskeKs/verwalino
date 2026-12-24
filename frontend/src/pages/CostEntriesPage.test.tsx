@@ -75,7 +75,7 @@ describe("costVocabulary", () => {
   describe("distribution key labels", () => {
     it("has entries for all keys", () => {
       expect(DISTRIBUTION_KEY_LABELS[""]).toBe("(kein)");
-      expect(DISTRIBUTION_KEY_LABELS.MEA).toBe("MEA");
+      expect(DISTRIBUTION_KEY_LABELS.MEA).toBe("Miteigentumsanteile (MEA)");
       expect(DISTRIBUTION_KEY_LABELS.AREA).toBe("Fläche");
       expect(DISTRIBUTION_KEY_LABELS.HEATED_AREA).toBe("Beheizte Fläche");
       expect(DISTRIBUTION_KEY_LABELS.UNIT_COUNT).toBe("Einheiten");
@@ -320,7 +320,7 @@ describe("T40 filtered list CSV", () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
     await screen.findByText(/Liste fehlgeschlagen/); expect(csv()).toBeDisabled();
     expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Liste erneut laden" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
     expect(exportCalls()).toHaveLength(0);
   });
 
@@ -381,7 +381,7 @@ describe("T40 filtered list CSV", () => {
     await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
-    fireEvent.click(screen.getByRole("button", { name: "Liste erneut laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
     await loaded(); expect(csv()).toBeEnabled();
   });
 

@@ -1,3 +1,4 @@
+import { ListState } from "../ui/list-state";
 import { Select } from "../ui/select";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useId, useRef, useState } from 'react';
@@ -64,10 +65,10 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
       } else setError('Keine bestätigte Antwort erhalten. Dieselbe Anforderung erneut senden; ein bereits gespeicherter Auszug wird wiedergefunden.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="space-y-3 border-t pt-4" aria-label="Private Seitenauszüge">
+  return <section className="grid gap-4 border-t pt-4" aria-label="Private Seitenauszüge">
     <h3>Privaten Seitenauszug vorbereiten</h3>
     <p>Der Auszug enthält sichtbare Seiten als Bilder. Suchtext, eingebettete Rechnungsdaten und elektronische Signaturen werden nicht übernommen. Der erzeugte Auszug bleibt zunächst privat. Eine Freigabe für einen Zielbereich erfordert eine separate Sichtprüfung.</p>
-    <fieldset disabled={blocked || !!pending || !canRead || accessDenied} className="space-y-3">
+    <fieldset disabled={blocked || !!pending || !canRead || accessDenied} className="grid gap-4">
       <div className="select-caption-stack"><label htmlFor={selectionId}>Beleg für den Auszug</label>
         <Select id={selectionId} className="w-full select-tight" value={logical} onChange={event => {
           setLogical(event.target.value); setReason(''); setSaved(null); setDisclosure(null); setError(null); setItems([]); setCursor(null); setNext(null);
@@ -83,16 +84,18 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
     {!canGenerate && <p>Für die Erstellung sind Bearbeitungs- und Exportrechte auf das Original erforderlich.</p>}
     {canGenerate && <button className="btn" disabled={blocked || !canRead || accessDenied || (!pending && !valid)} onClick={() => void create()}>
       {sending ? 'Auszug wird erzeugt…' : pending ? 'Dieselbe Auszugsanforderung erneut senden' : 'Privaten Auszug erzeugen'}</button>}
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {saved && canRead && !accessDenied && <p role="status">Auszug gespeichert. <a className="underline" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></p>}
-    {logical && canRead && <div className="space-y-2">
-      <div className="flex flex-wrap gap-3"><h4>Gespeicherte Auszüge</h4>
+    {error && !logical && <p role="alert" className="error-text">{error}</p>}
+    {saved && canRead && !accessDenied && <p role="status">Auszug gespeichert. <a className="link" href={visualExtractApi.content(saved.id)} target="_blank" rel="noreferrer">Erzeugten Auszug öffnen</a></p>}
+    {logical && canRead && <div className="grid gap-2">
+      <div className="actions"><h4>Gespeicherte Auszüge</h4>
         <button className="btn" disabled={blocked || loading} onClick={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}>Auszüge neu laden</button></div>
-      {loading ? <p role="status">Lade Auszüge…</p> : items.length === 0 || accessDenied ? <p>Keine Auszüge auf dieser Ergebnisseite.</p> : <ul className="space-y-2">{items.map(item => <li key={item.id} className="break-words">
-        <a className="underline" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>
-        {' · '}{formatDateTime(item.created_at)} · {item.reason}
-        {item.partition_revision_id !== partitionId && ' · frühere Aufteilung'}
-        <button className="btn ml-2" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
+      <ListState loading={loading} error={error} retry={() => { setCursor(null); setError(null); setGeneration(value => value + 1); }}
+        empty={items.length === 0 || accessDenied ? "Keine Auszüge auf dieser Ergebnisseite." : null} />
+      {!loading && items.length > 0 && !accessDenied && <ul className="grid gap-2">{items.map(item => <li key={item.id} className="break-words grid gap-2">
+        <a className="link" href={visualExtractApi.content(item.id)} target="_blank" rel="noreferrer">Seiten {item.page_start}–{item.page_end} öffnen</a>
+        <p>{formatDateTime(item.created_at)} · {item.reason}
+        {item.partition_revision_id !== partitionId && ' · frühere Aufteilung'}</p>
+        <button className="btn" disabled={blocked || !!pending} onClick={() => setDisclosure(item)}>Freigabe dieses Auszugs prüfen</button>
       </li>)}</ul>}
       {next && <button className="btn" disabled={blocked || loading} onClick={() => setCursor(next)}>Ältere Auszüge</button>}
     </div>}

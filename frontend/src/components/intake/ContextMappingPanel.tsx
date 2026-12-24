@@ -1,3 +1,4 @@
+import { ListState } from "../ui/list-state";
 import { DateField } from "../ui/date-field";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -48,17 +49,17 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
     } finally { if (alive.current) setSending(false); }
   }
   if (!target && !receipt) return null;
-  return <section className="min-w-0 space-y-3 border-t border-border pt-4" aria-label="Zuordnung für weitere Belege speichern">
-    <div className="flex flex-wrap justify-between gap-3"><h3>Zuordnung für weitere Belege speichern</h3><button className="btn" disabled={blocked} onClick={() => setGeneration(n => n + 1)}>Gespeicherte Zuordnung aktualisieren</button></div>
+  return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Zuordnung für weitere Belege speichern">
+    <div className="actions justify-between"><h3>Zuordnung für weitere Belege speichern</h3><button className="btn" disabled={blocked} onClick={() => setGeneration(n => n + 1)}>Gespeicherte Zuordnung aktualisieren</button></div>
     <p>Speichern Sie eine geprüfte Kennung ausdrücklich als Hinweis für weitere Belege. Jeder spätere Beleg und sein Abrechnungskreis müssen erneut geprüft werden.</p>
-    {busy && <p role="status">Prüfe wiederverwendbare Kennungen…</p>}{error && <p role="alert">{error}</p>}
-    {receipt && authorized && receiptTarget === target && <p>Speicherung bestätigt, Version {receipt.revision_number}. <a className="underline" href={`/zuordnungen/${receipt.id}`}>Aktuellen Zustand prüfen oder widerrufen</a></p>}
+    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }} empty={null} />
+    {receipt && authorized && receiptTarget === target && <p>Speicherung bestätigt, Version {receipt.revision_number}. <a className="link" href={`/zuordnungen/${receipt.id}`}>Aktuellen Zustand prüfen oder widerrufen</a></p>}
     {view && authorized && <>
       <p className="break-words">Ziel: {view.scope_label ?? 'übernommener Abrechnungskreis'}</p>
       {(!view.can_activate || !view.options.length) && <p>Auf dieser Grundlage kann derzeit keine unterstützte Kennung gespeichert werden.</p>}
-      {view.options.map((option, index) => <div className="space-y-2" key={`${option.kind}:${option.value}:${index}`}>
+      {view.options.map((option, index) => <div className="grid gap-2" key={`${option.kind}:${option.value}:${index}`}>
         <p className="break-words">{option.kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'} · Seite {option.page_number}: „{option.quotation}“</p>
-        {option.current && <a className="block underline" href={`/zuordnungen/${option.current.id}`}>Gespeicherte Version {option.current.revision_number} öffnen ({option.current.state === 'active' ? 'aktiv' : 'widerrufen'})</a>}
+        {option.current && <a className="link" href={`/zuordnungen/${option.current.id}`}>Gespeicherte Version {option.current.revision_number} öffnen ({option.current.state === 'active' ? 'aktiv' : 'widerrufen'})</a>}
         <button className="btn" disabled={blocked || submitted || !view.can_activate} onClick={() => { setReceipt(null); setReceiptTarget(null); setDraft({ target: view.allocation_set_id, option, start: '', end: '', reason: '', consent: false }); setConflict(false); setError(null); }}>Kennung auswählen: {option.value}</button>
       </div>)}
     </>}
@@ -66,11 +67,11 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
       {stale && !submitted && <p>Grundlage geändert. Wählen Sie eine aktuelle Kennung erneut aus.</p>}
       <p className="break-words">Ausgewählt: {draft.option.value}</p>
       {draft.option.kind === 'meter_number' && <p>Eine Zählernummer belegt keine frühere Installation oder Zuständigkeit für das gesamte Objekt.</p>}
-      <fieldset className="min-w-0 space-y-3" disabled={blocked || submitted || stale || !view?.can_activate}>
+      <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !view?.can_activate}>
         <label className="block">Leistungszeitraum gültig ab<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value, consent: false })} /></label>
         <label className="block">Leistungszeitraum gültig bis<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value, consent: false })} /></label>
         <label className="block">Begründung der wiederverwendbaren Zuordnung<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value, consent: false })} /></label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={draft.consent} onChange={e => setDraft({ ...draft, consent: e.target.checked })} />Kennung, Ziel und Zeitraum geprüft. Berechtigte Personen dieses Objekts dürfen diese Zuordnung als Hinweis wiederverwenden.</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.consent} onChange={e => setDraft({ ...draft, consent: e.target.checked })} />Kennung, Ziel und Zeitraum geprüft. Berechtigte Personen dieses Objekts dürfen diese Zuordnung als Hinweis wiederverwenden.</label>
       </fieldset>
       <button className="btn" disabled={blocked || (!submitted && (stale || !view?.can_activate || !draft.start || !draft.end || draft.start > draft.end || !draft.reason.trim() || !draft.consent))} onClick={() => void save()}>{submitted ? 'Dieselbe Zuordnung erneut speichern' : 'Zuordnung zur Wiederverwendung speichern'}</button>
     </>}

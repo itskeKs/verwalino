@@ -72,7 +72,7 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
     expect(screen.getByText(amount)).toHaveClass('whitespace-nowrap');
     expect(screen.getByText(amount)).not.toHaveClass('overflow-x-auto');
   }
-  expect(card('Umsatzsteuersatz')).toHaveTextContent('19 %');
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
   expect(card('Leistungszeitraum von')).toHaveTextContent('01.01.2026');
   expect(card('Leistungszeitraum bis')).toHaveTextContent('31.12.2026');
   expect(card('Aussteller')).toHaveTextContent('Mustermann Versicherungen AG');
@@ -80,7 +80,7 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
   for (const stale of ['2026-02-03', '1234.50', '19.00', 'GEBAEUDEVERSICHERUNG']) expect(document.body).not.toHaveTextContent(stale);
 });
 
-it('shows a value that a format cannot read, and a category the list does not name, as stored', async () => {
+it('keeps unreadable values and labels unknown categories in German', async () => {
   const raw = 'unreadable'.repeat(20);
   withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
@@ -88,15 +88,15 @@ it('shows a value that a format cannot read, and a category the list does not na
   expect(screen.getByText(raw)).toHaveClass('break-words');
   expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('UNBEKANNT');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
-it('shows the stored category code while the list of categories is not available', async () => {
+it('uses a German fallback while the list of categories is not available', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/cost-categories' ? json({ detail: 'down' }, 503)
     : url.startsWith('/api/extraction-revisions/') ? json({ ...revision, fields: [stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG')] }) : response(url)));
   page();
   await screen.findByRole('heading', { name: 'Vorgeschlagene Kostenart' });
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('GEBAEUDEVERSICHERUNG');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
 it('clears quotes and source selection after access revocation', async () => {
@@ -335,6 +335,7 @@ it('says that a document waits for the division, offers no retry and names where
     ? json({ ...status, status: 'awaiting_split', error_code: 'awaiting_split', can_retry: false, attempt_number: 0 }) : url.includes('/extractions?') ? json({ items: [] }) : response(url))); page();
   // Nothing was requested, so none of the three attempts is used and the line names none.
   expect(await screen.findByText('Wartet auf die Aufteilung')).toBeInTheDocument();
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.queryByText(/Versuch \d/)).not.toBeInTheDocument();
   expect(screen.getAllByText(/Das Original hat mehr als eine Seite und wird erst ausgewertet.*Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).not.toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();

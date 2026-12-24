@@ -23,11 +23,11 @@ export function ModelUsage({ load, reloadKey }: { load: () => Promise<Usage>; re
     return () => { current = false; };
   }, [load, reloadKey]);
 
-  if (failed) return <p role="alert" className="error-text my-4">Der Verbrauch der KI-Verarbeitung konnte nicht geladen werden.</p>;
+  if (failed) return <p role="alert" className="error-text">Der Verbrauch der KI-Verarbeitung konnte nicht geladen werden.</p>;
   if (!usage?.total) return null;
-  return <section className="card p-5 sm:p-6 my-5 min-w-0" aria-labelledby="invoice-model-usage-heading">
+  return <section className="card p-5 sm:p-6 grid gap-4 min-w-0" aria-labelledby="invoice-model-usage-heading">
     <h2 id="invoice-model-usage-heading">Verbrauch der KI-Verarbeitung</h2>
-    <p className="text-sm text-muted-foreground mt-2">Enthalten sind alle Versuche dieses Belegs, auch fehlgeschlagene und beendete. Anbieterangaben und vorsorglich reservierte Token werden getrennt ausgewiesen; die Reservierungen zählen zum monatlichen Limit. Bekannte Kosten sind Schätzungen in USD; die Abrechnung erfolgt beim Anbieter.</p>
+    <p className="text-sm text-muted-foreground">Enthalten sind alle Versuche dieses Belegs, auch fehlgeschlagene und beendete. Anbieterangaben und vorsorglich reservierte Token werden getrennt ausgewiesen; die Reservierungen zählen zum monatlichen Limit. Bekannte Kosten sind Schätzungen in USD; die Abrechnung erfolgt beim Anbieter.</p>
     {usage.stages.map((stage, index) => <Block key={index} id={`invoice-usage-${index}`} title={STAGE_TITLES[stage.stage]} model={stage.model}>
       <p className="text-sm">{stage.calls === 1 ? "1 Aufruf" : `${stage.calls} Aufrufe`}</p>
       <UsageRows usage={stage} />

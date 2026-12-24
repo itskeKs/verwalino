@@ -1,5 +1,9 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { formatVatRate } from "../lib/invoiceDocumentFormat";
+import { categoryLabel } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
-import { formatDate, formatDateTime, formatDecimalMoney, formatPercent, shown } from "../lib/format";
+import { formatDate, formatDateTime, formatDecimalMoney, shown } from "../lib/format";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AssignmentPanel } from '../components/intake/AssignmentPanel';
@@ -11,7 +15,7 @@ import { extractionApi, type ExtractionRevision, type ExtractionStatus, type Fie
 import { useAuth } from '../auth/useAuth';
 import { intakeReviewContext, intakeSessionKey, type IntakeReviewContext, type PartitionDraft } from '../lib/intakeNavigation';
 import './IntakeJourney.css';
-import { invoiceProcessingMessage } from '../lib/invoiceProcessing';
+import { AWAITS_SETUP, invoiceProcessingMessage } from '../lib/invoiceProcessing';
 
 const fieldLabels: Record<string, string> = { vendor_name: 'Aussteller', document_number: 'Belegnummer', invoice_date: 'Rechnungsdatum',
   gross_amount: 'Bruttobetrag', vat_amount: 'Umsatzsteuerbetrag', vat_rate: 'Umsatzsteuersatz', service_period_from: 'Leistungszeitraum von',
@@ -27,14 +31,14 @@ const processingLabel = (status: ExtractionStatus) => status.status === 'awaitin
 const MODEL_RESULT = 'intake-model-v1';
 // The project's display formats for the values of a proposal, as the invoice page shows them (`shown` keeps a value a format cannot read as it is stored).
 const valueFormats: Record<string, (value: string) => string> = { invoice_date: formatDate, service_period_from: formatDate, service_period_to: formatDate,
-  gross_amount: formatDecimalMoney, vat_amount: formatDecimalMoney, vat_rate: formatPercent };
+  gross_amount: formatDecimalMoney, vat_amount: formatDecimalMoney, vat_rate: formatVatRate };
 
-/** The names of the cost categories by code: a proposal holds the code, the screen shows the name. Without the list (it did not load) the code is shown. */
-function useCategoryNames(): Map<string, string> {
-  const [names, setNames] = useState<Map<string, string>>(() => new Map());
+/** The names of the cost categories by code: a proposal holds the code, the screen shows the name. An unknown category has a German fallback. */
+function useCategoryNames(): Map<string, { label: string }> {
+  const [names, setNames] = useState<Map<string, { label: string }>>(() => new Map());
   useEffect(() => {
     let alive = true;
-    listCostCategories().then(categories => { if (alive) setNames(new Map(categories.map(category => [category.code, category.label]))); }).catch(() => undefined);
+    listCostCategories().then(categories => { if (alive) setNames(new Map(categories.map(category => [category.code, category]))); }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
   return names;
@@ -43,7 +47,8 @@ function useCategoryNames(): Map<string, string> {
 /** What happened to an attempt and what the user can do, from the one map of reasons; nothing while nothing went wrong. */
 function Outcome({ status, code }: { status: string; code: string | null }) {
   const message = invoiceProcessingMessage(status, code, 'inbox');
-  return message ? <p className="break-words max-w-prose">{message}</p> : null;
+  const waiting = status === 'awaiting_split' || (code && AWAITS_SETUP.has(code));
+  return message ? <Notice tone={waiting ? 'info' : status === 'needs_review' ? 'warning' : 'error'}>{message}</Notice> : null;
 }
 
 function Location({ field, byModel }: { field: FieldEvidence; byModel: boolean }) {
@@ -52,7 +57,7 @@ function Location({ field, byModel }: { field: FieldEvidence; byModel: boolean }
   return <>
     <p>{field.page_number !== null ? `Fundstelle auf Seite ${field.page_number}` : 'Fundstelle im XML'} · {readAs[field.method] ?? 'PDF-Text'}</p>
     <blockquote className="border-l-2 border-border pl-3 whitespace-pre-wrap break-words">{field.quotation}</blockquote>
-    {field.xml_path && <details><summary className="cursor-pointer">XML-Fundstelle anzeigen</summary><code className="block break-all text-sm">{field.xml_path}</code></details>}
+    {field.xml_path && <details><summary className="cursor-pointer">XML-Fundstelle anzeigen</summary><div className="grid min-w-0 gap-4"><code className="block break-all text-sm">{field.xml_path}</code></div></details>}
   </>;
 }
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
@@ -64,7 +69,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
   const [view, setView] = useState<{ status: ExtractionStatus; revisions: ExtractionRevision[] } | null>(null);
   const categoryNames = useCategoryNames();
   const displayed = (field: FieldEvidence) => shown(field.value, field.field_name === 'suggested_category_code'
-    ? code => categoryNames.get(code) ?? code : valueFormats[field.field_name] ?? (value => value));
+    ? code => categoryLabel(categoryNames.get(code)) : valueFormats[field.field_name] ?? (value => value));
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
@@ -118,37 +123,36 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
         : 'Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="min-w-0 space-y-4" aria-label="Extraktionsvorschläge">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2>{range(document)}</h2>
+  return <section className="min-w-0 grid gap-4" aria-label="Extraktionsvorschläge">
+    <div className="actions justify-between"><h2>{range(document)}</h2>
       <button className="btn" disabled={busy || parentBusy || sending} onClick={refresh}>Vorschläge aktualisieren</button></div>
-    {busy && <p role="status">Lade Verarbeitungsstand und Fundstellen…</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    <ListState loading={busy} error={error} retry={refresh}
+      empty={view?.revisions.length === 0 ? "Es liegt noch kein Extraktionsergebnis vor." : null} />
     {view && <>
       {focusExtraction && <p>Der Extraktionsstand dieses Klärungsfalls ist in der Historie markiert. Neue Vorschläge verwenden weiterhin die neueste Grundlage.</p>}
       <p>{`${processingLabel(view.status)}${view.status.attempt_number > 0 ? ` · Versuch ${view.status.attempt_number} von höchstens 3` : ''}`}</p>
       {showStatusReason && <Outcome status={view.status.status} code={view.status.error_code} />}
       <IntakeModelUsage logicalId={document.id} state={`${view.status.status}:${view.status.attempt_number}`} />
-      {!view.revisions.length && <p>Es liegt noch kein Extraktionsergebnis vor.</p>}
-      {view.status.can_retry && <fieldset disabled={busy || parentBusy || sending} className="card min-w-0 space-y-2">
-        <label htmlFor="extraction-retry-reason">Grund für die erneute Auswertung</label>
-        <input id="extraction-retry-reason" className={inputClass} maxLength={1000} value={reason} disabled={submitted} onChange={event => setReason(event.target.value)} />
+      {view.status.can_retry && <fieldset disabled={busy || parentBusy || sending} className="card min-w-0 grid gap-2">
+        <div className="select-caption-stack"><label htmlFor="extraction-retry-reason">Grund für die erneute Auswertung</label>
+        <input id="extraction-retry-reason" className={inputClass} maxLength={1000} value={reason} disabled={submitted} onChange={event => setReason(event.target.value)} /></div>
         <button className="btn" disabled={!reason.trim()} onClick={() => void retry()}>{submitted ? 'Denselben Auftrag wiederholen' : 'Auswertung erneut anfordern'}</button>
       </fieldset>}
-      {view.revisions.map((revision, index) => <details key={revision.id} className="card min-w-0 space-y-3" open={revision.id === focusExtraction || (!focusExtraction && index === 0)}>
-        <summary className="cursor-pointer">{revision.id === focusExtraction ? 'Grundlage des Klärungsfalls · ' : ''}{index === 0 ? 'Neuester Versuch' : 'Früherer Versuch'} · {statuses[revision.status] ?? revision.status} · {formatDateTime(revision.created_at)}</summary>
+      {view.revisions.map((revision, index) => <details key={revision.id} className="card min-w-0" open={revision.id === focusExtraction || (!focusExtraction && index === 0)}>
+        <summary className="cursor-pointer">{revision.id === focusExtraction ? 'Grundlage des Klärungsfalls · ' : ''}{index === 0 ? 'Neuester Versuch' : 'Früherer Versuch'} · {statuses[revision.status] ?? 'Verarbeitungsstand unbekannt'} · {formatDateTime(revision.created_at)}</summary><div className="grid min-w-0 gap-4">
         <Outcome status={revision.status} code={revision.error_code} />
         {!revision.fields.length && <p>Dieser Versuch enthält keine Feldvorschläge. Frühere Ergebnisse bleiben in der Historie erhalten.</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => {
           const value = displayed(field);
           const money = valueFormats[field.field_name] === formatDecimalMoney && value !== field.value;
-          return <article key={field.field_name} className="min-w-0 rounded-md border border-border p-3 space-y-2">
-            <h3>{fieldLabels[field.field_name] ?? field.field_name}</h3>
+          return <article key={field.field_name} className="min-w-0 rounded-md border border-border p-3 grid gap-2">
+            <h3>{fieldLabels[field.field_name] ?? 'Weiteres Feld'}</h3>
             <p className={money ? 'font-semibold whitespace-nowrap' : 'break-words font-semibold'}>{value}</p>
             {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}
             <Location field={field} byModel={revision.processor_version === MODEL_RESULT} />
           </article>;
         })}</div>
-      </details>)}
+      </div></details>)}
     </>}
     <AssignmentPanel extraction={view?.revisions[0] ?? null} logicalId={document.id} refId={document.document_ref_id} extractionId={view?.revisions[0]?.id ?? null}
       evidenceReady={!!view && view.revisions[0]?.payload != null && ['succeeded', 'needs_review'].includes(view.revisions[0]?.status ?? '')} parentBusy={busy || parentBusy || !!error}
@@ -205,18 +209,17 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
   }, [refId, generation, initialLogical, onDenied]);
   const refresh = useCallback(() => setGeneration(value => value + 1), []);
   const document = documents?.find(item => item.id === selected);
-  return <div className="intake-journey min-w-0 space-y-5">
-    {review?.batch && !error ? <Link to={`/posteingang/${review.batch.id}`} state={{ intakeReview: reading }}>Zum Dokumentenstapel</Link>
-      : <Link to="/posteingang">Zum Posteingang</Link>}
-    <header className="flex flex-wrap justify-between gap-3"><div><h1>Belege und Vorschläge</h1>
+  return <div className="intake-journey min-w-0 grid gap-6">
+    {review?.batch && !error ? <Link className="link" to={`/posteingang/${review.batch.id}`} state={{ intakeReview: reading }}>Zum Dokumentenstapel</Link>
+      : <Link className="link" to="/posteingang">Zum Posteingang</Link>}
+    <header className="actions justify-between"><div className="grid gap-2"><h1>Belege und Vorschläge</h1>
       <p>Aus dem Original erkannte Werte und ihre Fundstellen.</p></div><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Belege aktualisieren</button></header>
     {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel · Datei {review.batch.position} · {review.batch.filename}</p>}
     <p>Alle Vorschläge sind ungeprüft. Fundstellen helfen bei der Sichtung; sie bestätigen keine Kosten, Zuordnung oder Vollständigkeit.</p>
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {busy && <p role="status">Lade Belege…</p>}
-    {documents?.length === 0 && <p>Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden.</p>}
-    <div hidden={busy || !!error} className="space-y-5">
-    {!!documents?.length && <div className="max-w-xl select-caption-stack"><label htmlFor="logical-source">Beleg auswählen</label>
+    <ListState loading={busy} error={error} retry={refresh}
+      empty={documents?.length === 0 ? "Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden." : null} />
+    <div hidden={busy || !!error || !documents?.length} className="grid gap-6">
+    {!!documents?.length && <div className="max-w-xl grid gap-4"><div className="select-caption-stack"><label htmlFor="logical-source">Beleg auswählen</label>
       <Select id="logical-source" className="w-full select-padded" value={selected} disabled={busy} onChange={event => {
         const value = event.target.value;
         if (initialLogical || focusExtraction) {
@@ -225,7 +228,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
         } else { setSelected(value); persist({ selected: value }); }
       }}>
         {documents.map((item, index) => <option key={item.id} value={item.id}>Beleg {index + 1} · {range(item)}</option>)}
-      </Select>
+      </Select></div>
       {document && <p>{document.origin === 'inspection' ? 'Gesamtbeleg vorgeschlagen' : 'Manuell abgegrenzt'}</p>}</div>}
     {!!documents?.length && <SourcePartitionPanel refId={refId} documents={documents} parentBusy={busy || !!error} parentGeneration={generation} onDenied={onDenied} onCreated={refresh} selectedDocument={document} initialDraft={review?.draft} onDraftChange={changeDraft} />}
     {document && <Proposals key={document.id} document={document} focusExtraction={focusExtraction || undefined} onDenied={onDenied} parentBusy={busy || !!error} parentGeneration={generation} />}

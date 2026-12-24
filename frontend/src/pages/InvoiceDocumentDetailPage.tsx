@@ -1,3 +1,8 @@
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ShortHash } from "../components/ShortHash";
+import { fileTypeLabel, formatBytes, formatVatRate } from "../lib/invoiceDocumentFormat";
+import { Notice } from "../components/ui/notice";
 import { documentLabels, categoryLabel } from "../lib/domainLabels";
 import { FileField } from "../components/ui/file-field";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
@@ -41,7 +46,7 @@ import { InvoiceModelUsage } from "../components/InvoiceModelUsage";
 import { InvoiceProcessingExplanation, InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
 import { INVOICE_RETRY_FAILED, INVOICE_RETRY_REFUSED } from "../lib/invoiceProcessing";
 import { Badge } from "../components/ui/badge";
-import { formatDate, formatDateTime, formatDecimalMoney, formatIban, formatPercent, shown } from "../lib/format";
+import { formatDate, formatDateTime, formatDecimalMoney, formatIban, shown } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 /** Human-readable short label for source_format values from the e-invoice parser. */
@@ -57,10 +62,10 @@ function hasProposal(ext: ExtractionPayload): boolean {
     ext.vat_amount, ext.vat_rate, ext.service_period_from, ext.service_period_to, ext.suggested_category_code, ext.vendor_iban].some(value => value != null);
 }
 
-function confidenceColor(c: number): string {
-  if (c >= 0.8) return "#2e7d32";
-  if (c >= 0.5) return "#e65100";
-  return "#b71c1c";
+function confidenceTone(c: number) {
+  if (c >= 0.8) return "success";
+  if (c >= 0.5) return "warning";
+  return "error";
 }
 
 function confidenceLabel(c: number): string {
@@ -68,12 +73,6 @@ function confidenceLabel(c: number): string {
   if (c >= 0.5) return "Mittel";
   if (c > 0) return "Niedrig";
   return "—";
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** The cost item and its corrections in order: a confirmed item points at its correction (`superseded_by_id`), each item is read once. */
@@ -245,7 +244,7 @@ export function InvoiceDocumentDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(err instanceof Error ? err.message : String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -411,8 +410,8 @@ export function InvoiceDocumentDetailPage() {
   const card = versionCard(doc, chainRead, receiptsRead);
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="p3-page grid gap-6">
+      <p>
         <Link to="/belege" className="link">
           &larr; Alle Belege
         </Link>
@@ -422,21 +421,16 @@ export function InvoiceDocumentDetailPage() {
       {["legacy", "needs_review", "unsupported", "unavailable", "timeout", "failed", "canceled"].includes(doc.processing_status) && !doc.released_at && doc.status === "active" && (
         <button className="btn" onClick={handleRetry} disabled={actionLoading}>Verarbeitung erneut starten</button>
       )}
-      <h1>
-        Beleg: {doc.original_filename ?? "Ohne Name"}{" "}
+      <h1 className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 break-words">Beleg: {doc.original_filename ?? "Ohne Name"}</span>
         <span
           className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
-          style={{ verticalAlign: "middle" }}
         >
           {documentLabels[doc.status] ?? "Unbekannt"}
         </span>
         {isReleased && (
           <span
             className="badge badge--weg"
-            style={{
-              verticalAlign: "middle",
-              marginLeft: "0.25rem",
-            }}
           >
             freigegeben
           </span>
@@ -448,57 +442,48 @@ export function InvoiceDocumentDetailPage() {
 
       {/* GoBD notice for released documents */}
       {isReleased && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
+        <Notice tone="warning">
           <strong>GoBD:</strong> Dieser Beleg ist freigegeben und unveränderbar.
           Korrekturen erzeugen eine neue Version mit Bezug zum Original.
-        </div>
+        </Notice>
       )}
 
       {/* Document metadata */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4">
         <h2>Dokumenteigenschaften</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
             <tr>
-              <td>Dateiname</td>
+              <th scope="row">Dateiname</th>
               <td>{doc.original_filename ?? "—"}</td>
             </tr>
             <tr>
-              <td>MIME-Typ</td>
-              <td>{doc.mime_type}</td>
+              <th scope="row">Dateityp</th>
+              <td>{fileTypeLabel(doc.mime_type)}</td>
             </tr>
             <tr>
-              <td>Größe</td>
+              <th scope="row">Größe</th>
               <td>{formatBytes(doc.content_byte_size)}</td>
             </tr>
             <tr>
-              <td>Version</td>
+              <th scope="row">Version</th>
               <td>v{doc.version}</td>
             </tr>
             <tr>
-              <td>SHA-256</td>
+              <th scope="row">SHA-256</th>
               <td>
-                <code style={{ fontSize: "14px", wordBreak: "break-all" }}>
-                  {doc.content_sha256}
-                </code>
+                <ShortHash value={doc.content_sha256} />
               </td>
             </tr>
             <tr>
-              <td>Ketten-Root</td>
+              <th scope="row">Ketten-Root</th>
               <td>
-                <code>{doc.chain_root_id.slice(0, 12)}…</code>
+                <ShortHash value={doc.chain_root_id} />
               </td>
             </tr>
             {doc.supersedes_id && (
               <tr>
-                <td>Ersetzt</td>
+                <th scope="row">Ersetzt</th>
                 <td>
                   <Link to={`/belege/${doc.supersedes_id}`} className="link">
                     Vorgängerversion
@@ -508,7 +493,7 @@ export function InvoiceDocumentDetailPage() {
             )}
             {doc.cost_entry_id && (
               <tr>
-                <td>Kostenposition</td>
+                <th scope="row">Kostenposition</th>
                 <td>
                   <Link
                     to={`/kosten/${doc.cost_entry_id}`}
@@ -521,24 +506,22 @@ export function InvoiceDocumentDetailPage() {
             )}
             {doc.released_at && (
               <tr>
-                <td>Freigegeben am</td>
+                <th scope="row">Freigegeben am</th>
                 <td>{formatDateTime(doc.released_at)}</td>
               </tr>
             )}
             {doc.retention_until && (
               <tr>
-                <td>Aufbewahrung bis</td>
+                <th scope="row">Aufbewahrung bis</th>
                 <td>{formatDate(doc.retention_until)}</td>
               </tr>
             )}
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {/* Actions */}
-      <div className="actions"
-        style={{
-          marginBottom: "1.5rem" }}>
+      <div className="actions">
         <a
           href={invoiceDocumentContentUrl(doc.id)}
           target="_blank"
@@ -567,23 +550,14 @@ export function InvoiceDocumentDetailPage() {
 
       {/* Verify result */}
       {verifyResult && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1.5rem",
-            background: verifyResult.integrity_ok ? "#e8f5e9" : "#ffebee",
-            borderColor: verifyResult.integrity_ok ? "#4caf50" : "#f44336",
-          }}
-        >
+        <Notice tone={verifyResult.integrity_ok ? "success" : "error"}>
           <strong>
             Integritätsprüfung:{" "}
             {verifyResult.integrity_ok ? "OK" : "FEHLGESCHLAGEN"}
           </strong>
           <br />
-          <code style={{ fontSize: "14px" }}>
-            SHA-256: {verifyResult.content_sha256}
-          </code>
-        </div>
+          SHA-256: <ShortHash value={verifyResult.content_sha256} />
+        </Notice>
       )}
 
       {/* What the model-assisted processing of this invoice has cost so far */}
@@ -591,26 +565,23 @@ export function InvoiceDocumentDetailPage() {
 
       {/* Extraction payload review: not for the empty stub of an upload, which no attempt has filled */}
       {ext && hasProposal(ext) && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
-            <h2 style={{ margin: 0 }}>Extrahierte Felder</h2>
+        <div className="card grid gap-4">
+          <div className="actions">
+            <h2>Extrahierte Felder</h2>
             {ext.is_einvoice && (
               <Badge tone="primary">
                 Als E-Rechnung erkannt
                 {ext.source_format && (
-                  <span style={{ opacity: 0.7, marginLeft: "0.25em" }}>
-                    ({FORMAT_LABELS[ext.source_format] ?? ext.source_format})
+                  <span>
+                    ({FORMAT_LABELS[ext.source_format] ?? "Unbekanntes Format"})
                   </span>
                 )}
               </Badge>
             )}
           </div>
-          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
-            Gesamtkonfidenz:{" "}
-            <span style={{ color: confidenceColor(ext.confidence), fontWeight: 600 }}>
-              {confidenceLabel(ext.confidence)} ({(ext.confidence * 100).toFixed(0)}%)
-            </span>
-          </p>
+          <Notice tone={confidenceTone(ext.confidence)}>
+            Gesamtkonfidenz: {confidenceLabel(ext.confidence)} ({Math.round(ext.confidence * 100)} %)
+          </Notice>
           <dl className="extraction-fields">
             <ExtractionRow
               label="Lieferant"
@@ -639,7 +610,7 @@ export function InvoiceDocumentDetailPage() {
             />
             <ExtractionRow
               label="USt-Satz"
-              value={shown(ext.vat_rate, formatPercent)}
+              value={shown(ext.vat_rate, formatVatRate)}
               fieldConf={ext.field_confidences?.vat_rate}
             />
             <ExtractionRow
@@ -654,7 +625,7 @@ export function InvoiceDocumentDetailPage() {
             />
             <ExtractionRow
               label="Kategorievorschlag"
-              value={shown(ext.suggested_category_code, code => categories.find(c => c.code === code)?.label ?? code)}
+              value={shown(ext.suggested_category_code, code => categoryLabel(categories.find(c => c.code === code)))}
               fieldConf={ext.field_confidences?.suggested_category_code}
             />
             <ExtractionRow
@@ -667,17 +638,12 @@ export function InvoiceDocumentDetailPage() {
       )}
 
       {/* New version upload */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4">
         <h2>Neue Version hochladen</h2>
         {card.hint ? (
           <p
             role={card.hint.role}
-            className={card.hint.role === "alert" ? "error-text" : undefined}
-            style={{
-              fontSize: "14px",
-              color: card.hint.role === "alert" ? undefined : "var(--text-muted)",
-              marginBottom: "0.75rem",
-            }}
+            className={card.hint.role === "alert" ? "error-text" : "muted"}
           >
             {card.hint.text}
             {card.hint.link && (
@@ -687,13 +653,7 @@ export function InvoiceDocumentDetailPage() {
             )}
           </p>
         ) : (
-          <p
-            style={{
-              fontSize: "14px",
-              color: "var(--text-muted)",
-              marginBottom: "0.75rem",
-            }}
-          >
+          <p className="muted">
             Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue
             Version in der Belegkette angelegt.
           </p>
@@ -720,15 +680,9 @@ export function InvoiceDocumentDetailPage() {
 
       {/* Cost entry creation form (pre-filled from extraction) */}
       {showCostForm && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Kostenposition aus Beleg erstellen</h2>
-          <p
-            style={{
-              fontSize: "14px",
-              color: "var(--text-muted)",
-              marginBottom: "0.75rem",
-            }}
-          >
+          <p className="muted">
             Die erkannten Felder wurden vorbelegt. Bitte prüfen und
             ergänzen Sie die Daten, bevor Sie den Entwurf speichern.
           </p>
@@ -926,21 +880,13 @@ function ExtractionRow({
       <dt>{label}</dt>
       <dd>
         {value ?? (
-          <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
+          <span className="muted italic">
             nicht erkannt
           </span>
         )}
         {fieldConf !== undefined && fieldConf > 0 && (
-          <span
-            style={{
-              marginLeft: "0.5rem",
-              fontSize: "14px",
-              color: confidenceColor(fieldConf),
-              fontWeight: 500,
-              whiteSpace: "nowrap",
-            }}
-          >
-            ({(fieldConf * 100).toFixed(0)}%)
+          <span className="font-medium whitespace-nowrap" data-confidence={confidenceTone(fieldConf)}>
+            ({Math.round(fieldConf * 100)} %)
           </span>
         )}
       </dd>

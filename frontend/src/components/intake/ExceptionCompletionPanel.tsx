@@ -1,3 +1,4 @@
+import { ListState } from "../ui/list-state";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -15,20 +16,20 @@ const dispositions: Record<string, string> = {
 };
 function Evidence({ evidence }: { evidence: Pick<CompletionPreview, 'members' | 'comparisons' | 'dispositions'> }) {
   const label = (id: string) => { const index = evidence.members.findIndex(member => member.logical_document_id === id); return index < 0 ? 'Beleg' : `Beleg ${index + 1}`; };
-  return <div className="min-w-0 space-y-4">
+  return <div className="min-w-0 grid gap-4">
     <h3>Alle zusammenhängenden Belege</h3>
-    <ol className="space-y-3">{evidence.members.map((member, index) => <li className="min-w-0 space-y-1" key={member.logical_document_id}>
+    <ol className="grid gap-4">{evidence.members.map((member, index) => <li className="min-w-0 grid gap-2" key={member.logical_document_id}>
       <p className="break-words">Beleg {index + 1}{member.document_number ? ` · ${member.document_number}` : ''}{member.gross_amount ? ` · ${formatMoney(centsFromDecimal(member.gross_amount))}` : ''}</p>
       <p>{member.allocation_set_id ? member.disposition === 'replaced_document' ? 'Bisheriger Beleg und alle Teilkosten wurden durch eine bestätigte Belegrevision ersetzt.' : member.disposition === 'adopted_document' ? `${member.cost_count} bestätigte Teilkosten` : 'Kopie desselben Belegs; durch die bestehende Kostenübernahme abgedeckt' : 'Bestätigte Kostenübernahme fehlt'}</p>
-      <Link className="block underline" to={`/posteingang/belege/${member.document_ref_id}?logical_document_id=${encodeURIComponent(member.logical_document_id)}`}>Beleg {index + 1} prüfen</Link>
-      {member.source_document_id && <Link className="block underline" to={`/belege/${member.source_document_id}`}>Freigegebenes Original für Beleg {index + 1}</Link>}
-      {member.replacement && <p><Link className="underline" to={`/belege/${member.replacement.source_document_id}`}>Bestätigten Ersatz für Beleg {index + 1} öffnen</Link> · {member.replacement.cost_count} neue Teilkosten{member.replacement.gross_amount ? ` · ${formatMoney(centsFromDecimal(member.replacement.gross_amount))}` : ''}</p>}
-      {member.primary_cost_id && <Link className="block underline" to={`/kosten/${member.primary_cost_id}`}>Kostenübernahme für Beleg {index + 1}</Link>}
+      <Link className="link" to={`/posteingang/belege/${member.document_ref_id}?logical_document_id=${encodeURIComponent(member.logical_document_id)}`}>Beleg {index + 1} prüfen</Link>
+      {member.source_document_id && <Link className="link" to={`/belege/${member.source_document_id}`}>Freigegebenes Original für Beleg {index + 1}</Link>}
+      {member.replacement && <p><Link className="link" to={`/belege/${member.replacement.source_document_id}`}>Bestätigten Ersatz für Beleg {index + 1} öffnen</Link> · {member.replacement.cost_count} neue Teilkosten{member.replacement.gross_amount ? ` · ${formatMoney(centsFromDecimal(member.replacement.gross_amount))}` : ''}</p>}
+      {member.primary_cost_id && <Link className="link" to={`/kosten/${member.primary_cost_id}`}>Kostenübernahme für Beleg {index + 1}</Link>}
     </li>)}</ol>
-    {evidence.comparisons.length > 0 && <><h3>Erforderliche Belegvergleiche</h3><ul className="space-y-2">{evidence.comparisons.map(pair => <li key={pair.left_logical_id + pair.right_logical_id}>
+    {evidence.comparisons.length > 0 && <><h3>Erforderliche Belegvergleiche</h3><ul className="grid gap-2">{evidence.comparisons.map(pair => <li key={pair.left_logical_id + pair.right_logical_id}>
       {label(pair.left_logical_id)} und {label(pair.right_logical_id)}: {pair.verdict === 'confirmed_replacement' ? 'Durch bestätigte Belegersetzung verbunden' : pair.verdict === 'same_document' ? 'Derselbe Beleg' : pair.verdict === 'distinct_documents' ? 'Verschiedene Belege' : 'Noch nicht abschließend geklärt'}
     </li>)}</ul></>}
-    <h3>Erhaltene Fallhinweise</h3><ul className="space-y-2">{evidence.dispositions.map((item, index) => <li key={item.dependency_id}>
+    <h3>Erhaltene Fallhinweise</h3><ul className="grid gap-2">{evidence.dispositions.map((item, index) => <li key={item.dependency_id}>
       Hinweis {index + 1} ({item.kind === 'context' ? 'Zuordnung' : 'Dublette'}): {dispositions[item.disposition] ?? 'Noch zu prüfen'}
     </li>)}</ul>
   </div>;
@@ -91,22 +92,23 @@ export function ExceptionCompletionPanel({ caseId, item, parentBusy, parentGener
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie denselben Abschluss erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="card min-w-0 space-y-4" aria-label="Fall abschließen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Fall abschließen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Abschlussprüfung aktualisieren</button></div>
+  return <section className="card min-w-0 grid gap-4" aria-label="Fall abschließen">
+    <div className="actions justify-between"><h2>Fall abschließen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Abschlussprüfung aktualisieren</button></div>
     <p>Prüfen Sie alle zusammenhängenden Belege, Vergleiche und erhaltenen Fallhinweise. Der Abschluss dokumentiert die bereits bestätigten Ergebnisse.</p>
-    {busy && <p role="status">Prüfe Abschlussgrundlage…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={null} />
     {item && currentCase && !parentBusy && preview && <>
-      {receipt && <details className="space-y-3"><summary>Gespeicherter Abschluss vom {formatDateTime(receipt.created_at)}</summary>
-        <p>{receipt.id !== currentCase.completion_id ? 'Historischer Abschlussbeleg; maßgeblich ist der aktuelle Fallstand.' : currentCase.completion_changed ? 'Die Grundlage hat sich geändert. Der Fall ist wieder offen.' : 'Der gespeicherte Abschluss gilt für den aktuellen Stand.'}</p><p className="break-words">{receipt.reason}</p><Evidence evidence={receipt} /></details>}
+      {receipt && <details><summary>Gespeicherter Abschluss vom {formatDateTime(receipt.created_at)}</summary><div className="grid min-w-0 gap-4">
+        <p>{receipt.id !== currentCase.completion_id ? 'Historischer Abschlussbeleg; maßgeblich ist der aktuelle Fallstand.' : currentCase.completion_changed ? 'Die Grundlage hat sich geändert. Der Fall ist wieder offen.' : 'Der gespeicherte Abschluss gilt für den aktuellen Stand.'}</p><p className="break-words">{receipt.reason}</p><Evidence evidence={receipt} /></div></details>}
       {currentCase.completion_changed && <p role="status">Neue oder geänderte Belege erfordern eine erneute Prüfung. Der bisherige Abschluss bleibt erhalten.</p>}
       {!eligible && currentCase.workflow_state !== 'completed' && <p>Abschluss derzeit nicht möglich. Vollständige aktuelle Belege, Vergleiche, bestätigte Kostenübernahmen und Berechtigungen sind erforderlich.</p>}
       <Evidence evidence={preview} />
       {draft && retainedAuthorized && (eligible || submitted) && <>
-        {stale && !submitted && <div><p>Prüfen Sie die geänderte Grundlage und bestätigen Sie sie erneut.</p><button className="btn" disabled={blocked || !eligible} onClick={() => { setDraft(fresh(preview)); setConflict(false); setError(null); }}>Aktuelle Abschlussgrundlage übernehmen</button></div>}
+        {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die geänderte Grundlage und bestätigen Sie sie erneut.</p><button className="btn" disabled={blocked || !eligible} onClick={() => { setDraft(fresh(preview)); setConflict(false); setError(null); }}>Aktuelle Abschlussgrundlage übernehmen</button></div>}
         {submitted && <p>Der gesendete Auftrag bleibt unverändert. Eine Wiederholung liefert seinen Beleg; der aktuelle Fallstand wird anschließend neu geprüft.</p>}
-        <fieldset className="min-w-0 space-y-3" disabled={blocked || submitted || stale || !eligible}>
-          <label className="block" htmlFor="completion-reason">Begründung des Abschlusses</label><textarea id="completion-reason" className="w-full rounded-md border border-input bg-background px-3 py-2" maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Alle Belege, Vergleiche und Fallhinweise geprüft; bestätigte Ergebnisse als Abschluss anerkennen.</label>
+        <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !eligible}>
+          <div className="select-caption-stack"><label className="block" htmlFor="completion-reason">Begründung des Abschlusses</label><textarea id="completion-reason" className="w-full rounded-md border border-input bg-background px-3 py-2" maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Alle Belege, Vergleiche und Fallhinweise geprüft; bestätigte Ergebnisse als Abschluss anerkennen.</label>
         </fieldset>
         <button className="btn" disabled={blocked || !currentCase.can_work || (!submitted && (!eligible || !draft.preview.preview_digest || stale || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Denselben Abschluss erneut senden' : 'Geprüften Fall abschließen'}</button>
       </>}

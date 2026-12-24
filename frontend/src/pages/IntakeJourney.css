@@ -48,7 +48,7 @@
 .intake-page-numbers {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   max-height: 12rem;
   overflow: auto;
   padding: 0;
@@ -63,4 +63,49 @@
   background: hsl(var(--accent));
   border-color: hsl(var(--primary));
   font-weight: 600;
+}
+
+.p3-page, .intake-journey {
+  grid-template-columns: minmax(0, 1fr);
+}
+:is(.p3-page, .intake-journey) :is(.grid, .actions, .form-grid, fieldset, .flex):not(.search-choice) > :is(h1, h2, .actions, .form-actions, .form-grid, label, p, fieldset, button, .ui-file-field) {
+  margin-block: 0;
+}
+:is(.p3-page, .intake-journey) :is(.grid, .actions, .flex) > * { min-width: 0; }
+:is(.p3-page, .intake-journey) .short-hash { position: relative; }
+.p3-page .actions.items-end { align-items: end; }
+:is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after {
+  content: attr(title);
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  width: min(18rem, 60vw);
+  padding: 8px;
+  background: hsl(var(--muted));
+  overflow-wrap: anywhere;
+}
+.p3-page [data-confidence="success"] { color: hsl(var(--success-foreground)); }
+.p3-page [data-confidence="warning"] { color: hsl(var(--warning-foreground)); }
+.p3-page [data-confidence="error"] { color: hsl(var(--destructive)); }
+.p3-page .extraction-fields > div { gap: 6px 16px; }
+.p3-page .extraction-fields dd { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.intake-journey details[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.intake-journey details[open] > * { margin-block: 0; }
+.intake-journey :is(ol, ul).grid { padding-inline-start: 0; }
+
+.intake-journey :is(ol, ul).grid > li:has(> a) { margin-block-start: 0; }
+.intake-journey [aria-label="Verarbeitungsstand"] .card { padding: 12px; }
+.intake-journey .grid > :is(button, .btn) { justify-self: start; max-width: 100%; }
+
+@media (max-width: 1023px) {
+  :is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
 }

@@ -1,3 +1,8 @@
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { ShortHash } from "../components/ShortHash";
 import { documentLabels, categoryLabel, distributionLabel, apportionabilityLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
@@ -61,7 +66,7 @@ const STATUS_CSS: Record<string, string> = {
 // The four amounts of the edit and correction forms. A form holds what the user types (`1.250,50`, opened from the stored
 // decimal); the request carries the API decimal read by the one German parser.
 const AMOUNT_FIELDS = [
-  ["gross_amount", "Bruttobetrag"], ["vat_amount", "USt-Betrag"], ["vat_rate", "USt-Satz (%)"], ["apportionable_tenant_amount", "Umlagef. Betrag (Mieter)"],
+  ["gross_amount", "Bruttobetrag"], ["vat_amount", "USt-Betrag"], ["vat_rate", "USt-Satz (%)"], ["apportionable_tenant_amount", "Umlagefähiger Betrag (Mieter)"],
 ] as const;
 
 function amountTexts(item: CostEntry): CostEntryUpdate {
@@ -78,9 +83,6 @@ function readAmounts(form: CostEntryUpdate): { body: CostEntryUpdate; refusal: A
   for (const [field, label] of AMOUNT_FIELDS) body[field] = amounts.optional(label, form[field] ?? "", null);
   return { body, refusal: amounts.refusal };
 }
-
-// The notices about the correction chain (a card of the page's superseded colours).
-const chainNoticeStyle = { marginBottom: "1rem", background: "#f3e5f5", borderColor: "#ce93d8" } as const;
 
 function isEditable(status: string): boolean {
   return status === "draft_extracted" || status === "needs_review";
@@ -164,7 +166,7 @@ export function CostEntryDetailPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
         } else {
-          setError(String(err));
+          setError(err instanceof Error ? err.message : String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -292,8 +294,7 @@ export function CostEntryDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (error && !entry) return <p className="error-text">{error}</p>;
+  if (loading || error) return <ListState loading={loading} error={error} retry={reload} empty={null} />;
   if (!entry) return <p className="error-text">Kostenposition nicht gefunden.</p>;
 
   const editable = isEditable(entry.status);
@@ -304,72 +305,54 @@ export function CostEntryDetailPage() {
   const countedAmount = counted ? formatMoney(centsFromDecimal(counted.gross_amount)) : null;
 
   return (
-    <div>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="p3-page grid gap-6">
+      <p>
         <ListBackLink to="/kosten" className="link">
           &larr; Alle Kostenpositionen
         </ListBackLink>
       </p>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>
+      <div className="actions justify-between">
+        <h1>
           Kostenposition{" "}
           <span
             className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
-            style={{ verticalAlign: "middle" }}
           >
-            {STATUS_LABELS[entry.status] ?? entry.status}
+            {STATUS_LABELS[entry.status] ?? "Unbekannt"}
           </span>
         </h1>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
       {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for confirmed entries */}
       {entry.status === "confirmed" && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#fff8e1",
-            borderColor: "#ffcc02",
-          }}
-        >
+        <Notice tone="warning">
           <strong>GoBD:</strong> Diese Kostenposition ist bestätigt und
           unveränderbar. Änderungen sind nur als Korrekturversion möglich.
-        </div>
+        </Notice>
       )}
 
       {/* Which version of the correction chain counts: the last confirmed one (settlements, exports, reports) */}
       {entry.status === "confirmed" && entry.superseded_by_id && countedElsewhere && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           Diese Position wurde ersetzt. Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
           <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
             Zur bestätigten Version
           </Link>
           .
-        </div>
+        </Notice>
       )}
       {entry.status === "confirmed" && entry.superseded_by_id && countsItself && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt. Die spätere{" "}
           <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
             Korrekturversion
           </Link>{" "}
           ist nicht bestätigt.
-        </div>
+        </Notice>
       )}
       {entry.status !== "confirmed" && countedElsewhere && (
-        <div className="card" style={chainNoticeStyle}>
+        <Notice tone="info">
           {entry.status === "rejected"
             ? "Diese Korrektur wurde verworfen und wird nicht gezählt. "
             : "Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. "}
@@ -387,18 +370,18 @@ export function CostEntryDetailPage() {
               erstellt.
             </>
           )}
-        </div>
+        </Notice>
       )}
 
       {/* Detail card (read-only view) */}
       {!editing && !correcting && (
         <>
-          <div className="card" style={{ marginBottom: "1.5rem" }}>
+          <div className="card grid gap-4">
             <h2>Details</h2>
-            <table className="info-table">
+            <DataTable>
               <tbody>
                 <tr>
-                  <td>Objekt</td>
+                  <th scope="row">Objekt</th>
                   <td>
                     <Link
                       to={`/objekte/${entry.property_id}`}
@@ -409,77 +392,77 @@ export function CostEntryDetailPage() {
                   </td>
                 </tr>
                 <tr>
-                  <td>Kategorie</td>
+                  <th scope="row">Kategorie</th>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
                 </tr>
                 <tr>
-                  <td>Rechnungsdatum</td>
+                  <th scope="row">Rechnungsdatum</th>
                   <td>{formatDate(entry.invoice_date)}</td>
                 </tr>
                 <tr>
-                  <td>Leistungszeitraum</td>
+                  <th scope="row">Leistungszeitraum</th>
                   <td>
                     {formatDate(entry.service_period_from)} bis {formatDate(entry.service_period_to)}
                   </td>
                 </tr>
                 <tr>
-                  <td>Bruttobetrag</td>
-                  <td style={{ fontFamily: "var(--mono)" }}>
+                  <th scope="row">Bruttobetrag</th>
+                  <td className="numeric">
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>
                 </tr>
                 {entry.vat_amount && (
                   <tr>
-                    <td>USt-Betrag</td>
-                    <td style={{ fontFamily: "var(--mono)" }}>
+                    <th scope="row">USt-Betrag</th>
+                    <td>
                       {formatMoney(centsFromDecimal(entry.vat_amount))}
                     </td>
                   </tr>
                 )}
                 {entry.vat_rate && (
                   <tr>
-                    <td>USt-Satz</td>
+                    <th scope="row">USt-Satz</th>
                     <td>{formatDecimal(entry.vat_rate)} %</td>
                   </tr>
                 )}
                 {entry.document_number && (
                   <tr>
-                    <td>Belegnummer</td>
+                    <th scope="row">Belegnummer</th>
                     <td>{entry.document_number}</td>
                   </tr>
                 )}
                 <tr>
-                  <td>Verteilerschl. Eigentümer</td>
+                  <th scope="row">Verteilerschlüssel Eigentümer</th>
                   <td>{distributionLabel(entry.owner_distribution_key)}</td>
                 </tr>
                 <tr>
-                  <td>Verteilerschl. Mieter</td>
+                  <th scope="row">Verteilerschlüssel Mieter</th>
                   <td>{distributionLabel(entry.tenant_distribution_key)}</td>
                 </tr>
                 <tr>
-                  <td>Umlagefähigkeit</td>
+                  <th scope="row">Umlagefähigkeit</th>
                   <td>{apportionabilityLabel(entry.tenant_apportionable)}</td>
                 </tr>
                 {entry.apportionable_tenant_amount && (
                   <tr>
-                    <td>Umlagef. Betrag</td>
-                    <td style={{ fontFamily: "var(--mono)" }}>
+                    <th scope="row">Umlagefähiger Betrag (Mieter)</th>
+                    <td>
                       {formatMoney(centsFromDecimal(entry.apportionable_tenant_amount))}
                     </td>
                   </tr>
                 )}
                 <tr>
-                  <td>Quelle</td>
+                  <th scope="row">Quelle</th>
                   <td><SourceBadge source={entry.source} /></td>
                 </tr>
                 {entry.confirmed_at && (
                   <tr>
-                    <td>Bestätigt am</td>
+                    <th scope="row">Bestätigt am</th>
                     <td>{entry.confirmed_at ? formatDateTime(entry.confirmed_at) : "—"}</td>
                   </tr>
                 )}
               </tbody>
-            </table>
+            </DataTable>
           </div>
 
           {confirmable && (
@@ -491,9 +474,7 @@ export function CostEntryDetailPage() {
           )}
 
           {/* Action buttons */}
-          <div className="actions"
-            style={{
-              marginBottom: "1.5rem" }}>
+          {(editable || confirmable || correctable) && <div className="actions">
             {editable && (
               <button className="btn btn--primary" onClick={startEdit}>
                 Bearbeiten
@@ -510,10 +491,9 @@ export function CostEntryDetailPage() {
             )}
             {confirmable && (
               <button
-                className="btn"
+                className="btn btn--danger"
                 onClick={handleReject}
                 disabled={actionLoading}
-                style={{ borderColor: "#b71c1c", color: "#b71c1c" }}
               >
                 Verwerfen
               </button>
@@ -523,13 +503,13 @@ export function CostEntryDetailPage() {
                 {entry.status === "rejected" ? "Neue Korrektur erstellen" : "Korrektur erstellen"}
               </button>
             )}
-          </div>
+          </div>}
         </>
       )}
 
       {/* Edit form (drafts only) */}
       {editing && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Entwurf bearbeiten</h2>
           <form onSubmit={handleEditSubmit} className="select-caption-grid form-grid">
             <label>
@@ -646,9 +626,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
+              Verteilerschlüssel Eigentümer
               <Select
-                aria-label="Verteilerschl. Eigentümer"
+                aria-label="Verteilerschlüssel Eigentümer"
                 value={fromDbDistributionKey(editForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setEditForm({
@@ -665,9 +645,9 @@ export function CostEntryDetailPage() {
               </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
+              Verteilerschlüssel Mieter
               <Select
-                aria-label="Verteilerschl. Mieter"
+                aria-label="Verteilerschlüssel Mieter"
                 value={fromDbDistributionKey(editForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
                   setEditForm({
@@ -699,11 +679,11 @@ export function CostEntryDetailPage() {
               </Select>
             </label>
             <label>
-              Umlagef. Betrag (Mieter)
+              Umlagefähiger Betrag (Mieter)
               <input
                 type="text"
                 inputMode="decimal"
-                {...amountField("Umlagef. Betrag (Mieter)")}
+                {...amountField("Umlagefähiger Betrag (Mieter)")}
                 value={editForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setEditForm({
@@ -736,9 +716,9 @@ export function CostEntryDetailPage() {
 
       {/* Correction form (confirmed entries only) */}
       {correcting && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4">
           <h2>Korrekturversion erstellen</h2>
-          <p style={{ fontSize: "14px", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+          <p className="muted">
             {entry.status === "rejected" && counted
               ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
                 + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
@@ -859,9 +839,9 @@ export function CostEntryDetailPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
+              Verteilerschlüssel Eigentümer
               <Select
-                aria-label="Verteilerschl. Eigentümer"
+                aria-label="Verteilerschlüssel Eigentümer"
                 value={fromDbDistributionKey(correctionForm.owner_distribution_key ?? "")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -878,9 +858,9 @@ export function CostEntryDetailPage() {
               </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
+              Verteilerschlüssel Mieter
               <Select
-                aria-label="Verteilerschl. Mieter"
+                aria-label="Verteilerschlüssel Mieter"
                 value={fromDbDistributionKey(correctionForm.tenant_distribution_key ?? "")}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -912,11 +892,11 @@ export function CostEntryDetailPage() {
               </Select>
             </label>
             <label>
-              Umlagef. Betrag (Mieter)
+              Umlagefähiger Betrag (Mieter)
               <input
                 type="text"
                 inputMode="decimal"
-                {...amountField("Umlagef. Betrag (Mieter)")}
+                {...amountField("Umlagefähiger Betrag (Mieter)")}
                 value={correctionForm.apportionable_tenant_amount ?? ""}
                 onChange={(e) =>
                   setCorrectionForm({
@@ -948,12 +928,11 @@ export function CostEntryDetailPage() {
       )}
 
       {/* Linked documents */}
-      <div className="card">
+      <div className="card grid gap-4">
         <h2>Verknüpfte Belege</h2>
-        {documents.length === 0 ? (
-          <p className="empty-hint">Keine Belege verknüpft.</p>
-        ) : (
-          <table className="data-table action-table">
+        <ListState loading={false} error={null} retry={reload} empty={documents.length === 0 ? "Keine Belege vorhanden." : null} />
+        {documents.length > 0 && (
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -976,9 +955,7 @@ export function CostEntryDetailPage() {
                     </span>
                   </td>
                   <td data-label="SHA-256">
-                    <code title={doc.content_sha256}>
-                      {doc.content_sha256.slice(0, 12)}…
-                    </code>
+                    <ShortHash value={doc.content_sha256} />
                   </td>
                   <td>
                     <Link
@@ -991,7 +968,7 @@ export function CostEntryDetailPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         )}
       </div>
     </div>

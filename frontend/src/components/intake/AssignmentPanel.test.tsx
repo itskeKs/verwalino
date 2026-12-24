@@ -116,7 +116,7 @@ it('copies a saved candidate explicitly, preserves the reason and submits its vi
   expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('scope');
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('My deliberate source comparison');
   expect(requests).toHaveLength(0);
-  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1');
+  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1, gültig 01.01.2026 bis 31.12.2027');
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung vorschlagen' }));
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(String(requests[0].body)).reason).toBe('My deliberate source comparison\nGespeicherter Hinweis mapping-v1, gültig 2026-01-01 bis 2027-12-31; erneut manuell prüfen.');

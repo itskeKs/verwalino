@@ -1,3 +1,5 @@
+import { ListState } from "../ui/list-state";
+import { categoryLabel } from "../../lib/domainLabels";
 import { Select } from "../ui/select";
 import { useEffect, useRef, useState } from 'react';
 import { AllocationTreatmentPanel } from './AllocationTreatmentPanel';
@@ -86,35 +88,35 @@ export function AllocationProposalPanel({ logicalId, contextDecisionId, ready, p
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Aufteilung erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="card min-w-0 space-y-4" aria-label="Kostenaufteilung vorschlagen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Kostenaufteilung vorschlagen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Aufteilungen aktualisieren</button></div>
+  return <section className="card min-w-0 grid gap-4" aria-label="Kostenaufteilung vorschlagen">
+    <div className="actions justify-between"><h2>Kostenaufteilung vorschlagen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Aufteilungen aktualisieren</button></div>
     <p>Teilen Sie den geprüften Belegbetrag auf Kostenarten innerhalb dieses Abrechnungskreises auf. Alle Zeilen müssen zusammen genau den Belegbetrag ergeben.</p>
     <p>Dies speichert einen Vorschlag. Kostenübernahme, Umlagefähigkeit, Steuern und Dubletten benötigen weitere Prüfungen. Eine Aufteilung auf mehrere Objekte ist hier noch nicht möglich.</p>
-    {busy && <p role="status">Lade Kostenaufteilungen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.history.items.length === 0 ? "Noch keine lesbare Kostenaufteilung." : null} />
     {view && <>
-      {!view.history.items.length && <p>Noch keine lesbare Kostenaufteilung.</p>}
-      {view.history.items.map((proposal, index) => <details key={proposal.id} open={index === 0} className="min-w-0 space-y-2"><summary className="cursor-pointer">Aufteilungsvorschlag · Version {proposal.revision_number} · {formatDateTime(proposal.created_at)}</summary>
+      {view.history.items.map((proposal, index) => <details key={proposal.id} open={index === 0} className="min-w-0"><summary className="cursor-pointer">Aufteilungsvorschlag · Version {proposal.revision_number} · {formatDateTime(proposal.created_at)}</summary><div className="grid min-w-0 gap-4">
         <p>Brutto: {formatMoney(centsFromDecimal(proposal.gross_amount))} · Umsatzsteuer: {proposal.vat_amount != null ? formatMoney(centsFromDecimal(proposal.vat_amount)) : 'unbekannt'} · Keine Kostenfreigabe</p>
-        <ol className="space-y-2">{proposal.lines.map(line => <li key={line.id} className="break-words">{line.position}. {line.category_label} · {line.description} · {formatMoney(centsFromDecimal(line.gross_amount))} · USt: {line.vat_amount != null ? formatMoney(centsFromDecimal(line.vat_amount)) : 'unbekannt'}</li>)}</ol>
-        <p className="break-words">{proposal.reason}</p>{proposal.context_decision_id !== contextDecisionId && <p>Frühere Kontextgrundlage; nicht automatisch übernommen.</p>}</details>)}
+        <ol className="grid gap-2">{proposal.lines.map(line => <li key={line.id} className="break-words">{line.position}. {line.category_label} · {line.description} · {formatMoney(centsFromDecimal(line.gross_amount))} · USt: {line.vat_amount != null ? formatMoney(centsFromDecimal(line.vat_amount)) : 'unbekannt'}</li>)}</ol>
+        <p className="break-words">{proposal.reason}</p>{proposal.context_decision_id !== contextDecisionId && <p>Frühere Kontextgrundlage; nicht automatisch übernommen.</p>}</div></details>)}
       {view.history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Aufteilungen angezeigt.</p>}
       {!canPropose && <p>Für einen neuen Vorschlag wird eine aktuelle, berechtigte Kontextprüfung benötigt.</p>}
       {draft && authorized && (canPropose || submitted) && <>
-        {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden Ihre Zeilen durch einen neuen Entwurf ersetzt.</p><button className="btn" disabled={blocked || !canPropose} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Aufteilungsgrundlage übernehmen</button></div>}
+        {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden Ihre Zeilen durch einen neuen Entwurf ersetzt.</p><button className="btn" disabled={blocked || !canPropose} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Aufteilungsgrundlage übernehmen</button></div>}
         <p className="break-words">{draft.preview.scope_label} · Geprüfter Beleg: {formatMoney(centsFromDecimal(draft.preview.gross_amount))} · Umsatzsteuer: {draft.preview.vat_amount != null ? formatMoney(centsFromDecimal(draft.preview.vat_amount)) : 'unbekannt'}</p>
         <p aria-live="polite">Zeilensumme: {sum === null ? 'unvollständig' : formatMoney(sum)} · Soll: {formatMoney(centsFromDecimal(draft.preview.gross_amount))}</p>
         <p aria-live="polite">Umsatzsteuersumme: {draft.preview.vat_amount === null ? 'unbekannt; alle Zeilen bleiben unbekannt' : `${vatSum === null ? 'unvollständig' : formatMoney(vatSum)} · Soll: ${formatMoney(centsFromDecimal(draft.preview.vat_amount))}`}</p>
-        <fieldset disabled={blocked || submitted || !canPropose} className="space-y-4 min-w-0">
-          {draft.lines.map((line, index) => <div key={line.key} className="space-y-2 min-w-0 rounded-md border border-border p-3"><h3>Zeile {index + 1}</h3>
-            <div className="select-caption-stack"><label htmlFor={`allocation-category-${line.key}`}>Kostenart · Zeile {index + 1}</label><Select id={`allocation-category-${line.key}`} className="w-full select-padded" value={line.category} onChange={event => edit(index, 'category', event.target.value)}><option value="">Bitte wählen</option>{view.categories.map(category => <option key={category.id} value={category.id}>{category.code} · {category.label}</option>)}</Select></div>
+        <fieldset disabled={blocked || submitted || !canPropose} className="grid gap-4 min-w-0">
+          {draft.lines.map((line, index) => <div key={line.key} className="grid gap-2 min-w-0 rounded-md border border-border p-3"><h3>Zeile {index + 1}</h3>
+            <div className="select-caption-stack"><label htmlFor={`allocation-category-${line.key}`}>Kostenart · Zeile {index + 1}</label><Select id={`allocation-category-${line.key}`} className="w-full select-padded" value={line.category} onChange={event => edit(index, 'category', event.target.value)}><option value="">Bitte wählen</option>{view.categories.map(category => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}</Select></div>
             <div className="select-caption-stack"><label htmlFor={`allocation-description-${line.key}`}>Beschreibung · Zeile {index + 1}</label><input id={`allocation-description-${line.key}`} className={inputClass} maxLength={1000} value={line.description} onChange={event => edit(index, 'description', event.target.value)} /></div>
-            <div className="grid gap-3 md:grid-cols-2"><div className="select-caption-stack"><label htmlFor={`allocation-gross-${line.key}`}>Brutto · Zeile {index + 1}</label><input id={`allocation-gross-${line.key}`} className={inputClass} maxLength={19} value={line.gross} onChange={event => edit(index, 'gross', event.target.value)} /></div>
+            <div className="grid gap-4 md:grid-cols-2"><div className="select-caption-stack"><label htmlFor={`allocation-gross-${line.key}`}>Brutto · Zeile {index + 1}</label><input id={`allocation-gross-${line.key}`} className={inputClass} maxLength={19} value={line.gross} onChange={event => edit(index, 'gross', event.target.value)} /></div>
               <div className="select-caption-stack"><label htmlFor={`allocation-vat-${line.key}`}>Umsatzsteuer · Zeile {index + 1}</label><input id={`allocation-vat-${line.key}`} className={inputClass} maxLength={19} value={line.vat} disabled={draft.preview.vat_amount === null} placeholder={draft.preview.vat_amount === null ? 'unbekannt' : ''} onChange={event => edit(index, 'vat', event.target.value)} /></div></div>
             <button className="btn" disabled={draft.lines.length === 1} onClick={() => setDraft({ ...draft, acknowledged: false, lines: draft.lines.filter((_, i) => i !== index) })}>Zeile {index + 1} entfernen</button>
           </div>)}
           <button className="btn" disabled={draft.lines.length >= 100} onClick={() => setDraft({ ...draft, acknowledged: false, lines: [...draft.lines, blank()] })}>Zeile hinzufügen</button>
           <div className="select-caption-stack"><label htmlFor="allocation-reason">Begründung der Aufteilung in Kostenarten</label><textarea id="allocation-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Zeilen, Kostenarten und Beträge am ausgewählten Original geprüft.</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Zeilen, Kostenarten und Beträge am ausgewählten Original geprüft.</label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !canPropose || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Aufteilung erneut senden' : 'Aufteilungsvorschlag speichern'}</button>
       </>}

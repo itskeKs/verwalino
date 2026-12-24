@@ -334,7 +334,7 @@ it("shows the issuer's IBAN grouped in blocks of four, with the certainty of the
   openInvoice(failedInvoice("succeeded", null, { extraction_payload: { ...proposalFields, vendor_iban: "DE02120300000000202051", field_confidences: { gross_amount: 0.98, vendor_iban: 0.9 } } }));
   const row = await fieldRow("IBAN des Rechnungsstellers");
   expect(row).toHaveTextContent("DE02 1203 0000 0000 2020 51");
-  expect(row).toHaveTextContent("(90%)");
+  expect(row).toHaveTextContent("(90 %)");
 });
 
 it.each([
@@ -352,7 +352,7 @@ it("shows the IBAN of a structured invoice with the certainty of its parser", as
     vendor_iban: "DE02120300000000202051", field_confidences: { vendor_iban: 0.99 } } }));
   const row = await fieldRow("IBAN des Rechnungsstellers");
   expect(row).toHaveTextContent("DE02 1203 0000 0000 2020 51");
-  expect(row).toHaveTextContent("(99%)");
+  expect(row).toHaveTextContent("(99 %)");
 });
 
 const insurance = { id: "cat-ins", plan_version: 1, code: "GEBAEUDEVERSICHERUNG", label: "Gebaeudeversicherung", cost_group: "UMLAGEFAEHIG", tenant_apportionability_default: "UMLAGEFAEHIG",
@@ -366,7 +366,7 @@ it("shows the proposal in the display formats of the project, not as stored: dat
   expect(await fieldValue("Belegnummer")).toBe("RE-2026-0042");
   expect(await fieldValue("Bruttobetrag")).toBe("312,00 €");
   expect(await fieldValue("USt-Betrag")).toBe("49,82 €");
-  expect(await fieldValue("USt-Satz")).toBe("19 %");
+  expect(await fieldValue("USt-Satz")).toBe("19,00 %");
   expect(await fieldValue("Leistungszeitraum von")).toBe("01.01.2026");
   expect(await fieldValue("Leistungszeitraum bis")).toBe("31.12.2026");
   expect(await fieldValue("Kategorievorschlag")).toBe("Gebaeudeversicherung");
@@ -374,8 +374,8 @@ it("shows the proposal in the display formats of the project, not as stored: dat
 
 it("keeps the certainty of a formatted value beside it", async () => {
   openInvoice(failedInvoice("succeeded", null, { extraction_payload: { ...proposalFields, field_confidences: { gross_amount: 0.98, invoice_date: 0.97 } } }));
-  expect(await fieldValue("Bruttobetrag")).toBe("312,00 €(98%)");
-  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026(97%)");
+  expect(await fieldValue("Bruttobetrag")).toBe("312,00 €(98 %)");
+  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026(97 %)");
 });
 
 it("shows what an older proposal stored as stored, never as an invalid date or NaN", async () => {
@@ -387,7 +387,7 @@ it("shows what an older proposal stored as stored, never as an invalid date or N
   expect(await fieldValue("USt-Satz")).toBe("19 Prozent");
   expect(await fieldValue("Leistungszeitraum von")).toBe("nach Vereinbarung");
   expect(await fieldValue("Leistungszeitraum bis")).toBe("");
-  expect(await fieldValue("Kategorievorschlag")).toBe("UNBEKANNT");
+  expect(await fieldValue("Kategorievorschlag")).toBe("Unbekannte Kostenart");
   expect(document.body).not.toHaveTextContent(/Invalid Date|NaN|undefined/);
 });
 

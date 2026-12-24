@@ -1,3 +1,4 @@
+import { ListState } from "../ui/list-state";
 import { DateField } from "../ui/date-field";
 import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../../lib/format";
@@ -26,7 +27,7 @@ function fresh(history: InvoiceReviewHistory, proposal: AssignmentProposal, extr
     origin: reuse ? 'Startwerte aus dem letzten menschlichen Prüfstand.' : 'Startwerte aus ungeprüfter Extraktion. Fehlende Werte bitte am Original prüfen.',
     form: reuse ? { seller_name: prior.seller_name, document_number: prior.document_number, document_kind: prior.document_kind, currency: prior.currency,
       invoice_date: prior.invoice_date, service_period_from: prior.service_period_from, service_period_to: prior.service_period_to,
-      gross_amount: amountInputValue(prior.gross_amount), vat_amount: amountInputValue(prior.vat_amount), vat_rate: prior.vat_rate ?? '' }
+      gross_amount: amountInputValue(prior.gross_amount), vat_amount: amountInputValue(prior.vat_amount), vat_rate: amountInputValue(prior.vat_rate) }
       : { seller_name: value('vendor_name'), document_number: value('document_number'), document_kind: '', currency: '', invoice_date: value('invoice_date'),
         service_period_from: value('service_period_from'), service_period_to: value('service_period_to'), gross_amount: amountInputValue(value('gross_amount')), vat_amount: amountInputValue(value('vat_amount')), vat_rate: value('vat_rate') } };
 }
@@ -86,38 +87,38 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Feldprüfung erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <><section className="card min-w-0 space-y-4" aria-label="Rechnungsfelder prüfen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Rechnungsfelder prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Feldprüfungen aktualisieren</button></div>
+  return <><section className="card min-w-0 grid gap-4" aria-label="Rechnungsfelder prüfen">
+    <div className="actions justify-between"><h2>Rechnungsfelder prüfen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Feldprüfungen aktualisieren</button></div>
     <p>Hier halten Sie Ihre Prüfung der Feldwerte fest. Zuordnungskonflikte, Steuerbehandlung und Dubletten bleiben separat zu klären; es werden keine Kosten bestätigt.</p>
-    {busy && <p role="status">Lade Feldprüfungen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={history?.items.length === 0 ? "Noch keine lesbare Feldprüfung." : null} />
     {history && <>
-      {!history.items.length && <p>Noch keine lesbare Feldprüfung.</p>}
-      {history.items.map((review, index) => <details key={review.id} open={index === 0} className="min-w-0 space-y-2">
-        <summary className="cursor-pointer">Menschlicher Prüfstand · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary>
+      {history.items.map((review, index) => <details key={review.id} open={index === 0} className="min-w-0">
+        <summary className="cursor-pointer">Menschlicher Prüfstand · Version {review.revision_number} · {formatDateTime(review.created_at)}</summary><div className="grid min-w-0 gap-4">
         <p className="break-words">{review.seller_name} · {review.document_number} · {review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'}</p>
         <p>Brutto: {formatMoney(centsFromDecimal(review.gross_amount))} · Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate === null ? 'unbekannt' : formatDecimal(review.vat_rate) + ' %'}</p>
         <p>Rechnungsdatum: {formatDate(review.invoice_date)} · Leistungszeitraum: {formatDate(review.service_period_from)} bis {formatDate(review.service_period_to)}</p>
         <p className="break-words">{review.reason}</p>
         {review.assignment_state === 'blocked' && <p>Der zugrunde liegende Zuordnungsvorschlag bleibt gesperrt.</p>}
         {review.assignment_proposal_id !== proposal?.id && <p>Prüfstand einer früheren Zuordnung; nicht automatisch übernommen.</p>}
-      </details>)}
+      </div></details>)}
       {history.next_before_revision && <p>Hier werden die letzten 20 lesbaren Feldprüfungen angezeigt.</p>}
       {!ready && <p>Eine aktuelle Zuordnung auf geprüfter Aufteilung und verfügbarem Extraktionsstand wird benötigt.</p>}
       {!canReview && <p>Die Feldprüfung ist derzeit nur lesbar.</p>}
       {canReview && draft && <>
-        {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
+        {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
           <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
         <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
-        <fieldset disabled={blocked || submitted || !ready} className="min-w-0 space-y-3">
-          <div className="select-caption-grid grid min-w-0 gap-3 md:grid-cols-2">
-            <div><label htmlFor="review-kind">Belegart geprüft</label><Select id="review-kind" className="w-full select-padded" value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></Select></div>
-            <div><label htmlFor="review-currency">Währung geprüft</label><Select id="review-currency" className="w-full select-padded" value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></Select></div>
+        <fieldset disabled={blocked || submitted || !ready} className="min-w-0 grid gap-4">
+          <div className="select-caption-grid grid min-w-0 gap-4 md:grid-cols-2">
+            <div className="select-caption-stack"><label htmlFor="review-kind">Belegart geprüft</label><Select id="review-kind" className="w-full select-padded" value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></Select></div>
+            <div className="select-caption-stack"><label htmlFor="review-currency">Währung geprüft</label><Select id="review-currency" className="w-full select-padded" value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></Select></div>
             {fields.map(field => <div key={field.key} className="min-w-0"><label htmlFor={`review-${field.key}`}>{field.label}</label>
               {field.date ? <DateField id={`review-${field.key}`} className={`block ${inputClass}`} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />
                 : <input id={`review-${field.key}`} className={inputClass} type="text" maxLength={field.max ?? 32} value={draft.form[field.key]} onChange={event => edit(field.key, event.target.value)} />}</div>)}
           </div>
-          <label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</label>
+          <div className="select-caption-stack"><label className="block" htmlFor="review-reason">Begründung der Feldprüfung</label><textarea id="review-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Die angegebenen Rechnungsfelder am Original geprüft; fehlende Werte bewusst ergänzt.</label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.acknowledged || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Feldprüfung erneut senden' : 'Feldprüfung speichern'}</button>
       </>}

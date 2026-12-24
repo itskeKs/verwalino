@@ -197,6 +197,7 @@ it('says that a multipage upload waits for the division, that nothing was sent a
   expect(screen.getByText('Aufteilung ausstehend · 3 Beleg(e), 0 zur Sichtung')).toBeInTheDocument();
   expect(tile('Zur Sichtung')).toHaveTextContent('1');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('0');
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveAttribute('href', '/posteingang/belege/ref-1');
   expect(screen.queryByText(/Grund für die Wiederholung/)).not.toBeInTheDocument();
   expect(screen.getByText(/ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();

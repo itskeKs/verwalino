@@ -1,3 +1,4 @@
+import { ListState } from "../ui/list-state";
 import { formatDateTime } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -71,26 +72,27 @@ export function AllocationAdoptionPanel({ logicalId, reviewId, ready, parentBusy
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie dieselbe Kostenübernahme erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="min-w-0 space-y-4 border-t border-border pt-4" aria-label="Kosten übernehmen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Kosten übernehmen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Übernahme aktualisieren</button></div>
+  return <section className="min-w-0 grid gap-4 border-t border-border pt-4" aria-label="Kosten übernehmen">
+    <div className="actions justify-between"><h2>Kosten übernehmen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Übernahme aktualisieren</button></div>
     <p>Mit der Übernahme werden alle geprüften Teilkosten verbindlich bestätigt. Wählen Sie den Beleg, der im Abrechnungskreis aufbewahrt werden soll.</p>
-    {!view?.result && <fieldset className="flex flex-wrap gap-4" disabled={blocked || submitted}><legend>Beleg für die Kostenübernahme</legend>
+    {!view?.result && <fieldset className="actions" disabled={blocked || submitted}><legend>Beleg für die Kostenübernahme</legend>
       <label><input type="radio" name={`financial-source-${logicalId}`} checked={sourceVariant === 'original'} onChange={() => setSourceVariant('original')} /> Vollständiges Original</label>
       <label><input type="radio" name={`financial-source-${logicalId}`} checked={sourceVariant === 'visual'} onChange={() => setSourceVariant('visual')} /> Freigegebener Auszug</label>
     </fieldset>}
-    {busy && <p role="status">Prüfe Kostenübernahme…</p>}{error && <p role="alert" className="error-text">{error}</p>}
-    {view?.result && <div className="space-y-3" role="status"><h3>Kostenübernahme bestätigt</h3><p>{formatDateTime(view.result.confirmed_at)} · {view.result.cost_count} bestätigte Teilkosten</p>
-      <section className="space-y-2"><h4>Bestätigte Kosten</h4><ol className="space-y-2">{view.result.costs.map(cost => <li key={cost.cost_entry_id}><a className="underline" href={`/kosten/${cost.cost_entry_id}`}>Teilkosten {cost.position}: {formatMoney(centsFromDecimal(cost.gross_amount))}</a><span> · Mieteranteil {cost.tenant_amount != null ? formatMoney(centsFromDecimal(cost.tenant_amount)) : 'nicht angegeben'}</span></li>)}</ol></section>
-      <section className="space-y-2"><h4>Übernommene Zuordnung</h4><a className="block underline" href={`/belege/${view.result.source_document_id}`}>{view.result.source_variant === 'visual' ? 'Dauerhaft aufbewahrten Auszug zu allen Teilkosten öffnen' : 'Freigegebenes Original zu allen Teilkosten öffnen'}</a><p className="break-words">{view.result.reason}</p></section></div>}
+    <ListState loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={null} />
+    {view?.result && <div className="grid gap-4" role="status"><h3>Kostenübernahme bestätigt</h3><p>{formatDateTime(view.result.confirmed_at)} · {view.result.cost_count} bestätigte Teilkosten</p>
+      <section className="grid gap-2"><h4>Bestätigte Kosten</h4><ol className="grid gap-2">{view.result.costs.map(cost => <li key={cost.cost_entry_id}><a className="link" href={`/kosten/${cost.cost_entry_id}`}>Teilkosten {cost.position}: {formatMoney(centsFromDecimal(cost.gross_amount))}</a><span> · Mieteranteil {cost.tenant_amount != null ? formatMoney(centsFromDecimal(cost.tenant_amount)) : 'nicht angegeben'}</span></li>)}</ol></section>
+      <section className="grid gap-2"><h4>Übernommene Zuordnung</h4><a className="link" href={`/belege/${view.result.source_document_id}`}>{view.result.source_variant === 'visual' ? 'Dauerhaft aufbewahrten Auszug zu allen Teilkosten öffnen' : 'Freigegebenes Original zu allen Teilkosten öffnen'}</a><p className="break-words">{view.result.reason}</p></section></div>}
     {sourceVariant === 'original' && view && !view.result && !eligible && <p>Übernahme derzeit nicht möglich. Aktuelle Berechtigungen, vollständige Behandlung und offene Belegkonflikte müssen geklärt sein.</p>}
     {sourceVariant === 'original' && draft && authorized && (eligible || submitted) && <>
-      {stale && !submitted && <div><p>Die bisherige Bestätigung gilt nicht für die geänderte Grundlage.</p><button className="btn" disabled={blocked || !eligible} onClick={() => { if (reviewId && view?.preview) { setDraft(fresh(reviewId, view.preview)); setConflict(false); setError(null); } }}>Aktuelle Übernahmegrundlage prüfen</button></div>}
+      {stale && !submitted && <div className="grid gap-2"><p>Die bisherige Bestätigung gilt nicht für die geänderte Grundlage.</p><button className="btn" disabled={blocked || !eligible} onClick={() => { if (reviewId && view?.preview) { setDraft(fresh(reviewId, view.preview)); setConflict(false); setError(null); } }}>Aktuelle Übernahmegrundlage prüfen</button></div>}
       <p className="break-words">Abrechnungskreis: {draft.preview.scope_label ?? 'aus der geprüften Zuordnung'} · {draft.preview.cost_count} Teilkosten · Gesamtbetrag {draft.preview.gross_amount != null ? formatMoney(centsFromDecimal(draft.preview.gross_amount)) : 'unbekannt'}</p>
       <p>Das vollständige Original wird für die zum Beleg berechtigten Personen dieses Abrechnungskreises zugänglich. Prüfen Sie auch alle weiteren Seiten und enthaltenen Angaben.</p>
-      <fieldset className="min-w-0 space-y-3" disabled={blocked || submitted || stale || !eligible}>
-        <label className="block" htmlFor="adoption-reason">Begründung der Kostenübernahme</label><textarea id="adoption-reason" className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, costs: false, disclosure: false })} />
-        <label className="flex items-start gap-2"><input type="checkbox" checked={draft.costs} onChange={event => setDraft({ ...draft, costs: event.target.checked })} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={draft.disclosure} onChange={event => setDraft({ ...draft, disclosure: event.target.checked })} />Vollständiges Original geprüft; Freigabe für diesen Abrechnungskreis bestätigen.</label>
+      <fieldset className="min-w-0 grid gap-4" disabled={blocked || submitted || stale || !eligible}>
+        <div className="select-caption-stack"><label className="block" htmlFor="adoption-reason">Begründung der Kostenübernahme</label><textarea id="adoption-reason" className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, costs: false, disclosure: false })} /></div>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.costs} onChange={event => setDraft({ ...draft, costs: event.target.checked })} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.disclosure} onChange={event => setDraft({ ...draft, disclosure: event.target.checked })} />Vollständiges Original geprüft; Freigabe für diesen Abrechnungskreis bestätigen.</label>
       </fieldset>
       <button className="btn" disabled={blocked || (!submitted && (!eligible || stale || !draft.costs || !draft.disclosure || !draft.reason.trim()))} onClick={() => void save()}>{submitted ? 'Dieselbe Kostenübernahme erneut senden' : 'Teilkosten bestätigen und Original freigeben'}</button>
     </>}

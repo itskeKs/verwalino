@@ -64,7 +64,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
     } finally { if (alive.current) setSending(false); }
   }
   const disabled = parentBusy || loading || sending || !!pending;
-  return <li className="min-w-0 space-y-3 rounded-md border border-border p-3">
+  return <li className="min-w-0 grid gap-4 rounded-md border border-border p-3">
     <CorrectionImpactList items={[item.snapshot]} />
     <div className="actions">
       <button className="btn" disabled={parentBusy || loading || sending} onClick={() => void load()}>Bearbeitungsstand prüfen</button>
@@ -79,17 +79,17 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
     {!parentBusy && status && <>
       <p role="status">{status.status === 'completed' ? 'Folgearbeit nachweisbar erledigt.' : status.status === 'changed' ? 'Nach dem letzten Abschluss hat sich die Grundlage geändert. Erneute Prüfung erforderlich.' : 'Folgearbeit offen.'}</p>
       {status.blocker && <p>{blockers[status.blocker] ?? 'Vollständige aktuelle Prüfung erforderlich.'}</p>}
-      {status.target_id && <a className="block underline" href={correctionDestination({ ...item.snapshot, id: status.target_id })}>Geprüften Finanzvorgang öffnen</a>}
-      {status.source_document_id && <a className="block underline" href={`/belege/${status.source_document_id}`}>Aktuelle Belegversion öffnen</a>}
-      {status.ready && status.status !== 'completed' && <fieldset disabled={disabled} className="min-w-0 space-y-3">
+      {status.target_id && <a className="link" href={correctionDestination({ ...item.snapshot, id: status.target_id })}>Geprüften Finanzvorgang öffnen</a>}
+      {status.source_document_id && <a className="link" href={`/belege/${status.source_document_id}`}>Aktuelle Belegversion öffnen</a>}
+      {status.ready && status.status !== 'completed' && <fieldset disabled={disabled} className="min-w-0 grid gap-4">
         <legend>Folgearbeit bestätigen</legend>
         <p>Der Vorgang wurde mit den aktuellen Eingaben berechnet. Manuelle Angaben und fachliche Folgen müssen vollständig geprüft sein.</p>
         <label className="block">Begründung des Abschlusses<textarea className="block w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>
-        {status.source_review_required && <label className="flex items-start gap-2"><input type="checkbox" checked={sourceReviewed} onChange={event => setSourceReviewed(event.target.checked)} />Aktuelle Belegversion und ihren Nachweis in der verwendeten Deckungserklärung geprüft.</label>}
-        <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Aktuelle Berechnung, manuelle Eingaben und erforderlichen Abschluss geprüft.</label>
+        {status.source_review_required && <label className="flex items-center gap-2"><input type="checkbox" checked={sourceReviewed} onChange={event => setSourceReviewed(event.target.checked)} />Aktuelle Belegversion und ihren Nachweis in der verwendeten Deckungserklärung geprüft.</label>}
+        <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Aktuelle Berechnung, manuelle Eingaben und erforderlichen Abschluss geprüft.</label>
         <button className="btn" disabled={disabled || !reason.trim() || !confirmed || status.source_review_required && !sourceReviewed} onClick={() => void send()}>Folgearbeit verbindlich abschließen</button>
       </fieldset>}
-      {status.history.length > 0 && <details><summary>Bisherige Abschlussnachweise ({status.history.length})</summary><ol className="space-y-2">{status.history.map(receipt => <li key={receipt.id} className="break-words">{formatDateTime(receipt.completed_at)} · {receipt.reason}</li>)}</ol></details>}
+      {status.history.length > 0 && <details><summary>Bisherige Abschlussnachweise ({status.history.length})</summary><div className="grid min-w-0 gap-4"><ol className="grid gap-2">{status.history.map(receipt => <li key={receipt.id} className="break-words">{formatDateTime(receipt.completed_at)} · {receipt.reason}</li>)}</ol></div></details>}
     </>}
   </li>;
 }
@@ -100,9 +100,9 @@ export function CorrectionFollowups({ items, parentBusy, generation }: { items: 
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const retained = new Map(items.map(item => [item.id, item]));
   for (const value of Object.values(pending)) retained.set(value.item.id, value.item);
-  return <section hidden={parentBusy || retained.size === 0} aria-label="Bearbeitung der Korrekturfolgen" className="space-y-3">
+  return <section hidden={parentBusy || retained.size === 0} aria-label="Bearbeitung der Korrekturfolgen" className="grid gap-4">
     <h4>Folgearbeiten</h4>
-    <ul className="space-y-4">{[...retained.values()].map(item => <Followup key={item.id} item={item} pending={pending[item.id]} parentBusy={parentBusy} generation={generation}
+    <ul className="grid gap-4">{[...retained.values()].map(item => <Followup key={item.id} item={item} pending={pending[item.id]} parentBusy={parentBusy} generation={generation}
       setPending={value => setPending(previous => { const next = { ...previous }; if (value) next[item.id] = value; else delete next[item.id]; return next; })} />)}</ul>
   </section>;
 }
