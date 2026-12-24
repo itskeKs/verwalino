@@ -18,7 +18,8 @@ const lines = {
 function counts(file: string, source: string) {
   const values: Counts = {
     tables: (source.match(/<table\b/g) ?? []).length,
-    confirms: (source.match(/window\.confirm\s*\(/g) ?? []).length,
+    // The browser draws these in its own look and language: `confirms` counts a call of confirm, alert or prompt on the window.
+    confirms: (source.match(/\b(?:window|globalThis)\.(?:confirm|alert|prompt)\s*\(|(?<![\w.$])(?:alert|prompt)\s*\(/g) ?? []).length,
     dialogs: (source.match(/<dialog\b|\brole\s*[:=]\s*(?:\{\s*)?["'`](?:alert)?dialog["'`]/g) ?? []).length,
     months: (source.match(/<(?:input|Select|select)\b[^>]*?\bvalue=\{(?:[\w.]*[Mm]onth\b|[\w.]*_month\b)[^}]*\}/g) ?? []).length,
   };
@@ -55,6 +56,14 @@ it("matches every outstanding occurrence to exactly one screen group", () => {
 
 it.each(["bg-black/40", "hover:text-white/80", "border-red-500"])("rejects %s", value => {
   expect(counts("page.tsx", value)).toEqual({ palette: 1 });
+});
+
+it.each(["window.confirm('Löschen?')", "window.alert('Fertig')", "globalThis.prompt('Name')", "alert('Fertig')", "if (!window.confirm(`Löschen?`)) return;"])("counts the native dialog %s", source => {
+  expect(counts("page.tsx", source)).toEqual({ confirms: 1 });
+});
+
+it.each(["await confirm({ title: 'Löschen?' })", "function confirm() {}", "<p role=\"alert\">Fehler</p>", "toast.alert('x')", "dialog.prompt('x')"])("does not count %s", source => {
+  expect(counts("page.tsx", source)).toEqual({});
 });
 
 it("tracks month pickers even when they already show names", () => {

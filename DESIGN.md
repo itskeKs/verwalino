@@ -2343,7 +2343,8 @@ imports and on a design token nothing reads.
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
-  and focus restoration), and legacy browser confirmations recorded by group.
+  and focus restoration), and legacy browser confirmations recorded by group (the design-debt
+  ratchet counts `window.confirm`, `window.alert` and `window.prompt` per file, so a new one fails it).
   For a single decision, await `useConfirm()` from the shell provider. Name the consequence
   and action („E-Mail versenden“). Keep the description in the dialog heading. For destructive
   decisions put primary „Abbrechen“ before the danger button. Otherwise put the primary
