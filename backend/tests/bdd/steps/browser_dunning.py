@@ -228,7 +228,7 @@ async def scope_retained(browser_world):
 @when("the manager creates the scoped notice")
 @browser_step
 async def create_scoped_notice(browser_world):
-    await field(browser_world.page, "Mahngebühr (Override)").fill("0")
+    await field(browser_world.page, "Mahngebühr (abweichend)").fill("0")
     await submit(browser_world, "Entwurf anlegen", "/api/dunning/tenant")
     await expect(button(browser_world.page, "Entwurf verwerfen")).to_be_visible()
     browser_world.world.data["notice_url"] = browser_world.page.url
@@ -295,7 +295,7 @@ async def preview_candidates(browser_world):
     for index, person in enumerate(browser_world.world.data["people"]):
         row = batch.get_by_role("row").filter(has_text=person.name)
         await expect(row.get_by_role("checkbox")).not_to_be_checked()
-        await expect(row.get_by_role("cell").nth(2)).to_have_text("850,00 €")
+        await expect(row.get_by_role("cell").nth(3)).to_have_text("850,00 €")
         await expect(row).to_contain_text("6,23 €")
     await expect(button(batch, "Auswahl bestätigen")).to_be_disabled()
 

@@ -137,7 +137,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
         <fieldset disabled={blocked || submitted} className="min-w-0 space-y-3">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
           <div className="max-h-64 overflow-auto space-y-2">{documents.map((item, index) => <label key={item.id} className="flex items-start gap-2">
-            <input type="checkbox" className="shrink-0" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
+            <input type="checkbox" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
               updateDraft({ ...draft, pendingKey: undefined, selected: event.target.checked ? [...draft.selected, item.id] : draft.selected.filter(id => id !== item.id) }); setSaved(null);
             }} /><span>Beleg {index + 1} · {range(item)}</span></label>)}</div>
           <p>{complete ? 'Jede sichtbare Seite ist genau einmal enthalten.' : 'Die Auswahl muss alle sichtbaren Seiten ohne Lücken oder Überschneidungen enthalten.'}</p>
@@ -152,7 +152,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
           </div>}
           <label className="block" htmlFor="partition-reason">Begründung der Aufteilung</label>
           <textarea id="partition-reason" className={inputClass} maxLength={1000} value={draft.reason} onChange={event => updateDraft({ ...draft, pendingKey: undefined, reason: event.target.value })} />
-          <label className="flex items-start gap-2"><input type="checkbox" className="shrink-0" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
+          <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => updateDraft({ ...draft, acknowledged: event.target.checked })} />
             <span>Alle sichtbaren Seiten im Original geprüft und die Beleggrenzen bewusst gewählt.</span></label>
         </fieldset>
         <div className="actions"><button className="btn btn--primary" disabled={blocked || (!submitted && (stale || !complete || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>

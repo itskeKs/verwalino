@@ -27,7 +27,7 @@ it('requires exact coverage and sends an explicit visual review with predecessor
   }));
   page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
   expect(screen.getByRole('link', { name: 'Original zur Prüfung öffnen' })).toHaveAttribute('href', '/api/intake-batches/originals/original/content');
-  expect(screen.getAllByRole('checkbox').every(box => box.classList.contains('shrink-0'))).toBe(true);
+  expect(screen.getAllByRole('checkbox').every(box => box.parentElement?.matches('label'))).toBe(true);
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
   complete(); fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();

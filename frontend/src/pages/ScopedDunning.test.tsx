@@ -51,13 +51,13 @@ it("preserves and displays the open-items scope, retains it after an error, and 
   await waitFor(() => expect(nativeSelect(selector)).toHaveValue("scope"));
   await waitFor(() => expect(screen.getByRole("button", { name: "Entwurf anlegen" })).toBeEnabled());
   for (const invalid of ["abc", "2.500"]) {
-    fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: invalid } });
+    fireEvent.change(screen.getByLabelText("Mahngebühr (abweichend)"), { target: { value: invalid } });
     fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Mahngebühr: Bitte einen Betrag wie 0,00 eingeben.");
-    expect(screen.getByLabelText("Mahngebühr (Override)")).toHaveValue(invalid);
+    expect(screen.getByLabelText("Mahngebühr (abweichend)")).toHaveValue(invalid);
     expect(endpoints.createDunningForTenant).not.toHaveBeenCalled();
   }
-  fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: "0,00" } });
+  fireEvent.change(screen.getByLabelText("Mahngebühr (abweichend)"), { target: { value: "0,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Review history");
   expect(endpoints.createDunningForTenant).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", lease_agreement_id: "lease", period_start: "2025-01-01", override_fee: "0.00" }));
@@ -222,7 +222,7 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   chooseOption(screen.getByLabelText("Wirtschaftsplan"), "plan");
   await screen.findByRole("option", { hidden: true, name: /Mietkreis · WEG/ });
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis" }), "scope");
-  fireEvent.change(screen.getByLabelText("Mahngebühr (Override)"), { target: { value: "0,00" } });
+  fireEvent.change(screen.getByLabelText("Mahngebühr (abweichend)"), { target: { value: "0,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Entwurf anlegen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Plan not finalized");
   expect(nativeSelect(screen.getByRole("combobox", { name: "Abrechnungskreis" }))).toHaveValue("scope");

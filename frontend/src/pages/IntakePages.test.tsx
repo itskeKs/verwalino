@@ -29,7 +29,7 @@ it('rejects files above the metadata cap before creating an intake batch', async
   page();
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/meta', expect.anything()));
   expect(await screen.findByText(`Bis zu 100 Dateien, jeweils höchstens ${formattedLimit}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.`)).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: [
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: [
     Object.defineProperty(new File(['%PDF-'], 'gross.pdf', { type: 'application/pdf' }), 'size', { value: metadata.max_upload_bytes + 1 }),
   ] } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
@@ -48,7 +48,7 @@ it('replays uncertain batch creation with its exact key before separate file req
     return json({ items: [], next_cursor: null });
   }));
   page();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: [new File(['one'], 'one.pdf', { type: 'application/pdf' }), new File(['two'], 'two.pdf', { type: 'application/pdf' })] } });
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: [new File(['one'], 'one.pdf', { type: 'application/pdf' }), new File(['two'], 'two.pdf', { type: 'application/pdf' })] } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
   await screen.findByText(/Keine bestätigte Antwort erhalten/);
   fireEvent.click(screen.getByRole('button', { name: 'Denselben Auftrag wiederholen' }));
@@ -64,7 +64,7 @@ it('replays uncertain batch creation with its exact key before separate file req
 it('rejects an oversized manifest before creating a batch', async () => {
   const fetch = vi.fn(async () => json({ items: [], next_cursor: null })); vi.stubGlobal('fetch', fetch);
   page();
-  fireEvent.change(screen.getByLabelText('Dateien auswählen'), { target: { files: Array.from({ length: 101 }, () => new File(['x'], 'x.pdf', { type: 'application/pdf' })) } });
+  fireEvent.change(screen.getByLabelText('Dokumente'), { target: { files: Array.from({ length: 101 }, () => new File(['x'], 'x.pdf', { type: 'application/pdf' })) } });
   fireEvent.click(screen.getByRole('button', { name: 'Stapel einreichen' }));
   await screen.findByRole('alert');
   expect(fetch.mock.calls.every(call => (call as unknown[])[1] === undefined || ((call as unknown[])[1] as RequestInit).method !== 'POST')).toBe(true);

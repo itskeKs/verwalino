@@ -161,7 +161,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       {policyError && <div role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button type="button" onClick={() => setPolicyRevision(value => value + 1)}>Berechtigung erneut prüfen</button></div>}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
-      <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 mb-3">
+      <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 mt-4 mb-3">
         <label>Stichtag *<DateField value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
@@ -184,9 +184,10 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           <button type="button" onClick={() => setSelected(currentPreview.data.candidates.map(row => row.lease_agreement_id))}>Alle geeigneten Rückstände auswählen</button>
           <button type="button" onClick={() => setSelected([])}>Auswahl aufheben</button>
         </div>
-        <table className="data-table"><thead><tr><th>Auswahl / Mieter</th><th>Objekt / Einheit</th><th>Hauptforderung</th><th>Gebühr</th><th>Zinsen</th><th>Gesamt</th><th>Stufe</th></tr></thead><tbody>
+        <table className="data-table"><thead><tr><th>Auswahl</th><th>Mieter</th><th>Objekt / Einheit</th><th>Hauptforderung</th><th>Gebühr</th><th>Zinsen</th><th>Gesamt</th><th>Stufe</th></tr></thead><tbody>
           {currentPreview.data.candidates.map(row => <tr key={row.lease_agreement_id}>
-            <td><label><input type="checkbox" checked={selected.includes(row.lease_agreement_id)} onChange={e => { setConfirming(false); setSelected(e.target.checked ? [...selected, row.lease_agreement_id] : selected.filter(id => id !== row.lease_agreement_id)); }} />{row.person_name} · Mietvertrag {row.lease_agreement_id}</label></td>
+            <td><label className="choice-cell"><input type="checkbox" aria-label={`${row.person_name} · Mietvertrag ${row.lease_agreement_id} auswählen`} checked={selected.includes(row.lease_agreement_id)} onChange={e => { setConfirming(false); setSelected(e.target.checked ? [...selected, row.lease_agreement_id] : selected.filter(id => id !== row.lease_agreement_id)); }} /></label></td>
+            <td>{row.person_name} · Mietvertrag {row.lease_agreement_id}</td>
             <td>{row.property_name} / {row.unit_number}</td><td>{formatMoney(centsFromDecimal(row.principal_amount))}</td><td>{formatMoney(centsFromDecimal(row.fee_amount))}</td><td>{formatMoney(centsFromDecimal(row.interest_amount))}</td><td>{formatMoney(centsFromDecimal(row.total_amount))}</td><td>{row.level}</td>
           </tr>)}
         </tbody></table>

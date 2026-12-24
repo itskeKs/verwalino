@@ -53,6 +53,34 @@ AUDIT = r"""names => {
     return range.getBoundingClientRect();
   }
   const checks = {
+    ownControls() {
+      for (const e of all('input[type=checkbox],input[type=radio]'))
+        if (style(e).appearance !== 'none') fail(e,'native choice',style(e).appearance);
+      for (const e of all('.ui-file-field, label:has(> .ui-file), .ui-file:not(.ui-file-field > *, label > *)')) {
+        const prev = e.previousElementSibling;
+        if (!prev || !visible(prev)) continue;
+        const gap = rect(e).top - rect(prev).bottom;
+        if (rect(prev).left < rect(e).right && rect(prev).right > rect(e).left && gap < 8)
+          fail(e,'upload gap',gap);
+      }
+      // Chromium returns the host's computed style for this internal pseudo-element.
+      const cancel = '::-webkit-search-cancel-button';
+      const hidden = [...document.styleSheets].filter(sheet => !sheet.disabled &&
+        (!sheet.href || new URL(sheet.href).origin === location.origin)).flatMap(sheet => [...sheet.cssRules])
+        .filter(rule => rule.selectorText?.endsWith(cancel) && rule.style.display === 'none');
+      for (const e of all('input[type=search]'))
+        if (!hidden.some(rule => e.matches(rule.selectorText.slice(0, -cancel.length))))
+          fail(e,'native search clear',e.type);
+      for (const e of all('input[type=number]'))
+        if (style(e).appearance !== 'textfield') fail(e,'spinner',style(e).appearance);
+      for (const e of all('textarea'))
+        if (style(e).resize !== 'none') fail(e,'resize',style(e).resize);
+      for (const e of all('main details > summary'))
+        if (style(e).listStyleType !== 'none' || getComputedStyle(e,'::after').content === 'none')
+          fail(e,'marker',style(e).listStyleType);
+      for (const e of all('input[list],input[type=file]:not(.ui-file-input)'))
+        fail(e,'native control',e.type);
+    },
     frame() {
       const bars = all('.app-topbar'), nav = all('.app-desktop-nav'), menu = all('.app-menu-button');
       for (const bar of bars) for (const control of bar.querySelectorAll('a,button')) {
@@ -579,7 +607,8 @@ OTHER_CONTROLS = {
     "/abrechnungen/:runId": ["Aus Zahlungen ableiten", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"],
     "/altquellen": ["Liste neu laden"],
     "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
-    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden"],
+    # "Abrechnungskreis zuordnen" shows for every account without a scope, which earlier scenarios of a run leave behind.
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
     "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],

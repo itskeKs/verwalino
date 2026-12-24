@@ -304,7 +304,7 @@ let browser;
   await selectId(page, 'Mieter *', tenant.id);
   await selectId(page, 'Mietvertrag *', lease.id);
   for (const [label, value] of [['Zeitraum von *', '2026-01-01'], ['Zeitraum bis *', '2026-01-31'],
-    ['Stichtag', '2026-03-02'], ['Karenzzeit (Tage)', '0'], ['Mahngebuehr (Override)', '0']]) await field(page, label).fill(value);
+    ['Stichtag', '2026-03-02'], ['Karenzzeit (Tage)', '0'], ['Mahngebühr (abweichend)', '0']]) await field(page, label).fill(value);
   await field(page, 'Abrechnungskreis suchen').fill(scopeName);
   await selectId(page, 'Abrechnungskreis', scope.id);
   const basis = field(page, 'Basiszinssatz (%)');

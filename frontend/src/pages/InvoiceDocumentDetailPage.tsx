@@ -1,3 +1,4 @@
+import { FileField } from "../components/ui/file-field";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -698,12 +699,10 @@ export function InvoiceDocumentDetailPage() {
         )}
         {card.form && (
           <div className="actions">
-            <input
+            <FileField
               ref={versionFileRef}
-              type="file"
               aria-label="Datei der neuen Version"
               accept="application/pdf,application/xml,text/xml"
-              style={{ fontSize: "14px" }}
               onChange={() => setVersionError(null)}
             />
             <button

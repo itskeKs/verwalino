@@ -1,3 +1,5 @@
+import { clearFileInput } from "../components/ui/form-control";
+import { FileField } from "../components/ui/file-field";
 import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
 /**
  * Invoice documents list page -- upload, list, link to detail/review.
@@ -55,7 +57,7 @@ export function InvoiceDocumentsPage() {
     setUploadError(null);
     try {
       await uploadInvoiceDocument(file);
-      if (fileRef.current) fileRef.current.value = "";
+      clearFileInput(fileRef.current);
       reload();
     } catch (err) {
       setUploadError(err instanceof ApiError ? err.message : String(err));
@@ -95,12 +97,10 @@ export function InvoiceDocumentsPage() {
         </p>
         <div className="actions">
           <label htmlFor="invoice-document-file">Belegdatei</label>
-          <input
+          <FileField
             id="invoice-document-file"
             ref={fileRef}
-            type="file"
             accept="application/pdf,application/xml,text/xml"
-            style={{ fontSize: "14px" }}
           />
           <button
             className="btn btn--primary"

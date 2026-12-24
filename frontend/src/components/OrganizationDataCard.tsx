@@ -1,8 +1,9 @@
+import { clearFileInput } from "./ui/form-control";
+import { FileField } from "./ui/file-field";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, uploadFormData } from "../api/client";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader } from "./ui/card";
-import { Input } from "./ui/input";
 import { ImportCapacityNotice } from "./ImportCapacityNotice";
 import { OrganizationDeletion } from "./OrganizationDeletion";
 import { readExceededLimits, type ExceededLimit } from "../lib/importCapacity";
@@ -53,7 +54,7 @@ export function OrganizationDataCard() {
     try {
       const response = await uploadFormData<{ row_counts: Record<string, number> }>("/api/organizations/import", data);
       const count = Object.values(response.row_counts).reduce((sum, value) => sum + value, 0).toLocaleString("de-DE");
-      if (fileInput.current) fileInput.current.value = "";
+      clearFileInput(fileInput.current);
       setFile(null);
       setResult(`Import abgeschlossen: ${count} Datensätze aus dem Archiv verarbeitet.`);
       lifecycleChanged();
@@ -122,7 +123,7 @@ export function OrganizationDataCard() {
       <ImportCapacityNotice limits={exceeded} />
       {organization?.import_available && organization.deletion?.status !== "cooling_off" && <div className="space-y-3 border-t pt-4">
         <p className="text-sm text-muted-foreground">Importieren Sie ein Verwalino-Exportarchiv. Der Import ist nur in eine leere Organisation möglich. Fehlende Abhängigkeiten oder ungültige Prüfsummen verhindern den gesamten Import.</p>
-        <label className="block space-y-2 text-sm">Exportarchiv<Input ref={fileInput} type="file" accept=".tar.gz,application/gzip" onChange={event => setFile(event.target.files?.[0] ?? null)} disabled={importing || result !== null} /></label>
+        <FileField caption="Exportarchiv" ref={fileInput} accept=".tar.gz,application/gzip" onChange={event => setFile(event.target.files?.[0] ?? null)} disabled={importing || result !== null} />
         <Button type="button" variant="outline" size="lg" disabled={!file || importing || busy || result !== null} onClick={() => void restore()}>{importing ? "Import wird ausgeführt …" : "Daten importieren"}</Button>
         <p role={result ? "status" : undefined} aria-live="polite" aria-atomic="true" className={result ? "break-words rounded-md border border-border bg-secondary/40 p-3 text-sm font-medium" : "sr-only"}>{result}</p>
         {importError && <div role="alert" className="space-y-2 break-words text-sm text-destructive">

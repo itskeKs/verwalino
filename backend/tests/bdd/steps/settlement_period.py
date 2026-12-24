@@ -7,7 +7,7 @@ from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
-from tests.bdd.steps.browser_common import browser_step, choose, expect_date, fill_date, submit
+from tests.bdd.steps.browser_common import browser_step, choose, expect_date, fill_date, pressed_box, submit
 from tests.bdd.steps.browser_setup import bank_account, create_scope, rental
 from tests.declaration_fixtures import make_text_pdf
 
@@ -187,8 +187,8 @@ async def check_review_layout(page):
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 ||
             el.matches('button, a, select, textarea, input:not([type=hidden]), summary') &&
-            el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().height < 44)
-        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth, el.offsetHeight])""")
+            PRESSED.height > 0 && PRESSED.height < 44)
+        .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth, el.offsetHeight])""".replace("PRESSED", pressed_box()))
     assert not problems, problems
 
 

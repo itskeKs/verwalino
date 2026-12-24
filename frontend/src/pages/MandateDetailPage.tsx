@@ -1,3 +1,5 @@
+import { clearFileInput } from "../components/ui/form-control";
+import { FileField } from "../components/ui/file-field";
 import { Select } from "../components/ui/select";
 /**
  * Mandate detail -- Stammdaten des Mandats + Dokumente (Verträge/Unterlagen).
@@ -132,7 +134,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
       setDocType("VERWALTERVERTRAG");
       // reset the native file input
       const input = document.getElementById("mandate-file") as HTMLInputElement | null;
-      if (input) input.value = "";
+      clearFileInput(input);
       reload();
     } catch (err) {
       setUploadError(err instanceof ApiError ? err.message : String(err));
@@ -243,15 +245,13 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                     onChange={(e) => setTitle(e.target.value)}
                   />
                 </label>
-                <label className="form-full-width">
-                  Datei *
-                  <input
+                <div className="form-full-width">
+                  <FileField caption="Datei *"
                     id="mandate-file"
-                    type="file"
                     required
                     onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                   />
-                </label>
+                </div>
                 <div className="form-actions">
                   <Button type="submit" disabled={uploading || !file || !scope || !scopeReason.trim()}>
                     <Upload className="h-4 w-4" />
