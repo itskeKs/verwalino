@@ -72,6 +72,24 @@ it("keeps unit panels mounted while a saved lease refreshes", async () => {
   await act(async () => finish({ id: "unit", number: "1" } as never));
 });
 
+it("aligns the amounts of the lease and rent history tables and stacks both below 1024 px", async () => {
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ ...original, deposit: "1800.00" }]);
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  for (const table of [leases, history]) expect(table.parentElement).toHaveClass("table-wrap--wide");
+  const amount = /^(Kaltmiete|Betriebskosten-Vorauszahlung|Heizkosten-Vorauszahlung|Kaution)/;
+  for (const table of [leases, history]) {
+    const headings = [...table.tHead!.rows[0].cells].filter(cell => amount.test(cell.textContent!));
+    expect(headings.length).toBeGreaterThanOrEqual(3);
+    for (const heading of headings) {
+      expect(heading).toHaveClass("numeric");
+      for (const row of table.tBodies[0].rows) if (row.cells.length > heading.cellIndex) expect(row.cells[heading.cellIndex]).toHaveClass("numeric");
+    }
+  }
+  expect(within(leases).getByText("1.800,00 €").closest("td")).toHaveClass("numeric");
+});
+
 it.each([
   "Das Mietende würde Vorauszahlungen der finalisierten Abrechnung vom 01.01.2025 bis 31.12.2025 ändern.",
   "Die Buchungshistorie der finalisierten Abrechnung vom 02.10.2025 bis 16.10.2025 ist unvollständig. Änderungen der Vorauszahlungen lassen sich daher nicht sicher prüfen.",

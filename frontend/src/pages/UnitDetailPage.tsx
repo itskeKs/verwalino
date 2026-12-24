@@ -646,15 +646,16 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
         <><div className="card">
-          <table className="data-table action-table">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Mieter</th>
                 <th>Von</th>
                 <th>Bis</th>
-                <th>Kaltmiete</th>
-                <th>Betriebskosten-Vorauszahlung</th><th>Heizkosten-Vorauszahlung</th>
-                <th>Kaution</th>
+                <th className="numeric">Kaltmiete</th>
+                <th className="numeric">Betriebskosten-Vorauszahlung</th>
+                <th className="numeric">Heizkosten-Vorauszahlung</th>
+                <th className="numeric">Kaution</th>
                 <th>Aktion</th>
               </tr>
             </thead>
@@ -662,13 +663,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td data-label="Mieter">{tenantProfileLabel(la.tenant_profile_id)}</td>
-                    <td data-label="Von">{formatDate(la.valid_from)}</td>
-                    <td data-label="Bis">{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
-                    <td data-label="Kaltmiete">{formatMoney(centsFromDecimal(la.base_rent))}</td>
-                    <td data-label="Betriebskosten-Vorauszahlung">{advanceCell(la)}</td><td data-label="Heizkosten-Vorauszahlung">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
-                    <td data-label="Kaution">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td><div className="actions">
+                    <td><span className="[overflow-wrap:anywhere]">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
+                    <td>{formatDate(la.valid_from)}</td>
+                    <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
+                    <td className="numeric">{formatMoney(centsFromDecimal(la.base_rent))}</td>
+                    <td className="numeric">{advanceCell(la)}</td>
+                    <td className="numeric">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
+                    <td className="numeric">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
+                    <td data-label=""><div className="actions">
                       {canWriteOwnership && <button className="btn" onClick={() => {
                         setEditingLease(la);
                         setLeaseFormError(null);
@@ -690,7 +692,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 </Fragment>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
           {leases.map(la => <LeaseDocuments key={la.id} leaseId={la.id} propertyId={property.id} unitId={unit.id} tenantLabel={tenantProfileLabel(la.tenant_profile_id)} canWrite={canWriteOwnership} onReadingsSaved={() => setMeterRevision(value => value + 1)} />)}
         </>
@@ -1081,11 +1083,11 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   return <section aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
-    <DataTable aria-label={`Miethistorie: ${contractLabel}`}>
-      <thead><tr><th>Gültig ab</th><th>Kaltmiete (EUR)</th><th>Betriebskosten-Vorauszahlung (EUR)</th><th>Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
+    <DataTable wide aria-label={`Miethistorie: ${contractLabel}`}>
+      <thead><tr><th>Gültig ab</th><th className="numeric">Kaltmiete (EUR)</th><th className="numeric">Betriebskosten-Vorauszahlung (EUR)</th><th className="numeric">Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
       <tbody>
-        <tr><td>{formatDate(lease.valid_from)}</td><td>{formatMoney(centsFromDecimal(lease.base_rent))}</td><td>{advanceCell(lease)}</td><td>{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
-        {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td>{formatMoney(centsFromDecimal(row.base_rent))}</td><td>{advanceCell(row)}</td><td>{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
+        <tr><td>{formatDate(lease.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(lease.base_rent))}</td><td className="numeric">{advanceCell(lease)}</td><td className="numeric">{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
+        {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(row.base_rent))}</td><td className="numeric">{advanceCell(row)}</td><td className="numeric">{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
     </DataTable>
     {loading && <p role="status">Lade Mietänderungen…</p>}

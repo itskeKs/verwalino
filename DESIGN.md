@@ -2297,11 +2297,12 @@ imports and on a design token nothing reads.
   target without growing its cell. A cell with a blank heading holds the row's actions, and each
   button fills the row. An empty cell without a label disappears. Headings and button labels
   never break inside a word; values may. A table whose columns do not fit before 1024 px
-  (`<DataTable wide>`: the reminder and unit lists) stacks below 1024 px instead of 900 px.
+  (`<DataTable wide>`: the reminder and unit lists, the lease table of a unit and the rent history nested in
+  its rows, which stack together) stacks below 1024 px instead of 900 px.
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
   Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
-  reminder breakdowns, dispatch history and the rent history of a lease use this layout.
+  reminder breakdowns, dispatch history, the lease table of a unit and the rent history of a lease use this layout.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
   Legacy exceptions remain in the six `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
