@@ -74,7 +74,7 @@ export function DepositsPage() {
         }}>Aktualisieren</button>
       </div>
       {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Abrechnungskreis wählen.</Notice>}
-      <ListState loading={loading} error={error} retry={() => setRevision(value => value + 1)}
+      <ListState loading={loading} error={error}
         empty={scopeValid && result?.accounts.length === 0 ? "Keine Kautionen vorhanden." : null} />
       {!loading && !error && scopeValid && result && result.accounts.length > 0 && (
           <div className="card grid gap-4 [&>*]:!my-0">

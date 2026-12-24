@@ -87,6 +87,14 @@ it("pins a sticky notice to the top edge and leaves the others in the flow", () 
   expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
 });
 
+it("offers the retry only to a page that hands one in", () => {
+  const { rerender } = render(<ListState loading={false} error="Fehler" retry={() => {}} empty={null} />);
+  expect(screen.getByRole("button", { name: "Erneut laden" })).toBeVisible();
+  rerender(<ListState loading={false} error="Fehler" empty={null} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Fehler");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 it("keeps loading, retry and empty actions mutually exclusive", () => {
   const retry = vi.fn();
   const view = (loading: boolean, error: string | null) => <ListState loading={loading} error={error} retry={retry} empty="Keine Personen vorhanden." action={<button>Anlegen</button>} />;
