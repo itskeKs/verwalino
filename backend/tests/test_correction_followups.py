@@ -80,6 +80,7 @@ async def corrected_report(api,ids,finalized=False,extra_parent=False):
     return target,url,values,result,impact
 
 
+@pytest.mark.engine_m4_19
 async def test_draft_followup_requires_current_compute_and_explicit_source_review(migrator_session,scope_seed,store):
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
     async with client(ids) as api:
@@ -108,6 +109,7 @@ async def test_draft_followup_requires_current_compute_and_explicit_source_revie
         assert await read_value('SELECT count(*) FROM allocation_correction_completion WHERE organization_id=:org',ids)==1
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('initially_finalized',[True,False])
 async def test_followup_requires_finalized_successor_and_preserved_context(migrator_session,scope_seed,store,initially_finalized):
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
@@ -133,6 +135,7 @@ async def test_followup_requires_finalized_successor_and_preserved_context(migra
         assert (await api.get(status_url)).json()['status']=='completed'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('changed',['output','context','source','old_source_coverage'])
 async def test_changed_or_wrong_evidence_cannot_complete_followup(migrator_session,scope_seed,store,changed):
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
@@ -162,6 +165,7 @@ async def test_changed_or_wrong_evidence_cannot_complete_followup(migrator_sessi
         assert await read_value('SELECT count(*) FROM allocation_correction_completion WHERE organization_id=:org',ids)==0
 
 
+@pytest.mark.engine_m4_19
 async def test_followup_exact_concurrent_retry_and_live_grant_recheck(migrator_session,scope_seed,store,client_b_admin):
     import asyncio
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
@@ -187,6 +191,7 @@ async def test_followup_exact_concurrent_retry_and_live_grant_recheck(migrator_s
     assert await read_value('SELECT count(*) FROM allocation_correction_completion WHERE organization_id=:org',ids)==1
 
 
+@pytest.mark.engine_m4_19
 async def test_followup_context_backfill_two_orgs_without_tenant_guc_and_guarded_roundtrip(migrator_session,scope_seed,seed_data,store):
     import importlib
     from sqlalchemy import create_engine
@@ -259,6 +264,7 @@ async def test_followup_context_backfill_two_orgs_without_tenant_guc_and_guarded
     finally:engine.dispose()
 
 
+@pytest.mark.engine_m4_19
 async def test_followup_runtime_roles_and_rollback_after_completion(migrator_session,scope_seed,store,monkeypatch):
     from sqlalchemy.exc import DBAPIError
     from app.core.db import get_session_factory,get_worker_session_factory,get_review_session_factory,set_tenant_context
@@ -292,6 +298,7 @@ async def test_followup_runtime_roles_and_rollback_after_completion(migrator_ses
     assert await read_value('SELECT count(*) FROM allocation_correction_completion WHERE organization_id=:org',ids)==0
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('chain',['cycle','over_bound'])
 async def test_incomplete_successor_chains_never_complete(migrator_session,scope_seed,store,chain):
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
@@ -322,6 +329,7 @@ async def test_incomplete_successor_chains_never_complete(migrator_session,scope
     assert await read_value('SELECT count(*) FROM allocation_correction_completion WHERE organization_id=:org',ids)==0
 
 
+@pytest.mark.engine_m4_19
 async def test_new_allocation_head_changes_validity_without_rewriting_historical_completion(migrator_session,scope_seed,store):
     from tests.test_allocation_corrections import next_review
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)

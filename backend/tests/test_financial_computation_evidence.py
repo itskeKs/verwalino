@@ -48,6 +48,7 @@ async def test_actual_compute_and_finalize_have_exact_distinct_receipts(client_a
     assert await read_value('SELECT count(*) FROM financial_computation_receipt WHERE organization_id=:org AND '+table+'_id=:target',params)==2
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('changed',['snapshot','line','source','coverage'])
 async def test_changed_persisted_state_after_trusted_attestation_is_not_consumed(client_a_admin,m4_seed,monkeypatch,changed):
     from sqlalchemy import text
@@ -75,6 +76,7 @@ async def test_changed_persisted_state_after_trusted_attestation_is_not_consumed
     assert await read_value('SELECT snapshot_payload FROM economic_plan WHERE organization_id=:org AND id=:target',params) is None
 
 
+@pytest.mark.engine_m4_19
 async def test_deferred_seal_rolls_back_changes_after_consumption(client_a_admin,m4_seed,monkeypatch):
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
@@ -93,6 +95,7 @@ async def test_deferred_seal_rolls_back_changes_after_consumption(client_a_admin
     assert await read_value('SELECT snapshot_payload FROM economic_plan WHERE organization_id=:org AND id=:target',params) is None
 
 
+@pytest.mark.engine_m4_19
 async def test_private_proof_requires_exact_role_actor_and_transaction(client_a_admin,m4_seed):
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
@@ -123,6 +126,7 @@ async def test_private_proof_requires_exact_role_actor_and_transaction(client_a_
     assert await read_value('SELECT count(*) FROM financial_computation_receipt WHERE organization_id=:org AND economic_plan_id=:target',params)==1
 
 
+@pytest.mark.engine_m4_19
 async def test_contact_aba_cannot_change_names_during_trusted_computation(client_a_admin,m4_seed,monkeypatch):
     import asyncio
     from sqlalchemy import text
@@ -165,6 +169,7 @@ async def test_contact_aba_cannot_change_names_during_trusted_computation(client
     assert 'Synthetic intervening identity' not in str(payload)
 
 
+@pytest.mark.engine_m4_19
 async def test_newer_other_parent_type_cannot_suppress_deferred_seal(client_a_admin,m3_seed,m4_seed,monkeypatch):
     from decimal import Decimal
     from sqlalchemy import text
@@ -188,6 +193,7 @@ async def test_newer_other_parent_type_cannot_suppress_deferred_seal(client_a_ad
     assert await read_value('SELECT count(*) FROM financial_computation_receipt WHERE organization_id=:org AND COALESCE(settlement_run_id,economic_plan_id)=:target',params)==0
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('changed',['output','source'])
 async def test_forcing_constraints_early_cannot_bypass_later_mutation_seal(client_a_admin,m4_seed,monkeypatch,changed):
     from sqlalchemy import text
@@ -209,6 +215,7 @@ async def test_forcing_constraints_early_cannot_bypass_later_mutation_seal(clien
     assert await read_value('SELECT count(*) FROM financial_computation_receipt WHERE organization_id=:org AND economic_plan_id=:target',params)==0
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize("changed",["actor","tenant","parent","operation","pid","transaction","expired"])
 async def test_mismatched_or_expired_trusted_proof_is_not_consumed(client_a_admin,m4_seed,monkeypatch,changed):
     import json
@@ -246,6 +253,7 @@ async def test_mismatched_or_expired_trusted_proof_is_not_consumed(client_a_admi
             await mutate(text("ALTER TABLE financial_computation_attestation ALTER COLUMN expires_at SET DEFAULT clock_timestamp()+interval \u00272 minutes\u0027"),{})
 
 
+@pytest.mark.engine_m4_19
 async def test_computation_evidence_is_immutable_manifested_and_roundtrips(client_a_admin,m4_seed):
     import importlib
     from sqlalchemy import create_engine,text
@@ -321,6 +329,7 @@ async def test_computation_evidence_is_immutable_manifested_and_roundtrips(clien
     finally:engine.dispose()
 
 
+@pytest.mark.engine_m4_19
 async def test_busy_contact_source_refuses_computation_without_waiting(client_a_admin,m4_seed):
     import asyncio
     from sqlalchemy import text

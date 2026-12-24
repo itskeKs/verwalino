@@ -587,6 +587,7 @@ async def test_the_period_check_compares_with_every_whole_property_scope_of_the_
         await session.execute(text('RESET ROLE'))
 
 
+@pytest.mark.engine_m4_19
 async def test_standing_chains_of_one_period_in_two_scopes_refuse_a_later_statement_and_an_asset_report(migrator_session, scope_seed):
     ids = await reserve_scopes(migrator_session, scope_seed)
     # Two chains of 2025 in two whole-property scopes of one mandate; the first one's correction is only a draft.
@@ -611,6 +612,7 @@ async def test_standing_chains_of_one_period_in_two_scopes_refuse_a_later_statem
         await session.execute(text('RESET ROLE'))
 
 
+@pytest.mark.engine_m4_19
 async def test_a_period_of_two_scopes_that_are_two_periods_is_no_conflict(migrator_session, scope_seed):
     ids = await reserve_scopes(migrator_session, scope_seed)
     await add_statement(migrator_session, ids, 'second', '2024-01-01', '2024-12-31', closing='40.00')
@@ -647,6 +649,7 @@ GUARD_SHAPES = {  # chains as (states root first, scope, index of the standing m
 }
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('shape', sorted(GUARD_SHAPES))
 async def test_the_history_guard_refuses_exactly_when_a_standing_statement_is_unreadable(migrator_session, scope_seed, shape):
     chains, refuses = GUARD_SHAPES[shape]
@@ -683,6 +686,7 @@ async def test_the_history_guard_refuses_exactly_when_a_standing_statement_is_un
         await session.execute(text('RESET ROLE'))
 
 
+@pytest.mark.engine_m4_19
 async def test_a_user_who_cannot_read_a_standing_root_with_a_draft_correction_gets_the_missing_ledger_answer(migrator_session, scope_seed):
     """The year is not read as an opening balance of zero: the answer is that of a ledger that does not exist."""
     ids = await reserve_scopes(migrator_session, scope_seed)

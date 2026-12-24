@@ -222,6 +222,7 @@ async def test_previous_proposal_uses_previous_property_period(client_a_admin, a
     assert (plan["period_start"], plan["period_end"]) == ("2025-04-01", "2026-03-31")
 
 
+@pytest.mark.engine_m4_19
 async def test_paid_hausgeld_and_finalized_periods_survive_property_change(client_a_admin, april):
     api = client_a_admin
     plan = await create(api, "/api/economic-plans", {"property_id": april["property"]["id"],
@@ -267,6 +268,7 @@ async def test_identical_plan_period_stays_allowed(client_a_admin, april):
     assert (second["period_start"], second["period_end"]) == (first["period_start"], first["period_end"])
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize("month", [1, 4])
 async def test_year_only_hausgeld_is_credited_whole_in_the_period_of_its_value_date(client_a_admin, month):
     api = client_a_admin
@@ -386,6 +388,7 @@ async def test_requested_dates_reach_scope_validation_unchanged(monkeypatch, mon
     assert (result.period_start.isoformat(), result.period_end.isoformat()) == (start, end)
 
 
+@pytest.mark.engine_m4_19
 async def test_year_only_hausgeld_is_not_credited_twice_across_adjacent_periods(client_a_admin):
     api = client_a_admin
     data = await period_property(api, month=1)
@@ -403,6 +406,7 @@ async def test_year_only_hausgeld_is_not_credited_twice_across_adjacent_periods(
     assert sum(totals) == Decimal("1200.00")
 
 
+@pytest.mark.engine_m4_19
 async def test_month_assigned_hausgeld_reconciles_adjacent_march_cut(client_a_admin):
     api = client_a_admin
     data = await period_property(api, month=1)

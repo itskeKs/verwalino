@@ -209,6 +209,7 @@ async def test_a_statement_of_an_older_engine_is_read_as_before_and_never_gains_
     assert [row['paid_total'] for row in inputs['paid_advances']] == ['600.00']
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.no_db
 @pytest.mark.asyncio
 async def test_the_feeder_reads_the_payments_of_a_property_once_whatever_the_number_of_owners_and_payments():

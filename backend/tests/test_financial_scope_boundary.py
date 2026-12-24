@@ -311,6 +311,7 @@ async def test_privacy_cannot_erase_or_export_incomplete_retention(migrator_sess
     await session.execute(text('RESET ROLE'))
 
 
+@pytest.mark.engine_m4_19
 async def test_plan_payment_derivation_enters_exact_scope_before_summing(migrator_session, scope_seed):
     from decimal import Decimal
     from fastapi import HTTPException

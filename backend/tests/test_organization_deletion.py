@@ -498,6 +498,7 @@ async def test_erasure_refuses_when_a_kept_bank_line_changes_in_any_of_its_three
     await db.rollback()
 
 
+@pytest.mark.engine_m4_19
 async def test_operator_erasure_removes_an_empty_weg_draft_without_a_runtime_actor(rent_world, rent_db, export_store):
     from app.services.organization_deletion_service import run_deletion
     w = rent_world

@@ -124,6 +124,7 @@ CASES = {
 }
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('case', sorted(CASES))
 async def test_the_statement_of_a_scope_reads_the_statements_of_its_reserve_only(migrator_session, scope_seed, case):
     (calculated, holder_of_p, holder_of_q), expected = CASES[case]
@@ -157,6 +158,7 @@ UNLISTED = {
 }
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('case', sorted(UNLISTED))
 async def test_the_payment_of_an_owner_the_year_did_not_list_is_placed_by_the_statements_of_its_reserve_only(migrator_session, scope_seed, case):
     holder, expected = UNLISTED[case]
@@ -234,6 +236,7 @@ async def draft_of_2025(session, ids, key):
         scope_id=ids[KEYS[key]], mandate_id=mandate_of(ids, key), run_id=None)
 
 
+@pytest.mark.engine_m4_19
 async def test_a_user_who_may_read_only_his_scope_is_not_locked_out_of_an_earlier_draft_of_it(migrator_session, scope_seed):
     """Review round 2 of #1145: the history guard asked up to the end of time answered 404 here. The scope of one unit is its own
     reserve; the whole-property scope that the user cannot read is another one, and its statement of 2026 holds `q` of a
@@ -252,6 +255,7 @@ async def test_a_user_who_may_read_only_his_scope_is_not_locked_out_of_an_earlie
         await migrator_session.execute(text('RESET ROLE'))
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('case', ['hidden-unit-scope', 'hidden-other-mandate', 'hidden-sibling-of-the-reserve'])
 async def test_a_whole_property_scope_still_needs_every_scope_of_the_property_readable(migrator_session, scope_seed, case):
     """The guard stays for a whole-property WEG scope (it cannot tell what a scope it may not read belongs to): the three other

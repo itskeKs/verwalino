@@ -578,6 +578,7 @@ def input_owner_state(world):
         return result
 
 
+@pytest.mark.engine_m4_19
 async def test_input_owners_read_auth_type_isolation_and_no_effects(
     client_a_admin, client_b_admin, ownership_world,
 ):

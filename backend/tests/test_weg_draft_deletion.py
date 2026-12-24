@@ -69,6 +69,7 @@ async def test_tenant_advance_routes_preserve_other_computed_drafts(
         assert response.status_code == 404, response.text
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind', ['WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT'])
 async def test_empty_draft_deletion_removes_the_run_from_its_property(client_a_admin, seed_data, kind):
@@ -92,6 +93,7 @@ async def test_empty_draft_deletion_removes_the_run_from_its_property(client_a_a
     assert run not in [row['id'] for row in listed.json()]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_deleting_stray_asset_draft_unblocks_the_first_real_opening_import(client_a_admin, seed_data):
     api = client_a_admin
@@ -141,6 +143,7 @@ async def test_financial_evidence_and_frozen_runs_refuse_deletion(client_a_admin
     assert (await api.get(path)).status_code == 200
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_foreign_and_readonly_users_cannot_delete_empty_drafts(client_a_admin, client_b_admin, client_a_readonly, seed_data):
     run = await asset_draft(client_a_admin, _seed_weg(seed_data))
@@ -150,6 +153,7 @@ async def test_foreign_and_readonly_users_cannot_delete_empty_drafts(client_a_ad
     assert (await client_a_admin.get(f'/api/weg-settlements/{run}')).status_code == 200
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('source', ['ledger', 'payment'])
 async def test_direct_database_delete_cannot_discard_a_draft_with_financial_entries(
@@ -204,6 +208,7 @@ async def test_delete_waits_for_a_booking_and_rechecks_the_committed_evidence(cl
             await asyncio.gather(deletion, return_exceptions=True)
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_immutable_scope_binding_refuses_api_and_direct_deletion(client_a_admin, seed_data, migrator_session, app_rw_session):
     api = client_a_admin
@@ -230,6 +235,7 @@ async def test_immutable_scope_binding_refuses_api_and_direct_deletion(client_a_
     assert refused.value.orig.__cause__.constraint_name == 'settlement_delete_scope_dependency'
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_dependency_helper_does_not_disclose_foreign_runs(client_a_admin, seed_data, app_rw_session):
     run = await asset_draft(client_a_admin, _seed_weg(seed_data))
@@ -242,6 +248,7 @@ async def test_dependency_helper_does_not_disclose_foreign_runs(client_a_admin, 
     assert not await app_rw_session.scalar(text("SELECT has_function_privilege(current_user,'weg_draft_delete_reason(settlement_run)','EXECUTE')"))
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('source', ['payment', 'ledger'])
 async def test_raw_delete_waits_before_row_locks_and_keeps_concurrent_financial_evidence(client_a_admin, seed_data, source):
@@ -291,6 +298,7 @@ async def test_raw_delete_waits_before_row_locks_and_keeps_concurrent_financial_
         await writer.close()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_retention_catalog_keeps_empty_weg_drafts_conditional(client_a_admin, seed_data, migrator_session):
     row = (await migrator_session.execute(text("SELECT disposition,retain_when FROM organization_retention_catalog() WHERE entity='settlement_run'"))).one()
@@ -304,6 +312,7 @@ async def test_retention_catalog_keeps_empty_weg_drafts_conditional(client_a_adm
     assert await migrator_session.scalar(query, {'run': run}) is True
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('context,targeted', [
     ('missing', False), ('missing', True), ('missing_actor', False), ('foreign', False),
@@ -343,6 +352,7 @@ async def test_noop_runtime_delete_never_locks_foreign_tenant_financial_inputs(
         await observer.close()
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('erasure_flag', [False, True])
 async def test_unscoped_migrator_delete_refuses_before_parent_or_financial_locks(client_a_admin, seed_data, erasure_flag):
