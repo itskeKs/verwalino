@@ -42,7 +42,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie denselben Widerruf erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <main className="intake-journey max-w-3xl grid gap-6 p-4"><div className="actions justify-between"><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
+  return <div className="intake-journey min-w-0 grid gap-6"><div className="actions justify-between"><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
     <p>Diese Zuordnung unterstützt die manuelle Prüfung weiterer Belege. Ein Widerruf beendet die künftige Wiederverwendung auch für frühere Leistungszeiträume.</p>
     <ListState loading={busy} error={error} retry={() => setGeneration(n => n + 1)} empty={null} />
     {receipt && <p>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</p>}
@@ -61,5 +61,5 @@ function MappingDetail({ versionId }: { versionId: string }) {
         <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
       </>}
     </section>}
-  </main>;
+  </div>;
 }

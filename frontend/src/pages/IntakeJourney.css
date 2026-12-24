@@ -68,9 +68,15 @@
 .p3-page, .intake-journey {
   grid-template-columns: minmax(0, 1fr);
 }
-:is(.p3-page, .intake-journey) :is(.grid, .actions, .form-grid, fieldset, .flex):not(.search-choice) > :is(h1, h2, .actions, .form-actions, .form-grid, label, p, fieldset, button, .ui-file-field) {
+/* One owner per container: its gap spaces the children (6, 8, 16 or 24 px). A child never adds a margin, so
+   neither the `* + .actions` rule nor a heading or paragraph default stacks on the gap. The page root counts.
+   A `legend` is no grid item of its fieldset: its own 8 px bottom margin is its caption gap. */
+:is(.p3-page, .intake-journey):is(.grid, .flex) > :not(legend),
+:is(.p3-page, .intake-journey) :is(.grid, .flex, .actions, .form-actions, .form-grid, form, fieldset):not(.search-choice) > :not(legend) {
   margin-block: 0;
 }
+/* A heading beside its action takes the free width, so the gap to the action is the container's gap, not the free space. */
+:is(.p3-page, .intake-journey) .actions.justify-between > :first-child { flex: 1 1 14rem; }
 :is(.p3-page, .intake-journey) :is(.grid, .actions, .flex) > * { min-width: 0; }
 :is(.p3-page, .intake-journey) .short-hash { position: relative; }
 .p3-page .actions.items-end { align-items: end; }
