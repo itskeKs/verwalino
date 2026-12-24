@@ -3,12 +3,14 @@ import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import postcss from "postcss";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { UnitDetailPage } from "./UnitDetailPage";
 import * as endpoints from "../api/endpoints";
 import { AuthCtx } from "../auth/useAuth";
 import type { LeaseRecord, OwnershipRecord } from "../api/types";
 import { api, ApiError } from "../api/client";
+import tableCss from "../components/ui/table.css?raw";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -88,6 +90,17 @@ it("aligns the amounts of the lease and rent history tables and stacks both belo
     }
   }
   expect(within(leases).getByText("1.800,00 €").closest("td")).toHaveClass("numeric");
+});
+
+it("holds the rent history in a frame row that takes no row tint of its own", async () => {
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  let frame = "";
+  postcss.parse(tableCss).walkRules(rule => { if (rule.selector.includes(":only-child .data-table)")) frame = rule.selector; });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  expect(history.closest("tr")).toHaveProperty("cells.length", 1);
+  expect([...leases.tBodies[0].rows].map(row => row.matches(frame))).toEqual([false, true]);
+  expect([...history.tBodies[0].rows].some(row => row.matches(frame))).toBe(false);
 });
 
 it.each([

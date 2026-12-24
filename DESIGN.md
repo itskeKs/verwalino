@@ -2292,7 +2292,13 @@ imports and on a design token nothing reads.
   Spanning body cells occupy the full stacked width without an inferred label. New rows
   inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
   align right on desktop, then align to the start when stacked. The row tint covers the
-  full row on hover, focus within and press. Cells retain 12 px of horizontal padding.
+  full row on hover, focus within and press. A row whose only cell hosts a nested `DataTable` (a
+  detail row, such as the rent history under a lease) is a frame and takes no tint of its own, at
+  every width: only the rows of the nested table tint, against the unchanged background of the
+  frame (`ui/table.css`, kept above every row state rule by `ui/table.test.ts`). The nested table
+  sits inside the frame cell's 12 px padding: its left edge aligns with the text of the cells above,
+  it ends 12 px before the outer table's right edge, and its own cells keep their 12 px padding.
+  Cells retain 12 px of horizontal padding.
   Every stacked cell has the same distance between label and value: a link keeps its 44 px
   target without growing its cell. A cell with a blank heading holds the row's actions, and each
   button fills the row. An empty cell without a label disappears. Headings and button labels

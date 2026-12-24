@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import postcss from "postcss";
 import { expect, it, vi } from "vitest";
 import { useConfirm } from "./useConfirm";
 import { ConfirmProvider } from "./confirm-dialog";
@@ -7,6 +8,7 @@ import { Notice } from "./notice";
 import { MonthSelect } from "./month-select";
 import { DataTable } from "./table";
 import { chooseOption } from "../../test/select";
+import tableCss from "./table.css?raw";
 
 it("labels new rows from headings, respecting spans, overrides and actions", async () => {
   const view = (count: number) => <DataTable>
@@ -30,6 +32,20 @@ it("labels new rows from headings, respecting spans, overrides and actions", asy
 it("names the table for assistive technology", () => {
   render(<DataTable aria-label="Miethistorie"><tbody><tr><td>A</td></tr></tbody></DataTable>);
   expect(screen.getByRole("table", { name: "Miethistorie" })).toHaveClass("data-table");
+});
+
+it("treats the row that only hosts a nested table as a frame, whatever the nested table is", () => {
+  let frame = "";
+  postcss.parse(tableCss).walkRules(rule => { if (rule.selector.includes(":only-child .data-table)")) frame = rule.selector; });
+  render(<DataTable><tbody>
+    <tr data-testid="record"><td>Anna</td><td>01.01.2023</td></tr>
+    <tr data-testid="frame"><td colSpan={2}>
+      <section><h3>Mietänderungen</h3><DataTable wide><tbody><tr data-testid="nested"><td>01.01.2024</td></tr></tbody></DataTable></section>
+    </td></tr>
+    <tr data-testid="plain"><td colSpan={2}>Gesamt</td></tr>
+  </tbody></DataTable>);
+  const frames = ["record", "frame", "plain", "nested"].filter(id => screen.getByTestId(id).matches(frame));
+  expect(frames).toEqual(["frame"]);
 });
 
 it("stacks only a wide table up to 1024 px", () => {

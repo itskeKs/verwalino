@@ -20,3 +20,59 @@ it("keeps the stacked rules of a wide table equal to those of every table", () =
   expect(narrow.length).toBeGreaterThan(8);
   expect(wide).toEqual(narrow);
 });
+
+// A row that only hosts a nested table is a frame: the rows of the nested table must show their own hover, focus and
+// press against the frame's resting background, so the frame rule has to win over every tint a row can get.
+const stylesheets = import.meta.glob<string>("../../**/*.css", { query: "?raw", import: "default", eager: true });
+
+function topLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if ("([".includes(text[i])) depth++;
+    else if (")]".includes(text[i])) depth--;
+    else if (text[i] === "," && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  return [...parts, text.slice(start)];
+}
+
+/** Specificity of one selector as a number; `:where()` counts nothing, `:is()`, `:not()` and `:has()` their strongest argument. */
+function specificity(selector: string): number {
+  let ids = 0, classes = 0, types = 0;
+  const rest = selector.replace(/:(where|is|not|has)\(((?:[^()]|\([^()]*\))*)\)/g, (_, name: string, args: string) => {
+    if (name !== "where") {
+      const strongest = Math.max(...topLevel(args).map(specificity));
+      ids += Math.floor(strongest / 1e6); classes += Math.floor(strongest / 1e3) % 1e3; types += strongest % 1e3;
+    }
+    return " ";
+  });
+  ids += rest.match(/#[\w-]+/g)?.length ?? 0;
+  classes += (rest.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g)?.length ?? 0);
+  types += (rest.replace(/\[[^\]]*\]|[.#:][\w-]+/g, " ").match(/(?:^|[\s>+~])[a-z][\w-]*/gi)?.length ?? 0);
+  return ids * 1e6 + classes * 1e3 + types;
+}
+
+it("keeps the frame of a nested table free of every row tint", () => {
+  const frame = postcss.parse(css).nodes.find((node): node is postcss.Rule =>
+    node.type === "rule" && node.selector.includes(":only-child .data-table)"));
+  expect(frame?.selector).toBe(".data-table > tbody > tr:has(> :is(td, th):only-child .data-table)");
+  expect(frame!.nodes.map(node => node.toString())).toEqual(["background: none"]);
+
+  const tints: { selector: string; weight: number }[] = [];
+  for (const sheet of Object.values(stylesheets)) {
+    postcss.parse(sheet).walkRules(rule => {
+      const tinted = rule.nodes.some(node => node.type === "decl" && /^background(-color)?$/.test(node.prop)
+        && !/^(none|transparent)$/.test(node.value));
+      if (!tinted) return;
+      for (const selector of topLevel(rule.selector)) {
+        const subject = selector.trim().replace(/^:where\((.*)\)$/, "$1").split(/[\s>+~]+(?![^(]*\))/).pop()!;
+        if (/^tr\b/.test(subject) && /:(hover|focus-within|active)|\[(aria-selected|data-selected)/.test(subject)
+          && /\.(data-table|table-wrap)\b/.test(selector)) tints.push({ selector: selector.trim(), weight: specificity(selector) });
+      }
+    });
+  }
+  // The hover, selected, focus-within and press rules exist; a scan that finds none would prove nothing.
+  expect(tints.length).toBeGreaterThanOrEqual(3);
+  for (const tint of tints) expect(specificity(frame!.selector), tint.selector).toBeGreaterThan(tint.weight);
+});

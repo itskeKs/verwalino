@@ -4,6 +4,10 @@
 .table-wrap td.numeric { white-space: nowrap; }
 .table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
 .table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
+/* A row whose only cell hosts a nested table (the rent history under a lease) is a frame, not a record. It takes no
+   hover, focus-within, press or selected tint of its own, so the rows of the nested table show theirs against the
+   frame's resting background. This rule outranks every row state rule; table.test.ts keeps it so. */
+.data-table > tbody > tr:has(> :is(td, th):only-child .data-table) { background: none; }
 .table-wrap .btn { max-width: 100%; }
 /* Values may wrap anywhere; a heading or a button label never breaks inside a word. */
 .table-wrap :is(th, .btn, button:not([class])) { overflow-wrap: normal; word-break: normal; }
