@@ -142,7 +142,7 @@ def save_named_pages(browser_world, width, request):
         end = f'{year}-12-30'
         await fill_date(field(page, 'Vertragsende'), end)
         await save(button(page, 'Speichern'), f'/api/units/{unit}', 'Mietvertrag gespeichert.', page.get_by_role('heading', name='Mietverträge', exact=True))
-        await expect(page.get_by_role('cell', name=german_date(end), exact=True)).to_be_visible()
+        await expect(value_cell(page, german_date(end))).to_be_visible()
         await capture('unit')
 
         await b.visit('/bankkonten')
