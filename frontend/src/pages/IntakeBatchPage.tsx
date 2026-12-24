@@ -71,16 +71,15 @@ function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; b
     finally { setBusy(false); }
   }
   if (!item.can_upload && !item.can_retry && !busy && !error && (disabled || !item.can_export || !item.original_id)) return null;
-  return <fieldset disabled={disabled} className="min-w-0 grid gap-2">
-    {!disabled && item.can_export && item.original_id && <a className="btn" href={intakeApi.content(item.original_id)}>Original herunterladen</a>}
-    {item.can_upload && <div className="grid gap-2">
-      <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
-      <button className="btn" disabled={busy || !file} onClick={() => void upload()}>Datei übertragen</button>
-    </div>}
-    {item.can_retry && <div className="grid gap-2">
-      <div className="select-caption-stack"><label className="block" htmlFor={`retry-${item.id}`}>Grund für die Wiederholung</label>
-      <input id={`retry-${item.id}`} className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000} value={reason} disabled={busy || submitted} onChange={event => setReason(event.target.value)} /></div>
-      <button className="btn" disabled={busy || !reason.trim()} onClick={() => void retryInspection()}>{submitted ? 'Denselben Prüfauftrag wiederholen' : 'Prüfung erneut anfordern'}</button>
+  const download = !disabled && item.can_export ? item.original_id : null;
+  return <fieldset disabled={disabled} className="min-w-0 grid gap-4">
+    {item.can_upload && <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>}
+    {item.can_retry && <div className="select-caption-stack"><label className="block" htmlFor={`retry-${item.id}`}>Grund für die Wiederholung</label>
+      <input id={`retry-${item.id}`} className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000} value={reason} disabled={busy || submitted} onChange={event => setReason(event.target.value)} /></div>}
+    {(download || item.can_upload || item.can_retry) && <div className="actions">
+      {download && <a className="btn" href={intakeApi.content(download)}>Original herunterladen</a>}
+      {item.can_upload && <button className="btn" disabled={busy || !file} onClick={() => void upload()}>Datei übertragen</button>}
+      {item.can_retry && <button className="btn" disabled={busy || !reason.trim()} onClick={() => void retryInspection()}>{submitted ? 'Denselben Prüfauftrag wiederholen' : 'Prüfung erneut anfordern'}</button>}
     </div>}
     {busy && <p role="status">Auftrag läuft…</p>}
     {error && <p role="alert" className="error-text">{error}</p>}

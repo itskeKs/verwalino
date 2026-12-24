@@ -223,3 +223,13 @@ it('wraps a long original filename on the missing-file selection label', async (
   const input = await screen.findByLabelText(`Fehlende Datei erneut auswählen: ${filename}`);
   expect(input.closest('label')).toHaveClass('intake-filename');
 });
+
+it('shows the download and the retry request of a failed file in one action group below its inputs', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [{ ...item, can_export: true }] })));
+  page('/posteingang/batch-1');
+  const download = await screen.findByRole('link', { name: 'Original herunterladen' });
+  const retry = screen.getByRole('button', { name: 'Prüfung erneut anfordern' });
+  expect(download.parentElement).toBe(retry.parentElement);
+  expect(download.parentElement).toHaveClass('actions');
+  expect(download.parentElement!.parentElement).toBe(screen.getByLabelText('Grund für die Wiederholung').closest('fieldset'));
+});
