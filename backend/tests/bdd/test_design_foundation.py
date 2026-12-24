@@ -95,6 +95,8 @@ async def probe(page, name, markup):
     '<main><div style="display:flex;gap:8px"><h2>Titel</h2><button style="margin-left:auto">Aktion</button></div></main>',
     '<main><form style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><label style="display:grid;gap:6px">A<input></label><label style="display:grid;gap:6px">B<input></label><label style="display:grid;gap:6px">C<input></label></form></main>',
     '<main><div style="display:flex;flex-wrap:wrap;gap:8px;width:200px"><button>One</button><button>Two</button><button>Three</button></div></main>',
+    # The rendered legend of a fieldset sits outside its grid: its margin is the caption-to-field gap.
+    '<main><fieldset style="display:grid;gap:16px;border:0;padding:0;margin:0"><legend style="margin-bottom:6px">Wahl</legend><input><input></fieldset></main>',
     # Named exceptions: table internals, bullet lists in block flow and inline text flow.
     '<main><table><tr><td>A</td></tr><tr><td>B</td></tr></table><ul><li>A</li><li>B</li></ul><p><strong>A</strong> <em>B</em></p></main>',
 ])

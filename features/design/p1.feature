@@ -7,7 +7,7 @@ Feature: Master data and declaration imports
     And the rental unit and tenant are selected for the design walk
     And declaration imports are configured for the design records
     When the foundation is opened at <width> pixels
-    Then the router paths of the "master data" data pass the design checks "font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    Then the router paths of the "master data" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
     And the master data rows remain visible while scrolling
 
     Examples:
@@ -21,7 +21,7 @@ Feature: Master data and declaration imports
     When the foundation is opened at <width> pixels
     And the manager uploads the fictional Lindenallee declaration in the browser
     And the offline worker finishes processing the slow scan on its first attempt
-    Then the router paths of the "declaration" data pass the design checks "font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    Then the router paths of the "declaration" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
     And the ready declaration summary passes the dialog checks
 
     Examples:
@@ -34,7 +34,7 @@ Feature: Master data and declaration imports
     And declaration imports are configured for the design records
     And a property with a reviewed original and a financial account
     When the foundation is opened at <width> pixels
-    Then the router paths of the "declaration draft" data pass the design checks "font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    Then the router paths of the "declaration draft" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
 
     Examples:
       | width |
@@ -47,7 +47,7 @@ Feature: Master data and declaration imports
     And a WEG whose annual statement for 2025 is finalized
     And the WEG has a previous owner and a correction draft
     When the foundation is opened at <width> pixels
-    Then the router paths of the "ownership" data pass the design checks "font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    Then the router paths of the "ownership" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
 
     Examples:
       | width |

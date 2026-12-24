@@ -131,7 +131,7 @@ AUDIT = r"""names => {
         const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
-        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.property-card-actions')) continue;
+        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
         if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
@@ -151,7 +151,7 @@ AUDIT = r"""names => {
     },
     groups() {
       for (const [parent, children] of groups) if (children.length >= 2 &&
-          !parent.matches('.actions,.form-actions,.property-actions,.property-card-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
+          !parent.matches('.actions,.form-actions,.property-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
         fail(parent,'buttons',children.length);
     },
     dialog() {
@@ -294,8 +294,9 @@ AUDIT = r"""names => {
       // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
       // Exceptions, all named: table internals (their rows draw the separators), control internals (icon and label
       // of a button or link, select and date composites, the top bar and navigation: the frame), bullet lists in
-      // block flow (text lines), free space that `justify-content: space-*` or an auto margin hands out, and
-      // inline-level children (text flow).
+      // block flow (text lines), free space that `justify-content: space-*` or an auto margin hands out,
+      // inline-level children (text flow) and the rendered legend of a fieldset (it sits outside the fieldset's
+      // grid; its margin is the caption-to-field gap that the captions check owns).
       const scale = [6, 8, 16, 24];
       const on = gap => scale.some(step => Math.abs(step - gap) < .5);
       const sides = {top:['margin-top'], bottom:['margin-bottom'], left:['margin-left','margin-inline-start','margin-inline'], right:['margin-right','margin-inline-end','margin-inline']};
@@ -318,7 +319,7 @@ AUDIT = r"""names => {
         const freeColumn = /^space-/.test(s.justifyContent) && !(flex && s.flexDirection.startsWith('column'));
         const freeRow = /^space-/.test(flex && s.flexDirection.startsWith('column') ? s.justifyContent : s.alignContent);
         const boxes = [...parent.children].filter(e => visible(e) && rect(e).height && rect(e).width &&
-          !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only') &&
+          !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only,legend') &&
           !['absolute','fixed'].includes(style(e).position) && !/^(inline|contents)/.test(style(e).display))
           .map(e => ({e, top:rect(e).top, bottom:rect(e).bottom, left:rect(e).left, right:rect(e).right,
             caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')})).sort((a,b) => a.top-b.top || a.left-b.left);
