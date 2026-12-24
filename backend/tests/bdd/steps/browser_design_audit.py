@@ -483,9 +483,11 @@ FAMILIES = {
         "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
         "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
         "/berechtigungen/teamrechte/:scopeId": "scope", "/kosten/:entryId": "cost",
-        "/belege/:docId": "receipt", "/versammlungen/:meetingId": "register_meeting",
+        "/belege/:docId": "receipt",
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
-        "/wirtschaftsplaene/:planId": "plan",
+    },
+    "p5": {
+        "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
     },
     "settlement": {"/abrechnungen/:runId": "draft"},
     "weg": {"/weg-abrechnungen/:runId": "original"},
@@ -805,6 +807,14 @@ async def route_checks(browser_world, family, names):
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
     paths = dict(FAMILIES[family])
+    if family == "p5":
+        paths.update(dict.fromkeys((
+            "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
+            "/vermoegensberichte", "/versammlungen", "/beschluss-sammlung",
+        )))
+        paths.update(FAMILIES["weg"])
+        paths.update(FAMILIES["asset report"])
+        paths["/weg-abrechnungen/:draft"] = "correction"
     required = {
         "/": ".today-row",
         "/objekte/:propertyId/einheiten/:unitId": 'button:has-text("Staffelmiete anlegen")',
@@ -825,6 +835,7 @@ async def route_checks(browser_world, family, names):
         required[unit] = 'td button:has-text("Eigentum beenden")'
         paths["/weg-abrechnungen/:draft"] = "correction"
     if family == "work":
+        paths.update(FAMILIES["p5"])
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
     for pattern, key in paths.items():
@@ -847,7 +858,7 @@ async def route_checks(browser_world, family, names):
             await page.wait_for_load_state("networkidle")
             await page.locator(".app-topbar, main h1").first.wait_for()
             public = pattern in gates or pattern in {"/passwort-vergessen", "/passwort-zuruecksetzen", "/einladung"}
-            checks = names if public else names + " frame"
+            checks = names if public or "frame" in names.split() else names + " frame"
             if pattern in EXEMPT:
                 message = await page.locator(".app-main").inner_text()
                 if not re.search("nicht gefunden|nicht geladen|nicht verfügbar|nicht mehr zugänglich|not found|existiert nicht", message, re.I):
@@ -857,7 +868,7 @@ async def route_checks(browser_world, family, names):
                 await expect(page.locator(".app-main .meldung-row").first.or_(
                     page.get_by_text("Keine Meldungen vorhanden.", exact=True),
                 )).to_be_visible()
-            else:
+            elif "loaded" not in names.split():
                 checks += " loaded"
             if pattern in required:
                 await expect(page.locator(required[pattern]).first).to_be_visible()

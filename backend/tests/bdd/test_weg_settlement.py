@@ -6,7 +6,7 @@ import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
 from tests.weg_statement import statement_block
-from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, native, pressed_box, resize_window
+from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, native, pressed_box, resize_window, confirm_in_app, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -529,7 +529,7 @@ async def assert_weg_review_layout(page, width):
     for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
         assert await control.evaluate(f'el => {pressed_box()}.height >= 43.9'), 'Control below 44 px'
     for cell in await page.locator('main table td:visible').all():
-        assert await cell.get_attribute('data-label'), 'Missing mobile cell label'
+        assert await cell.get_attribute('data-label') or await cell.get_attribute('data-header'), 'Missing mobile cell label'
         if width == 360:
             assert (await cell.text_content() or '').strip(), 'Mobile cell label without a value'
             assert await cell.evaluate("el => getComputedStyle(el, '::before').content !== 'none'")
@@ -653,15 +653,9 @@ def long_selected_review(browser_world, weg_balance):
         await expect(context).to_contain_text('Entwurf')
         finalize = page.get_by_role('button', name='Finalisieren', exact=True)
         await finalize.focus()
-        messages = []
-
-        async def dismiss(dialog):
-            messages.append(dialog.message)
-            await dialog.dismiss()
-
-        page.once('dialog', dismiss)
         await page.keyboard.press('Enter')
-        assert messages and 'Gebuchte Zahlungen bleiben unverändert.' in messages[0]
+        await expect(page.get_by_role('dialog')).to_contain_text('Gebuchte Zahlungen bleiben unverändert.')
+        await confirm_in_app(page, 'Finalisieren', accept=False)
         await expect(context).to_contain_text(w['second_owner_name'])
         await expect(context).to_contain_text('Entwurf')
         await page.get_by_placeholder('700,00', exact=True).fill('abc')
@@ -1206,7 +1200,7 @@ def long_statement_browser(browser_world, world, weg_balance):
                 assert await digest.evaluate('''el => {
                     const range = document.createRange();
                     range.selectNodeContents(el);
-                    const card = el.closest('.card').getBoundingClientRect();
+                    const card = el.closest('.ui-notice').getBoundingClientRect();
                     return Array.from(range.getClientRects()).every(r => r.left >= card.left && r.right <= card.right);
                 }'''), 'Snapshot hash extends beyond its card'
             if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
@@ -1221,16 +1215,15 @@ def long_statement_browser(browser_world, world, weg_balance):
             if not await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'):
                 failures.append(f'{width}: main content overflows')
             for table in await card.locator('table').all():
-                if not await table.locator('..').evaluate("el => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)"):
-                    failures.append(f'{width}: statement has no horizontal scroll container')
-                amount = table.locator('td[data-label="Betrag"]').filter(has_text='6.400,00 €').first
+                if not await table.locator('..').evaluate("el => el.scrollWidth <= el.clientWidth + 1"):
+                    failures.append(f'{width}: statement overflows its container')
+                amount = value_cell(table, '6.400,00 €').last
                 if await amount.evaluate('''el => new Set(Array.from(el.firstChild.textContent, (_, i) => {
                     const range = document.createRange();
                     range.setStart(el.firstChild, i); range.setEnd(el.firstChild, i + 1);
                     return range.getBoundingClientRect().top;
                 })).size > 1'''):
                     failures.append(f'{width}: amount breaks across lines')
-                await table.locator('..').evaluate('el => { el.scrollLeft = el.scrollWidth; }')
                 assert await amount.evaluate('''el => {
                     const cell = el.getBoundingClientRect(), container = el.closest('table').parentElement.getBoundingClientRect();
                     return cell.left >= container.left && cell.right <= container.right + 1;
@@ -1323,7 +1316,7 @@ def paid_hausgeld_browser(browser_world, world, dated_owners, tmp_path):
                 await expect(b.page.get_by_role('textbox', name=f'Tatsächlich gezahltes Hausgeld · {name}')).to_have_value(amount)
             await b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Lena Roth').fill('')
             await b.page.get_by_role('button', name='Berechnen', exact=True).click()
-            alert = b.page.locator('.card').filter(has_text='Fehler:')
+            alert = b.page.get_by_role('alert').filter(has_text='Lena Roth')
             await expect(alert).to_be_visible()
             await alert.scroll_into_view_if_needed()
             directory = Path(os.environ.get('VERWALINO_183_SCREENSHOTS', str(tmp_path)))
@@ -1562,7 +1555,7 @@ def declare_in_browser(browser_world, cross_year_weg):
                 await expect(b.page.locator('aside')).to_have_count(0)
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
             await capture(card, 'declaration-chosen')
-            await capture(b.page.locator('.weg-statement-table').first, 'statement')
+            await capture(b.page.locator('table').filter(has=b.page.locator('th', has_text='Schlüssel')).first, 'statement')
 
     b.run(run())
     assert not console_errors, console_errors

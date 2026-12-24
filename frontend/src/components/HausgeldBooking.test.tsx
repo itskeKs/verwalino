@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
@@ -41,7 +43,7 @@ function mocks(rows: HausgeldBookingRow[] = offered) {
 }
 
 function show() {
-  return render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={unitLabel} /></MemoryRouter>);
+  return render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={unitLabel} /></MemoryRouter></ConfirmProvider>);
 }
 
 // Opens the form and chooses the unit and, where given, the payer.
@@ -237,14 +239,14 @@ it("books the ticked months in one confirmed request naming the unit and the pay
   mocks();
   const created = months("u1", ["anna"], 1, 12, "600.00").map((row, index) => ({ ...row, id: `p${index}`, status: "booked" }));
   const post = vi.spyOn(api, "post").mockResolvedValue(created as never);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1");
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   selectAll();
   fireEvent.change(within(dataRows()[0]).getByLabelText(/Wertstellung/), { target: { value: "2026-01-05" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("12 Zahlungen über zusammen 7.200,00 € für Einheit 1, gezahlt von Anna Berg, buchen?");
+  await confirmInApp("Buchen");
   expect(await screen.findByRole("status")).toHaveTextContent("12 Zahlungen über 7.200,00 € gebucht.");
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("12 Zahlungen über zusammen 7.200,00 € für Einheit 1, gezahlt von Anna Berg, buchen?"));
   expect(post).toHaveBeenCalledTimes(1);
   const [path, body] = post.mock.calls[0] as [string, { bank_account_id: string; rows: Record<string, unknown>[] }];
   expect(path).toBe("/api/economic-plans/plan-1/hausgeld-booking");
@@ -258,13 +260,14 @@ it("books the ticked months in one confirmed request naming the unit and the pay
 it("books January to March of a co-owned unit paid by one co-owner", async () => {
   mocks(brandt);
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "carla");
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   for (const index of [0, 1, 2]) fireEvent.click(within(dataRows()[index]).getByRole("checkbox"));
   expect(screen.getByText("3 Zahlungen · 120,00 €")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("3 Zahlungen über zusammen 120,00 € für Einheit 2, gezahlt von Carla Brandt, buchen?"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("3 Zahlungen über zusammen 120,00 € für Einheit 2, gezahlt von Carla Brandt, buchen?");
+  await confirmInApp("Buchen");
+
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   const body = post.mock.calls[0][1] as { rows: Record<string, unknown>[] };
   expect(body.rows.map(r => [r.unit_id, r.owner_profile_id, r.period_month, r.amount])).toEqual([
@@ -274,7 +277,6 @@ it("books January to March of a co-owned unit paid by one co-owner", async () =>
 it("sends only the ticked months and accepts a decimal comma amount", async () => {
   mocks();
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "karl");
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const rows = dataRows();
@@ -282,6 +284,7 @@ it("sends only the ticked months and accepts a decimal comma amount", async () =
   fireEvent.click(within(rows[1]).getByRole("checkbox"));
   fireEvent.change(within(rows[1]).getByLabelText(/Betrag/), { target: { value: "390,5" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   const body = post.mock.calls[0][1] as { rows: { period_month: number; amount: string }[] };
   expect(body.rows.map(r => [r.period_month, r.amount])).toEqual([[1, "400.00"], [2, "390.50"]]);
@@ -290,7 +293,6 @@ it("sends only the ticked months and accepts a decimal comma amount", async () =
 it.each([["1.250,50", "1250.50"], ["1250,5", "1250.50"], ["1250.50", "1250.50"]])("reads the typed Hausgeld amount %s as %s", async (typed, sent) => {
   mocks();
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "karl");
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const first = within(dataRows()[0]).getByLabelText(/Betrag/);
@@ -298,6 +300,7 @@ it.each([["1.250,50", "1250.50"], ["1250,5", "1250.50"], ["1250.50", "1250.50"]]
   fireEvent.change(first, { target: { value: typed } });
   expect(first).not.toHaveAttribute("aria-invalid", "true");
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect((post.mock.calls[0][1] as { rows: { amount: string }[] }).rows[0].amount).toBe(sent);
 });
@@ -319,22 +322,21 @@ it("refuses a thousands dot without the decimal comma instead of reading 1.250 a
 
 it("does not book when the confirmation is declined", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  vi.spyOn(window, "confirm").mockReturnValue(false);
   show(); await openFor("u1"); selectAll();
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Abbrechen");
   expect(post).not.toHaveBeenCalled();
 });
 
 it("posts nothing as long as no month is ticked, even after choosing the account", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1");
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
   expect(book).toBeDisabled();
   fireEvent.click(book);
-  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(post).not.toHaveBeenCalled();
   expect(screen.queryByText(/Zahlungen? · /)).not.toBeInTheDocument();
 });
@@ -369,26 +371,27 @@ it("reports a refusal other than a conflict and keeps the entries so the booking
   const post = vi.spyOn(api, "post")
     .mockRejectedValueOnce(new ApiError(422, "Das Bankkonto gehört nicht zum Objekt des Wirtschaftsplans."))
     .mockResolvedValueOnce([] as never);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.change(within(screen.getAllByRole("row")[2]).getByLabelText(/Betrag/), { target: { value: "590,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   expect(await screen.findByRole("alert")).toHaveTextContent("Das Bankkonto gehört nicht zum Objekt des Wirtschaftsplans.");
   expect(within(screen.getAllByRole("row")[2]).getByLabelText(/Betrag/)).toHaveValue("590,00");
   expect(within(screen.getAllByRole("row")[2]).getByRole("checkbox")).toBeChecked();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
 
 it("shows the sentence of a payer who does not owe the month and keeps the entries", async () => {
   mocks(brandt);
   vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(422, "Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht."));
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u2", "carla"); selectAll();
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   expect(await screen.findByRole("alert")).toHaveTextContent("Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht.");
   expect(within(dataRows()[2]).getByRole("checkbox")).toBeChecked();
 });
@@ -398,7 +401,6 @@ it("reloads the offer after a conflict and shows the real state instead of the s
   const post = vi.spyOn(api, "post")
     .mockRejectedValueOnce(new ApiError(409, "Für Einheit 1 ist der Monat 03/2026 bereits gebucht."))
     .mockResolvedValueOnce([] as never);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   const offerCalls = () => get.mock.calls.filter(([path]) => path === "/api/economic-plans/plan-1/hausgeld-booking").length;
@@ -411,6 +413,7 @@ it("reloads the offer after a conflict and shows the real state instead of the s
     return accounts as never;
   });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   expect(await screen.findByRole("alert")).toHaveTextContent("Für Einheit 1 ist der Monat 03/2026 bereits gebucht.");
   await waitFor(() => expect(offerCalls()).toBe(2));
   const rows = dataRows();
@@ -421,6 +424,7 @@ it("reloads the offer after a conflict and shows the real state instead of the s
   expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
   selectAll();
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   const body = post.mock.calls[1][1] as { rows: { period_month: number }[] };
   expect(body.rows.map(r => r.period_month)).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
@@ -429,7 +433,6 @@ it("reloads the offer after a conflict and shows the real state instead of the s
 it("reloads the offer after booking so the months show as booked", async () => {
   const get = mocks();
   const post = vi.spyOn(api, "post").mockResolvedValue(months("u1", ["anna"], 1, 12, "600.00") as never);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   show(); await openFor("u1"); selectAll();
   chooseOption(screen.getByLabelText("Bankkonto"), "bank-1");
   get.mockImplementation(async path => {
@@ -437,6 +440,7 @@ it("reloads the offer after booking so the months show as booked", async () => {
     return accounts as never;
   });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  await confirmInApp("Buchen");
   await screen.findByRole("status");
   expect(post).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.getAllByText("gebucht")).toHaveLength(12));
@@ -452,13 +456,16 @@ it("says so when the plan has nothing to book and when loading fails", async () 
   show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Die Eigentumszeiträume oder Miteigentumsanteile für das Hausgeld sind unvollständig.");
+  mocks([]);
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByText("Der Plan enthält kein Hausgeld, das gebucht werden kann.")).toBeVisible();
 });
 
 it("keeps twelve rows with long owner and unit names usable", async () => {
   const long = "Anna-Katharina Freifrau von Hohenzollern-Sigmaringen";
   const longUnit = "Einheit 12 – Dachgeschoss rechts mit Galerie und Dachterrasse";
   vi.spyOn(api, "get").mockImplementation(async path => (path.startsWith("/api/bank-accounts") ? accounts : months("u1", ["anna"], 1, 12, "1234.56")) as never);
-  render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter></ConfirmProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Einheit"))).toHaveDisplayValue(`${longUnit} – 12 offen`));
   await waitFor(() => expect(nativeSelect(screen.getByLabelText("Zahler"))).toHaveDisplayValue(long));
@@ -469,7 +476,7 @@ it("handles many units: twenty units of twelve months are listed once each", asy
   const rows = Array.from({ length: 20 }, (_, index) => months(`unit-${index + 1}`, ["anna"], 1, 12, "50.00")).flat();
   mocks(rows);
   vi.spyOn(api, "post").mockResolvedValue([] as never);
-  render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter>);
+  render(<ConfirmProvider><MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter></ConfirmProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const units = within(nativeSelect(await screen.findByLabelText("Einheit"))).getAllByRole("option", { hidden: true }).map(o => o.textContent);
   expect(units).toHaveLength(21);

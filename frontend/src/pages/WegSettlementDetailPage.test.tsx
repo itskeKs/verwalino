@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { chooseOption, nativeSelect } from "../test/select";
 import { WegActionStep } from "../components/WegSettlementContext";
 import { api, ApiError } from "../api/client";
@@ -73,12 +75,12 @@ function install(runs: WegRun[] = [draft()], ownersReply: (id: string) => Respon
   return fetchMock;
 }
 function show() {
-  return render(<MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Link to={`/weg-abrechnungen/${nextRunId}`}>Nächster Vorgang</Link><Routes>
+  return render(<ConfirmProvider><MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Link to={`/weg-abrechnungen/${nextRunId}`}>Nächster Vorgang</Link><Routes>
     <Route path="/weg-abrechnungen/:runId" element={<WegSettlementDetailPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></ConfirmProvider>);
 }
 
-it.each(['draft', 'finalized'] as const)('contains every %s owner statement in its own horizontal scroll container', async status => {
+it.each(['draft', 'finalized'] as const)('stacks every %s owner statement in its own wide table', async status => {
   const hash = '0123456789abcdef'.repeat(4);
   const ownerName = 'Anna-Katharina Freifrau von Hohenzollern-Sigmaringen';
   const fetchMock = install([{ ...draft(), status, snapshot_sha256: status === 'finalized' ? hash : null,
@@ -90,14 +92,21 @@ it.each(['draft', 'finalized'] as const)('contains every %s owner statement in i
     : original(url, init));
   show();
   const owner = await screen.findByRole('heading', { name: ownerName });
-  expect(owner.closest('.settlement-detail')).not.toBeNull();
+  expect(owner.closest('.weg-settlement-journey')).not.toBeNull();
   for (const name of [ownerName, 'Berta Neu']) {
     const heading = screen.getByRole('heading', { name });
     const table = within(heading.parentElement!).getByRole('table');
-    expect(table.parentElement).toHaveClass('overflow-x-auto');
+    expect(table.parentElement).toHaveClass('table-wrap--wide');
   }
   expect(within(owner.parentElement!).getByRole('cell', { name: '7.200,00 €' })).toBeVisible();
   if (status === 'finalized') expect(screen.getByText(hash)).toBeVisible();
+});
+
+it("shows the German spelling of a stored owner-cost note and keeps the payment detail", async () => {
+  const note = "nicht umlagefaehig (Eigentuemerkosten) · Zahlung 100,00 € von 200,00 €";
+  install([{ ...draft(), lines: [{ ...frozenLine("seller", seller, "100.00"), note }] }]);
+  show();
+  expect(await screen.findByText("nicht umlagefähig (Eigentümerkosten) · Zahlung 100,00 € von 200,00 €")).toBeVisible();
 });
 
 it("shows the frozen Hausgeld balance separately from the Spitze, which is provisional without a linked resolution", async () => {
@@ -459,12 +468,12 @@ it('refreshes deletion eligibility after saving a reserve opening declaration', 
 it('deletes an empty annual draft after confirmation', async () => {
   install();
   const remove = vi.spyOn(endpoints, 'deleteWegDraft').mockResolvedValue();
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Routes>
+  render(<ConfirmProvider><MemoryRouter initialEntries={[`/weg-abrechnungen/${runId}`]}><Routes>
     <Route path="/weg-abrechnungen/:runId" element={<WegSettlementDetailPage />} />
     <Route path="/weg-abrechnungen" element={<p>Abrechnungsliste</p>} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></ConfirmProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   await screen.findByText('Abrechnungsliste');
   expect(remove).toHaveBeenCalledWith(runId, false);
 });
@@ -475,13 +484,14 @@ it('deletes a correction draft after a question that names the period and opens 
     delete_restriction: { code: "SETTLEMENT_DELETE_NOT_DRAFT", message: "Nur nicht ersetzte Entwürfe können gelöscht werden." } };
   install([{ ...draft(), corrected_run_id: original.id }, original]);
   const remove = vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
-  expect(ask).toHaveBeenCalledWith("Den Korrekturentwurf der Abrechnung 01.01.2026 bis 31.12.2026 löschen? Die finalisierte Abrechnung 01.01.2026 bis 31.12.2026 bleibt unverändert.");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Den Korrekturentwurf der Abrechnung 01.01.2026 bis 31.12.2026 löschen? Die finalisierte Abrechnung 01.01.2026 bis 31.12.2026 bleibt unverändert.");
+  await confirmInApp("Abbrechen");
+
   expect(remove).not.toHaveBeenCalled();
-  ask.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Entwurf löschen" }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByText("Der Korrekturentwurf wurde gelöscht.")).toBeVisible();
   expect(remove).toHaveBeenCalledWith(runId, false);
   expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
@@ -491,10 +501,11 @@ it('deletes a correction draft after a question that names the period and opens 
 it('keeps the question of an ordinary draft when nothing is corrected', async () => {
   install();
   vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
-  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
-  expect(ask).toHaveBeenCalledWith("Diesen leeren Entwurf endgültig löschen?");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Diesen leeren Entwurf endgültig löschen?");
+  await confirmInApp("Abbrechen");
+
 });
 
 it('shows the sentence the server gives for a correction draft with reserve-ledger entries, without a way to delete it', async () => {
@@ -514,9 +525,9 @@ it('shows a concurrent booking refusal and removes the unavailable delete action
   install();
   vi.spyOn(endpoints, 'deleteWegDraft').mockRejectedValue(new ApiError(409,
     'Entwürfe mit Buchungen können nicht gelöscht werden.', 'SETTLEMENT_DELETE_HAS_BOOKINGS'));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByRole('alert')).toHaveTextContent('Entwürfe mit Buchungen können nicht gelöscht werden.');
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
 });
@@ -827,7 +838,7 @@ it("names the Beschluss-Sammlung date of a resolution in the choice and shows a 
   chooseOption(choice, "accepted");
   fireEvent.click(within(section).getByRole("button", { name: "Beschluss zuordnen" }));
   expect(await screen.findByText(/Der Beschlussbezug ist bereits festgeschrieben\./)).toBeVisible();
-  expect(screen.getByRole("alert")).toHaveFocus();
+  expect(screen.getByRole("alert").parentElement).toHaveFocus();
   expect(screen.getByText("Abrechnungsspitze der Einheit (vorläufig) · Nachschuss")).toBeVisible();
 });
 
@@ -969,7 +980,6 @@ function refuseFinalization(earlier: Partial<WegRun>) {
     ? json({ detail: { code: 'weg_previous_year_correction_draft', message: REFUSAL_TEXT, previous_period_start: '2025-01-01',
       previous_period_end: '2025-12-31', correction_draft_id: earlierDraftId } }, 409)
     : original(url, init));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   show();
   return fetchMock;
 }
@@ -980,6 +990,7 @@ it.each([
 ])('shows the refusal of a finalization and opens the correction draft of the year before, %s (#1117)', async (_name, run_type, path) => {
   refuseFinalization({ run_type });
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
@@ -1038,6 +1049,7 @@ it('keeps the error page for a roster that fails for another reason (#1118)', as
 it('drops the link of a refusal when another message replaces it (#1117)', async () => {
   const fetchMock = refuseFinalization({});
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await confirmInApp("Finalisieren");
   await screen.findByRole('link', { name: 'Korrekturentwurf öffnen' });
   const refusing = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === `/api/weg-settlements/${runId}/compute` && init?.method === 'POST'
@@ -1135,11 +1147,12 @@ it.each(["OWNER_ADMIN", "READ_ONLY"])("explains a missing prerequisite and offer
 
 it("cancelling finalization keeps the selected draft intact and sends nothing", async () => {
   const fetchMock = install([{ ...reviewRun(), status: "draft" }]);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Gebuchte Zahlungen bleiben unverändert."));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Gebuchte Zahlungen bleiben unverändert.");
+  await confirmInApp("Abbrechen");
+
   expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Anna Alt");
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
 });
@@ -1151,7 +1164,7 @@ it("shows the actual resolution state in the context and labels each table cell"
   const original = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation((url, init) => url.endsWith('/reserve-ledger') ? Promise.resolve(json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [{ kind: 'CONTRIBUTION', date: '2026-03-01', amount: '10.00' }], frozen: true, overdrawn: false, booking_basis: 'CASH' })) : original(url, init));
   show();
-  expect(await screen.findByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027");
+  await waitFor(() => expect(screen.getByRole("region", { name: "Abrechnungskontext" })).toHaveTextContent("Beschlossen am 20.04.2027"));
   expect(screen.queryByRole("region", { name: "Beschlussstatus" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Zum Beschluss" })).not.toBeInTheDocument();
   await screen.findByRole("cell", { name: "10,00 €" });
@@ -1236,16 +1249,16 @@ it.each([
   fetchMock.mockImplementation((url, init) => url.endsWith("/finalize") ? Promise.resolve(json({ detail: message }, status)) : original(url, init));
   const scroll = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   try {
     show(); fireEvent.click(await screen.findByRole("button", { name: "Einheit 1 · Anna Alt" }));
     const input = screen.getByRole("textbox", { name: paymentLabel("Anna Alt") });
     fireEvent.change(input, { target: { value: "6.600,00" } });
     fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+    await confirmInApp("Finalisieren");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(status === 502 ? "Aktion fehlgeschlagen. Bitte erneut versuchen." : message);
-    expect(alert).toHaveFocus();
-    expect(scroll.mock.contexts).toContain(alert);
+    expect(alert.parentElement).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert.parentElement);
     expect(input).toHaveValue("6.600,00");
     expect(screen.getByLabelText("Abrechnungskontext")).toHaveTextContent("Anna Alt");
     expect(sessionStorage.getItem(wegReviewStorageKey(runId, auth.session as LoginResponse))).toBe(wegSelectionKey({ ownerId: seller, unit: "1" }));
@@ -1374,12 +1387,12 @@ it("focuses and scrolls to the repeated local calculation refusal", async () => 
     fireEvent.click(compute);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Tatsächlich gezahltes Hausgeld · Anna Alt: Bitte eine Zahl/);
-    expect(alert).toHaveFocus();
+    expect(alert.parentElement).toHaveFocus();
     compute.focus();
     scroll.mockClear();
     fireEvent.click(compute);
-    expect(alert).toHaveFocus();
-    expect(scroll.mock.contexts).toContain(alert);
+    expect(alert.parentElement).toHaveFocus();
+    expect(scroll.mock.contexts).toContain(alert.parentElement);
     expect(requests.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
   } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
 });
@@ -1486,7 +1499,7 @@ it.each(["CLERK", "OWNER_ADMIN"])("offers portfolio classification only to admin
     : original(url, init));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
-  expect(await screen.findByRole("alert")).toHaveFocus();
+  expect((await screen.findByRole("alert")).parentElement).toHaveFocus();
   expect(!!screen.queryByRole("link", { name: "Bestand prüfen" })).toBe(role === "OWNER_ADMIN");
 });
 

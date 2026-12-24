@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import choose
+from tests.bdd.steps.browser_common import choose, confirm_in_app
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 
@@ -98,8 +98,8 @@ def display_plan(browser_world, world, table_plan, state):
         await b.page.get_by_role("button", name="Berechnen", exact=True).click()
         await expect(b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True)).to_be_visible()
         if state == "finalized":
-            b.page.once("dialog", lambda dialog: dialog.accept())
             await b.page.get_by_role("button", name="Finalisieren", exact=True).click()
+            await confirm_in_app(b.page, "Finalisieren")
             await expect(b.page.get_by_role("heading", name="Wirtschaftsplan 2026 Finalisiert", exact=True)).to_be_visible()
 
     b.run(calculate())
@@ -119,7 +119,7 @@ def display_plan(browser_world, world, table_plan, state):
     assert [line["monthly_amount"] for line in owners] == ["257.21"] * 8
 
 
-@then("both economic plan tables scroll independently on a 360 pixel phone and retain their desktop values")
+@then("both economic plan tables stack on a 360 pixel phone and retain their desktop values")
 def contained_tables(browser_world, world, table_plan):
     b, w = browser_world, table_plan
     failures, console_errors = [], []
@@ -150,7 +150,7 @@ def contained_tables(browser_world, world, table_plan):
                 digest = b.page.locator("code").filter(has_text=w["saved"]["snapshot_sha256"])
                 hash_geometry = await digest.evaluate("""el => {
                     const range = document.createRange(); range.selectNodeContents(el);
-                    const box = range.getBoundingClientRect(), card = el.closest('.card').getBoundingClientRect();
+                    const box = range.getBoundingClientRect(), card = el.closest('.ui-notice').getBoundingClientRect();
                     return {right: box.right, cardRight: card.right, width: box.width};
                 }""")
                 if hash_geometry["right"] > hash_geometry["cardRight"]:
@@ -165,52 +165,22 @@ def contained_tables(browser_world, world, table_plan):
                 expected_rows = rows
             assert rows == expected_rows, "Desktop values differ from phone values"
             for index, table in enumerate(tables):
-                container = table.locator("..")
-                metrics = await container.evaluate("""el => {
-                    const box = el.getBoundingClientRect(), card = el.closest('.card').getBoundingClientRect();
-                    return {overflow: getComputedStyle(el).overflowX, width: el.clientWidth,
-                        content: el.scrollWidth, contained: box.left >= card.left && box.right <= card.right};
-                }""")
-                if metrics["overflow"] != "auto" or not metrics["contained"]:
-                    failures.append(f"{width}: table {index} lacks bounded scrolling: {metrics}")
-                if width == 360 and metrics["content"] <= metrics["width"]:
-                    failures.append(f"{width}: table {index} has no local horizontal range")
-                if width == 1280 and metrics["content"] > metrics["width"]:
-                    failures.append(f"{width}: desktop table {index} needs horizontal scrolling")
-                amounts = table.locator("tbody td").filter(has_text="EUR")
-                for amount in await amounts.all():
-                    if not await amount.evaluate("""el => {
+                assert await table.evaluate("""(table, phone) => {
+                    const wrap = table.parentElement;
+                    return wrap.scrollWidth <= wrap.clientWidth + 1 &&
+                        (getComputedStyle(table).display === 'block') === phone;
+                }""", width == 360), f"{width}: table {index} does not fit"
+                for amount in await table.locator("tbody td.numeric:not(:has(div)), tbody td.numeric > div").all():
+                    assert await amount.evaluate("""el => {
                         const range = document.createRange(); range.selectNodeContents(el);
-                        return new Set(Array.from(range.getClientRects(), r => r.top)).size === 1;
-                    }"""):
-                        failures.append(f"{width}: table {index} breaks a monetary value")
-                    await container.evaluate("(el, cell) => { el.scrollLeft += cell.getBoundingClientRect().right - el.getBoundingClientRect().right; }", await amount.element_handle())
-                    if not await amount.evaluate("""el => {
-                        const range = document.createRange(); range.selectNodeContents(el);
-                        const box = range.getBoundingClientRect(), clip = el.closest('table').parentElement.getBoundingClientRect();
-                        return box.left >= clip.left && box.right <= clip.right + 1;
-                    }"""):
-                        failures.append(f"{width}: table {index} cannot reach a complete amount")
-                await container.evaluate("el => { el.scrollLeft = 0; }")
-            if width == 360:
-                await tables[0].locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                first_left = await tables[0].locator("..").evaluate("el => el.scrollLeft")
-                second_left = await tables[1].locator("..").evaluate("el => el.scrollLeft")
-                if first_left <= 0 or second_left != 0:
-                    failures.append("Owner table does not scroll independently")
-                await tables[1].locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                if await tables[0].locator("..").evaluate("el => el.scrollLeft") != first_left:
-                    failures.append("Cost scrolling moves the owner table")
-                if await b.page.locator("main").evaluate("el => el.scrollLeft") != 0:
-                    failures.append("Table scrolling moves the page sideways")
-                await capture(width, "-amounts")
-            for table in tables:
-                await table.locator("..").evaluate("el => { el.scrollLeft = 0; }")
+                        const clip = el.closest('table').parentElement.getBoundingClientRect();
+                        const box = range.getBoundingClientRect();
+                        return box.left >= clip.left - 1 && box.right <= clip.right + 1 &&
+                            box.height <= parseFloat(getComputedStyle(el).lineHeight) + 1;
+                    }"""), f"{width}: table {index} breaks or clips a monetary value"
             if width == 360:
                 await tables[1].evaluate("el => el.closest('.card').scrollIntoView({block: 'start'})")
                 await capture(width, "-costs")
-                await tables[1].locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                await capture(width, "-cost-amounts")
         assert not failures, "\n".join(failures)
         assert not console_errors and not b.errors, (console_errors, b.errors)
 
@@ -231,8 +201,6 @@ def installment_split(browser_world, table_plan):
             if width == 360:
                 await b.page.wait_for_function("() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 0; }")
             await table.evaluate("el => el.closest('.card').scrollIntoView({block: 'start'})")
-            if width == 360:
-                await table.locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
             phase = os.environ.get("VERWALINO_CAPTURE_INSTALLMENTS")
             if phase in ("before", "after"):
                 directory = Path(__file__).resolve().parents[3] / "docs/assets/design/economic-plan-installments"
@@ -240,7 +208,7 @@ def installment_split(browser_world, table_plan):
                 await b.page.screenshot(path=str(directory / f"{w['state']}-{phase}-{width}.png"), animations="disabled")
             rows = await table.locator("tbody tr").all_inner_texts()
             text = " ".join(" ".join(rows).split())
-            for expected in ("1.000,00 €", "83,34 € (Jan–Apr)", "83,33 € (Mai–Dez)"):
+            for expected in ("1.000,00 €", "83,34 € (Januar–April)", "83,33 € (Mai–Dezember)"):
                 if len(rows) != 1 or expected not in text:
                     failures.append(f"{width}: {len(rows)} rows, {expected!r} not in {text!r}")
             geometry = await b.page.locator("main").evaluate("el => ({width: el.clientWidth, content: el.scrollWidth})")
@@ -285,8 +253,7 @@ def identified_advances(browser_world, world, table_plan):
             geometry = await b.page.locator("main").evaluate("el => ({width: el.clientWidth, content: el.scrollWidth})")
             assert geometry["content"] <= geometry["width"], geometry
             if width == 360:
-                await table.locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                for amount in await table.locator("tbody td").filter(has_text="EUR").all():
+                for amount in await table.locator("tbody td").filter(has_text="€").all():
                     assert await amount.evaluate("""el => {
                         const range = document.createRange(); range.selectNodeContents(el);
                         const box = range.getBoundingClientRect(), clip = el.closest('table').parentElement.getBoundingClientRect();
@@ -294,7 +261,6 @@ def identified_advances(browser_world, world, table_plan):
                     }"""), "A unit's complete amount is unreachable"
                 if phase in ("before", "after"):
                     await b.page.screenshot(path=str(directory / f"{w['state']}-amounts-{phase}-{width}.png"), animations="disabled")
-                await table.locator("..").evaluate("el => { el.scrollLeft = 0; }")
         assert not failures, "\n".join(failures)
         assert not console_errors and not b.errors, (console_errors, b.errors)
 
@@ -315,8 +281,6 @@ def advance_heading(browser_world, table_plan, heading):
             if width == 360:
                 await b.page.wait_for_function("() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 0; }")
             await table.evaluate("el => el.closest('.card').scrollIntoView({block: 'start'})")
-            if width == 360:
-                await table.locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
             phase = os.environ.get("VERWALINO_CAPTURE_PLAN_PERIOD_LABELS")
             if phase in ("before", "after"):
                 directory = Path(__file__).resolve().parents[3] / "docs/assets/design/economic-plan-period-labels"

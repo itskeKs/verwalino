@@ -18,14 +18,14 @@ function select(personId = "p1") { chooseOption(screen.getByLabelText("E-Mail-Em
 const send = () => screen.getByRole("button", { name: "E-Mail-Versand bestätigen" });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("keeps the recipient label and field in a wrapping centered row", async () => {
+it("stacks the recipient label and field above the dispatch action", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
   render(view());
   const field = await screen.findByRole("combobox", { name: "E-Mail-Empfänger" }) as HTMLButtonElement;
   const row = field.closest(".ui-select")?.parentElement;
-  expect(row).toHaveClass("select-caption-row");
+  expect(row).toHaveClass("select-caption-stack");
   expect(field.labels?.[0].parentElement).toBe(row);
-  expect(row?.parentElement).toHaveClass("select-caption-row");
+  expect(row?.parentElement).toHaveClass("grid", "gap-4");
   expect(send().parentElement).toBe(row?.parentElement);
 });
 
@@ -66,7 +66,7 @@ it.each(["prepared", "unknown"])("blocks a new attempt for existing %s status", 
 it("shows HTTP loading errors and reloads before permitting sends", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ detail: "Kein Zugriff" }, 403)).mockResolvedValue(json({ recipients, attempts: [] })));
   render(view()); expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
-  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await screen.findByLabelText("E-Mail-Empfänger"); select(); expect(send()).toBeEnabled();
 });
 
@@ -144,7 +144,7 @@ it("blocks stale history after a refresh failure until a successful explicit rel
   fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503: Historie nicht verfügbar");
   expect(screen.getByText(/möglicherweise veraltet/)).toBeVisible(); expect(send()).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(send()).toBeEnabled()); expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -227,6 +227,7 @@ it("offers the recipients again once the history has no open precondition", asyn
 it("keeps the error line for a real load failure of an invitation history", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Interner Fehler" }, 500)));
   render(inRouter());
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeEnabled();
   expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: HTTP 500: Interner Fehler");
   expect(screen.queryByRole("note")).toBeNull();
 });

@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
+import { confirmInApp } from "../test/confirm";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -7,7 +9,7 @@ import { AuthCtx } from "../auth/useAuth";
 const meeting = { id: "meeting-1", property_id: "property-1", meeting_date: "2026-11-15", meeting_type: "ORDENTLICH", status: "PLANNED", location: "Saal", invitation_text: "Willkommen", protocol_text: null };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 function mount(role = "OWNER_ADMIN") {
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user-1", organization_id: "org-1", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<ConfirmProvider><AuthCtx.Provider value={{ loading: false, session: { user_id: "user-1", organization_id: "org-1", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider></ConfirmProvider>);
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -75,6 +77,23 @@ function stubMeeting(tops: number, resolutions: number, onDelete?: () => Respons
     return json(meeting);
   }));
 }
+it.each([
+  [1, 0, "TOP löschen?"],
+  [0, 1, "Beschluss löschen?"],
+] as const)("asks before deleting meeting content (%i TOPs, %i resolutions)", async (tops, resolutions, question) => {
+  const remove = vi.fn(() => new Response(null, { status: 204 }));
+  stubMeeting(tops, resolutions, remove);
+  mount();
+  const action = await screen.findByRole("button", { name: "Löschen" });
+  fireEvent.click(action);
+  expect(screen.getByRole("dialog")).toHaveAccessibleName(question);
+  await confirmInApp("Abbrechen");
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(action);
+  await confirmInApp("Löschen bestätigen");
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
 const ASK = "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden.";
 
 it.each([
@@ -85,28 +104,29 @@ it.each([
   [1, 2, `${ASK} 1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht.`],
   [2, 1, `${ASK} 2 TOPs und 1 Beschluss dieser Versammlung werden mit gelöscht.`],
 ])("names what goes with the meeting when asking to delete it (%i TOPs, %i Beschlüsse)", async (tops, resolutions, expected) => {
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   stubMeeting(tops, resolutions);
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(expected);
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("Versammlung löschen?");
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription(expected.replace("Versammlung löschen? ", ""));
+  await confirmInApp("Abbrechen");
 });
 
 it("says in German why the meeting stays when the Beschluss-Sammlung holds one of its resolutions", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const message = "Die Versammlung kann nicht gelöscht werden: Ein Beschluss steht bereits in der Beschluss-Sammlung. Eingetragene Beschlüsse sind unveränderlich.";
   stubMeeting(1, 1, () => json({ detail: { code: "meeting_has_registered_resolution", message } }, 409));
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByText(message)).toBeInTheDocument();
   expect(screen.queryByText(/Durchgeführte Versammlungen können nicht gelöscht werden/)).not.toBeInTheDocument();
 });
 
 it("shows the API's own reason for a held meeting instead of a text of its own", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   stubMeeting(0, 0, () => json({ detail: { code: "meeting_held", message: "Durchgeführte Versammlungen können nicht gelöscht werden." } }, 409));
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
+  await confirmInApp("Löschen bestätigen");
   expect(await screen.findByText("Durchgeführte Versammlungen können nicht gelöscht werden.")).toBeInTheDocument();
 });
 

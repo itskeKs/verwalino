@@ -46,7 +46,7 @@ it("uses separate read/prepare WEG scope groups and explicit preview", async () 
   fireEvent.click(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" }));
   await screen.findByDisplayValue("7.000,00");
   expect(post.mock.calls[0][1]).toEqual({ property_id: "p", plan_year: 2027, source_accounting_scope_id: "prior", accounting_scope_id: "future" });
-  expect(screen.getByText(/01\.01\.2026/)).toBeInTheDocument(); expect(screen.getByText("MEA")).toBeInTheDocument();
+  expect(screen.getByText(/01\.01\.2026/)).toBeInTheDocument(); expect(screen.getByText("Miteigentumsanteile")).toBeInTheDocument();
   expect(screen.getByText(/Kosten und Rücklage: 13\.000,00 €/)).toBeInTheDocument();
 });
 it("edits only amounts and reserve, confirms once and navigates to the returned ID", async () => {
