@@ -109,7 +109,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
       <h2>Datenschutz (DSGVO)</h2>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {notice && <Notice tone="success">{notice}</Notice>}
+      {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
 
       {status && (
         <>

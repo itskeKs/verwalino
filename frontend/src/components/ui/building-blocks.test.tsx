@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import postcss from "postcss";
 import { expect, it, vi } from "vitest";
 import { useConfirm } from "./useConfirm";
@@ -99,6 +100,28 @@ it("lets a sticky notice be closed by its button and by the next edit of a field
   expect(close).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByLabelText("Feld"));
   expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("hands the focus to the page heading when the close button of a notice takes it along", async () => {
+  function Page() {
+    const [open, setOpen] = useState(true);
+    return <main><h1>Seite</h1>{open && <Notice tone="success" sticky onClose={() => setOpen(false)}>Gespeichert.</Notice>}</main>;
+  }
+  render(<Page />);
+  const button = screen.getByRole("button", { name: "Schließen" });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.queryByRole("status")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Seite" })).toHaveFocus());
+  expect(screen.getByRole("heading", { name: "Seite" })).toHaveAttribute("tabindex", "-1");
+});
+
+it("leaves the focus where it is when something else holds it after the notice closed", async () => {
+  render(<main><h1>Seite</h1><button>Anderes</button><Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice></main>);
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  screen.getByRole("button", { name: "Anderes" }).focus();
+  await new Promise(resolve => setTimeout(resolve));
+  expect(screen.getByRole("button", { name: "Anderes" })).toHaveFocus();
 });
 
 it("gives a notice without a close handler no button and no listener", () => {

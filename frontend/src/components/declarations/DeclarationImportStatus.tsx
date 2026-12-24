@@ -7,7 +7,7 @@ import { DeclarationImportProgress } from "./DeclarationImportProgress";
 /** What the import is for: a new property or an amendment to the property whose page opened it. */
 export function DeclarationImportTarget({ mode, propertyId }: { mode: DeclarationImportMode; propertyId?: string | null }) {
   if (mode === "EXISTING_PROPERTY") {
-    return <p><strong>Nachtrag für das aktuelle Objekt einlesen</strong><br />Das Ziel ist über diese Seite festgelegt. {propertyId && <Link className="link" to={`/objekte/${propertyId}`}>Zum Objekt</Link>}</p>;
+    return <p><strong>Nachtrag für das aktuelle Objekt einlesen</strong><br />Das Ziel ist über diese Seite festgelegt. {propertyId && <Link className="link underline" to={`/objekte/${propertyId}`}>Zum Objekt</Link>}</p>;
   }
   return <p><strong>Neues Objekt aus einer Teilungserklärung anlegen</strong><br />Die erkannten Angaben werden später vor der Übernahme fachlich geprüft.</p>;
 }

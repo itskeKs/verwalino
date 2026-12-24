@@ -13,7 +13,7 @@ import { Select } from "../components/ui/select";
  */
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { formatDate, formatFileSize } from "../lib/format";
+import { formatDate, formatDateTime, formatFileSize } from "../lib/format";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Upload, Download, Trash2, FileText } from "lucide-react";
 import {
@@ -221,7 +221,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
               <fieldset className="select-caption-grid form-grid [&>*]:!my-0" disabled={uploading} style={{ border: 0, padding: 0, minWidth: 0 }}>
                 <SearchChoice<DocumentScope> endpoint={`/api/accounting-scopes/page?management_mandate_id=${mandateId}&capability=prepare`}
                   value={scope} onChange={setScope} required label="Bereich für neuen Upload *"
-                  none={<>Für dieses Mandat steht kein Bereich zur Auswahl, in den Sie hochladen dürfen. Ein Administrator legt ihn unter <Link to="/berechtigungen/teamrechte" className="link">Teamrechte</Link> mit „Bereich anlegen“ an (dort das Mandat wählen) und erteilt Ihnen das Recht „Vorbereiten“.</>}
+                  none={<>Für dieses Mandat steht kein Bereich zur Auswahl, in den Sie hochladen dürfen. Ein Administrator legt ihn unter <Link to="/berechtigungen/teamrechte" className="link underline">Teamrechte</Link> mit „Bereich anlegen“ an (dort das Mandat wählen) und erteilt Ihnen das Recht „Vorbereiten“.</>}
                   display={item => `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`} />
                 {scope && <label>Begründung der Bereichszuordnung<input required maxLength={2000} value={scopeReason} onChange={e => setScopeReason(e.target.value)} /></label>}
                 {scope && <p className="form-full-width">Prüfen Sie, dass der gesamte Dateiinhalt für diesen Bereich bestimmt ist. Die Zuordnung und das Original werden unveränderlich gespeichert.</p>}
@@ -304,7 +304,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
                         )}
                       </td>
                       <td>{formatFileSize(d.content_byte_size)}<br />{d.accounting_scope_id ? "Bereichsgebunden" : "Ohne Bereich"}{d.archived_at && <span><br />Archiviert · {d.archive_reason}</span>}</td>
-                      <td>{d.uploaded_at ? formatDate(d.uploaded_at) : "—"}</td>
+                      <td>{d.uploaded_at ? formatDateTime(d.uploaded_at) : "—"}</td>
                       <td>
                         <div className="actions justify-end">
                           <a

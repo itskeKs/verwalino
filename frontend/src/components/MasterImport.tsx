@@ -2,6 +2,7 @@ import { Notice } from "./ui/notice";
 import { DataTable } from "./ui/table";
 import { masterImportLabel, managementLabel, usageLabel } from "../lib/domainLabels";
 import { areaDecimal, formatDecimal } from "../lib/format";
+import { keyTerm, keyValue } from "../lib/utils";
 import { FileField } from "./ui/file-field";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -41,6 +42,14 @@ const KINDS = ["property", "unit", "person"];
 /** The kind of a row as the preview shows it: a known kind in German, a word the file made up as typed. */
 function kindLabel(kind: string) {
   return KINDS.includes(kind) ? masterImportLabel(kind) : kind ? `„${kind}“` : "—";
+}
+
+/** What the user typed for a row, as the preview read it: the name of an object, the number of a unit, the name of a contact. */
+function rowName(kind: string, values: Record<string, string> | undefined) {
+  if (!values) return null;
+  if (kind === "property") return values.name || null;
+  if (kind === "unit") return values.number ? `${masterImportLabel("number")} ${values.number}` : null;
+  return [values.first_name, values.last_name].filter(Boolean).join(" ") || values.company_name || null;
 }
 
 function countsText(counts: MasterImportCounts) {
@@ -216,8 +225,8 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
           <td>{row.line}</td><td>{kindLabel(row.kind)}</td><td>{row.key}</td>
-          <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt>{masterImportLabel(field)}</dt>
-            <dd>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
+          <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).filter(([field, value]) => value && field !== "kind" && field !== "key").map(([field, value]) => <div key={field} className="grid gap-1.5"><dt className={keyTerm}>{masterImportLabel(field)}</dt>
+            <dd className={keyValue}>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
               : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</dd></div>)}</dl></td>
         </tr>)}</tbody>
       </DataTable>
@@ -235,9 +244,10 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
       </> : <p>Keine importierbaren Zeilen vorhanden.</p>}
     </section>}
     {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>
-      <ul>{result.rows.map(row => {
+      <ul className="grid gap-2">{result.rows.map(row => {
         const path = resultPath(row);
-        const label = `${masterImportLabel(row.kind)} ${row.key}: ${row.id}`;
+        const name = rowName(row.kind, preview?.rows.find(item => item.kind === row.kind && item.key === row.key)?.values);
+        const label = `${masterImportLabel(row.kind)} ${row.key}${name ? ` · ${name}` : ""}`;
         return <li key={`${row.kind}-${row.key}`}>Zeile {row.line} · {path ? <Link to={path}>{label}</Link> : label}</li>;
       })}</ul>
     </section>}

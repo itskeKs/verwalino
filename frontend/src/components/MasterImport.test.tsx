@@ -66,10 +66,12 @@ it("previews all three kinds, preserves decimal text and requires explicit confi
   confirm(); fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));
   await screen.findByRole("region", { name: "Importergebnis" });
   expect(apply).toHaveBeenCalledTimes(1); expect(reload).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("link", { name: "Objekt house: property-id" })).toHaveAttribute("href", "/objekte/property-id");
-  expect(screen.getByRole("link", { name: "Einheit flat: unit-id" })).toHaveAttribute("href", "/objekte/property-id/einheiten/unit-id");
-  expect(screen.getByRole("link", { name: "Person contact: person-id" })).toHaveAttribute("href", "/personen/person-id");
+  expect(screen.getByRole("link", { name: "Objekt house · Testhaus" })).toHaveAttribute("href", "/objekte/property-id");
+  expect(screen.getByRole("link", { name: "Einheit flat · Nummer 1" })).toHaveAttribute("href", "/objekte/property-id/einheiten/unit-id");
+  expect(screen.getByRole("link", { name: "Person contact · Ada Test" })).toHaveAttribute("href", "/personen/person-id");
   expect(screen.queryByRole("button", { name: "Stammdaten importieren" })).not.toBeInTheDocument();
+  // The result shows what the file said for each row, never the stored ids.
+  expect(within(screen.getByRole("region", { name: "Importergebnis" })).queryByText(/property-id|unit-id|person-id/)).toBeNull();
 });
 it("explains every column of the file in German, with its values, beside the template download", () => {
   show();

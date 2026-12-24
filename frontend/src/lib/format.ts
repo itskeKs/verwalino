@@ -23,9 +23,10 @@ const BERLIN_DATE_TIME = new Intl.DateTimeFormat("de-DE", {
 
 type BerlinParts = Record<"day" | "month" | "year" | "hour" | "minute", string>;
 
-/** Parse an ISO value; returns null for input without a valid instant so callers can fall back. */
+/** Parse an ISO value; returns null for input without a valid instant so callers can fall back. A timestamp the API wrote with
+ *  Python's `str(datetime)` (`2026-12-24 18:15:40.073756+00:00`: a space instead of the `T`, microseconds) is the same instant. */
 function parseInstant(iso: string): Date | null {
-  const date = new Date(iso);
+  const date = new Date(typeof iso === "string" ? iso.replace(/^(\d{4}-\d{2}-\d{2}) (?=\d{2}:)/, "$1T").replace(/(\.\d{3})\d+/, "$1") : iso);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -136,10 +137,11 @@ export function areaDecimal(value: string) {
 }
 
 /** A file size for display: bytes below 1 KiB, whole KB below 1 MiB, then MB with one decimal, in the German number format
- *  (`512 B`, `12 KB`, `1,5 MB`, `1.234,0 MB`). One formatter for every screen that lists a document. */
+ *  (`512 B`, `12 KB`, `1,5 MB`, `1.234,0 MB`). The number and its unit are joined by a non-breaking space, so a narrow
+ *  screen never wraps between them. One formatter for every screen that lists a document. */
 export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return `${bytes}\u00a0B`;
   const kilobytes = Math.round(bytes / 1024);
-  if (kilobytes < 1024) return `${formatDecimal(String(kilobytes))} KB`;
-  return `${formatDecimal((bytes / 1024 / 1024).toFixed(1))} MB`;
+  if (kilobytes < 1024) return `${formatDecimal(String(kilobytes))}\u00a0KB`;
+  return `${formatDecimal((bytes / 1024 / 1024).toFixed(1))}\u00a0MB`;
 }

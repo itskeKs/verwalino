@@ -381,13 +381,17 @@ export function DeclarationImportPage() {
   const targetPropertyId = item?.target_property_id ?? propertyId;
 
   const documentTitles = documents.filter((document) => document.status === "uploaded").map((document) => document.title);
+  // The chooser is emptied once the files are staged; its status names the files of the list below instead of saying none is chosen.
+  const heldNames = documents.map((document) => document.file?.name ?? document.document?.original_filename ?? document.title);
+  const heldStatus = heldNames.length > 1 ? `${heldNames.length} Dateien ausgewählt` : heldNames[0];
   const heading = (
     <div className="declaration-import-heading">
       <div className="[&>*]:!my-0">
         <h1>Teilungserklärung einlesen</h1>
         <p className="empty-hint">Der Import erstellt zunächst nur einen prüfbaren Entwurf. Daten werden erst nach fachlicher Freigabe übernommen.</p>
       </div>
-      {item && <span className="badge badge--draft">{item.status_label}</span>}
+      {/* The badge is the one place that says the status; as a status region it also announces a change. */}
+      {item && <span className="badge badge--draft" role="status">{item.status_label}</span>}
     </div>
   );
   const errorLine = statusError && <Notice tone="error">{statusError}</Notice>;
@@ -406,7 +410,7 @@ export function DeclarationImportPage() {
     return (
       <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
         {heading}
-        {errorLine || <p className="declaration-import-live" aria-live="polite">{`Importstatus: ${item.status_label}.`}</p>}
+        {errorLine}
         <DeclarationImportStatus
           item={item}
           documentTitles={documentTitles}
@@ -424,9 +428,7 @@ export function DeclarationImportPage() {
   return (
     <main className="declaration-import-page grid gap-6 [&>*]:!my-0">
       {heading}
-      {errorLine || <p className="declaration-import-live" aria-live="polite">
-        {creating ? "Importentwurf wird vorbereitet." : item ? `Importstatus: ${item.status_label}.` : "Importentwurf wird vorbereitet."}
-      </p>}
+      {errorLine || (creating || !item) && <p className="declaration-import-live" aria-live="polite">Importentwurf wird vorbereitet.</p>}
 
       <DeclarationRunBudget runs={item?.runs ?? []} />
 
@@ -442,7 +444,7 @@ export function DeclarationImportPage() {
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-documents-heading">
         <h2 id="declaration-documents-heading">2. Dokumente</h2>
         <fieldset disabled={!activeImportId || creating || !draftEditable}>
-          <FileField aria-label="PDF-Dateien auswählen" id="declaration-files" accept="application/pdf,.pdf" multiple onChange={selectFiles} />
+          <FileField aria-label="PDF-Dateien auswählen" id="declaration-files" accept="application/pdf,.pdf" multiple onChange={selectFiles} heldStatus={heldStatus} />
           <p className="empty-hint">Erlaubt sind PDFs bis maximal {formatUploadLimit(maxUploadBytes)} pro Datei. Die serverseitige Prüfung bleibt maßgeblich.</p>
         </fieldset>
         {selectionError && <Notice tone="error">{selectionError}</Notice>}
@@ -503,7 +505,7 @@ export function DeclarationImportPage() {
 
       <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
-        <p className="empty-hint empty-hint--flush">Noch kein abschließendes Ergebnis.</p>
+        <p className="empty-hint empty-hint--flush">Kein abschließendes Ergebnis vorhanden.</p>
       </section>
     </main>
   );

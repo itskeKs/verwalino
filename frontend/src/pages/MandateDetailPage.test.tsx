@@ -9,8 +9,10 @@ import { api } from "../api/client";
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: "CLERK" } }) }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const mandate = { id: "mandate", label: "Source mandate", mandate_type: "WEG", start_date: "2025-01-01", end_date: null };
+// The API writes the upload time with Python's `str(datetime)`: a space instead of the `T`, microseconds.
 const doc = { id: "doc", management_mandate_id: "mandate", accounting_scope_id: "scope", scope_reason: "Reviewed", archived_at: null, archive_reason: null,
-  doc_type: "VERWALTERVERTRAG", title: "Source contract", original_filename: "contract.pdf", content_byte_size: 100, uploaded_at: "2025-01-01", uploaded_by: "actor" };
+  doc_type: "VERWALTERVERTRAG", title: "Source contract", original_filename: "contract.pdf", content_byte_size: 100,
+  uploaded_at: "2026-12-24 18:15:40.073756+00:00", uploaded_by: "actor" };
 const renderPage = () => render(<MemoryRouter initialEntries={["/mandate/mandate"]}><Routes><Route path="/mandate/:mandateId" element={<MandateDetailPage />} /></Routes></MemoryRouter>);
 
 it("describes visible documents as partial and preserves original evidence through explicit reasoned archive", async () => {
@@ -96,7 +98,9 @@ it("formats a file size and ignores a deletion confirmed after leaving the manda
   const view = render(<ConfirmProvider><MemoryRouter initialEntries={["/mandate/mandate"]}>
     <Routes><Route path="/mandate/:mandateId" element={<MandateDetailPage />} /></Routes>
   </MemoryRouter></ConfirmProvider>);
-  await screen.findByText(/1,5 MB/);
+  const size = await screen.findByText(/1,5 MB/);
+  expect(size.textContent).toContain("1,5\u00a0MB");
+  expect(screen.getByText("24.12.2026, 19:15 Uhr")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
   expect(screen.getByRole("dialog", { name: "Dokument wirklich löschen?" })).toBeVisible();
   view.rerender(<ConfirmProvider><p>Andere Seite</p></ConfirmProvider>);

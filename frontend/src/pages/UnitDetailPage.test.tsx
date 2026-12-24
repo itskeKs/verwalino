@@ -196,12 +196,12 @@ it.each(['OWNER_ADMIN', 'CLERK'])("guides %s from empty tenant and owner lists t
   ] as never);
   show(role);
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
-  const tenantHint = screen.getByText(/Noch keine Person als Mieter gekennzeichnet/);
+  const tenantHint = screen.getByText(/Keine Person als Mieter gekennzeichnet/);
   expect(tenantHint).toHaveTextContent('Rollen / Profile → „Als Mieter kennzeichnen“');
   expect(within(tenantHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getAllByRole('option', { hidden: true })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  const ownerHint = screen.getByText(/Noch keine Person als Eigentümer gekennzeichnet/);
+  const ownerHint = screen.getByText(/Keine Person als Eigentümer gekennzeichnet/);
   expect(ownerHint).toHaveTextContent('Rollen / Profile → „Als Eigentümer kennzeichnen“');
   expect(within(ownerHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
 });
@@ -213,7 +213,7 @@ it('omits each hint when its profile list is populated', async () => {
   show();
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Eigentümer *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
 });
@@ -223,7 +223,7 @@ it.each(['READ_ONLY', 'UNKNOWN'])("keeps profile guidance inside write forms for
   await screen.findByRole('region', { name: 'Zähler' });
   expect(screen.queryByRole('button', { name: '+ Mietvertrag' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '+ Eigentum' })).not.toBeInTheDocument();
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
 });
 
 it("creates a lease contract only after confirming its legal caveat", async () => {
@@ -1274,7 +1274,7 @@ it("opens the form without an owner when the address names none, or one that is 
 
 it("explains the missing owner profile in the form that the address opens", async () => {
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
-  expect(await screen.findByText(/Noch keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
+  expect(await screen.findByText(/Keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
 });
 
 it("opens nothing for another request, for a reader, or after the form was closed", async () => {

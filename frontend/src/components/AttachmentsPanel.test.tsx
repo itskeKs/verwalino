@@ -240,3 +240,14 @@ it("clears old file errors and success when another file is selected", async () 
   fireEvent.click(screen.getByRole("button", { name: "Dokument hochladen" })); await screen.findByText("Dokument hochgeladen.");
   await userEvent.upload(screen.getByLabelText("Dokumentdatei"), file); expect(screen.queryByText("Dokument hochgeladen.")).not.toBeInTheDocument();
 });
+
+it("lists two documents as separate entries on the 16 px scale, each with its own actions", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document, { ...document, id: "doc/two", title: "Mietvertrag" }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite />);
+  const list = await screen.findByRole("list", { name: "Dokumentenliste" });
+  // The gap is part of the list: the actions of one entry never touch the title of the next.
+  expect(list).toHaveClass("grid", "gap-4");
+  const entries = within(list).getAllByRole("listitem");
+  expect(entries).toHaveLength(2);
+  for (const entry of entries) expect(within(entry).getByRole("button", { name: /Archivieren/ })).toBeVisible();
+});

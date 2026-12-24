@@ -12,7 +12,7 @@ import {
   listDeclarationCandidates,
   listDeclarationDocuments,
 } from "../api/endpoints";
-import type { DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
+import type { CandidateIssue, DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { ApprovalSummary } from "../components/declarations/ApprovalSummary";
 import type { DecisionLock } from "../components/declarations/CandidateDecision";
@@ -42,6 +42,18 @@ function groupFor(candidate: DeclarationCandidate): GroupKey {
 
 function readableError(error: unknown): string {
   return error instanceof Error ? error.message : "Die Review-Daten konnten nicht geladen werden.";
+}
+
+/** Why the approval is closed: the count of undecided proposals only when there are some, each blocking hint by its message. */
+function ApprovalBlockers({ pendingCount, hints }: { pendingCount: number; hints: CandidateIssue[] }) {
+  const pending = pendingCount > 0 ? `Es ${pendingCount === 1 ? "ist noch 1 Vorschlag" : `sind noch ${pendingCount} Vorschläge`} ohne Entscheidung` : null;
+  const lead = pending && hints.length > 0 ? `${pending} und es gibt gesperrte Hinweise:`
+    : pending ? `${pending}.`
+    : hints.length > 0 ? "Es gibt gesperrte Hinweise:" : "Es gibt gesperrte Hinweise.";
+  return <>
+    <p>Die Freigabe ist noch nicht möglich: {lead}</p>
+    {hints.length > 0 && <ul className="declaration-issues">{hints.map((issue) => <li key={issue.id}>{issue.message}</li>)}</ul>}
+  </>;
 }
 
 export function DeclarationReviewPage() {
@@ -117,6 +129,11 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
   const importHints = useMemo(
     () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
+    [preview],
+  );
+  // What keeps the approval closed, as far as the preview says: proposals without a decision and the open blocking hints (by their message).
+  const approvalBlockers = useMemo(
+    () => (preview?.issues ?? []).filter((issue) => issue.severity === "BLOCKER" && issue.resolution_status === "OPEN"),
     [preview],
   );
   // An assignment names its unit by the key of the unit's proposal; show the number the proposal carries.
@@ -265,7 +282,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           ))}
           <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
-            {preview && !preview.can_approve && <p>Die Freigabe ist noch nicht möglich: noch {preview.pending_candidate_ids.length} offene Vorschläge oder gesperrte Hinweise.</p>}
+            {!preview.can_approve && <ApprovalBlockers pendingCount={preview.pending_candidate_ids.length} hints={approvalBlockers} />}
             <button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>
           </section>
         </>

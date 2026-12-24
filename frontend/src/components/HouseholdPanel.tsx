@@ -58,8 +58,8 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
     <p className="muted">Für Leerstand wird 1 Person vorgeschlagen. Erst Speichern übernimmt den Wert; der Leerstandsanteil verbleibt beim Eigentümer.</p>
     {editing ? error && <Notice tone="error">{error}</Notice> :
       <ListState flush loading={loading} error={error} retry={() => setRetry(value => value + 1)}
-        empty={rows.length ? null : "Keine Haushaltsangaben gespeichert."} />}
-    {status && <Notice tone="success">{status}</Notice>}
+        empty={rows.length ? null : "Keine Haushaltsangaben vorhanden."} />}
+    {status && <Notice tone="success" sticky onClose={() => setStatus(null)}>{status}</Notice>}
     {loading ? null : editing ? <form onSubmit={save}>
       <fieldset disabled={saving || !canWrite} className="min-w-0 grid gap-4">
         {draft.map((row, index) => <fieldset key={index} className="min-w-0 rounded-md border border-border p-3">

@@ -15,6 +15,18 @@ def rental_records(world):
     world.data.update(unit=world.data["units"][0], person=str(world.data["people"][0].id))
 
 
+@given("two documents are attached to the property, the unit and the person")
+def attached_documents(world):
+    """A list of one entry has no gap between entries to check; two entries per page put the gap under the design checks."""
+    data = world.data
+    pdf = b"%PDF-1.4\n% Synthetic document for the design walk\n%%EOF\n"
+    for parent in ({}, {"unit_id": data["unit"]["id"]}, {"person_id": data["person"]}):
+        for number in (1, 2):
+            response = world.act("POST", "/api/attachments", data={"property_id": data["property"]["id"], **parent},
+                                 files={"file": (f"Beleg-{number}.pdf", pdf + str(number).encode(), "application/pdf")})
+            assert response.status_code == 201, world.describe_response()
+
+
 @then("the master data rows remain visible while scrolling")
 @browser_step
 async def check_rows(browser_world):

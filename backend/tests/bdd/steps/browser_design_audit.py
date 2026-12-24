@@ -131,13 +131,13 @@ AUDIT = r"""names => {
         const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
-        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions')) continue;
+        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
         if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
-      // The actions of a header row fill the row below 900 px, as the cards do (index.css `.header-row > .actions`).
-      if (mobile) for (const e of all('.header-row > .actions')) {
+      // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
+      if (mobile) for (const e of all('.header-row > :is(.actions, .btn, button:not([class]))')) {
         const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
         if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
       }
@@ -709,8 +709,9 @@ OPENERS = {
     "/mandate": ["Neues Mandat"],
     "/mandate/:mandateId": ["Mandat bearbeiten"],
     "/objekte": ["CSV-Stammdaten importieren", "+ Neues Objekt", "Bearbeiten"],
-    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten"],
+    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten", "Archivieren"],
     "/objekte/:propertyId/einheiten/:unitId": [
+        "Archivieren",
         "Haushalt bearbeiten",
         "Zähler anlegen",
         "+ Eigentum",
@@ -726,7 +727,7 @@ OPENERS = {
     ],
     "/offene-posten": ["Mahnlauf öffnen"],
     "/personen": ["+ Neue Person", "Bearbeiten"],
-    "/personen/:personId": ["Als Dienstleister kennzeichnen"],
+    "/personen/:personId": ["Als Dienstleister kennzeichnen", "Archivieren"],
     "/teilungserklaerung/import/:importId/review": ["Übernahme vorbereiten"],
     "/users": ["Problem melden", "Benutzer bearbeiten", "Passwort zurücksetzen", "Zweiten Faktor zurücksetzen"],
     "/vermoegensberichte": ["+ Neuer Vermögensbericht"],
@@ -796,8 +797,9 @@ OTHER_CONTROLS = {
     "/mandatsquarantaene": ["Quarantäne neu laden"],
     "/mietkonto": ["Abrufen"],
     "/objekte": ["Teilungserklärung importieren", "Objekt öffnen"],
-    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen"],
+    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen", "Öffnen"],
     "/objekte/:propertyId/einheiten/:unitId": [
+        "Öffnen",
         "Aufgabe anlegen",
         "Einheit löschen",
         "Mietvertrag löschen",
@@ -806,6 +808,7 @@ OTHER_CONTROLS = {
     "/objekte/:propertyId/wissen": ["Verlauf anzeigen"],
     "/offene-posten": ["Zum Mietkonto", "Offene Posten laden"],
     "/personen/:personId": [
+        "Öffnen",
         "Person löschen",
         "Als Eigentümer kennzeichnen",
         "Löschung beantragen (Art. 17)",

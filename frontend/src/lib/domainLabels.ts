@@ -36,6 +36,17 @@ export function usageLabel(value: string) {
   return Object.hasOwn(usageLabels, value) ? usageLabels[value as UsageType] : "Unbekannte Nutzungsart";
 }
 
+// The type of a meter is a free text of up to 50 characters (backend/app/api/meters.py). The heating inputs and the settlement
+// match it case-insensitively against these codes, so a stored code shows in German; any other text shows as it was typed.
+export const meterTypeLabels: Record<string, string> = {
+  KALTWASSER: "Kaltwasser", WARMWASSER: "Warmwasser", HEIZUNG: "Heizung", STROM: "Strom", GAS: "Gas",
+};
+
+export function meterTypeLabel(value: string) {
+  const code = value.trim().toUpperCase();
+  return Object.hasOwn(meterTypeLabels, code) ? meterTypeLabels[code] : value;
+}
+
 export function originLabel(value: string) {
   return Object.hasOwn(originLabels, value) ? originLabels[value] : "Unbekannte Quelle";
 }

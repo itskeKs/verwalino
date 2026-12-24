@@ -434,6 +434,8 @@ code {
 :where(a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br))))) { color: hsl(var(--primary)); text-decoration: underline; }
 .link { color: hsl(var(--primary)); text-decoration: none; font-weight: 600; }
 .link:hover, .link-button:hover { text-decoration: underline; }
+/* A link inside a sentence says it is one at rest: `link underline` (a plain `.link` is underlined only on hover). */
+.link.underline { text-decoration: underline; text-underline-offset: 2px; }
 .actions, .form-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .btn, button:not([class]) {
@@ -456,8 +458,9 @@ code {
   /* Reserve two 16px card insets, two borders and two 12px cell insets. */
   :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
   :is(.actions, .form-actions, .property-actions) > :is(.btn, button:not([class])) { width: 100%; }
-  /* The actions of a header row fill the row, as the cards do: its stacked buttons have the width of the cards below. */
-  .header-row > .actions { width: 100%; }
+  /* The actions of a header row fill the row, as the cards do: its stacked buttons have the width of the cards below. The one
+     button of a row (not in a group) is such an action too. */
+  .header-row > :is(.actions, .btn, button:not([class])) { width: 100%; }
 }
 .btn--small { padding-inline: 12px; }
 .btn--ghost { border: 0; color: hsl(var(--primary)); }
@@ -960,9 +963,13 @@ label.select-caption-stack, label.select-caption-row,
   font: 14px/1.45 var(--sans);
 }
 
+/* One line per issue, flush with the card's content (no list marker, so no indent). */
 .declaration-issues {
+  display: grid;
+  gap: 8px;
   margin: 0;
-  padding-left: 1.25rem;
+  padding: 0;
+  list-style: none;
 }
 
 .declaration-rule-details {

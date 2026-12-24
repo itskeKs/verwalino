@@ -7,8 +7,12 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 /** One rule for the header row of a page or card: the title on the left, its actions on the right, both centred on one line.
- *  `header-row` is the hook of the one phone rule in index.css: below 900 px the `.actions` group of the row fills it. */
+ *  `header-row` is the hook of the one phone rule in index.css: below 900 px the `.actions` group of the row, or its one button, fills it. */
 export const headerRow = "header-row flex flex-wrap items-center justify-between gap-4 [&>*]:!my-0";
+
+/** The classes of a `dl` pair, a muted term above its value: one look for every key/value list that is not a table (DESIGN.md). */
+export const keyTerm = "text-muted-foreground";
+export const keyValue = "font-semibold";
 
 export function canonicalValue(input: string): string | null {
   const trimmed = input.trim();

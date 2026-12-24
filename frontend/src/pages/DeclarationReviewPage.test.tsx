@@ -472,7 +472,65 @@ describe("Teilungserklärung review", () => {
     renderReview();
 
     expect(await screen.findByRole("button", { name: "Übernahme vorbereiten" })).toBeDisabled();
-    expect(screen.getByText(/noch 1 offene/i)).toBeVisible();
+    expect(screen.getByText("Die Freigabe ist noch nicht möglich: Es ist noch 1 Vorschlag ohne Entscheidung.")).toBeVisible();
+  });
+
+  it("names the count of undecided proposals only when there are some and lists each open blocking hint by its message", async () => {
+    const blocker = (id: string, message: string) => ({
+      id, code: "CONFLICT", severity: "BLOCKER", message, resolution_status: "OPEN", candidate_id: null,
+    });
+    const blocked = { ...approveablePreview, can_approve: false };
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], {
+      ...blocked,
+      issues: [blocker("i1", "Die Miteigentumsanteile ergeben nicht 1000."), blocker("i2", "Zwei Einheiten tragen dieselbe Nummer."),
+        { ...blocker("i3", "Das Baujahr fehlt."), severity: "WARNING" }],
+    });
+    renderReview();
+
+    const approval = (await screen.findByRole("heading", { name: "Übernahme" })).closest("section")!;
+    expect(within(approval).getByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise:")).toBeVisible();
+    expect(within(approval).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      "Die Miteigentumsanteile ergeben nicht 1000.", "Zwei Einheiten tragen dieselbe Nummer.",
+    ]);
+    expect(approval).not.toHaveTextContent(/\b0 Vorschläge|noch 0/);
+  });
+
+  it("says only that there are blocking hints when the preview names no cause", async () => {
+    mockReviewData([candidate({ review_status: "ACCEPTED" })], { ...approveablePreview, can_approve: false });
+    renderReview();
+
+    expect(await screen.findByText("Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.")).toBeVisible();
+    expect(screen.queryByText(/0 Vorschläge/)).toBeNull();
+  });
+
+  it("shows a refused rejection without a comment at the comment field and focuses it", async () => {
+    mockReviewData([candidate()]);
+    vi.spyOn(declarationApi, "reviewDeclarationCandidate")
+      .mockRejectedValue(new ApiError(422, "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen.", "COMMENT_REQUIRED"));
+    renderReview();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ablehnen" }));
+
+    const field = await screen.findByLabelText("Kommentar");
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field.parentElement).toHaveAttribute("data-field-error", "Bitte begründen Sie die Ablehnung im Kommentarfeld.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Bitte begründen Sie die Ablehnung im Kommentarfeld.");
+    expect(screen.queryByText(/Eingaben unvollständig/)).toBeNull();
+    fireEvent.change(field, { target: { value: "Doppelt vorhanden" } });
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("disables the button of the decision on record until the comment changes", async () => {
+    mockReviewData([candidate({ review_status: "REJECTED", review_comment: "Doppelt" })]);
+    renderReview();
+
+    const reject = await screen.findByRole("button", { name: "Ablehnen" });
+    expect(reject).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Kommentar"), { target: { value: "Doppelt erfasst" } });
+    expect(reject).toBeEnabled();
   });
 
   it("opens an accessible modal and returns focus while discarding its key on close", async () => {

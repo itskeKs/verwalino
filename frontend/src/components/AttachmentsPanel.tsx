@@ -168,7 +168,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
   return <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby={headingId}>
     <h2 id={headingId}>Dokumente</h2>
     <p>Originale bleiben erhalten. Archivieren löscht keine Datei. Maximal {formatUploadLimit(maxUploadBytes)} je Dokument.</p>
-    {status && <Notice tone="success">{status}</Notice>}
+    {status && <Notice tone="success" sticky onClose={() => setStatus(null)}>{status}</Notice>}
     {canWrite && <form onSubmit={upload} noValidate aria-label="Dokument hochladen" className={`form-grid ${propertyId ? "" : "select-caption-grid"}`}>
       {!propertyId && <>
         <label>Objekt *<Select required value={selectedProperty} disabled={pending || propertiesLoading || !!propertiesError} onChange={(e) => {
@@ -199,7 +199,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
     }} /> Archivierte anzeigen</label>
     <ListState flush loading={loading} error={listError} retry={() => { if (!pending) void load(); }}
       empty={items.length ? null : "Keine Dokumente vorhanden."} />
-    {items.length > 0 && <ul aria-label="Dokumentenliste">
+    {items.length > 0 && <ul aria-label="Dokumentenliste" className="grid gap-4">
       {items.map((item) => <li key={item.id}>
         <strong>{item.title || item.original_filename}</strong>
         {item.title && <span> · {item.original_filename}</span>}

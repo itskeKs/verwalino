@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { focusPageHeading } from "./page-focus";
 
 const dialogSelector = "dialog, [role=dialog], [role=alertdialog]";
 const interactiveSelector = "button, a[href], [role=button], input, select, textarea, [tabindex]";
@@ -51,12 +52,7 @@ function restoreFocus(target: HTMLElement | null) {
   if (document.activeElement !== document.body) return;
   target?.focus();
   if (document.activeElement === target) return;
-
-  const heading = document.querySelector<HTMLElement>("main h1");
-  if (heading) {
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-  }
+  focusPageHeading();
 }
 
 const Dialog = DialogPrimitive.Root;

@@ -356,7 +356,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   return (
     <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
       <p>
-        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="link">&larr; {property.name}</Link>
+        <Link to={`/objekte/${propertyId}`} state={listReturnState} className="list-back-link link">&larr; {property.name}</Link>
       </p>
       <div className={headerRow}>
         <h1>Einheit {unit.number}</h1>
@@ -408,7 +408,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
             <p className="empty-hint empty-hint--flush">
-              Noch keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
+              Keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link underline">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
             </p>
           )}
           {ownerFormError && <Notice tone="error">{ownerFormError}</Notice>}
@@ -466,7 +466,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {ownerships.length === 0 ? (
-        <ListState flush loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." />
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Eigentumshistorie vorhanden." /></div>
       ) : (
         <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
@@ -546,7 +546,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>
           {!editingLease && tenantProfiles.length === 0 && (
             <p className="empty-hint empty-hint--flush">
-              Noch keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
+              Keine Person als Mieter gekennzeichnet. Unter <Link to="/personen" className="link underline">Personen</Link> → Rollen / Profile → „Als Mieter kennzeichnen“.
             </p>
           )}
           {leaseFormError && <div id="lease-form-error"><Notice tone="error">{leaseFormError}</Notice></div>}
@@ -647,7 +647,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {leases.length === 0 ? (
-        <ListState flush loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." />
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Mietverträge vorhanden." /></div>
       ) : (
         <><div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
@@ -1095,7 +1095,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
       </tbody>
     </DataTable>
     <ListState flush loading={loading} error={loadError} retry={() => setRevision(previous => previous + 1)}
-      empty={rows.length ? null : "Noch keine Mietänderungen."} />
+      empty={rows.length ? null : "Keine Mietänderungen vorhanden."} />
     <div className="actions">
       {canWrite && <button type="button" className="btn" disabled={saving || loading || Boolean(loadError)} onClick={() => {
         selectDate("");

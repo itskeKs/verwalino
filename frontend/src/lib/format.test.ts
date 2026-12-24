@@ -74,6 +74,10 @@ describe("formatDateTime", () => {
     expect(formatDateTime("2026-11-01T23:30:00Z")).toBe("02.11.2026, 00:30 Uhr");
   });
 
+  it("reads a timestamp that the API wrote with a space and microseconds", () => {
+    expect(formatDateTime("2026-12-24 18:15:40.073756+00:00")).toBe("24.12.2026, 19:15 Uhr");
+  });
+
   it("zero-pads single-digit day, month, hour and minute", () => {
     expect(formatDateTime("2026-01-01T04:05:09Z")).toBe("01.01.2026, 05:05 Uhr");
   });
@@ -155,7 +159,7 @@ describe("formatFileSize", () => {
   it.each([
     [0, "0 B"], [512, "512 B"], [1023, "1023 B"], [1024, "1 KB"], [12345, "12 KB"], [1047552, "1.023 KB"],
     [1048064, "1,0 MB"], [1572864, "1,5 MB"], [26214400, "25,0 MB"], [1572864000, "1.500,0 MB"],
-  ])("writes %i bytes as %s", (bytes, text) => {
-    expect(formatFileSize(bytes)).toBe(text);
+  ])("writes %i bytes as %s, number and unit joined by a non-breaking space", (bytes, text) => {
+    expect(formatFileSize(bytes)).toBe(text.replace(" ", "\u00a0"));
   });
 });

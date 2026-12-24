@@ -5,6 +5,7 @@ Feature: Master data and declaration imports
     And a WEG mandate with a scoped clerk grant exists
     And a rental agreement with an expected deposit of 1800 EUR and a deposit bank account
     And the rental unit and tenant are selected for the design walk
+    And two documents are attached to the property, the unit and the person
     And declaration imports are configured for the design records
     When the foundation is opened at <width> pixels
     Then the router paths of the "master data" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"

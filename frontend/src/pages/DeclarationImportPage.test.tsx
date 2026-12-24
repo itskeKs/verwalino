@@ -328,7 +328,11 @@ describe("Teilungserklärung upload wizard", () => {
     await user.upload(input, new File(["%PDF"], "Beleg.pdf", { type: "application/pdf" }));
     expect(screen.getByDisplayValue("Beleg.pdf")).toBeVisible();
     expect(input.files).toHaveLength(0);
-    expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
+    // The chooser is emptied for the next pick, but its status names the staged file instead of saying none is chosen.
+    expect(screen.getByText("Beleg.pdf")).toBeVisible();
+    expect(screen.queryByText("Keine Datei ausgewählt")).toBeNull();
+    await user.upload(input, new File(["%PDF"], "Anlage.pdf", { type: "application/pdf" }));
+    expect(screen.getByText("2 Dateien ausgewählt")).toBeVisible();
   });
 
   it("rejects non-PDFs and too-large files before upload", async () => {
@@ -798,6 +802,9 @@ async function renderImportRouteSettled(route: string) {
   return rendered;
 }
 
+// The one place that says the import's status: the badge of the heading, a status region.
+const statusBadge = () => document.querySelector(".declaration-import-heading [role=status]");
+
 describe("status page of a started Teilungserklärung import", () => {
   it("replaces the upload form by a status page that names the import, says it waits and lists the steps", async () => {
     loadImport(queuedImport());
@@ -808,7 +815,8 @@ describe("status page of a started Teilungserklärung import", () => {
     expect(within(steps).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Dateien prüfenWartet", "Angaben auslesenWartet", "Angaben abgleichenWartet", "Zur Prüfung bereitWartet",
     ]);
-    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Wartet auf Verarbeitung$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.getByText("Teilungserklärung Lindenallee.pdf")).toBeVisible();
     expect(screen.getByText("Gestartet: 23.11.2026, 14:05 Uhr")).toBeVisible();
     expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
@@ -835,8 +843,9 @@ describe("status page of a started Teilungserklärung import", () => {
     expect(screen.queryByText(/\d\s?%/)).toBeNull();
     expect(screen.getByText(/Sie können diese Seite schließen; der serverseitige Importstatus bleibt erhalten\./)).toBeVisible();
     expect(screen.getByRole("link", { name: "Meldungen" })).toHaveAttribute("href", "/meldungen");
-    // The status line carries the server's label, never a raw stage name.
-    expect(screen.getByText("Importstatus: Angaben auslesen.")).toBeVisible();
+    // The status badge carries the server's label, never a raw stage name, and the label is not said a second time.
+    expect(statusBadge()).toHaveTextContent(/^Angaben auslesen$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.queryByText(/extracting|preflight|reconciling|retry_wait|queued/i)).toBeNull();
   });
 
@@ -845,7 +854,7 @@ describe("status page of a started Teilungserklärung import", () => {
     vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
     renderImportRoute("/teilungserklaerung/import/import-1");
 
-    expect(await screen.findByText("Importstatus: Neuer Versuch ist eingeplant.")).toBeVisible();
+    await waitFor(() => expect(statusBadge()).toHaveTextContent(/^Neuer Versuch ist eingeplant$/));
     expect(screen.getByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
     expect(screen.queryByText(/retry_wait/)).toBeNull();
   });
@@ -863,7 +872,8 @@ describe("status page of a started Teilungserklärung import", () => {
 
     expect(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
     expect(start).toHaveBeenCalledWith("import-1", expect.any(String));
-    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Wartet auf Verarbeitung$/);
+    expect(screen.queryByText(/Importstatus:/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Import starten" })).toBeNull();
     expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
   });
@@ -874,7 +884,7 @@ describe("status page of a started Teilungserklärung import", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
 
     expect(await screen.findByLabelText("PDF-Dateien auswählen")).toBeVisible();
-    expect(screen.getByText("Importstatus: Dokumente vorbereiten.")).toBeVisible();
+    expect(statusBadge()).toHaveTextContent(/^Dokumente vorbereiten$/);
     expect(screen.queryByRole("list", { name: "Verarbeitungsschritte" })).toBeNull();
     expect(document.querySelector("progress")).toBeNull();
     expect(screen.queryByText(/\d\s?%/)).toBeNull();

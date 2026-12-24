@@ -80,7 +80,7 @@ async def follow_hint(browser_world, kind, width):
     action, select, role = labels(kind)
     await button(page, action).click()
     await expect((await native(page.get_by_role('combobox', name=select, exact=True))).locator('option')).to_have_count(1)
-    hint = page.get_by_text('Noch keine Person als', exact=False)
+    hint = page.get_by_text('Keine Person als', exact=False)
     await page.get_by_role('combobox', name=select, exact=True).scroll_into_view_if_needed()
     if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
         state = 'after' if await hint.count() else 'before'
@@ -107,6 +107,6 @@ async def return_to_unit(browser_world, kind):
     await button(page, action).click()
     selection = page.get_by_role('combobox', name=select, exact=True)
     await expect((await native(selection)).locator('option')).to_have_text(['-- wählen --', 'Anna Beispiel'])
-    await expect(page.get_by_text('Noch keine Person als', exact=False)).to_have_count(0)
+    await expect(page.get_by_text('Keine Person als', exact=False)).to_have_count(0)
     await choose(selection, label='Anna Beispiel')
     assert await (await native(selection)).input_value()

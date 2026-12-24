@@ -192,6 +192,11 @@ its icon and text 8 px apart. A save confirmation (`Notice` with `sticky`) stays
 scrolling area, so a save far down a detail page still shows it. It carries its own „Schließen“ button
 (`onClose`, an icon-only 44 × 44 px button, `ui/notice.tsx`), and it goes away on its own with the next
 edit in a field outside it and with navigation to another page (the page and its state are replaced).
+Every save confirmation of the master data pages is such a notice (household, meters, documents, data
+protection, tenancy, ownership, person, property), so none stays without „Schließen“ and none stays
+after the next edit. Closing it moves the focus to the page heading when the closed button took it to
+`body` (the first `h1` of `main`, `tabindex="-1"`, `preventScroll`: the fallback of the dialog focus
+return, shared in `ui/page-focus.ts`), so the keyboard focus never falls to `body`.
 
 Not measured, so a review has to look at them: a margin before the first or after the last
 child of a wrapper, padding used as spacing, the inside of links and buttons, the margin
@@ -202,9 +207,10 @@ including `.declaration-import-section`, which `touching` holds at its minimum; 
 The header of a page or card with actions is one row for all screens (`headerRow` in
 `lib/utils.ts`): the title on the left, the actions on the right, centred on one line, 16 px
 apart, wrapping below the title on narrow screens. The property, person and unit detail pages
-put their `h1` and their `.actions` group into this one row. Below 900 px the `.actions` group of a
-header row is as wide as the cards below (`.header-row > .actions { width: 100% }`), so the stacked
-buttons have their width; the `stretch` check of the browser audit fails a header group that is narrower
+put their `h1` and their `.actions` group into this one row, and so do the card headers with one button
+(„Zähler anlegen“, „+ Eigentum“, „+ Mietvertrag“). Below 900 px the `.actions` group or the lone button of a
+header row is as wide as the cards below (`.header-row > :is(.actions, .btn, button:not([class]))
+{ width: 100% }`), so the stacked buttons have their width; the `stretch` check of the browser audit fails a header group that is narrower
 than its row there. A key/value `DataTable` (no `thead`, a
 `th scope="row"` and one value cell per row) has a 180 px label column on every page, and its
 rows without a control show no hover, focus-within or press tint. A dialog title and
@@ -231,7 +237,8 @@ Tailwind radii including `full` resolve to zero.
 
 Use Lucide icons with accessible names for icon-only actions. Button icons are 18 px
 with an 8 px gap. The work search reserves 40 px for its leading icon at a 12 px inset.
-Only plain unclassed text links outside navigation receive the default underline.
+Only plain unclassed text links outside navigation receive the default underline. A bold `.link` inside a sentence
+(a hint that points to another page) is underlined at rest with `link underline` (`.link.underline`, 2 px offset); a plain `.link` is underlined only on hover.
 The menu and close controls have 44 × 44 px targets.
 
 ### Interaction
@@ -1509,8 +1516,8 @@ In the unit's new tenancy or ownership card, an empty profile list shows a
 muted `.empty-hint` above the form. A normal `.link` to “Personen” explains the
 next step under “Rollen / Profile”: “Als Mieter kennzeichnen” or
 “Als Eigentümer kennzeichnen” (matching the existing person-page action).
-The German copy starts “Noch keine Person als Mieter gekennzeichnet.” or
-“Noch keine Person als Eigentümer gekennzeichnet.” It wraps within the card at
+The German copy starts “Keine Person als Mieter gekennzeichnet.” or
+“Keine Person als Eigentümer gekennzeichnet.” It wraps within the card at
 360 px. The hint appears only in the existing write forms and disappears when
 the corresponding profile list is populated. Returning through “Objekte” to the
 unit reloads the profiles; profile creation remains on the person page.
@@ -2291,7 +2298,7 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | `.badge` | Square 14 px tag, weight 600, padding 2 × 8 px. Default ink on muted, primary and info forest on accent, success, warning and destructive on tints, or outline. |
 | `.data-table`, `.info-table` | Muted mixed-case headers at 600, 44 px cells with row dividers and accent hover in lists. Key-value tables use muted 180 px labels. Phone list links have 44 px targets. |
 | `.form-grid`, `.form-full-width`, `.form-actions` | form layout |
-| `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading. `.empty-hint` has 8 px of padding above and below; inside a container that owns the gap to its neighbours (`grid gap-4`) the hint adds none of it (`empty-hint--flush`, `ListState flush`), so it sits 16 px, not 24 px, from its neighbour. The master data pages (#1514) set it; other groups switch with their pages. |
+| `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading. `.empty-hint` has 8 px of padding above and below; inside a container that owns the gap to its neighbours (`grid gap-4`) the hint adds none of it (`empty-hint--flush`, `ListState flush`), so it sits 16 px, not 24 px, from its neighbour. The hint of an empty list sits in the same `card` shell as the list would, so the empty and the filled section have the same frame and the same 24 px between sections (the empty „Eigentumshistorie“, „Mietverträge“ and „Einheiten“ of a detail page; inside a card with other content the hint is 16 px from its neighbours). The master data pages (#1514) set it; other groups switch with their pages. |
 | `.link`, `.link-button` | text link; button that looks like a link |
 | `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
 | `.paged-list`, `.paged-list .paged-table` | List page and legacy scrolling wrapper. A direct `.table-wrap` child disables scrolling. |
@@ -2353,7 +2360,8 @@ imports and on a design token nothing reads.
   full row on hover, focus within and press. A table of records that are not targets (`staticRows`: the
   meters and their readings) takes no hover or press tint; a row that holds the focus keeps its tint. A
   link that is the only link of its cell draws the keyboard focus on the whole cell, inside it with a 3 px
-  ring, not around its words (#1401: the focus area of a control fills its visual cell; `ui/table.css`,
+  ring, not around its words. A cell with two links, or with a link inside `<strong>` or another element, keeps the
+  ring around the words of the link: only a link that is the only link among the direct children of its cell gets the cell ring (#1401: the focus area of a control fills its visual cell; `ui/table.css`,
   guarded by `ui/table.test.ts`). A row whose only cell hosts a nested `DataTable` (a
   detail row, such as the rent history under a lease) is a frame and takes no tint of its own, at
   every width: only the rows of the nested table tint, against the unchanged background of the
@@ -2412,7 +2420,11 @@ imports and on a design token nothing reads.
   entered, never the error line, and the controls it blocks are not rendered (`MailDispatch.tsx`).
   The „Zähler“ panel of a property or unit is such a card: its header row holds the title and „Zähler anlegen“,
   creating or saving shows a success `Notice` („Zähler angelegt.“, „Zähler gespeichert.“, „Stand gespeichert.“),
-  and its read-only rows take no hover tint (`DataTable staticRows`).
+  and its read-only rows take no hover tint (`DataTable staticRows`). „Zählertyp“ is free text (the API stores any
+  text of up to 50 characters, not a list of values): a new meter starts with an empty field and the placeholder
+  „z. B. Kaltwasser“; the stored codes `KALTWASSER`, `WARMWASSER`, `HEIZUNG`, `STROM` and `GAS` are shown as
+  „Kaltwasser“, „Warmwasser“, „Heizung“, „Strom“ and „Gas“ (`meterTypeLabel`, `lib/domainLabels.ts`), any other
+  text as it was typed, and saving a meter whose type field is unchanged keeps the stored text.
   Examples: `AttachmentsPanel.tsx`, `MeterPanel.tsx`, `DsgvoPanel.tsx`, and the `components/intake/*Panel.tsx` family.
   Additional panel files: `MailDispatch.tsx`, `FinancialCoverageReview.tsx`, `SourceSecurityPanel.tsx`,
   `FinancialCorrectionControls.tsx`; source links use `knowledge/KnowledgeSourceButton.tsx`.
@@ -2441,7 +2453,8 @@ imports and on a design token nothing reads.
   button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
   such as „3 Dateien ausgewählt“. The status follows the input after the selection
-  handler runs, including when a draft takes the files and clears the chooser.
+  handler runs; a draft that takes the files and clears the chooser names them through `heldStatus` (the declaration
+  upload shows the file name, or „2 Dateien ausgewählt“, never „Keine Datei ausgewählt“ above its own list).
   A stacked upload leaves 8 px between its caption and the button, and at least 8 px above the caption.
   The declaration chooser has one clickable legend, „PDF-Dateien auswählen“.
   The inbox labels its multi-file chooser „Dokumente“. The system chooser still opens on activation. Examples include `AttachmentsPanel.tsx` (documents, metadata upload limit stated in the copy), `MasterImport.tsx` (CSV with
@@ -2510,9 +2523,9 @@ indicator is the running step of the declaration import status page (a lucide ic
 |---|---|---|
 | Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade…", "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden…". One ellipsis character `…`, never three dots. |
 | Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
-| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Keine Mandate vorhanden." (16 "Noch keine ..."); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
+| Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (36 "Keine X vorhanden." in 31 files, the voice of the master data pages: „Keine Mietänderungen vorhanden.“, „Keine Haushaltsangaben vorhanden.“, „Keine Vertragsdokumente vorhanden.“, „Keine freigegebenen Regeln vorhanden.“); "Keine Mandate vorhanden." (17 "Noch kein ..." remain in the other groups, none on a master data page); "Keine fälligen Vorgänge." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
-| Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
+| Success | A save confirmation is a `Notice` with `sticky` and „Schließen“ (master data pages); elsewhere `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
 | Confirm | `useConfirm` (`ui/confirm-dialog.tsx`) | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
@@ -2535,6 +2548,12 @@ format by `test_master_import_columns_documented.py`). The technical column name
 preview shows the kind as „Objekt“, „Einheit“ or „Person“ (a word the file made up as typed, in quotation
 marks), the filled columns by their German label and no stored key; the „Zeilenfehler“ heading and its list
 are 16 px apart, and every refusing place has a German label (`csv_text`, `header`, `row`, `data_audience`).
+The filled columns of a preview row are a key/value list: the label is muted (`keyTerm`) and the value has
+weight 600 (`keyValue`, `lib/utils.ts`), the same pair of styles as every usage figure of the declaration import
+(„Eingabetoken“, „Ausgabetoken“, „Geschätzte Kosten“). The result of an import names each created record by its
+kind, the key of the file and what the file said for it („Objekt P1 · Gartenhof“, „Einheit U1 · Nummer 1“, „Person C1 · Ada
+Test“), never by its stored id, and links to the record. Times the API writes as text (the upload time of a mandate
+document, `2026-12-24 18:15:40.073756+00:00`) go through the one German formatter („24.12.2026, 19:15 Uhr“).
 The server's refusal sentences are English; the response carries no codes to map them, so they are shown as
 sent (open, #1514).
 Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
@@ -2733,7 +2752,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
-| File size | Documents of an object, unit, person and mandate: `512 Bytes`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on both pages. The invoice documents show `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`); `formatBytes()` in `InvoiceDocumentsPage.tsx` and `IntakeBatchPage.tsx` stay until their screen groups switch |
+| File size | Documents of an object, unit, person and mandate: `512 B`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on both pages. The number and the unit are joined by a non-breaking space (`\u00a0`), so a narrow screen never wraps between them. The invoice documents show `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`); `formatBytes()` in `InvoiceDocumentsPage.tsx` and `IntakeBatchPage.tsx` stay until their screen groups switch |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
@@ -5079,6 +5098,15 @@ run, the four buttons of every proposal („Akzeptieren“, „Korrektur speiche
 text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
 Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
 refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+The button of the decision on record is disabled while the comment (and, for „Korrektur speichern“, the corrected value) is
+unchanged, so a decided proposal does not offer the same decision again. A refusal that belongs to the comment (the
+server answers `COMMENT_REQUIRED` for a rejection without a comment, or for „Klärung anfordern“) shows at the „Kommentar“
+field in the field-refusal style („Bitte begründen Sie die Ablehnung im Kommentarfeld.“, „Bitte begründen Sie den
+Klärungsbedarf.“), takes the focus and goes away with the next edit; no generic input message replaces it.
+Under „Übernahme“ a closed approval says what keeps it closed: the number of proposals without a decision only when
+it is above zero („Es ist noch 1 Vorschlag ohne Entscheidung.“), and every open blocking hint of the preview by its
+message; when the preview names no cause the sentence is „Die Freigabe ist noch nicht möglich: Es gibt gesperrte Hinweise.“
+The `.declaration-issues` lines („Freigabe gesperrt: …“) sit flush with the content of their card, with 8 px between lines.
 Synthetic draft with three proposals, the reload after the first decision held back for 2.5 seconds; nothing scrolls horizontally at 360 px:
 
 | State | Desktop (1280 px) | Mobile (360 px) |
@@ -5145,7 +5173,8 @@ an address that has not been read yet shows „Import wird geladen…“ (`role=
 has no percentage and no `<progress>`: nothing on it is estimated, every figure is something the server recorded
 (`GET /api/declaration-imports/{id}`: `status_label`, `started_at`, `steps`).
 
-- Badge and the line „Importstatus: …“ carry the server's `status_label`; the page never shows a stage name.
+- The badge beside the title carries the server's `status_label` and is a status region (`role="status"`), so a change is
+  announced; the label is said once, there is no second „Importstatus: …“ line, and the page never shows a stage name.
   The labels of statuses, steps and pass kinds come from the one table in `backend/app/declarations/progress.py`.
 - Card „Import“: the target text of the wizard, the titles of the uploaded documents (a wrapping list) and
   „Gestartet: TT.MM.JJJJ, HH:MM Uhr“.
