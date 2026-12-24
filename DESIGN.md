@@ -2300,8 +2300,9 @@ imports and on a design token nothing reads.
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
   Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
-  reminder breakdowns and dispatch history use this layout. Legacy exceptions remain in the six
-  `lib/design-debt/p*.json` files until their screen groups switch.
+  reminder breakdowns, dispatch history and the rent history of a lease use this layout.
+  `DataTable` takes an optional `aria-label` for a table that its heading does not name.
+  Legacy exceptions remain in the six `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
   (German separators, original precision).

@@ -1,4 +1,5 @@
 import { usageLabel } from "../lib/domainLabels";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -644,7 +645,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {leases.length === 0 ? (
         <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
-        <><div className="card overflow-x-auto">
+        <><div className="card">
           <table className="data-table action-table">
             <thead>
               <tr>
@@ -1080,13 +1081,13 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   return <section aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
-    <table className="data-table" aria-label={`Miethistorie: ${contractLabel}`}>
+    <DataTable aria-label={`Miethistorie: ${contractLabel}`}>
       <thead><tr><th>Gültig ab</th><th>Kaltmiete (EUR)</th><th>Betriebskosten-Vorauszahlung (EUR)</th><th>Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
       <tbody>
         <tr><td>{formatDate(lease.valid_from)}</td><td>{formatMoney(centsFromDecimal(lease.base_rent))}</td><td>{advanceCell(lease)}</td><td>{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
         {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td>{formatMoney(centsFromDecimal(row.base_rent))}</td><td>{advanceCell(row)}</td><td>{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
-    </table>
+    </DataTable>
     {loading && <p role="status">Lade Mietänderungen…</p>}
     {loadError && <div><p role="alert" className="error-text">{loadError}</p>
       <button type="button" className="btn" onClick={() => setRevision(previous => previous + 1)}>Mietänderungen erneut laden</button>

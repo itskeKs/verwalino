@@ -27,6 +27,11 @@ it("labels new rows from headings, respecting spans, overrides and actions", asy
   expect(screen.getAllByText("Aktion", { selector: "td" })[0]).toHaveAttribute("data-label", "");
 });
 
+it("names the table for assistive technology", () => {
+  render(<DataTable aria-label="Miethistorie"><tbody><tr><td>A</td></tr></tbody></DataTable>);
+  expect(screen.getByRole("table", { name: "Miethistorie" })).toHaveClass("data-table");
+});
+
 it("stacks only a wide table up to 1024 px", () => {
   const { container } = render(<><DataTable wide><tbody><tr><td>A</td></tr></tbody></DataTable><DataTable><tbody><tr><td>B</td></tr></tbody></DataTable></>);
   expect([...container.querySelectorAll(".table-wrap")].map(wrap => wrap.classList.contains("table-wrap--wide"))).toEqual([true, false]);

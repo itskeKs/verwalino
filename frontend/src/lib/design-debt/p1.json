@@ -63,7 +63,7 @@
       "dialogs": 1
     },
     "pages/UnitDetailPage.tsx": {
-      "tables": 4
+      "tables": 3
     }
   },
   "tableRules": {

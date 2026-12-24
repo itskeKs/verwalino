@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+import re
 
 from playwright.async_api import expect
 from pytest_bdd import given, scenarios, then
@@ -17,6 +18,13 @@ def reminder(world):
     response = world.act("POST", f"/api/dunning/{notice['id']}/issue")
     assert response.status_code == 200, world.describe_response()
     world.data["notice"] = notice["id"]
+
+
+@given("a rent change with a separate heating advance")
+def rent_change(world):
+    response = world.act("POST", f"/api/leases/{world.data['leases'][0]['id']}/rent-changes", json={
+        "valid_from": "2026-06-01", "base_rent": "1300.00", "advance_payment": "150.00", "heating_advance_payment": "60.00"})
+    assert response.status_code == 201, world.describe_response()
 
 
 @then("the shared building blocks fit and speak German")
@@ -94,6 +102,12 @@ async def blocks(browser_world):
     await page.get_by_text("Fläche", exact=True).first.wait_for()
     await expect(page.get_by_text("Fläche", exact=True).first.locator("..")).to_contain_text("70,00 m²")
     await check("unit detail", "decimals")
+    # The rent history is a data table: it stacks on a phone instead of clipping its heating column.
+    history = page.get_by_role("table", name=re.compile("^Miethistorie: "))
+    await history.scroll_into_view_if_needed()
+    await expect(history.locator("tbody td").first).to_have_css("display", "block" if page.viewport_size["width"] < 900 else "table-cell")
+    await expect(history.locator("tbody tr").nth(1)).to_contain_text("60,00 €")
+    await check("rent history")
     # Replay the booking response without posting a payment to the ledger.
     payment = {
         "id": "deposit", "property_id": data["property"]["id"], "bank_account_id": data["account"]["id"],
