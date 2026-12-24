@@ -11,3 +11,4 @@
 .ui-notice[data-tone="success"] { color: hsl(var(--success-foreground)); background: hsl(var(--success)); }
 .ui-notice[data-tone="warning"] { color: hsl(var(--warning-foreground)); background: hsl(var(--warning)); }
 .ui-notice[data-tone="error"] { color: hsl(var(--destructive)); background: hsl(var(--destructive) / 0.08); }
+.ui-notice[data-sticky] { position: sticky; top: 0; z-index: 10; }

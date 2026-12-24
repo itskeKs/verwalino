@@ -171,7 +171,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
 
       {error && <Notice tone="error">{error}</Notice>}
       {actionError && <Notice tone="error">{actionError}</Notice>}
-      {success && <Notice tone="success">{success}</Notice>}
+      {success && <Notice tone="success" sticky>{success}</Notice>}
 
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontaktdaten</h2>

@@ -80,6 +80,13 @@ it.each([["info","note"], ["success","status"], ["warning","note"], ["error","al
   expect(screen.getByRole(role)).toHaveTextContent("Nachricht");
 });
 
+it("pins a sticky notice to the top edge and leaves the others in the flow", () => {
+  const { rerender } = render(<Notice tone="success" sticky>Gespeichert.</Notice>);
+  expect(screen.getByRole("status")).toHaveAttribute("data-sticky", "true");
+  rerender(<Notice tone="success">Gespeichert.</Notice>);
+  expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
+});
+
 it("keeps loading, retry and empty actions mutually exclusive", () => {
   const retry = vi.fn();
   const view = (loading: boolean, error: string | null) => <ListState loading={loading} error={error} retry={retry} empty="Keine Personen vorhanden." action={<button>Anlegen</button>} />;

@@ -269,7 +269,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         </div>
       )}
 
-      {success && !page.error && !error && <Notice tone="success">{success}</Notice>}
+      {success && !page.error && !error && <Notice tone="success" sticky>{success}</Notice>}
       {persons.length > 0 && (
         <div className="card grid gap-4 [&>*]:!my-0 paged-table">
           <DataTable>

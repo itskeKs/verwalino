@@ -258,7 +258,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {success && <Notice tone="success">{success}</Notice>}
+      {success && <Notice tone="success" sticky>{success}</Notice>}
 
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Objektdaten</h2>

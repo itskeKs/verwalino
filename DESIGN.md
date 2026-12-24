@@ -187,7 +187,8 @@ Named exceptions, and no others:
 A `display: contents` wrapper passes its children to the nearest box, so their distances and
 margins count there. A sticky child is measured where the flow puts it, not where scrolling
 has pinned it, and a `visibility: hidden` placeholder still takes its place. A notice puts
-its icon and text 8 px apart.
+its icon and text 8 px apart. A save confirmation (`Notice` with `sticky`) stays at the top edge of the
+scrolling area, so a save far down a detail page still shows it.
 
 Not measured, so a review has to look at them: a margin before the first or after the last
 child of a wrapper, padding used as spacing, the inside of links and buttons, and the margin

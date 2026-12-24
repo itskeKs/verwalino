@@ -401,7 +401,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {ownerStatus && <Notice tone="success">{ownerStatus}</Notice>}
+      {ownerStatus && <Notice tone="success" sticky>{ownerStatus}</Notice>}
 
       {canWriteOwnership && showOwnerForm && (
         <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormCard}>
@@ -540,7 +540,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {leaseStatus && <Notice tone="success">{leaseStatus}</Notice>}
+      {leaseStatus && <Notice tone="success" sticky>{leaseStatus}</Notice>}
       {canWriteOwnership && showLeaseForm && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>
