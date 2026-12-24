@@ -49,7 +49,8 @@ it("shows a German file size and type and exposes the full hash on a focusable c
   render(<MemoryRouter><InvoiceDocumentsPage /></MemoryRouter>);
   expect(await screen.findByText("1,5 MB")).toBeVisible();
   expect(screen.getByText("PDF")).toBeVisible();
-  const chip = screen.getByTitle(hash);
+  const chip = screen.getByRole("group", { name: hash });
+  expect(chip).toHaveAttribute("title", hash);
   expect(chip).toHaveTextContent("abcdef012345…");
   chip.focus();
   expect(chip).toHaveFocus();
