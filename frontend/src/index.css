@@ -456,6 +456,8 @@ code {
   /* Reserve two 16px card insets, two borders and two 12px cell insets. */
   :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
   :is(.actions, .form-actions, .property-actions) > :is(.btn, button:not([class])) { width: 100%; }
+  /* The actions of a header row fill the row, as the cards do: its stacked buttons have the width of the cards below. */
+  .header-row > .actions { width: 100%; }
 }
 .btn--small { padding-inline: 12px; }
 .btn--ghost { border: 0; color: hsl(var(--primary)); }

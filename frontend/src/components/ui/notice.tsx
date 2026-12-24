@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { CircleCheck, CircleAlert, Info, TriangleAlert } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
+import { CircleCheck, CircleAlert, Info, TriangleAlert, X } from "lucide-react";
 import "./notice.css";
 
 const tones = {
@@ -9,11 +9,34 @@ const tones = {
   error: { role: "alert", icon: CircleAlert },
 };
 
-// `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page.
-export function Notice({ tone, sticky, children }: { tone: keyof typeof tones; sticky?: boolean; children: ReactNode }) {
+type Props = { tone: keyof typeof tones; children: ReactNode } & (
+  // `sticky`: the confirmation of a save stays at the top edge while the form it came from is far down the page. It sits over
+  // the content below it, so it always has the way out: the „Schließen“ button, and the next edit of any field closes it too.
+  { sticky: true; onClose: () => void } | { sticky?: false; onClose?: () => void }
+);
+
+export function Notice({ tone, sticky, onClose, children }: Props) {
   const { role, icon: Icon } = tones[tone];
-  return <div role={role} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined}>
+  const notice = useRef<HTMLDivElement>(null);
+  const close = useEffectEvent(() => onClose?.());
+  useEffect(() => {
+    if (!sticky) return;
+    function edited(event: Event) {
+      if (!(event.target instanceof Node && notice.current?.contains(event.target))) close();
+    }
+    document.addEventListener("input", edited, true);
+    document.addEventListener("change", edited, true);
+    return () => {
+      document.removeEventListener("input", edited, true);
+      document.removeEventListener("change", edited, true);
+    };
+  }, [sticky]);
+  return <div ref={notice} role={role} className="ui-notice" data-tone={tone} data-sticky={sticky || undefined} data-closable={onClose ? true : undefined}>
     <Icon aria-hidden="true" size={20} />
     <div>{children}</div>
+    {onClose && <button type="button" className="notice-close" onClick={onClose}>
+      <X aria-hidden="true" size={18} />
+      <span className="sr-only">Schließen</span>
+    </button>}
   </div>;
 }

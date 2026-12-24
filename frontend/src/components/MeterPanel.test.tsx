@@ -60,6 +60,19 @@ it("creates only within the fixed unit using full known payload fields", async (
   }
   fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
   await waitFor(() => expect(endpoints.createMeter).toHaveBeenCalledWith({ property_id: "property", unit_id: "unit", meter_number: "NEW", meter_type: "KALTWASSER", location: "Bad" }));
+  expect(await screen.findByText("Zähler angelegt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  expect(screen.queryByText("Zähler angelegt.")).not.toBeInTheDocument();
+});
+it("puts the card header, the button of the card in it, and the confirmation of a reading into the card", async () => {
+  show(); await readingForm();
+  const card = screen.getByRole("region", { name: "Zähler" });
+  expect(card).toHaveClass("card");
+  expect(within(card.querySelector(".header-row")!).getByRole("button", { name: "Zähler anlegen" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zählerstand *", { exact: true }), { target: { value: "250,1250" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stand speichern" }));
+  expect(await within(card).findByText("Stand gespeichert.")).toBeVisible();
+  expect(within(card).getByRole("table", { name: "Zählerliste" }).closest(".table-wrap")).toHaveAttribute("data-static-rows");
 });
 it("posts a German reading as an exact decimal string", async () => {
   show(); await readingForm();

@@ -189,7 +189,9 @@ A `display: contents` wrapper passes its children to the nearest box, so their d
 margins count there. A sticky child is measured where the flow puts it, not where scrolling
 has pinned it, and a `visibility: hidden` placeholder still takes its place. A notice puts
 its icon and text 8 px apart. A save confirmation (`Notice` with `sticky`) stays at the top edge of the
-scrolling area, so a save far down a detail page still shows it.
+scrolling area, so a save far down a detail page still shows it. It carries its own „Schließen“ button
+(`onClose`, an icon-only 44 × 44 px button, `ui/notice.tsx`), and it goes away on its own with the next
+edit in a field outside it and with navigation to another page (the page and its state are replaced).
 
 Not measured, so a review has to look at them: a margin before the first or after the last
 child of a wrapper, padding used as spacing, the inside of links and buttons, the margin
@@ -200,7 +202,10 @@ including `.declaration-import-section`, which `touching` holds at its minimum; 
 The header of a page or card with actions is one row for all screens (`headerRow` in
 `lib/utils.ts`): the title on the left, the actions on the right, centred on one line, 16 px
 apart, wrapping below the title on narrow screens. The property, person and unit detail pages
-put their `h1` and their `.actions` group into this one row. A key/value `DataTable` (no `thead`, a
+put their `h1` and their `.actions` group into this one row. Below 900 px the `.actions` group of a
+header row is as wide as the cards below (`.header-row > .actions { width: 100% }`), so the stacked
+buttons have their width; the `stretch` check of the browser audit fails a header group that is narrower
+than its row there. A key/value `DataTable` (no `thead`, a
 `th scope="row"` and one value cell per row) has a 180 px label column on every page, and its
 rows without a control show no hover, focus-within or press tint. A dialog title and
 footer carry no margin, and a dialog without body content renders no empty body.
@@ -2345,7 +2350,11 @@ imports and on a design token nothing reads.
   Spanning body cells occupy the full stacked width without an inferred label. New rows
   inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
   align right on desktop, then align to the start when stacked. The row tint covers the
-  full row on hover, focus within and press. A row whose only cell hosts a nested `DataTable` (a
+  full row on hover, focus within and press. A table of records that are not targets (`staticRows`: the
+  meters and their readings) takes no hover or press tint; a row that holds the focus keeps its tint. A
+  link that is the only link of its cell draws the keyboard focus on the whole cell, inside it with a 3 px
+  ring, not around its words (#1401: the focus area of a control fills its visual cell; `ui/table.css`,
+  guarded by `ui/table.test.ts`). A row whose only cell hosts a nested `DataTable` (a
   detail row, such as the rent history under a lease) is a frame and takes no tint of its own, at
   every width: only the rows of the nested table tint, against the unchanged background of the
   frame (`ui/table.css`, kept above every row state rule by `ui/table.test.ts`). The nested table
@@ -2390,6 +2399,10 @@ imports and on a design token nothing reads.
   | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
   | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Notices.** A square `Notice` has a 4 px leading bar and an icon beside the message.
+  A save confirmation (`sticky`) has a „Schließen“ icon button on its right (44 × 44 px, `.notice-close`) and
+  clears with the next edit outside it. A `SearchChoice` with nothing to offer (no search text, no choice)
+  says why in an info `Notice` (`none`): „Bereich für neuen Upload“ on a mandate names the missing Bereich, the
+  page where it is created („Teamrechte“, „Bereich anlegen“) and the right „Vorbereiten“ (#1514).
   Information and warnings use `note`, success uses `status`, errors use `alert`.
   Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
@@ -2397,6 +2410,9 @@ imports and on a design token nothing reads.
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
   owners lack a postal address) is a `role="note"` line naming what is missing with a link to where it is
   entered, never the error line, and the controls it blocks are not rendered (`MailDispatch.tsx`).
+  The „Zähler“ panel of a property or unit is such a card: its header row holds the title and „Zähler anlegen“,
+  creating or saving shows a success `Notice` („Zähler angelegt.“, „Zähler gespeichert.“, „Stand gespeichert.“),
+  and its read-only rows take no hover tint (`DataTable staticRows`).
   Examples: `AttachmentsPanel.tsx`, `MeterPanel.tsx`, `DsgvoPanel.tsx`, and the `components/intake/*Panel.tsx` family.
   Additional panel files: `MailDispatch.tsx`, `FinancialCoverageReview.tsx`, `SourceSecurityPanel.tsx`,
   `FinancialCorrectionControls.tsx`; source links use `knowledge/KnowledgeSourceButton.tsx`.
@@ -2511,6 +2527,16 @@ admin-only nav group.
 ### Master data and imports
 
 Use German domain labels for CSV row types, field names and categorical values.
+The CSV import names the file format in German on the screen: the primary „CSV-Vorlage herunterladen“ link
+comes first, then a table of all 17 columns (`CSV_COLUMNS` in `MasterImport.tsx`, kept equal to the backend
+format by `test_master_import_columns_documented.py`). The technical column names (`kind`, `key`,
+`management_type` …) and the valid values (`MIET`, `WOHNUNG` …) stay as they are in the file and are set in
+`code`; each has its German explanation, the kinds of rows that fill it and whether it is required. The
+preview shows the kind as „Objekt“, „Einheit“ or „Person“ (a word the file made up as typed, in quotation
+marks), the filled columns by their German label and no stored key; the „Zeilenfehler“ heading and its list
+are 16 px apart, and every refusing place has a German label (`csv_text`, `header`, `row`, `data_audience`).
+The server's refusal sentences are English; the response carries no codes to map them, so they are shown as
+sent (open, #1514).
 Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
 EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlicher Bezug: Grundbuch“,
 „Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
@@ -2572,7 +2598,9 @@ the affected file.
   location, an amount not yet known); never `-` or `–`. A count agrees with its noun: `countOf` in
   `lib/format.ts` gives "1 Kontakt", "2 Kontakte", "1 geeigneter Rückstand".
 - A MEA reads in German notation, without the API's six decimals: "600 / 1.000" (`formatLegalMea` in
-  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). An ownership's „MEA-Anteil“ on the
+  `lib/mea.ts`; the draft Wirtschaftsplan shares and the declaration review, including „Neue MEA-Skala“ and the
+  numerator and denominator of a proposal, read `formatMeaFraction` and `formatMeaNumber`, so 1250 of 10000 reads
+  "1.250 / 10.000" on the review and on the unit page alike). An ownership's „MEA-Anteil“ on the
   unit page and the person page reads "250" (`formatMeaShare`), never "250,000000"; `callSites.test.ts` fails a MEA
   written through `formatDecimal`. Visible text names no
   developer reference: no id, no ADR number, no bracketed tag such as "[§18]" in a person's GDPR block.
@@ -2705,7 +2733,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
-| File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
+| File size | Documents of an object, unit, person and mandate: `512 Bytes`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on both pages. The invoice documents show `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`); `formatBytes()` in `InvoiceDocumentsPage.tsx` and `IntakeBatchPage.tsx` stay until their screen groups switch |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |

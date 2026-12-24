@@ -377,7 +377,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <tr><th scope="row">Nutzungsart</th><td>{usageLabel(unit.usage_type)}</td></tr>
             <tr><th scope="row">Gebäudeteil</th><td>{unit.building_part || "—"}</td></tr>
             <tr><th scope="row">Fläche</th><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
-            <tr><th scope="row">Beh. Fläche</th><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
+            <tr><th scope="row">Beheizte Fläche</th><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
             <tr><th scope="row">MEA</th><td>{formatLegalMea(unit.mea, property)}</td></tr>
           </tbody>
         </DataTable>
@@ -401,7 +401,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {ownerStatus && <Notice tone="success" sticky>{ownerStatus}</Notice>}
+      {ownerStatus && <Notice tone="success" sticky onClose={() => setOwnerStatus(null)}>{ownerStatus}</Notice>}
 
       {canWriteOwnership && showOwnerForm && (
         <div className="card grid gap-4 [&>*]:!my-0" ref={ownerFormCard}>
@@ -540,7 +540,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         </button>}
       </div>
 
-      {leaseStatus && <Notice tone="success" sticky>{leaseStatus}</Notice>}
+      {leaseStatus && <Notice tone="success" sticky onClose={() => setLeaseStatus(null)}>{leaseStatus}</Notice>}
       {canWriteOwnership && showLeaseForm && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingLease ? "Mietvertrag bearbeiten / beenden" : "Neuen Mietvertrag anlegen"}</h2>

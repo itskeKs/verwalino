@@ -152,7 +152,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
           </DataTable>
 
           {status.bindings.length > 0 && (
-            <div>
+            <div className="grid gap-2 [&>*]:!my-0">
               <strong style={{ fontSize: "14px" }}>Aufbewahrungsbindungen</strong>
               <ul className="text-sm text-muted-foreground">
                 {status.bindings.map((b: DsgvoBinding, i) => (

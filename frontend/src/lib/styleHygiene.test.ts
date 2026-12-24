@@ -212,6 +212,14 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Filled buttons and buttons without a box keep the outer ring: inset it reads as a smaller button or crosses the text or icon.',
     declarations: { 'outline-offset': '3px', 'outline-color': 'hsl(var(--ring))' },
   },
+  '../components/ui/table.css | .table-wrap td:has(> a:not(.btn):only-of-type:focus-visible)': {
+    reason: 'A link that is the only link of its cell shows the focus on the whole cell (#1401), like the choice cell.',
+    declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
+  },
+  '../components/ui/table.css | .table-wrap td > a:not(.btn):only-of-type:focus-visible': {
+    reason: 'The cell already draws the focus ring for this link.',
+    declarations: { outline: 'none' },
+  },
   '../components/ui/select.css | .ui-select > button.ui-select-trigger:focus': {
     reason: 'Show the same inset ring for pointer, scripted and keyboard focus.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },

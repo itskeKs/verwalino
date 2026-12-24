@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createMeter, createMeterReading, listMeterReadings, listMeters, updateMeter } from "../api/endpoints";
 import type { Meter, MeterReading } from "../api/types";
-import { canonicalValue } from "../lib/utils";
+import { canonicalValue, headerRow } from "../lib/utils";
 import { ApiError } from "../api/client";
 import { formatDate } from "../lib/format";
 
@@ -66,6 +66,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   const [readingForm, setReadingForm] = useState(emptyReading);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const mutationLock = useRef(false);
   const alive = useRef(false);
   const selectedId = selected?.id;
@@ -97,11 +98,11 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
   function choose(meter: Meter) {
     if (mutationLock.current) return;
     setSelected(meter); setReadings([]); setHistoryError(null); setHistoryLoading(true);
-    setHistoryVersion(value => value + 1); setForm(null); setFormError(null);
+    setHistoryVersion(value => value + 1); setForm(null); setFormError(null); setStatus(null);
   }
   function open(kind: Exclude<FormKind, null>, meter?: Meter) {
     if (!canWrite || mutationLock.current) return;
-    setForm(kind); setFormError(null); setEditing(meter ?? null);
+    setForm(kind); setFormError(null); setStatus(null); setEditing(meter ?? null);
     setMeterForm(meter ? { number: meter.meter_number, type: meter.meter_type, location: meter.location } : emptyMeter);
     setReadingForm(emptyReading);
   }
@@ -119,7 +120,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       setFormError("Zählernummer (maximal 100), Zählertyp (maximal 50) und Standort (maximal 255 Zeichen) prüfen.");
       return;
     }
-    mutationLock.current = true; setSaving(true); setFormError(null);
+    mutationLock.current = true; setSaving(true); setFormError(null); setStatus(null);
     try {
       if (form === "reading" && selected && value !== null) {
         const row = await createMeterReading(selected.id, {
@@ -127,6 +128,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         });
         if (!alive.current) return;
         setReadings(current => ordered([...current, row]));
+        setStatus("Stand gespeichert.");
       } else {
         const descriptors = { meter_number: meterForm.number.trim(), meter_type: meterForm.type.trim(), location: meterForm.location.trim() };
         const row = form === "edit" && editing
@@ -136,6 +138,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         setMeters(current => current.some(item => item.id === row.id)
           ? current.map(item => item.id === row.id ? row : item) : [...current, row]);
         setSelected(current => current?.id === row.id ? row : current);
+        setStatus(form === "edit" ? "Zähler gespeichert." : "Zähler angelegt.");
       }
       setForm(null);
     } catch (error) {
@@ -155,7 +158,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     <ListState flush loading={loading} error={listError} retry={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
     }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
-    {!listError && meters.length > 0 && <DataTable wide aria-label="Zählerliste">
+    {!listError && meters.length > 0 && <DataTable wide staticRows aria-label="Zählerliste">
       <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
         <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "—"}</td>
@@ -165,13 +168,12 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
         </div></td>
       </tr>)}</tbody>
     </DataTable>}
-    {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
     {selected && <section className="grid gap-4 [&>*]:!my-0" aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
       <ListState flush loading={historyLoading} error={historyError} retry={() => choose(selected)}
         empty={readings.length ? null : "Keine Ablesungen vorhanden."} />
       {!historyLoading && !historyError && <>
-        {readings.length > 0 && <DataTable wide aria-label="Ablesungen">
+        {readings.length > 0 && <DataTable wide staticRows aria-label="Ablesungen">
           <thead><tr><th>Ablesedatum</th><th>Zählerstand</th><th>Zeitraum</th></tr></thead>
           <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "—"}</td></tr>)}</tbody>
         </DataTable>}

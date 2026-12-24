@@ -258,7 +258,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
-      {success && <Notice tone="success" sticky>{success}</Notice>}
+      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
 
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Objektdaten</h2>
@@ -444,7 +444,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <th>Lage</th>
                 <th>Typ</th>
                 <th className="numeric">Fläche</th>
-                <th className="numeric">Beh. Fl.</th>
+                <th className="numeric">Beheizte Fläche</th>
                 <th>Gebäudeteil</th>
                 <th className="numeric">MEA</th>
                 <th></th>

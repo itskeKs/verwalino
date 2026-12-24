@@ -6,8 +6,9 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
-/** One rule for the header row of a page or card: the title on the left, its actions on the right, both centred on one line. */
-export const headerRow = "flex flex-wrap items-center justify-between gap-4 [&>*]:!my-0";
+/** One rule for the header row of a page or card: the title on the left, its actions on the right, both centred on one line.
+ *  `header-row` is the hook of the one phone rule in index.css: below 900 px the `.actions` group of the row fills it. */
+export const headerRow = "header-row flex flex-wrap items-center justify-between gap-4 [&>*]:!my-0";
 
 export function canonicalValue(input: string): string | null {
   const trimmed = input.trim();

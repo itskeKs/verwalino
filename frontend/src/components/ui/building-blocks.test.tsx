@@ -9,6 +9,7 @@ import { MonthSelect } from "./month-select";
 import { DataTable } from "./table";
 import { chooseOption } from "../../test/select";
 import tableCss from "./table.css?raw";
+import indexCss from "../../index.css?raw";
 
 it("labels new rows from headings, respecting spans, overrides and actions", async () => {
   const view = (count: number) => <DataTable>
@@ -81,10 +82,31 @@ it.each([["info","note"], ["success","status"], ["warning","note"], ["error","al
 });
 
 it("pins a sticky notice to the top edge and leaves the others in the flow", () => {
-  const { rerender } = render(<Notice tone="success" sticky>Gespeichert.</Notice>);
+  const { rerender } = render(<Notice tone="success" sticky onClose={() => {}}>Gespeichert.</Notice>);
   expect(screen.getByRole("status")).toHaveAttribute("data-sticky", "true");
   rerender(<Notice tone="success">Gespeichert.</Notice>);
   expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
+});
+
+it("lets a sticky notice be closed by its button and by the next edit of a field outside it", () => {
+  const close = vi.fn();
+  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(close).toHaveBeenCalledTimes(1);
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  expect(close).toHaveBeenCalledTimes(2);
+  fireEvent.change(screen.getByLabelText("Feld"), { target: { value: "y" } });
+  expect(close).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByLabelText("Feld"));
+  expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("gives a notice without a close handler no button and no listener", () => {
+  const close = vi.fn();
+  render(<><input aria-label="Feld" /><Notice tone="success">Gespeichert.</Notice><Notice tone="info" onClose={close}>Hinweis</Notice></>);
+  expect(screen.getAllByRole("button", { name: "Schließen" })).toHaveLength(1);
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  expect(close).not.toHaveBeenCalled();
 });
 
 it("offers the retry only to a page that hands one in", () => {
@@ -108,13 +130,6 @@ it("keeps loading, retry and empty actions mutually exclusive", () => {
   expect(screen.getByText("Anlegen")).toBeVisible();
 });
 
-it("displays names while submitting month numbers", () => {
-  const change = vi.fn();
-  render(<MonthSelect label="Monat" value="1" onChange={event => change(event.target.value)} />);
-  expect(screen.getByRole("combobox")).toHaveTextContent("Januar");
-  chooseOption(screen.getByRole("combobox"), "12");
-  expect(change).toHaveBeenCalledWith("12");
-});
 it("lets a container that owns its gap take the padding off an empty hint", () => {
   const { rerender } = render(<ListState loading={false} error={null} empty="Keine Einheiten vorhanden." />);
   expect(screen.getByText("Keine Einheiten vorhanden.")).toHaveClass("empty-hint");
@@ -126,3 +141,10 @@ it("lets a container that owns its gap take the padding off an empty hint", () =
   expect(padding).toBe("0");
 });
 
+it("displays names while submitting month numbers", () => {
+  const change = vi.fn();
+  render(<MonthSelect label="Monat" value="1" onChange={event => change(event.target.value)} />);
+  expect(screen.getByRole("combobox")).toHaveTextContent("Januar");
+  chooseOption(screen.getByRole("combobox"), "12");
+  expect(change).toHaveBeenCalledWith("12");
+});
