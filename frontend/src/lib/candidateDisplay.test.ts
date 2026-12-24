@@ -122,3 +122,15 @@ const SCHEMA_KEYS = [
 it("labels every key of the backend schema in German words", () => {
   for (const key of SCHEMA_KEYS) expect(masterImportLabel(key), key).not.toMatch(/Weitere Angabe|_/);
 });
+
+describe("a MEA figure", () => {
+  it("is written in the German number format of the unit page, as a fraction and as a scale", () => {
+    expect(factText("mea", { kind: "MEA", numerator: 1250, denominator: 10000 })).toBe("1.250 / 10.000");
+    expect(factText("mea", { kind: "MEA", numerator: 250, denominator: 1000 })).toBe("250 / 1.000");
+    expect(factText("share", { kind: "FRACTION", numerator: 1, denominator: 3 })).toBe("1 / 3");
+    const view = candidateView(candidate({ candidate_type: "MEA_RESCALE", field_key: "mea_denominator",
+      previous_value_json: { kind: "INTEGER", value: 1000 }, proposed_value_json: { kind: "INTEGER", value: 10000 } }), titles);
+    expect([view.heading, view.previous, view.proposed]).toEqual(["Neue MEA-Skala", "1.000", "10.000"]);
+    expect(factText("construction_year", { kind: "INTEGER", value: 1998 })).toBe("1998");
+  });
+});

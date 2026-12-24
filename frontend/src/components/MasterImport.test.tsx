@@ -71,6 +71,39 @@ it("previews all three kinds, preserves decimal text and requires explicit confi
   expect(screen.getByRole("link", { name: "Person contact: person-id" })).toHaveAttribute("href", "/personen/person-id");
   expect(screen.queryByRole("button", { name: "Stammdaten importieren" })).not.toBeInTheDocument();
 });
+it("explains every column of the file in German, with its values, beside the template download", () => {
+  show();
+  const download = screen.getByRole("link", { name: "CSV-Vorlage herunterladen" });
+  expect(download).toHaveClass("btn--primary");
+  const table = screen.getByRole("table", { name: "CSV-Spalten" });
+  const names = within(table).getAllByRole("rowheader").map(cell => cell.textContent);
+  expect(names).toEqual(["kind", "key", "property_key", "name", "street", "zip_code", "city", "management_type", "number", "area",
+    "heated_area", "usage_type", "first_name", "last_name", "email", "phone", "company_name"]);
+  expect(screen.getByText(names.join(";"))).toBeInTheDocument();
+  for (const code of ["MIET", "WEG", "SEV", "MISCH", "WOHNUNG", "GEWERBE", "STELLPLATZ", "SONSTIGE", "property", "unit", "person"]) {
+    expect(within(table).getByText(code, { selector: "code" })).toBeVisible();
+  }
+  expect(within(table).getByText(/Postleitzahl mit fünf Ziffern/)).toBeVisible();
+  for (const cell of within(table).getAllByRole("rowheader")) expect(cell.querySelector("code")).not.toBeNull();
+});
+it("shows a preview row with the words of the screen: the kind in German, only the filled columns and no stored key", async () => {
+  const filled = (values: Record<string, string>) => Object.fromEntries(["kind", "key", "property_key", "name", "street", "zip_code", "city",
+    "management_type", "number", "area", "heated_area", "usage_type", "first_name", "last_name", "email", "phone", "company_name"]
+    .map(field => [field, values[field] ?? ""]));
+  vi.spyOn(imports, "previewMasterImport").mockResolvedValue({ ...preview, rows: [
+    { line: 2, kind: "property", key: "P1", values: filled({ kind: "property", key: "P1", name: "Haus", management_type: "WEG" }) },
+    { line: 3, kind: "contact" as never, key: "C1", values: filled({ kind: "contact", key: "C1", last_name: "Test" }) },
+  ], errors: [{ line: 3, field: "kind", message: "Expected property, unit or person" }, { line: 1, field: "header", message: "Expected the exact, unique template header" }] });
+  show(); await cleanPreview();
+  const table = screen.getByRole("table", { name: "CSV-Vorschau" });
+  const [first, second] = within(table).getAllByRole("row").slice(1);
+  expect(within(first).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["2", "Objekt", "P1", "NameHausVerwaltungsartWEG"]);
+  expect(within(second).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3", "„contact“", "C1", "Nachname" + "Test"]);
+  expect(within(table).queryByText("property")).not.toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Zeilenfehler" })).toHaveTextContent("Zeile 3 · Art: Expected property, unit or person");
+  expect(screen.getByRole("region", { name: "Zeilenfehler" })).toHaveTextContent("Zeile 1 · Kopfzeile:");
+  expect(screen.queryByText(/Weitere Angabe/)).not.toBeInTheDocument();
+});
 it("shows successful preview row errors and blocks apply", async () => {
   vi.spyOn(imports, "previewMasterImport").mockResolvedValue({ ...preview, errors: [{ line: 3, field: "area", message: "Ungültige Fläche" }] });
   const apply = vi.spyOn(imports, "applyMasterImport"); show(); await cleanPreview();

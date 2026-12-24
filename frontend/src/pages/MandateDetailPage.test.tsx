@@ -1,7 +1,7 @@
 import { confirmInApp } from "../test/confirm";
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MandateDetailPage } from "./MandateDetailPage";
 import { api } from "../api/client";
@@ -65,6 +65,25 @@ it("requires an explicit scope and review reason before uploading an independent
   fireEvent.change(file, { target: { files: [new File(["synthetic original"], "original.pdf", { type: "application/pdf" })] } });
   expect(screen.getByRole("button", { name: "Hochladen" })).toBeDisabled();
   expect(screen.getByText(/eigenständig vorliegendes Original/)).toBeVisible();
+});
+
+it("tells a user without any scope to upload into what is missing and where it is set up", async () => {
+  let scopes: unknown[] = [];
+  vi.spyOn(api, "get").mockImplementation(async url => {
+    if (url.includes("/documents")) return [];
+    if (url.includes("/accounting-scopes")) return { items: scopes, next_cursor: null };
+    return mandate;
+  });
+  const view = renderPage();
+  const hint = await screen.findByText(/steht kein Bereich zur Auswahl/);
+  expect(within(hint.closest("[role=note]") as HTMLElement).getByRole("link", { name: "Teamrechte" })).toHaveAttribute("href", "/berechtigungen/teamrechte");
+  expect(hint).toHaveTextContent("„Bereich anlegen“");
+  expect(screen.getByRole("button", { name: "Hochladen" })).toBeDisabled();
+  view.unmount();
+  scopes = [{ id: "scope", label: "WEG Haus", scope_type: "WEG", valid_from: "2026-01-01", valid_to: null }];
+  renderPage();
+  await screen.findByText(/WEG Haus/, { selector: "option" });
+  expect(screen.queryByText(/steht kein Bereich zur Auswahl/)).toBeNull();
 });
 
 it("formats a file size and ignores a deletion confirmed after leaving the mandate", async () => {

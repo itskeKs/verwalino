@@ -3,7 +3,7 @@ import { Notice } from "./ui/notice";
 import { clearFileInput } from "./ui/form-control";
 import { FileField } from "./ui/file-field";
 import { Select } from "./ui/select";
-import { formatDate } from "../lib/format";
+import { formatDate, formatFileSize } from "../lib/format";
 import { formatUploadLimit, useUploadLimit } from "../lib/uploads";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { archiveAttachment, attachmentDownloadUrl, listAttachments, listProperties, uploadAttachment } from "../api/endpoints";
@@ -203,7 +203,7 @@ function AttachmentContext({ propertyId, unitId, personId, canWrite }: Props) {
       {items.map((item) => <li key={item.id}>
         <strong>{item.title || item.original_filename}</strong>
         {item.title && <span> · {item.original_filename}</span>}
-        <span> · {new Intl.NumberFormat("de-DE").format(item.content_byte_size)} Bytes · {formatDate(item.created_at)}</span>
+        <span> · {formatFileSize(item.content_byte_size)} · {formatDate(item.created_at)}</span>
         {item.archived_at && <span> · Archiviert: {item.archive_reason}</span>}
         <div className="actions form-full-width">
           <button type="button" className="btn" onClick={() => window.open(attachmentDownloadUrl(item.id, INLINE_TYPES.has(item.mime_type)), "_blank", "noopener,noreferrer")}>Öffnen</button>

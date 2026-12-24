@@ -134,3 +134,12 @@ export function formatDecimal(value: string | null | undefined): string {
 export function areaDecimal(value: string) {
   return value.replace(",", ".");
 }
+
+/** A file size for display: bytes below 1 KiB, whole KB below 1 MiB, then MB with one decimal, in the German number format
+ *  (`512 B`, `12 KB`, `1,5 MB`, `1.234,0 MB`). One formatter for every screen that lists a document. */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kilobytes = Math.round(bytes / 1024);
+  if (kilobytes < 1024) return `${formatDecimal(String(kilobytes))} KB`;
+  return `${formatDecimal((bytes / 1024 / 1024).toFixed(1))} MB`;
+}

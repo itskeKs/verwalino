@@ -1,4 +1,5 @@
 import { formatDate, formatDecimal } from "./format";
+import { formatMeaFraction } from "./mea";
 import { knowledgeStatusLabels, masterImportLabel } from "./domainLabels";
 import type { KnowledgeStatus } from "../api/types";
 
@@ -35,7 +36,7 @@ export function extraRows(value: Json, known: readonly string[]): DisplayRow[] {
 function share(value: unknown): string {
   if (!isObject(value)) return "";
   if (value.kind === "PERCENTAGE") return `${formatDecimal(String(value.value))} %`;
-  if (value.kind === "FRACTION") return `${value.numerator} / ${value.denominator}`;
+  if (value.kind === "FRACTION") return formatMeaFraction(String(value.numerator), String(value.denominator));
   return value.value === undefined || value.value === null ? "" : formatDecimal(String(value.value));
 }
 

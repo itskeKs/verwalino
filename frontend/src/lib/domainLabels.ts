@@ -67,6 +67,8 @@ const importLabels: Record<string, string> = {
   allocation_formula: "Verteilungsformel", exceptions: "Ausnahmen", consequence: "Folge", administrative_note: "Hinweis für die Verwaltung",
   declared_complete: "Vollständig angegeben", parts: "Teile", basis: "Grundlage", share: "Anteil", applies_to: "Gilt für",
   label: "Bezeichnung", value: "Wert",
+  // The places a CSV master data import can refuse that are no column (backend/app/services/master_import_service.py).
+  csv_text: "CSV-Datei", header: "Kopfzeile", row: "Aufbau der Zeile", data_audience: "Datenfreigabe",
 };
 
 /** The German label of a stored key; a key without one stays visible under its own name instead of a bare "Angabe". */

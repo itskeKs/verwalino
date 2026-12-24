@@ -1,5 +1,6 @@
 import type { DeclarationCandidate } from "../api/types";
 import { formatDate, formatDecimal } from "./format";
+import { formatMeaFraction, formatMeaNumber } from "./mea";
 import { knowledgeStatusLabels, managementLabel, masterImportLabel, ruleTopicLabel, usageLabel } from "./domainLabels";
 import { extraRows, keyName, plainText, ruleEffectRows, ruleScopeText, ruleValidityText, type DisplayRow } from "./ruleDisplay";
 
@@ -34,12 +35,12 @@ export function factText(field: string | null, fact: unknown): string {
       .map(([key, item]) => `${key === "value" ? "Wert" : masterImportLabel(key)}: ${factText(key === "value" ? field : key, item)}`).join(" · ");
   }
   const { kind, value } = fact;
-  if (kind === "MEA" || kind === "FRACTION") return `${fact.numerator} / ${fact.denominator}`;
+  if (kind === "MEA" || kind === "FRACTION") return formatMeaFraction(String(fact.numerator), String(fact.denominator));
   if (kind === "BOOLEAN") return value ? "Ja" : "Nein";
   if (kind === "DATE") return formatDate(String(value));
   if (kind === "PERCENTAGE") return `${formatDecimal(String(value))} %`;
   if (kind === "DECIMAL") return `${formatDecimal(String(value))}${typeof fact.unit === "string" && fact.unit ? ` ${fact.unit}` : field === "area" || field === "heated_area" ? " m²" : ""}`;
-  if (kind === "INTEGER") return String(value);
+  if (kind === "INTEGER") return field === "mea_denominator" ? formatMeaNumber(String(value)) : String(value);
   if (value === undefined || value === null) return "—";
   if (isObject(value) || Array.isArray(value)) return plainText(value);
   const text = String(value);

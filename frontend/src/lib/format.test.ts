@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -148,5 +148,14 @@ describe("formatElapsed", () => {
 describe("countOf", () => {
   it.each([[0, "0 Kontakte"], [1, "1 Kontakt"], [2, "2 Kontakte"]])("writes %i with its noun in the right number", (count, shown) => {
     expect(countOf(count, "Kontakt", "Kontakte")).toBe(shown);
+  });
+});
+
+describe("formatFileSize", () => {
+  it.each([
+    [0, "0 B"], [512, "512 B"], [1023, "1023 B"], [1024, "1 KB"], [12345, "12 KB"], [1047552, "1.023 KB"],
+    [1048064, "1,0 MB"], [1572864, "1,5 MB"], [26214400, "25,0 MB"], [1572864000, "1.500,0 MB"],
+  ])("writes %i bytes as %s", (bytes, text) => {
+    expect(formatFileSize(bytes)).toBe(text);
   });
 });

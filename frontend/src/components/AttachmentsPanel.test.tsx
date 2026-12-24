@@ -116,6 +116,12 @@ it("opens a credentialed same-origin API URL, not fetched HTML, and escapes orig
   expect(screen.queryByLabelText("Dokumentdatei")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Archivieren" })).not.toBeInTheDocument();
 });
+it("shows a document size as the mandate page does", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [{ ...document, content_byte_size: 1572864 }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite={false} />);
+  expect(await screen.findByText(/1,5 MB/)).toBeVisible();
+  expect(screen.queryByText(/Bytes/)).not.toBeInTheDocument();
+});
 it("archives with a required reason, synchronous lock and blocked pending dismissal, preserving originals", async () => {
   vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document], next_offset: null });
   const pending = deferred<Attachment>(); vi.mocked(endpoints.archiveAttachment).mockReturnValue(pending.promise);
