@@ -6,7 +6,7 @@ import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
 from tests.weg_statement import statement_block
-from tests.bdd.steps.browser_common import capture_amount_form, choose, fill_date, native, resize_window
+from tests.bdd.steps.browser_common import assert_touch_target, capture_amount_form, choose, fill_date, native, pressed_box, resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
@@ -525,8 +525,9 @@ async def assert_weg_review_layout(page, width):
         assert await block.evaluate("""el =>
             el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 8
         """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
+    # 44 px touch target: a checkbox or radio is measured on its label, the area a press toggles it from.
     for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
-        assert await control.evaluate('el => el.getBoundingClientRect().height >= 43.9'), 'Control below 44 px'
+        assert await control.evaluate(f'el => {pressed_box()}.height >= 43.9'), 'Control below 44 px'
     for cell in await page.locator('main table td:visible').all():
         assert await cell.get_attribute('data-label'), 'Missing mobile cell label'
         if width == 360:
@@ -643,7 +644,7 @@ def long_selected_review(browser_world, weg_balance):
         source = page.get_by_role('checkbox', name=f'{filename} · Version 1')
         await expect(source).to_be_visible()
         assert await page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth')
-        assert await source.evaluate('el => Math.round(el.getBoundingClientRect().width) >= 44 && Math.round(el.getBoundingClientRect().height) >= 44')
+        await assert_touch_target(source)
         for selector in ('.weg-owner-statement', '.financial-source-row', '.settlement-context'):
             for element in await page.locator(selector).all():
                 assert await element.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), selector

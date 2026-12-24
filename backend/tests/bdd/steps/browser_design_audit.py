@@ -607,7 +607,8 @@ OTHER_CONTROLS = {
     "/abrechnungen/:runId": ["Aus Zahlungen ableiten", "Berechnen", "Vorschau", "Finalisieren", "Entwurf löschen"],
     "/altquellen": ["Liste neu laden"],
     "/aufgaben": ["Erneut laden", "Erledigen", "Löschen"],
-    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden"],
+    # "Abrechnungskreis zuordnen" shows for every account without a scope, which earlier scenarios of a run leave behind.
+    "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
     "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
