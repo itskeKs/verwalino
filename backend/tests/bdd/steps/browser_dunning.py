@@ -9,7 +9,7 @@ import pdfplumber
 from playwright.async_api import expect
 from pytest_bdd import given, then, when, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, ledger, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, ledger, native, submit, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create, create_scope, rental
 
 
@@ -350,7 +350,7 @@ async def no_notices(browser_world):
     await expect(browser_world.page.get_by_role("alert")).to_have_count(0)
     # Other scenarios have their own scopes and names; inspect this journey's people.
     for person in browser_world.world.data["people"]:
-        await expect(browser_world.page.get_by_role("cell", name=person.name, exact=True)).to_have_count(0)
+        await expect(value_cell(browser_world.page, person.name)).to_have_count(0)
 
 
 @when('the manager selects the three arrears and confirms "Mahnentwürfe anlegen"')

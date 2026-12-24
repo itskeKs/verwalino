@@ -132,6 +132,8 @@ AUDIT = r"""names => {
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
         if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.property-card-actions')) continue;
+        // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
+        if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
     },

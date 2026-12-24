@@ -9,7 +9,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
 from tests.bdd.steps.browser_bank import return_to_transactions, review_transaction
-from tests.bdd.steps.browser_common import button, choose, field, fill_date, german_date, list_until_visible, native
+from tests.bdd.steps.browser_common import button, choose, field, fill_date, german_date, list_until_visible, native, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
 
@@ -127,7 +127,7 @@ def save_named_pages(browser_world, width, request):
         await button(row, 'Bearbeiten').click()
         await field(page, 'Telefon').fill('030 123456789')
         await save(button(page, 'Speichern'), '/api/persons/page', 'Person gespeichert.', page.get_by_role('table', include_hidden=True))
-        await expect(row.get_by_role('cell', name='030 123456789', exact=True)).to_be_visible()
+        await expect(value_cell(row, '030 123456789')).to_be_visible()
         await capture('persons')
 
         await b.visit(f"/personen/{d['people'][0].id}")

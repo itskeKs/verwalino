@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, field
+from tests.bdd.steps.browser_common import browser_step, button, field, value_cell
 from tests.bdd.steps.browser_setup import create
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/journeys/unit_numbers.feature"))
@@ -113,6 +113,7 @@ async def edit_area(browser_world, area):
 async def area_saved(browser_world, area):
     page = browser_world.page
     row = page.get_by_role("row").filter(has=page.get_by_role("link", name="Wohnung 2", exact=True))
-    await expect(row.get_by_role("cell", name=area, exact=True)).to_be_visible()
+    shown = area.replace(".", ",")  # the unit list writes an area in German notation
+    await expect(value_cell(row, shown)).to_be_visible()
     await page.reload()
-    await expect(row.get_by_role("cell", name=area, exact=True)).to_be_visible()
+    await expect(value_cell(row, shown)).to_be_visible()

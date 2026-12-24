@@ -362,6 +362,21 @@ def field(scope, name):
     return scope.get_by_label(name, exact=True)
 
 
+def value_cell(scope, text):
+    """The cell whose own text is `text`, in the table and in the stacked layout of a phone.
+
+    A stacked cell shows its heading through `::before`, which Chromium counts into the accessible name
+    (`get_by_role("cell", name=...)` then reads „Monat 2026/01“); the text of the cell stays the value.
+    """
+    return scope.get_by_role("cell").filter(has_text=re.compile(rf"^{re.escape(text)}$"))
+
+
+def german_share(share):
+    """A MEA share as the pages write it (`formatMeaNumber` in lib/mea.ts): no trailing zeros, comma decimals, dot thousands."""
+    text = f"{Decimal(str(share)):,f}".translate(str.maketrans(",.", ".,"))
+    return text.rstrip("0").rstrip(",") if "," in text else text
+
+
 async def submit(browser, name, path, *, scope=None, status=201):
     page = browser.page
     async with page.expect_response(lambda response: response.request.method == "POST" and urlsplit(response.url).path == path) as pending:

@@ -291,13 +291,13 @@ async def other_receipt_takes_upload(browser_world):
 @then("the correction lists only its own receipt")
 @browser_step
 async def correction_lists_own_receipt(browser_world):
-    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["anderer-beleg.pdf", "v1", "active"]]
+    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["anderer-beleg.pdf", "v1", "Aktiv"]]
 
 
 @then("the confirmed cost item still lists its receipt as the active first version")
 @browser_step
 async def original_keeps_active_receipt(browser_world):
-    assert await _linked_receipts(browser_world, browser_world.world.data["cost"]["id"]) == [["rechnung-v1.pdf", "v1", "active"]]
+    assert await _linked_receipts(browser_world, browser_world.world.data["cost"]["id"]) == [["rechnung-v1.pdf", "v1", "Aktiv"]]
 
 
 @then("the page says in German that this version was replaced and links the current version")
@@ -384,14 +384,14 @@ async def newest_version_on_last_correction(browser_world):
     world = browser_world.world
     last = world.data["last_correction"]
     assert world.data["third_version"]["cost_entry_id"] == last["id"], world.data["third_version"]
-    assert await _linked_receipts(browser_world, last["id"]) == [["rechnung-v3.pdf", "v3", "active"]]
+    assert await _linked_receipts(browser_world, last["id"]) == [["rechnung-v3.pdf", "v3", "Aktiv"]]
 
 
 @then("the rejected correction lists its version of the receipt as replaced")
 @browser_step
 async def rejected_correction_lists_replaced(browser_world):
     # The version that hung on the rejected correction is not moved: it stays there as the replaced second version.
-    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["rechnung-v2.pdf", "v2", "superseded"]]
+    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["rechnung-v2.pdf", "v2", "Ersetzt"]]
 
 
 @when(parsers.parse("the manager creates a correction of the last correction over {amount:d} euro"))
@@ -438,7 +438,7 @@ async def _upload_new_version(browser_world):
 
 
 async def _linked_receipts(browser_world, cost_id: str):
-    """The rows of „Verknüpfte Belege“ on the cost item: file name, version and status of each."""
+    """The rows of „Verknüpfte Belege“ on the cost item: file name, version and status of each, as the page writes them („Aktiv“, „Ersetzt“)."""
     page = browser_world.page
     await browser_world.visit(f"/kosten/{cost_id}")
     card = page.locator(".card").filter(has=page.get_by_role("heading", name="Verknüpfte Belege", exact=True))
@@ -453,7 +453,7 @@ async def correction_lists_new_version(browser_world):
     world = browser_world.world
     open_correction = world.data["open_correction"]
     assert world.data["new_version"]["cost_entry_id"] == open_correction["id"], world.data["new_version"]
-    assert await _linked_receipts(browser_world, open_correction["id"]) == [["rechnung-v2.pdf", "v2", "active"]]
+    assert await _linked_receipts(browser_world, open_correction["id"]) == [["rechnung-v2.pdf", "v2", "Aktiv"]]
 
 
 @then("the confirmed correction lists no receipt")
@@ -468,7 +468,7 @@ def confirmed_correction_lists_none(world):
 @browser_step
 async def original_lists_first_version(browser_world):
     cost = browser_world.world.data["cost"]
-    assert await _linked_receipts(browser_world, cost["id"]) == [["rechnung-v1.pdf", "v1", "superseded"]]
+    assert await _linked_receipts(browser_world, cost["id"]) == [["rechnung-v1.pdf", "v1", "Ersetzt"]]
 
 
 @then("the confirmed cost item and its first version are unchanged")
