@@ -15,6 +15,7 @@ from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.engine_m4_20
 async def test_delete_metadata_preserves_pristine_visibility_without_disclosing_hidden_results(worker_tenant):
     from tests.test_reserve_ledger import reserve_world, finalize
     from tests.test_weg_draft_deletion import asset_draft
@@ -135,6 +136,7 @@ async def test_saved_rental_sources_cannot_be_read_from_raw_child_rows(client_a_
                 assert await db.scalar(text(f'SELECT count(*) FROM {table} WHERE {key}=:id'), {'id':uuid.UUID(run)}) == 0
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('family', ['rental','weg','assets'])
 async def test_each_pdf_family_checks_source_export_before_render(client_a_admin, seed_data, m3_seed, m4_seed, monkeypatch, family):
     from tests.financial_coverage_helpers import weg_values

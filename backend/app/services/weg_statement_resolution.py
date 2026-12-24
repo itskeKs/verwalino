@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import ScopeCapability
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.engine.periods import owner_at
 from app.engine.rounding import DistributionError
 from app.engine.types import OwnerPeriodInput, UnitInput
@@ -35,6 +36,9 @@ from app.models.settlement_run_recipient import SettlementRunRecipient
 from app.models.settlement_run_resolution import SettlementRunResolution
 from app.repositories.settlement_repo import SettlementRunRepository
 from app.services.financial_scope_service import FinancialScopeService
+
+
+BLOCK_PENDING = 'Diese Abrechnung kann noch nicht als PDF erzeugt oder mit einem Beschluss verknüpft werden.'
 
 
 async def resolution_links(db: AsyncSession, org_id: uuid.UUID,
@@ -138,6 +142,8 @@ class WegStatementResolutionService:
             raise HTTPException(404, 'WEG-Abrechnung nicht gefunden.')
         # Finalizing needs the approve capability of the statement's scope; so does saying it was resolved.
         await FinancialScopeService(self.db, self.org, self.user).enter(run, capability=ScopeCapability.APPROVE)
+        if at_least(run.engine_version, BLOCKS_FROM):
+            raise HTTPException(409, {'code': 'weg_statement_link_pending', 'message': BLOCK_PENDING})
         await self.db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key,0))'),
                               {'key': f'settlement-resolution:{run.id}'})
         existing = (await resolution_links(self.db, self.org, [run.id])).get(run.id)

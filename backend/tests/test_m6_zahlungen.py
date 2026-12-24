@@ -22,6 +22,7 @@ from decimal import Decimal
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from tests.weg_statement import statement_block
 from tests.financial_coverage_helpers import attest_fixture
 from tests.migration_rehearsal import lock_for_rehearsal, project_payment_units
 from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
@@ -2478,7 +2479,7 @@ class TestDerivedEqualsManualExit:
 # ===========================================================================
 # Test 8: WEG Spitze unberuehrt by DERIVED Hausgeld payments (m6 §7.1 #6 / I6-D).
 #   A finalized plan + a WEG run; compute once WITHOUT payments and once WITH the
-#   DERIVED HAUSGELD_VORSCHUSS payments. The Abrechnungsspitze per owner is
+#   DERIVED HAUSGELD_VORSCHUSS payments. The Abrechnungsspitze per block is
 #   IDENTICAL -- payments never enter the Spitze (only the nachrichtliche
 #   ADVANCE_PAYMENT line). Driven via the API (like the M4 tests); the DERIVED
 #   list is produced by the real weg_settlement_service.derive_paid_advances.
@@ -2516,24 +2517,22 @@ class TestWegSpitzeUnberuehrtByPayments:
         await attest_fixture(client, "settlement", run_id, body)
         r = await client.post(f"/api/weg-settlements/{run_id}/compute", json=body)
         assert r.status_code == 200, r.text
-        lines = r.json()["lines"]
-        spitze = {
-            ln["addressee_owner_profile_id"]: ln["amount"]
-            for ln in lines if ln["line_type"] == "ABRECHNUNGSSPITZE"
-        }
-        advance = {
-            ln["addressee_owner_profile_id"]: ln["amount"]
-            for ln in lines if ln["line_type"] == "ADVANCE_PAYMENT"
-        }
-        return spitze, advance
+        run = r.json()
+        block = statement_block(run, m6_seed["owner"], m6_seed["unit_a"])
+        amounts = {line["line_type"]: line["amount"] for line in run["lines"]
+                   if (line.get("addressee_unit_id"), line.get("addressee_since")) == (block["unit_id"], block["since"])}
+        assert amounts["ABRECHNUNGSSPITZE"] == block["abrechnungsspitze"]
+        assert amounts["ADVANCE_PAYMENT"] == block["paid"]
+        return block["abrechnungsspitze"], block["paid"]
 
+    @pytest.mark.engine_m4_20
     @pytest.mark.asyncio
     async def test_spitze_identical_with_and_without_payments(self, client_a_admin, m6_seed):
         plan_id = await self._create_finalized_plan(client_a_admin, m6_seed)
 
         # (a) No payments -> baseline Spitze.
         spitze_none, _ = await self._weg_spitze(client_a_admin, m6_seed, plan_id, None)
-        assert spitze_none  # at least one owner
+        assert spitze_none  # a block for the unit
 
         # (b) Book HAUSGELD_VORSCHUSS payments, derive them via the real M4 bridge.
         for mo in range(1, 13):
@@ -2571,7 +2570,7 @@ class TestWegSpitzeUnberuehrtByPayments:
         # THE I6-D ASSERTION: the Spitze is identical with and without payments.
         assert spitze_pay == spitze_none
         # And the payment DID surface nachrichtlich (the ADVANCE_PAYMENT line).
-        assert advance_pay.get(str(m6_seed["owner"])) == "6000.00"
+        assert advance_pay == "6000.00"
 
 
 @pytest.mark.asyncio

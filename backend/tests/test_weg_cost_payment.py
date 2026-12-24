@@ -107,6 +107,7 @@ async def read_as_app(session, seed):
         await session.execute(text("SELECT set_config(:name, :value, true)"), {"name": name, "value": str(value)})
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_costs_paid_in_the_year_are_charged_as_before(client_a_admin, m4_seed):
     response = await compute(client_a_admin, m4_seed, await draft(client_a_admin, m4_seed))
@@ -116,6 +117,7 @@ async def test_costs_paid_in_the_year_are_charged_as_before(client_a_admin, m4_s
     assert notes["GARTENPFLEGE"] == "gezahlt am 03.06.2025"
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["compute", "finalize"])
 async def test_a_cost_without_a_payment_record_refuses_compute_and_finalize(client_a_admin, m4_seed, action):
@@ -130,6 +132,7 @@ async def test_a_cost_without_a_payment_record_refuses_compute_and_finalize(clie
     assert "ordnen Sie einen ausgehenden Bankumsatz zu" in detail["message"] and "nicht gezahlt" in detail["message"]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_cost_invoiced_after_the_year_end_without_payment_is_no_blocker(client_a_admin, m4_seed):
     add_cost(m4_seed, "1200.00", invoice="2026-01-10", start="2026-01-10", end="2026-01-10", number="RE-2026")
@@ -138,6 +141,7 @@ async def test_a_cost_invoiced_after_the_year_end_without_payment_is_no_blocker(
     assert Decimal(response.json()["total_cost"]) == GIRO_PAID
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_an_outgoing_bank_line_of_the_year_that_is_still_new_refuses_the_calculation(client_a_admin, m4_seed):
     line = add_bank_line(m4_seed, m4_seed["bank_giro"], date(2025, 3, 5), "-80.00")
@@ -154,6 +158,7 @@ async def test_an_outgoing_bank_line_of_the_year_that_is_still_new_refuses_the_c
     assert (await compute(client_a_admin, m4_seed, run_id)).status_code == 200
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("day,account_key,charged", [
     ("2025-12-20", "bank_giro", "1200.00"),       # inside the year: evidence of that date
@@ -175,6 +180,7 @@ async def test_a_declaration_resolves_the_blocker(client_a_admin, m4_seed, day, 
                           if Decimal(charged) else set())
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_declaration_names_a_cost_that_is_open_and_a_community_account(client_a_admin, m4_seed):
     cost = add_cost(m4_seed, "1200.00", invoice="2025-12-10", start="2025-12-10", end="2025-12-10", number="RE-HM-3")
@@ -196,6 +202,7 @@ async def test_a_declaration_names_a_cost_that_is_open_and_a_community_account(c
     assert half.status_code == 422
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_part_payment_charges_the_paid_part_and_the_rest_needs_a_declaration(client_a_admin, m4_seed):
     # Hausmeister 1.200,00 invoiced 10.12.2025: 500,00 paid 20.12.2025, 700,00 not yet.
@@ -212,6 +219,7 @@ async def test_a_part_payment_charges_the_paid_part_and_the_rest_needs_a_declara
     assert note == "gezahlt am 20.12.2025 (Zahlung 500,00 € von 1.200,00 €)"
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_evidence_of_a_corrected_cost_follows_its_correction_chain(client_a_admin, m4_seed):
     original = add_cost(m4_seed, "1200.00", invoice="2025-12-10", start="2025-12-10", end="2025-12-10",
@@ -225,6 +233,7 @@ async def test_the_evidence_of_a_corrected_cost_follows_its_correction_chain(cli
     assert [(b["cost_entry_id"], b["remainder"]) for b in refused.json()["detail"]["blockers"]] == [(corrected, "700.00")]
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_finalized_statement_is_frozen_and_a_draft_follows_the_new_evidence(client_a_admin, m4_seed):
     cost = add_cost(m4_seed, "1200.00", invoice="2025-12-10", start="2025-12-10", end="2025-12-10", number="RE-HM-6")
@@ -250,6 +259,7 @@ async def test_a_finalized_statement_is_frozen_and_a_draft_follows_the_new_evide
     assert pdf_text((await client_a_admin.get(f"/api/weg-settlements/{run_id}/pdf")).content) == pdf_text(pdf.content)
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_finalized_statements_freeze_the_charge_and_the_chain_reads_it(client_a_admin, m4_seed, app_rw_session):
     from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
@@ -297,6 +307,7 @@ async def test_community_accounts_are_the_giro_and_reserve_accounts_of_the_scope
 # ---------------------------------------------------------------------------------------------------------------
 # The transition from the day-share rule: every cost is charged exactly once over all statements (#903)
 # ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("older_engine", [True, False])
 async def test_a_cost_paid_in_a_finalized_year_that_did_not_charge_it_is_charged_by_the_next_statement(
@@ -320,6 +331,7 @@ async def test_a_cost_paid_in_a_finalized_year_that_did_not_charge_it_is_charged
     assert notes == {"gezahlt am 15.12.2024"}
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_cost_chain_that_a_finalized_statement_charged_by_days_keeps_the_day_share_in_every_later_computation(
         client_a_admin, m4_seed):
@@ -346,6 +358,7 @@ async def test_a_cost_chain_that_a_finalized_statement_charged_by_days_keeps_the
     assert Decimal(redone.json()["total_cost"]) == Decimal("1840.00")
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["compute", "finalize"])
 async def test_a_payment_declared_before_the_statement_year_is_refused(client_a_admin, m4_seed, action):
@@ -358,6 +371,7 @@ async def test_a_payment_declared_before_the_statement_year_is_refused(client_a_
     assert "30.06.2024 liegt vor dem 01.01.2025" in detail["message"]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_cost_covered_above_its_amount_is_refused_by_the_cap_never_with_a_negative_amount(client_a_admin, m4_seed):
     """480,00 declared as paid on 30.12.2024 in the finalized 2024 statement; the real bank line of 08.01.2025 comes later."""
@@ -459,6 +473,7 @@ CASES = {
 }
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["none", "draft", "finalized"])
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -497,6 +512,7 @@ async def test_the_next_year_reads_what_the_standing_year_charged_with_or_withou
     assert frozen_state(run_2025) == before  # a statement that is frozen stays as it was, whatever 2026 read
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_next_year_follows_a_finalized_correction_that_charges_the_cost_differently(client_a_admin, m4_seed):
     """480,00 declared as paid on 30.12.2025 in the original 2025, the real bank line of 08.01.2026 assigned afterwards.
@@ -1224,6 +1240,7 @@ async def frozen_bytes(client, runs):
 ONCE = [Decimal("0.00"), Decimal("0.00"), Decimal("1200.00")]  # 2023, 2024, 2025: the statement that caught the line up keeps it
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_year_that_a_later_statement_caught_a_payment_up_from_is_corrected_and_charges_nothing_for_it(
         client_a_admin, m4_seed):
@@ -1244,6 +1261,7 @@ async def test_a_year_that_a_later_statement_caught_a_payment_up_from_is_correct
     assert await frozen_bytes(client_a_admin, runs.values()) == frozen
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_recomputing_the_later_year_keeps_the_caught_up_amount_while_and_after_the_earlier_year_is_corrected(
         client_a_admin, m4_seed):
@@ -1262,6 +1280,7 @@ async def test_recomputing_the_later_year_keeps_the_caught_up_amount_while_and_a
     assert standing_charges(cost, runs[2023], correction_2024, correction_2025) == ONCE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_later_year_corrected_first_keeps_its_catch_up_and_the_correction_of_the_year_before_charges_nothing(
         client_a_admin, m4_seed):
@@ -1274,6 +1293,7 @@ async def test_the_later_year_corrected_first_keeps_its_catch_up_and_the_correct
     assert standing_charges(cost, runs[2023], correction_2024, correction_2025) == ONCE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_year_of_the_line_corrected_charges_nothing_for_it_whether_2025_is_corrected_before_or_after(
         client_a_admin, m4_seed):
@@ -1292,6 +1312,7 @@ async def test_the_year_of_the_line_corrected_charges_nothing_for_it_whether_202
     assert standing_charges(cost, again, runs[2024], correction_2025) == ONCE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_correction_of_a_correction_of_that_year_charges_nothing_for_it_as_well(client_a_admin, m4_seed):
     runs, cost, _ = await three_years(client_a_admin, m4_seed)
@@ -1302,6 +1323,7 @@ async def test_a_correction_of_a_correction_of_that_year_charges_nothing_for_it_
     assert standing_charges(cost, runs[2023], second, runs[2025]) == ONCE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_lines_of_2023_and_2024_that_2025_caught_up_are_charged_once_in_every_order_of_corrections(client_a_admin, m4_seed):
     """700,00 € on 28.12.2023 and 500,00 € on 04.03.2024 of a cost of 1.200,00 €, both assigned after 2023 and 2024 were finalized.
@@ -1323,6 +1345,7 @@ async def test_lines_of_2023_and_2024_that_2025_caught_up_are_charged_once_in_ev
     assert standing_charges(cost, correction_2023, correction_2024, correction_2025) == ONCE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_year_that_charged_its_own_line_keeps_it_when_2025_caught_up_only_a_later_line(client_a_admin, m4_seed):
     """Cost 150,00 €: P = 100,00 € (28.12.2023) was charged by 2023 itself, Q = 50,00 € (04.03.2024) was assigned after 2024 and 2025 caught it up.
@@ -1347,6 +1370,7 @@ async def test_the_year_that_charged_its_own_line_keeps_it_when_2025_caught_up_o
     assert standing_charges(cost, correction_2023, correction_2024, run_2025) == [Decimal("100.00"), Decimal("0.00"), Decimal("50.00")]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_second_cost_of_the_year_that_its_statement_charged_is_not_charged_again_by_the_correction(client_a_admin, m4_seed):
     """Hausmeister 800,00 € paid 15.11.2023 and charged by 2023, beside the late 1.200,00 €: the corrected 2024 charges neither."""
@@ -1365,6 +1389,7 @@ async def test_a_second_cost_of_the_year_that_its_statement_charged_is_not_charg
     assert (charged_by(run_2023, other), charged_by(run_2025, cost)) == (Decimal("800.00"), Decimal("1200.00"))
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_line_assigned_after_the_later_year_was_finalized_is_taken_by_the_correction_and_not_again_by_the_corrected_later_year(
         client_a_admin, m4_seed):
@@ -1387,6 +1412,7 @@ async def test_a_line_assigned_after_the_later_year_was_finalized_is_taken_by_th
         Decimal("0.00"), Decimal("1200.00"), Decimal("0.00")]
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_year_of_the_line_corrected_charges_it_as_its_own_payment_when_no_later_statement_caught_it_up(client_a_admin, m4_seed):
     runs = {year: (await finalized_year(client_a_admin, m4_seed, year))[0] for year in (2023, 2024, 2025)}
@@ -1398,6 +1424,7 @@ async def test_the_year_of_the_line_corrected_charges_it_as_its_own_payment_when
     assert (position["paid_in_period"], position["caught_up"], position["charged_before"]) == ("1200.00", "0.00", "0.00")
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_reserve_financing_of_a_caught_up_cost_is_deducted_once_in_every_order(client_a_admin, m4_seed, monkeypatch):
     """Gartenpflege 1.200,00 € of which 400,00 € came from the reserve; 2025 caught the line up and deducted the 400,00 €.
@@ -1430,6 +1457,7 @@ async def test_the_reserve_financing_of_a_caught_up_cost_is_deducted_once_in_eve
     assert (position["caught_up"], position["reserve_deducted"], position["reserve_deducted_before"]) == ("1200.00", "400.00", "0.00")
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_statement_of_another_accounting_scope_holds_nothing_of_this_scopes_lines(client_a_admin, m4_seed, app_rw_session):
     """2025 caught the line up in the scope of the property; a read for a sibling scope finds no statement and no closed year."""
@@ -1467,6 +1495,7 @@ async def a_caught_up_and_b_assigned_after_2025(client, seed):
     return runs, cost
 
 
+@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_corrections_of_2023_and_then_2024_charge_each_line_once_and_the_corrected_2025_keeps_a(client_a_admin, m4_seed):
     """By hand: the correction of 2023 charges 0,00 € (A is held by 2025); the correction of 2024 pays B, 140,00 € in its year, and
@@ -1497,6 +1526,7 @@ async def test_the_corrections_of_2023_and_then_2024_charge_each_line_once_and_t
     assert await frozen_bytes(client_a_admin, runs.values()) == frozen
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_correction_of_2024_alone_pays_b_and_the_correction_of_2023_after_it_charges_nothing(client_a_admin, m4_seed):
     """By hand: the correction of 2024 without one of 2023 pays B, 140,00 €, and catches nothing up (before: A again, 60,00 €, plus
@@ -1513,6 +1543,7 @@ async def test_the_correction_of_2024_alone_pays_b_and_the_correction_of_2023_af
     assert standing_charges(cost, correction_2023, correction_2024, runs[2025]) == ISSUE_CASE
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 @pytest.mark.parametrize("finalized_2025_before_the_update", [False, True], ids=["2025-after", "2025-before-and-corrected"])
 async def test_statements_frozen_without_a_list_are_read_by_their_sums_and_no_line_is_charged_twice(

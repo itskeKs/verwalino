@@ -309,6 +309,7 @@ async def test_derived_subperiod_accepts_matching_year_and_blocks_wrong_year_but
     assert final.status_code == 200, final.text
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_draft_and_superseded_plan_cannot_supply_weg_soll(client_a_admin, m4_seed):
     from tests.financial_coverage_helpers import weg_values
@@ -333,6 +334,7 @@ async def test_draft_and_superseded_plan_cannot_supply_weg_soll(client_a_admin, 
     assert result.json()["detail"]["blockers"][0]["code"] == "linked_plan_not_current"
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_plan_correction_waits_until_weg_snapshot_is_frozen(client_a_admin, m4_seed, monkeypatch):
     import asyncio
@@ -387,6 +389,7 @@ async def test_plan_correction_waits_until_weg_snapshot_is_frozen(client_a_admin
     assert (await client_a_admin.get(f"/api/weg-settlements/{run_id}")).json()["snapshot_sha256"] == frozen_hash
 
 
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_rollback_switch_preserves_final_read_and_blocks_all_compute_families(client_a_admin, m3_seed, m4_seed, monkeypatch):
     from app.core.config import settings

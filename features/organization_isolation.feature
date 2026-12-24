@@ -65,6 +65,7 @@ Feature: Organization isolation
     When Verwaltung Beta tries to delete the statement draft
     Then the statement draft is not found and remains available to Verwaltung Alpha with its calculation
 
+  @engine_m4_20
   Scenario: Another organization cannot delete a WEG correction draft
     Given a calculated correction draft of an annual WEG statement belongs to Verwaltung Alpha
     When Verwaltung Beta tries to delete the correction draft
@@ -222,6 +223,7 @@ Feature: Organization isolation
     And Verwaltung Beta tries to create, read and link that special levy
     Then the special levy authority is not found and its frozen obligation is unchanged
 
+  @engine_m4_19
   Scenario: Another organization cannot link a resolution to an annual WEG statement
     Given Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it
     When Verwaltung Beta tries to link that resolution to the statement

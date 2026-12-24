@@ -5,6 +5,7 @@ Feature: The statement names the credit that a Storno of a later year took back
   settlement does not change, and the settlement of the later year says which payment was taken back, which year had
   credited it, when it was reversed and how much was taken back.
 
+  @engine_m4_19
   Scenario: A Storno booked in the next year is taken back there and the statement names the credit and its year
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year and the annual settlement of last year is finalized
@@ -18,6 +19,7 @@ Feature: The statement names the credit that a Storno of a later year took back
     And the finalized annual settlement of last year keeps its digest, figures and PDF
 
   @browser
+  @engine_m4_19
   Scenario: The statement page names the credit taken back at desktop width and on a 360 pixel phone
     Given Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month
     And Anna has paid the 600 euros of every month of last year and the annual settlement of last year is finalized

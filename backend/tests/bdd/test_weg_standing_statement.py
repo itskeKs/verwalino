@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.weg_statement import statement_block
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
@@ -172,7 +173,7 @@ def plan_and_statement_corrected(world, standing, soll):
                     'and a closing balance of {closing:d} euros'))
 def correction_books_its_own_share(world, standing, draft, paid, plus, minus, closing):
     assert world.response.status_code == 200, world.describe_response()
-    owner = next(row for row in world.response.json()['owner_results'] if row['owner_profile_id'] == standing['owner'])
+    owner = statement_block(world.response.json(), standing['owner'])
     assert owner['paid'] == f'{paid}.00'
     ledger = world.act('GET', f'/api/weg-settlements/{draft}/reserve-ledger').json()
     # The Hausgeld of the owner carries no reserve share (the plan has no reserve), so its row is 0,00 euros.
