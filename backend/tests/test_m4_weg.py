@@ -2095,7 +2095,6 @@ async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(clien
     assert (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json() == frozen
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_zero_dated_soll_is_no_soll_for_the_reserve_ledger(client_a_admin, seed_data):
     api = client_a_admin
@@ -2134,7 +2133,6 @@ async def _finalize_asset_report(api, w, year):
     return report
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_late_hausgeld_payment_after_an_asset_report_without_a_statement_recovers_nothing_of_its_year(client_a_admin, seed_data):
     api = client_a_admin
@@ -2158,7 +2156,6 @@ async def test_a_late_hausgeld_payment_after_an_asset_report_without_a_statement
     assert (await api.get(f'/api/weg-settlements/{report}/reserve-ledger')).json() == frozen
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_late_cash_of_an_old_basis_asset_report_uses_the_undated_lines(
         client_a_admin, seed_data, monkeypatch):
@@ -2190,7 +2187,6 @@ async def test_late_cash_of_an_old_basis_asset_report_uses_the_undated_lines(
     assert (ledger['late_cash_total'], ledger['closing_balance']) == ('0.00', '0.00')
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_year_without_a_plan_freezes_an_explicit_empty_soll(client_a_admin, seed_data):
     api = client_a_admin
@@ -2380,7 +2376,6 @@ async def test_invalid_ownership_history_is_refused_by_the_statement_and_the_uni
                                              'message': 'Für Einheit 1 sind die Eigentümer am 01.07.2025 nicht bekannt.'}
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('transfer', ['2025-01-01', '2025-12-31', '2025-07-01'])
 async def test_documents_resolve_owners_on_their_key_date_and_freeze_them(
@@ -2427,7 +2422,6 @@ async def test_documents_resolve_owners_on_their_key_date_and_freeze_them(
         assert (await client_a_admin.get('/api/' + path + '/pdf')).content == pdf
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_asset_report_recipients_have_authoritative_retention_bindings(worker_tenant, client_b_admin):
     # The whole-organization planner must use this report's bounded corpus,
@@ -2770,7 +2764,6 @@ async def test_paid_amount_errors_identify_the_owner_in_german(client_a_admin, c
     assert foreign.status_code == 404, foreign.text
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_input_roster_keeps_original_plan_owner_after_history_correction(client_a_admin, m4_seed, app_rw_session):
     api, w = client_a_admin, m4_seed
@@ -3002,7 +2995,6 @@ async def _saved_kontostaende(api, run_id):
     return {item['bank_account_id']: Decimal(item['balance']) for item in saved}
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_report_draft_answers_with_the_saved_kontostand_of_each_account_and_only_its_own(
         client_a_admin, client_b_admin, m4_seed):
@@ -3025,7 +3017,6 @@ async def test_a_report_draft_answers_with_the_saved_kontostand_of_each_account_
     assert (await client_b_admin.get(f'/api/weg-settlements/{run_2025}')).status_code == 404
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_finalized_report_answers_with_no_saved_kontostand(client_a_admin, m4_seed):
     api, w = client_a_admin, m4_seed
@@ -3263,7 +3254,6 @@ VALUE_DATE_CASES = {
 }
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(VALUE_DATE_CASES))
 async def test_the_statement_credits_the_owner_in_the_year_the_payment_was_received(client_a_admin, seed_data, case):
@@ -3284,7 +3274,6 @@ async def test_the_statement_credits_the_owner_in_the_year_the_payment_was_recei
         assert Decimal(paid_2025) + Decimal(paid_2026) == received
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_payments_stay_with_the_payer_when_the_unit_changes_owner_inside_the_year(client_a_admin, seed_data):
     api = client_a_admin
@@ -3299,7 +3288,6 @@ async def test_payments_stay_with_the_payer_when_the_unit_changes_owner_inside_t
     assert (await _derived(api, run_2026))[bernd] == '500.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_co_owners_are_credited_each_with_their_own_payments_by_value_date(client_a_admin, seed_data):
     api = client_a_admin
@@ -3686,7 +3674,6 @@ async def test_a_former_owners_payment_after_the_sale_year_is_credited_in_the_ye
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_co_owner_paying_after_the_sale_keeps_the_payment_and_the_other_co_owner_gets_none(client_a_admin, seed_data):
     api = client_a_admin
@@ -3701,7 +3688,6 @@ async def test_a_co_owner_paying_after_the_sale_keeps_the_payment_and_the_other_
     assert await _derived(api, run_2026) == {carla: '2000.00', bernd: '0.00'}
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_an_owner_without_a_counted_payment_in_the_period_is_not_added_to_the_statement(
         client_a_admin, client_b_admin, seed_data):
@@ -3843,7 +3829,6 @@ async def test_missing_stretch_needs_frozen_owners_even_when_paid_is_zero(monkey
                                   'message': 'Für Einheit 2 sind die Eigentümer am 01.01.2020 nicht bekannt.'}
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.no_db
 @pytest.mark.asyncio
 async def test_sibling_scope_refuses_bernds_unnamed_payment_weighted_onto_unit_three():

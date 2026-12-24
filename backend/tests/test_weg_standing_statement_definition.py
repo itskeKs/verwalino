@@ -130,7 +130,6 @@ def ledger_service(rows, current=None):
     return service
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_weg_statement_never_copies_the_ledger_of_its_own_chain():
     # The standing statement of the period is the root while its correction is a draft: the correction computes its own.
@@ -139,28 +138,24 @@ async def test_a_weg_statement_never_copies_the_ledger_of_its_own_chain():
     assert ledger['frozen'] is False and ledger['opening_balance'] == '0.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_second_weg_statement_of_the_period_computes_its_own_ledger_too():
     ledger = await ledger_service([(statement('first', closing='900.00'), None)]).read(draft(WEG))
     assert ledger['frozen'] is False and ledger['closing_balance'] == '0.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_an_asset_report_copies_the_ledger_of_the_standing_weg_statement_of_its_period():
     ledger = await ledger_service([(statement('root', closing='500.00'), None)]).read(draft(REPORT))
     assert ledger['frozen'] is True and ledger['closing_balance'] == '500.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_an_asset_report_does_not_copy_another_asset_report():
     ledger = await ledger_service([(statement('report', REPORT, closing='900.00'), None)]).read(draft(REPORT))
     assert ledger['frozen'] is False and ledger['closing_balance'] == '0.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_an_asset_report_does_not_copy_a_statement_of_another_accounting_scope():
     rows = [(statement('other', closing='900.00'), scope('b', whole_property=False))]
@@ -168,7 +163,6 @@ async def test_an_asset_report_does_not_copy_a_statement_of_another_accounting_s
     assert ledger['frozen'] is False and ledger['closing_balance'] == '0.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_next_period_opens_with_the_closing_of_the_standing_statement():
     # 2025 opened at the 7,00 the year before closed with; the next period opens at what the standing statements add up to
@@ -179,7 +173,6 @@ async def test_the_next_period_opens_with_the_closing_of_the_standing_statement(
     assert ledger['opening_balance'] == '500.00' and ledger['opening_source_run_id'] == 'root'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('current', [scope('a'), scope('b')])
 async def test_standing_statements_of_two_whole_property_scopes_of_one_period_refuse_every_computation(current):
@@ -192,7 +185,6 @@ async def test_standing_statements_of_two_whole_property_scopes_of_one_period_re
                                         'previous_period_end': '2025-12-31', 'message': CONFLICT_MESSAGE}
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_the_refusal_names_the_newest_period_that_two_scopes_both_hold():
     rows = [(statement('c1', start=date(2026, 1, 1), end=date(2026, 12, 31)), scope('a')),
@@ -204,7 +196,6 @@ async def test_the_refusal_names_the_newest_period_that_two_scopes_both_hold():
     assert refused.value.detail['message'].startswith('Für den Zeitraum 01.01.2026 bis 31.12.2026 ')
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize('rows,current', [
     # An annual statement and an asset report of one period are not two statements.

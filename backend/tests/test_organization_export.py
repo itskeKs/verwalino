@@ -270,7 +270,6 @@ def test_source_identity_uses_latest_local_receipt_and_ignores_imported_history(
     assert source_identity_maps(snapshot)['organization'] == {'target': 'latest'}
 
 
-@pytest.mark.engine_m4_19
 async def test_export_retains_a_post_deleted_reserve_correction_and_its_audit(rent_world, export_store):
     from tests.test_reserve_ledger import unit_correction_world
     w = rent_world

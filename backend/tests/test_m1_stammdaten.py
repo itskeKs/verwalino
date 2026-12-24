@@ -201,7 +201,6 @@ async def test_foreign_and_unknown_parents_are_not_found_before_writing(
     assert await migrator_session.scalar(text(f"SELECT count(*) FROM {table}")) == before
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_parent_foreign_keys_roundtrip_and_reject_existing_invalid_references(
     client_a_admin, client_b_admin, migrator_session, seed_data,

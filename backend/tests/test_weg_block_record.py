@@ -241,7 +241,6 @@ async def test_unit_ratio_matches_sql(migrator_session, advance, reserve):
         assert money(exact) == sql
 
 
-@pytest.mark.engine_m4_20
 @pytest.mark.no_db
 async def test_b14_precedes_the_owner_weight_walk(monkeypatch):
     """A missing due-day owner must be reported before a weighted payment needs the owner walk."""
@@ -270,7 +269,6 @@ async def test_b14_precedes_the_owner_weight_walk(monkeypatch):
                                   'message': 'Für Einheit 2 sind die Eigentümer am 01.04.2026 nicht bekannt.'}
 
 
-@pytest.mark.engine_m4_20
 @pytest.mark.no_db
 async def test_b4b_service_passes_exact_ratios_and_keeps_engine_total(monkeypatch):
     """The service and repository must never substitute the pooled 17.24 for FR2's 13.51."""
@@ -319,11 +317,11 @@ async def test_b4b_service_passes_exact_ratios_and_keeps_engine_total(monkeypatc
 
 
 
-@pytest.mark.parametrize('engine', [pytest.param('m4.19.0', marks=pytest.mark.engine_m4_19),
-                                     pytest.param('m4.20.0', marks=pytest.mark.engine_m4_20)])
+@pytest.mark.parametrize('engine', ['m4.19.0', 'm4.20.0'])
 async def test_reports_only_late_hausgeld_keeps_the_reserve_cash(client_a_admin, monkeypatch, clock, engine):
     from tests.test_weg_reserve_ledger_record import asset_report, finalize_report, ledger_of
     api = client_a_admin
+    monkeypatch.setattr(weg_settlement_service, 'ENGINE_VERSION', engine)
     clock(at('2027-01-20'))
     w = await world(api, 'B2', create_run=False)
     report = await asset_report(api, w, 2026)
@@ -338,7 +336,6 @@ async def test_reports_only_late_hausgeld_keeps_the_reserve_cash(client_a_admin,
     assert ledger['closing_balance'] == '10.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.no_db
 @pytest.mark.parametrize('case,code', [
     ('rounding', 'weg_payment_unit_unknown'),
@@ -602,7 +599,6 @@ async def test_rounding_in_two_partial_weg_statements(client_a_admin, seed_data,
         assert sum(Decimal(e['paid']) for e in entries) == Decimal('109.69')
 
 
-@pytest.mark.engine_m4_20
 @pytest.mark.no_db
 @pytest.mark.parametrize('case', ['C1', 'C2', 'C3', 'C4', 'C5', 'C12', 'R7'])
 async def test_chain_listed_cash(monkeypatch, case):

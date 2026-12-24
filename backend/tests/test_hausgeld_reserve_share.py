@@ -59,7 +59,6 @@ def total(rows):
     return sum((Decimal(amount) for _, amount in rows), Decimal('0.00'))
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_twelve_monthly_bookings_carry_the_whole_yearly_reserve_into_the_reserve(client_a_admin, seed_data):
     # Jahresvorschuss 12.000,00 € = Bewirtschaftung 11.000,00 € + Rücklagenzuführung 1.000,00 €, one owner: 1.000,00 € a month,
@@ -74,7 +73,6 @@ async def test_twelve_monthly_bookings_carry_the_whole_yearly_reserve_into_the_r
     assert ledger['contributions_total'] == ledger['closing_balance'] == '1000.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_several_owners_each_carry_their_own_yearly_reserve_into_the_reserve(client_a_admin, seed_data):
     # Unit 1 (MEA 600): advance 4.800,00 € = 400,00 € a month, reserve 600,00 € = 50,00 € a month, nothing to round.
@@ -92,7 +90,6 @@ async def test_several_owners_each_carry_their_own_yearly_reserve_into_the_reser
     assert ledger['contributions_total'] == ledger['planned_contributions_total'] == '1000.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_storno_takes_back_exactly_the_reserve_part_it_booked_and_the_new_booking_restores_it(client_a_admin, seed_data):
     api = client_a_admin
@@ -111,7 +108,6 @@ async def test_a_storno_takes_back_exactly_the_reserve_part_it_booked_and_the_ne
     assert ledger['contributions_total'] == '1000.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_other_amounts_than_the_instalment_keep_the_ratio_of_the_whole_year_and_a_refund_of_an_instalment_is_exact(
         client_a_admin, seed_data):
@@ -136,7 +132,6 @@ async def test_other_amounts_than_the_instalment_keep_the_ratio_of_the_whole_yea
     ]
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_co_owners_each_carry_their_own_yearly_reserve_into_the_reserve(client_a_admin, seed_data):
     # Anna and Carla own the unit 50 : 50: Hausgeld 6.000,00 € and reserve 500,00 € a year each, 500,00 € a month each, of
@@ -159,7 +154,6 @@ async def test_co_owners_each_carry_their_own_yearly_reserve_into_the_reserve(cl
     assert ledger['contributions_total'] == ledger['planned_contributions_total'] == '1000.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_unit_that_changes_owner_carries_the_instalments_of_the_plan_whoever_pays(client_a_admin, seed_data):
     # Anna owns the unit until 30 June, Bernd from 1 July; the unit's instalments are the same for both:
@@ -174,7 +168,6 @@ async def test_a_unit_that_changes_owner_carries_the_instalments_of_the_plan_who
     assert ledger['contributions_total'] == '1000.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_plan_of_three_months_carries_its_reserve_in_three_instalments(client_a_admin, seed_data):
     # July to September: advance 3.100,00 € = 1.033,34 + 1.033,33 + 1.033,33, reserve 100,00 € = 33,34 + 33,33 + 33,33.
@@ -188,7 +181,6 @@ async def test_a_plan_of_three_months_carries_its_reserve_in_three_instalments(c
     assert ledger['contributions_total'] == ledger['planned_contributions_total'] == '100.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_plan_without_reserve_carries_nothing_and_leaves_no_payment_unassigned(client_a_admin, seed_data):
     api = client_a_admin
@@ -200,7 +192,6 @@ async def test_a_plan_without_reserve_carries_nothing_and_leaves_no_payment_unas
     assert ledger['contributions_total'] == ledger['planned_contributions_total'] == '0.00'
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_a_payment_of_a_month_outside_the_plan_keeps_the_ratio_of_the_whole_year(client_a_admin, seed_data):
     # December 2024 is no instalment of the plan 2025: 1.000,00 x 1.000,00 / 12.000,00 = 83,33 (arrears paid in January).

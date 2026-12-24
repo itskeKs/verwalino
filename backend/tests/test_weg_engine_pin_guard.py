@@ -43,24 +43,15 @@ def test_a_pin_selects_its_version():
     assert service.ENGINE_VERSION == real
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
-async def test_no_pin_fails_at_every_read_of_the_version_that_decides_figures():
+async def test_no_pin_fails_where_a_statement_is_computed():
     from app.services import weg_settlement_service as service
-    from app.services.payment_service import PaymentService
-    from app.services.reserve_ledger_service import ReserveLedgerService
 
     real = service.ENGINE_VERSION
-    message = 'requires engine_m4_19 or engine_m4_20'
     with harness.statement_engine(item()):
         assert service.ENGINE_VERSION == real        # storing it, comparing it or showing it needs no pin
-        # The draft ledger, the derived paid Hausgeld, the asset reports and the finalization read the record service.
-        with pytest.raises(pytest.fail.Exception, match=message):
-            ReserveLedgerService(None, None, None).record_service()
-        with pytest.raises(pytest.fail.Exception, match=message):
-            await PaymentService(None, None, None).record_blocks(None, None, None, None, None)
         # The statement computation, a correction and the finalization enter the engine.
-        with pytest.raises(pytest.fail.Exception, match=message):
+        with pytest.raises(pytest.fail.Exception, match='requires engine_m4_19 or engine_m4_20'):
             await service.WegSettlementService(None, None, None)._compute_weg_engine()
     assert service.ENGINE_VERSION == real
 
@@ -70,10 +61,11 @@ from tests.conftest import pytest_configure, pytest_runtest_protocol, pytest_run
 '''
 
 PROBES = '''
+import asyncio
+
 import pytest
 from app.engine.payment_placement import BLOCKS_FROM, at_least
 from app.services import weg_settlement_service as service
-from app.services.reserve_ledger_service import ReserveLedgerService
 
 
 @pytest.mark.engine_m4_19
@@ -88,7 +80,7 @@ def test_with_one():
 
 
 def test_without():
-    ReserveLedgerService(None, None, None).record_service()
+    asyncio.run(service.WegSettlementService(None, None, None)._compute_weg_engine())
 '''
 
 

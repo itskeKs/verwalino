@@ -98,7 +98,6 @@ async def test_batch_and_draft_recheck_agree_with_the_live_unit_account(worker_t
         assert [(i.ist, i.open_amount) for i in draft.open_items if i.open_amount] == [(50, 50)]
 
 
-@pytest.mark.engine_m4_20
 @pytest.mark.no_db
 @pytest.mark.parametrize('amount, pinned, named, conflict', [
     ('60', '0', True, False),    # Earlier levy consumes the receipt.

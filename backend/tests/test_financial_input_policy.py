@@ -172,7 +172,6 @@ async def test_changed_amount_requires_new_declaration(client_a_admin, m3_seed):
     assert result.status_code == 422
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_plan_and_asset_omission_cannot_finalize(client_a_admin, m4_seed):
     for create_url, payload, finalize_url in [
@@ -222,7 +221,6 @@ async def test_coverage_is_append_only_tenant_scoped_and_frozen(client_a_admin, 
     assert (await attest(client_a_admin, "settlement", run_id, values)).status_code == 409
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_empty_owner_and_bank_lists_do_not_imply_coverage(client_a_admin, m4_seed):
     from tests.test_m4_weg import _create_and_finalize_plan

@@ -467,7 +467,6 @@ async def build_rows(session, scope_seed, chains, run):
     return ids, members, drafted
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('row', sorted(ROWS))
 async def test_the_year_before_is_the_statement_whose_closing_balance_the_reserve_starts_with(migrator_session, scope_seed, row):
     chains, run, expected = ROWS[row]
@@ -521,7 +520,6 @@ async def test_finalizing_answers_409_with_the_code_the_period_the_draft_and_the
         await session.execute(text('RESET ROLE'))
 
 
-@pytest.mark.engine_m4_19
 async def test_another_organizations_correction_draft_neither_refuses_nor_leaks_its_year(migrator_session, scope_seed, seed_data):
     """The query names the organization: asking as another organization about this property and this draft finds nothing."""
     from app.repositories.reserve_ledger_repo import ReserveLedgerRepository

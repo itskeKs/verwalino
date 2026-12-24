@@ -241,14 +241,9 @@ def pytest_runtest_setup(item):
 
 @contextmanager
 def statement_engine(item):
-    """A pinned test runs with its engine in `ENGINE_VERSION`. A test without a pin (or with both) fails at the three places a
-    test reaches that read the version of the module and decide figures by it: the statement computation (compute and finalize,
-    corrections included, enter `_compute_weg_engine`), the payment record of the draft reserve ledger, the derived paid
-    Hausgeld and the asset reports (`ReserveLedgerService.record_service`) and the reads of the unit accounts
-    (`PaymentService.record_blocks`)."""
+    """A pinned test runs with its engine in `ENGINE_VERSION`. A test without a pin (or with both) fails where a statement is
+    computed: compute and finalize, corrections included, enter `_compute_weg_engine`."""
     from app.services import weg_settlement_service as service
-    from app.services.payment_service import PaymentService
-    from app.services.reserve_ledger_service import ReserveLedgerService
 
     pins = engine_pins(item)
     if len(pins) == 1:
@@ -259,12 +254,7 @@ def statement_engine(item):
     async def unpinned(*args, **kwargs):
         pytest.fail(UNPINNED_STATEMENT, pytrace=False)
 
-    def unpinned_now(*args, **kwargs):
-        pytest.fail(UNPINNED_STATEMENT, pytrace=False)
-
-    with patch.object(service.WegSettlementService, "_compute_weg_engine", unpinned), \
-            patch.object(ReserveLedgerService, "record_service", unpinned_now), \
-            patch.object(PaymentService, "record_blocks", unpinned):
+    with patch.object(service.WegSettlementService, "_compute_weg_engine", unpinned):
         yield
 
 

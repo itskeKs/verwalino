@@ -385,7 +385,6 @@ async def test_visual_correction_atomic_failure_at_every_financial_stage(migrato
         assert replies[0].json()==replies[1].json()
 
 
-@pytest.mark.engine_m4_19
 async def test_visual_mapping_and_actual_financial_followup_keep_source_semantics(migrator_session,scope_seed,store,monkeypatch):
     import io
     from reportlab.pdfgen import canvas

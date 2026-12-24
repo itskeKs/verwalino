@@ -1999,7 +1999,6 @@ class TestPaymentRLS:
 # ===========================================================================
 # Test 5: API -- create / book / list / reverse + RBAC + foreign 404.
 # ===========================================================================
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["post", "patch"])
 @pytest.mark.parametrize("field, key", [

@@ -173,7 +173,6 @@ ROWS = {
 }
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.parametrize('row', sorted(ROWS))
 async def test_the_statement_a_vermoegensbericht_copies_is_the_one_whose_correction_draft_it_waits_for(migrator_session, scope_seed, row):
     chains, run, expected = ROWS[row]
@@ -234,7 +233,6 @@ async def test_without_a_statement_of_its_period_the_year_before_is_still_the_ca
         await session.execute(text('RESET ROLE'))
 
 
-@pytest.mark.engine_m4_19
 async def test_a_correction_draft_of_another_property_is_no_reason_to_refuse(migrator_session, scope_seed):
     ids, members, drafted = await build_rows(migrator_session, scope_seed, [(['finalized'], 'scope', WEG, Y25)], (REPORT, 'scope', Y25))
     session = migrator_session

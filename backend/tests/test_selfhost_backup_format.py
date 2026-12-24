@@ -159,7 +159,6 @@ async def test_scratch_harness_refuses_shared_and_unowned_database_connections(s
             scratch_databases.docker('pg_dump', '-U', 'app_migrator', '-d', database, '-Fc')
 
 
-@pytest.mark.engine_m4_19
 @pytest.mark.asyncio
 async def test_reserve_pair_survives_backup_restore_with_replica_guard(tmp_path, monkeypatch, scratch_databases):
     import httpx
