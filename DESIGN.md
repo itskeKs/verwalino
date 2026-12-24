@@ -155,7 +155,10 @@ against nearby controls, excluding the surrounding prose.
 A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
 stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
 to the first field and above an `.actions` group following a sibling. The zero-specificity
-base supplies these defaults. Keep at least 8 px between consecutive visible blocks,
+base supplies these defaults. A paragraph, button, fieldset or heading that follows a caption,
+a file field or a field grid keeps its type selector outside `:where()` so that it ties with Tailwind's
+reset (`margin: 0`) and gets the gap; a choice leaves 8 px. Flex and grid parents, including the dialog body,
+space their own children. Keep at least 8 px between consecutive visible blocks,
 including paragraphs, captions of different fields and action groups.
 In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
 Action groups wrap with 8 px gaps.
@@ -1087,7 +1090,8 @@ Hover fills the row with accent, press adds an inset line on muted, keyboard foc
 draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
 destructive inset line; a refused choice shows its message on its own line below the
 row. Main-content summaries have the same minimum height and
-interaction surfaces. The chevron mirrors the text inset and turns up on opening. Navigation
+interaction surfaces. A control that was focused with the keyboard drops its ring when a
+pointer presses it (`ui/pointer-focus.ts`): the ring stays with the keyboard. The chevron mirrors the text inset and turns up on opening. Navigation
 keeps its own disclosure icons.
 
 Number inputs keep their numeric constraints and keyboard behavior without spin

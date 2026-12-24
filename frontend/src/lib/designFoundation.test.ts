@@ -235,7 +235,11 @@ it("keeps structural defaults weak and limits important declarations", () => {
     if (file === "../index.css") for (const selector of rule.selectors) {
       if (/^:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
       const nodes = parseSelector().astSync(selector).first.nodes;
-      if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
+      // Tailwind's preflight resets the margin of these elements at (0,0,1): a rhythm rule that must reach one
+      // of them names it outside `:where()`. It still loses to every class.
+      const rhythm = rule.nodes.every(d => d.type === "decl" && d.prop === "margin-block-start")
+        && nodes.at(-1)?.type === "tag" && /^(?:p|button|fieldset|h[1-6]|ul|ol)$/.test(nodes.at(-1)!.toString().trim());
+      if (selector.includes(":has(") || (!rhythm && nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator"))))
         issues.push(selector);
     }
   });

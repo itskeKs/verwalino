@@ -47,6 +47,8 @@ const emptyMarkers = [
   /(\breturn|=>)\s*(["'`])[-–]\2/,
 ];
 const oldPaymentTypeWord = /Zahlungsart/;
+// A label that reads like a field name of the code (“Mahngebühr (Override)”) is English text in a German product.
+const englishLabelWord = /\bOverride\b/;
 
 const punctuationRules: [string, RegExp][] = [
   ["“...” instead of “…”", threeDots],
@@ -55,7 +57,7 @@ const punctuationRules: [string, RegExp][] = [
 ];
 
 function rules(path: string): [string, RegExp][] {
-  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord]];
+  const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord], ["English word “Override”", englishLabelWord]];
   if (!reservedForPunctuation.some((file) => path.endsWith(file))) found.push(...punctuationRules);
   if (!path.endsWith("/roles.ts")) found.push(["role named outside lib/roles.ts", roleWordings]);
   return found;
@@ -122,6 +124,7 @@ describe("visible German copy", () => {
     ["an arrow function that is a hyphen", "const label = () => '-';", "empty value is not “—”"],
     ["the old name of the payment type", '<label>Zahlungsart</label>', "payment type is „Zahlungstyp“"],
     ["a role named by hand", '<span>Sachbearbeiter</span>', "role named outside lib/roles.ts"],
+    ["an English word in a label", '<label>Mahngebühr (Override)</label>', "English word “Override”"],
   ])("fails for %s", (_name, line, rule) => {
     expect(violations("../pages/Sample.tsx", line)).toEqual([`src/pages/Sample.tsx:1 ${rule}`]);
   });
@@ -133,6 +136,7 @@ describe("visible German copy", () => {
     ["an em dash", '<td>{person.email ?? "—"}</td>'],
     ["an ellipsis", "<p>Lade…</p>"],
     ["a hyphen between words", "<p>Tage-Zähler</p>"],
+    ["an identifier that contains the word", "export function addReserveOverride(body: ReserveOverride) {}"],
   ])("accepts %s", (_name, line) => {
     expect(violations("../pages/Sample.tsx", line)).toEqual([]);
   });

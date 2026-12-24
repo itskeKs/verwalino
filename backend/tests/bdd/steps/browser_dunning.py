@@ -228,7 +228,7 @@ async def scope_retained(browser_world):
 @when("the manager creates the scoped notice")
 @browser_step
 async def create_scoped_notice(browser_world):
-    await field(browser_world.page, "Mahngebühr (Override)").fill("0")
+    await field(browser_world.page, "Mahngebühr (abweichend)").fill("0")
     await submit(browser_world, "Entwurf anlegen", "/api/dunning/tenant")
     await expect(button(browser_world.page, "Entwurf verwerfen")).to_be_visible()
     browser_world.world.data["notice_url"] = browser_world.page.url

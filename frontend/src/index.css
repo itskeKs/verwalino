@@ -539,9 +539,15 @@ main details:where([open]) > * + * {
 }
 :where(:not(form, fieldset, .form-grid) > * + .actions),
 :where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid) > :is(h1,h2,h3,h4,p,label,.ui-file-field) + :is(.ui-file-field:not(.grid > *), label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
-:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row) > :is(label, .ui-file-field) + :is(p,button,fieldset)),
-:where(:not(form,fieldset) > fieldset + p),
 :where(p:has(a) + .list-back-link, p:has(a) + div > .list-back-link:first-child) {
+  margin-block-start: var(--form-row-gap);
+}
+/* Tailwind's preflight resets the margin of p, headings, fieldset, button and lists at (0,0,1), so a
+   `:where()` target (0,0,0) never gets its gap. These keep the target's type outside `:where()`: they tie
+   with the reset, win by order and still lose to any class. Flex and grid parents (including the dialog body) space their own children. */
+:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row, .flex, .grid, .dialog-body) > :is(label, .ui-file-field)) + :is(p, button, fieldset),
+:where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid, .flex, .grid, .dialog-body) > :is(h1,h2,h3,h4,p,label,.ui-file-field)) + fieldset:where(.form-grid),
+:where(:not(form, fieldset, .flex, .grid, .dialog-body) > fieldset) + p {
   margin-block-start: var(--form-row-gap);
 }
 
@@ -635,10 +641,14 @@ summary:where(main details > summary) {
 }
 :where(.property-selector + label):has(> :is([type="checkbox"], [type="radio"])) { align-self: end; }
 /* Leave space around standalone rows. Grid and flex groups supply their own gaps. */
-:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
+:where(:not(.flex, .grid, .dialog-body, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
   margin-block-start: 8px;
 }
-:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > label:has(> :is([type="checkbox"], [type="radio"])) + *) {
+:where(:not(.flex, .grid, .dialog-body, form, fieldset, .form-grid, .actions) > label:has(> :is([type="checkbox"], [type="radio"])) + *) {
+  margin-block-start: 8px;
+}
+/* The reset elements of the rule above, outside `:where()` so that they beat the preflight margin. */
+:where(:not(.flex, .grid, .dialog-body, form, fieldset, .form-grid, .actions) > label:has(> :is([type="checkbox"], [type="radio"]))) + :is(p, button, fieldset, h1, h2, h3, h4, ul, ol) {
   margin-block-start: 8px;
 }
 :where(label):has(:is([type="checkbox"], [type="radio"]):enabled):hover,

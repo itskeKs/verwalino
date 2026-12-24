@@ -204,7 +204,7 @@ async def submit_without_scope(browser_world, width):
         'Mietvertrag *': data['leases'][0]['id'],
         **dates,
         'Karenzzeit (Tage)': await field(b.page, 'Karenzzeit (Tage)').input_value(),
-        'Mahngebühr (Override)': await field(b.page, 'Mahngebühr (Override)').input_value(),
+        'Mahngebühr (abweichend)': await field(b.page, 'Mahngebühr (abweichend)').input_value(),
         'Abrechnungskreis': '',
     }
     await expect(await native(field(b.page, 'Abrechnungskreis'))).to_have_value('')
@@ -289,7 +289,7 @@ async def open_fee_form(browser, width):
 
 async def submit_fee(browser, kind, fee, tmp_path):
     page = browser.page
-    await field(page, "Mahngebühr (Override)").fill(fee)
+    await field(page, "Mahngebühr (abweichend)").fill(fee)
     async with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/api/dunning/{kind}")) as pending:
         await button(page, "Entwurf anlegen").click()
     response = await pending.value
