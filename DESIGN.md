@@ -2310,7 +2310,7 @@ imports and on a design token nothing reads.
   Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
   reminder breakdowns, dispatch history, the lease table of a unit and the rent history of a lease use this layout.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
-  Legacy exceptions remain in the six `lib/design-debt/p*.json` files until their screen groups switch.
+  Legacy exceptions remain in the outstanding `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
   (German separators, original precision).
@@ -2618,8 +2618,8 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
-| File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
-| Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
+| File size | Receipts use `1,5 KB` / `1,0 MB` with one decimal place; mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `lib/invoiceDocumentFormat.ts`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
+| Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`. For cost, receipt and inbox VAT rates, `formatDecimal` preserves the stored precision (`19,00 %`). |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
@@ -2650,7 +2650,7 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   empty and is never filled with `0,00`); saving it unchanged sends the same decimal, and the
   edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
 - **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”) and the edit and correction
-  forms of a cost item (“Bruttobetrag”, “USt-Betrag”, “USt-Satz (%)”, “Umlagef. Betrag (Mieter)”), the economic plan
+  forms of a cost item (“Bruttobetrag”, “USt-Betrag”, “USt-Satz (%)”, “Umlagefähiger Betrag (Mieter)”), the economic plan
   (create form, positions, “Rücklagenzuführung (Jahr)”, the amounts of “Plan aus Vorjahres-Ist” and the monthly
   amounts of “Hausgeld buchen”), the asset report (reserve opening balance, account balances, receivables and
   payables), the WEG settlement (opening balance, paid Hausgeld, the corrections of the Rücklagenbuch: “Betrag”,
@@ -3098,7 +3098,21 @@ The resize pair follows keyboard selection of “Objekte” at 360 px and wideni
 to 1280 px. Before the correction focus fell to the page body; afterward the active “Objekte”
 navigation link receives visible focus without another keyboard or pointer action.
 
-The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
+### Costs, receipts and inbox review (#1516)
+
+The cost list, receipt list and linked receipts use `DataTable`. On phones each record stacks
+its labels, values and actions. Cost and receipt details use row headers for key-value pairs.
+The filter row and CSV download have separate action groups. Forms and review panels
+use container gaps. The shared select exposes full option text when open.
+
+The cost and receipt pages show German category names, distribution keys and apportionability.
+„Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
+A shortened SHA-256 value exposes its full text on hover or focus. Correction history,
+GoBD warnings and integrity results use `Notice`. No month picker or confirmation is
+introduced. The existing discard action stays immediate. Paged property and person choices
+keep the server's case-insensitive ordering without German collation.
+
+The following historical comparison predates stacking. The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
 confirmed gardening cost dated `2026-12-31` for `1250.00`. The mobile before image
 shows the table widening the main page; the after image retains all columns in a
 scrollable card. Desktop keeps the same columns and values.
@@ -4670,8 +4684,8 @@ The card „Extrahierte Felder“ of a proposal lists ten rows, each with its va
 in brackets, and „nicht erkannt“ in grey italics where the invoice states nothing (an unchanged wording for every row). The
 values are shown as a person reviews them against the invoice, in the formats of "Number, money, date and size formats":
 „Rechnungsdatum“ and both „Leistungszeitraum“ rows as `15.01.2026`, „Bruttobetrag“ and „USt-Betrag“ as `312,00 €`, „USt-Satz“ as
-`19 %` and „Kategorievorschlag“ as the label of the category from the cost categories the page loads for „Kostenposition
-erstellen“ (the code where the list has no such category). A stored value that a format cannot read, as an older proposal may hold,
+`19,00 %` and „Kategorievorschlag“ as the label of the category from the cost categories the page loads for „Kostenposition
+erstellen“ („Unbekannte Kostenart“ if the list has no matching category). A stored value that a format cannot read, as an older proposal may hold,
 is shown as stored, never as an invalid date or `NaN`. The last row is „IBAN des Rechnungsstellers“: the issuer's account as
 the invoice states it, grouped in blocks of four like every IBAN (`formatIban`), for the person to compare with the invoice
 before paying. Only a valid IBAN reaches the row; one the model misread, or one with a wrong check digit, reads „nicht erkannt“,
@@ -4879,7 +4893,7 @@ from „Zur Sichtung“. A single page and a structured e-invoice are processed 
 „Verbrauch der KI-Verarbeitung“) and is not listed on that card.
 
 Every proposed value is a card with its label, the value in the display formats of the invoice page (a date as TT.MM.JJJJ, an amount
-as `1.234,56 €`, the VAT rate as `19 %`, the category as the name of the cost category; a value a format cannot read as it is
+as `1.234,56 €`, the VAT rate as `19,00 %`, the category as the name of the cost category; a value a format cannot read as it is
 stored), the certainty and where it was found: „Fundstelle auf Seite N · PDF-Text“ for a page with a text layer, „· vom Lesemodell gelesen“ for a page the
 organization's reading model read, „Fundstelle im XML · Strukturiertes Feld“ for a structured e-invoice (with its XML path), and
 „· Texterkennung (frühere Version)“ for a result of an earlier release; below it the passage as a quotation. A model names the page
