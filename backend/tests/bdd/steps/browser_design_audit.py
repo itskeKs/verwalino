@@ -136,6 +136,11 @@ AUDIT = r"""names => {
         if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
+      // The actions of a header row fill the row below 900 px, as the cards do (index.css `.header-row > .actions`).
+      if (mobile) for (const e of all('.header-row > .actions')) {
+        const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
+        if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
+      }
     },
     fits() {
       for (const e of buttons) if (e.scrollWidth > e.clientWidth+1 || e.scrollHeight > e.clientHeight+1)
