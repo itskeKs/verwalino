@@ -3102,15 +3102,27 @@ navigation link receives visible focus without another keyboard or pointer actio
 
 The cost list, receipt list and linked receipts use `DataTable`. On phones each record stacks
 its labels, values and actions. Cost and receipt details use row headers for key-value pairs.
-The filter row and CSV download have separate action groups. Forms and review panels
-use container gaps. The shared select exposes full option text when open.
+The filter row and CSV download have separate action groups. The shared select exposes full
+option text when open.
+
+Each container of these pages owns the distance between its children through its gap (6, 8, 16
+or 24 px). In `IntakeJourney.css` no direct child of a page root, card, form, fieldset or action
+group inside `.p3-page` or `.intake-journey` carries a block margin, so the `* + .actions` rule
+and the heading and paragraph defaults cannot add to the gap; the page root counts as a
+container. A `legend` is no grid item of its fieldset and keeps its 8 px bottom margin. A heading
+beside an action (`.actions.justify-between`) grows to the free width, so the gap between them is
+the container's 8 px and not the free space. The failed item of an inbox batch stacks its inputs
+at 16 px and puts every button (download, upload, retry) in one `.actions` row.
 
 The cost and receipt pages show German category names, distribution keys and apportionability.
 „Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
-A shortened SHA-256 value exposes its full text on hover or focus. Correction history,
-GoBD warnings and integrity results use `Notice`. No month picker or confirmation is
-introduced. The existing discard action stays immediate. Paged property and person choices
-keep the server's case-insensitive ordering without German collation.
+A shortened SHA-256 value is a focusable group named by the full value and shows that
+text on hover or focus. A cost without linked receipts reads „Keine Belege vorhanden.“ like the
+receipt list. A failed reload of a cost keeps the loaded cost and shows the error as a `Notice`
+with „Erneut laden“. Correction history, GoBD warnings and integrity results use `Notice`.
+No month picker or confirmation is introduced. The existing discard action stays immediate.
+Paged property and person choices keep the server's case-insensitive ordering without German
+collation.
 
 The following historical comparison predates stacking. The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
 confirmed gardening cost dated `2026-12-31` for `1250.00`. The mobile before image
