@@ -89,17 +89,32 @@ it("pins a sticky notice to the top edge and leaves the others in the flow", () 
   expect(screen.getByRole("status")).not.toHaveAttribute("data-sticky");
 });
 
-it("lets a sticky notice be closed by its button and by the next edit of a field outside it", () => {
+const nextTask = () => new Promise(resolve => setTimeout(resolve));
+
+it("lets a sticky notice be closed by its button and by the next edit of a field outside it", async () => {
   const close = vi.fn();
   render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
   fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
   expect(close).toHaveBeenCalledTimes(1);
   fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
-  expect(close).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
   fireEvent.change(screen.getByLabelText("Feld"), { target: { value: "y" } });
-  expect(close).toHaveBeenCalledTimes(3);
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(3));
   fireEvent.click(screen.getByLabelText("Feld"));
+  await nextTask();
   expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("closes a sticky notice only after the edit has been handled, so a controlled field keeps its keystroke", async () => {
+  const close = vi.fn();
+  const seen: number[] = [];
+  render(<><input aria-label="Feld" /><Notice tone="success" sticky onClose={close}>Gespeichert.</Notice></>);
+  screen.getByLabelText("Feld").addEventListener("input", () => seen.push(close.mock.calls.length));
+  fireEvent.input(screen.getByLabelText("Feld"), { target: { value: "x" } });
+  await Promise.resolve(); // a native input event runs the microtasks between its listeners (the field's own handler is one)
+  expect(seen).toEqual([0]);
+  expect(close).not.toHaveBeenCalled();
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
 });
 
 it("hands the focus to the page heading when the close button of a notice takes it along", async () => {

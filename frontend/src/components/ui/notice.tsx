@@ -24,12 +24,17 @@ export function Notice({ tone, sticky, onClose, children }: Props) {
   const close = useEffectEvent(() => onClose?.());
   useEffect(() => {
     if (!sticky) return;
+    let pending: ReturnType<typeof setTimeout> | undefined;
     function edited(event: Event) {
-      if (!(event.target instanceof Node && notice.current?.contains(event.target))) close();
+      if (event.target instanceof Node && notice.current?.contains(event.target)) return;
+      // Not within the event: a native input event runs the microtasks between its listeners, so the re-render that closing
+      // starts would put the controlled field back to its old value before its own onChange saw the keystroke.
+      pending ??= setTimeout(() => { pending = undefined; close(); });
     }
     document.addEventListener("input", edited, true);
     document.addEventListener("change", edited, true);
     return () => {
+      clearTimeout(pending);
       document.removeEventListener("input", edited, true);
       document.removeEventListener("change", edited, true);
     };

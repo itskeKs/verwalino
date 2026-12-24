@@ -2408,7 +2408,8 @@ imports and on a design token nothing reads.
   | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Notices.** A square `Notice` has a 4 px leading bar and an icon beside the message.
   A save confirmation (`sticky`) has a „Schließen“ icon button on its right (44 × 44 px, `.notice-close`) and
-  clears with the next edit outside it. A `SearchChoice` with nothing to offer (no search text, no choice)
+  clears with the next edit outside it, one task after the edit's own handlers ran, so a controlled field keeps the keystroke
+  that closed it. A `SearchChoice` with nothing to offer (no search text, no choice)
   says why in an info `Notice` (`none`): „Bereich für neuen Upload“ on a mandate names the missing Bereich, the
   page where it is created („Teamrechte“, „Bereich anlegen“) and the right „Vorbereiten“ (#1514).
   Information and warnings use `note`, success uses `status`, errors use `alert`.
