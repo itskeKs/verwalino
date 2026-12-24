@@ -129,7 +129,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
       {showStatusReason && <Outcome status={view.status.status} code={view.status.error_code} />}
       <IntakeModelUsage logicalId={document.id} state={`${view.status.status}:${view.status.attempt_number}`} />
       {!view.revisions.length && <p>Es liegt noch kein Extraktionsergebnis vor.</p>}
-      {view.status.can_retry && <fieldset disabled={busy || parentBusy || sending} className="card min-w-0 space-y-2">
+      {view.status.can_retry && <fieldset disabled={busy || parentBusy || sending} className="card min-w-0">
         <label htmlFor="extraction-retry-reason">Grund für die erneute Auswertung</label>
         <input id="extraction-retry-reason" className={inputClass} maxLength={1000} value={reason} disabled={submitted} onChange={event => setReason(event.target.value)} />
         <button className="btn" disabled={!reason.trim()} onClick={() => void retry()}>{submitted ? 'Denselben Auftrag wiederholen' : 'Auswertung erneut anfordern'}</button>

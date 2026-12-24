@@ -210,7 +210,7 @@ export function ReportsPage() {
     {lookupError && <div role="alert">{lookupError} <button type="button" onClick={() => {
       setLookupError(null); setLookupLoading(true); setLookupAttempt(attempt => attempt + 1);
     }}>Objekte erneut laden</button></div>}
-    <form noValidate onSubmit={event => { event.preventDefault(); void showReport(); }} className="mb-6 space-y-4">
+    <form noValidate onSubmit={event => { event.preventDefault(); void showReport(); }} className="mb-6">
       <div className="select-caption-row"><label htmlFor="report-property">Objekt *</label>
         <Select id="report-property" required value={propertyId} disabled={lookupLoading} onChange={event => {
           invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);

@@ -132,7 +132,9 @@ it.each(rhythmCases)("spaces %s by at least 8px", (_name, markup) => {
   postcss.parse(indexCss).walkRules(rule => {
     order++;
     rule.walkDecls("margin-block-start", declaration => {
-      const margin = declaration.value === "var(--form-row-gap)" ? 16 : parseFloat(declaration.value);
+      // Every case below sits in a plain block parent, where `--block-flow` is 1.
+      const scaled = /^calc\(var\(--block-flow, 1\) \* (.+)\)$/.exec(declaration.value)?.[1] ?? declaration.value;
+      const margin = scaled === "var(--form-row-gap)" ? 16 : parseFloat(scaled);
       for (const selector of topLevelSelectors(rule.selector)) rules.push({ selector, margin, order });
     });
   });

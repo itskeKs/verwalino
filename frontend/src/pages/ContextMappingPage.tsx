@@ -53,7 +53,7 @@ function MappingDetail({ versionId }: { versionId: string }) {
       <p><a className="underline" href={`/objekte/${view.current.property_id}`}>Objekt öffnen</a> · <a className="underline" href={`/berechtigungen/teamrechte/${view.current.scope_id}`}>Abrechnungskreis öffnen</a></p>
       {view.current.state === 'active' && !view.master_current && <p>Die aktuellen Stammdaten unterstützen die Wiederverwendung nicht mehr.</p>}
       {view.can_prepare && (view.current.state === 'active' || submitted) && <>
-        <fieldset className="space-y-3" disabled={blocked || submitted}>
+        <fieldset disabled={blocked || submitted}>
           <label>Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
           <label className="flex items-start gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
         </fieldset>

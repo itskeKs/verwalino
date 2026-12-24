@@ -60,7 +60,7 @@ export function VisualDisclosurePanel({ artifact, canPublish, canRead, parentGen
     <p>Geben Sie nur diese erzeugte Datei frei. Prüfen Sie auch sichtbare Namen, Adressen und Beträge auf sämtlichen Seiten für den gewählten Empfängerkreis. Die Freigabe bestätigt keine Kosten.</p>
     <Link className="underline" to="/seitenauszuege">Freigegebene Auszüge und eigene ausgehende Freigaben</Link>
     {canRead ? <>
-      <fieldset disabled={sending || !!pending || withdrawPending || !canPublish} className="space-y-3">
+      <fieldset disabled={sending || !!pending || withdrawPending || !canPublish}>
         <SearchChoice endpoint="/api/accounting-scopes/page?capability=approve" value={scope} onChange={value => { setScope(value); setError(null); setReason(''); setAck(false); setOpened(false); }} label="Zielbereich der Freigabe" display={item => `${item.label} · ${item.scope_type}`} />
         {scope && <p className="break-words">{scope.label} · {scope.scope_type}</p>}
         {scope && target && <a className="underline" href={visualExtractApi.content(artifact.id)} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>Genau diesen Auszug für den Zielbereich öffnen</a>}

@@ -96,7 +96,7 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
     {preview?.successor_id && <>
       <p>Festgeschriebener Nachfolger für {preview.plan_year} · {formatDate(preview.period_start)} bis {formatDate(preview.period_end)}</p>
       <a className="link" href={`/wirtschaftsplaene/${preview.successor_id}`} target="_blank" rel="noreferrer">Nachfolger prüfen</a>
-      <fieldset disabled={disabled || busy || !!pending} className="min-w-0 space-y-3">
+      <fieldset disabled={disabled || busy || !!pending} className="min-w-0">
         <legend>Nachfolger übernehmen</legend>
         <p>Die bisherige Entwurfsberechnung wird zurückgesetzt. Prüfen Sie anschließend Zahlungen und Datengrundlage und berechnen Sie erneut.</p>
         <label className="block">Grundlage der Auswahl<textarea className="block w-full" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>

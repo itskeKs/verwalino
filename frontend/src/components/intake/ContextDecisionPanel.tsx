@@ -101,7 +101,7 @@ export function ContextDecisionPanel({ logicalId, proposalId, reviewId, ready, p
         {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die neue Grundlage. Beim Übernehmen werden die bisherigen Eingaben geleert.</p>
           <button className="btn" disabled={blocked || !canReview} onClick={() => { if (preview?.invoice_review_id) { setDraft(fresh(preview, view.history)); setConflict(false); setError(null); } }}>Neue Kontextgrundlage übernehmen</button></div>}
         <h3>Zu vergleichende Objekt- und Kreisangaben</h3><Snapshot value={draft.preview.snapshot} />
-        <fieldset disabled={blocked || submitted || !canReview} className="space-y-3 min-w-0">
+        <fieldset disabled={blocked || submitted || !canReview} className="min-w-0">
           <label className="block" htmlFor="context-locator">{draft.preview.page_start === null ? 'Angegebener XML-Pfad' : 'Seite der Objektangabe'}</label>
           <input id="context-locator" className={inputClass} maxLength={draft.preview.page_start === null ? 500 : 3} value={draft.locator} onChange={event => edit('locator', event.target.value)} />
           {draft.preview.page_start === null ? <p>Der Pfad ist Ihre Fundstellenangabe; er wird nicht automatisch gegen das XML geprüft.</p> : <p>Ausgewählter Beleg: Seiten {draft.preview.page_start}–{draft.preview.page_end}.</p>}

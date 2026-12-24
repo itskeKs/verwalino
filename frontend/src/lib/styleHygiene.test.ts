@@ -170,6 +170,14 @@ const focusExceptions: Record<string, { reason: string; declarations: Record<str
     reason: 'Draw the real file input focus on its visible button.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },
   },
+  '../components/ui/file-field.css | .ui-file-input[data-pointer]:focus-visible + .btn': {
+    reason: 'A mouse press marks the input (ui/pointer-focus.ts); the ring returns with the next key press.',
+    declarations: { outline: 'none' },
+  },
+  '../index.css | summary[data-pointer]:focus-visible': {
+    reason: 'A mouse press marks the summary (ui/pointer-focus.ts); the ring returns with the next key press.',
+    declarations: { outline: 'none' },
+  },
   '../index.css | :where(label):has(:is([type="checkbox"], [type="radio"]):focus-visible),\n:where(main details > summary):focus-visible': {
     reason: 'Show focus inside the entire choice or disclosure row.',
     declarations: { outline: '3px solid currentColor', 'outline-offset': '-3px' },

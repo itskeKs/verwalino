@@ -110,7 +110,7 @@ export function DunningSettingsForm({ editable }: { editable: boolean }) {
             </label>
           </fieldset>
           <p className="muted">Die Mahngebühren gelten nur für Mieter. Mahnungen an Eigentümer berechnen die Gebühr, die die Eigentümer der WEG beschlossen haben und die am Objekt hinterlegt ist, sonst keine Gebühr. Die Einstellungen gelten für neue Einzelmahnungen und Mahnläufe. Die Voreinstellung für Stufe 1 beträgt {"0,00\u00a0€"}.</p>
-          {editable && <button className="btn btn--primary mt-2" disabled={saving}>Mahneinstellungen speichern</button>}
+          {editable && <button className="btn btn--primary" disabled={saving}>Mahneinstellungen speichern</button>}
         </form>
       )}
       {error && <p role="alert">{error}</p>}

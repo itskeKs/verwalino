@@ -25,6 +25,8 @@
 .ui-file-input:enabled:hover + .btn { background: hsl(var(--accent)); }
 .ui-file-input:enabled:active + .btn { background: hsl(var(--muted)); box-shadow: inset 0 0 0 1px currentColor; }
 .ui-file-input:focus-visible + .btn { outline: 3px solid currentColor; outline-offset: -3px; }
+/* A mouse press marks the input (ui/pointer-focus.ts); the next key press clears the mark and the ring returns. */
+.ui-file-input[data-pointer]:focus-visible + .btn { outline: none; }
 .ui-file-input:disabled + .btn {
   color: hsl(var(--muted-foreground));
   border-color: hsl(var(--ui-input));

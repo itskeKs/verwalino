@@ -67,7 +67,7 @@ export function VisualExtractPanel({ documents, partitionId, memberIds, canRead,
   return <section className="space-y-3 border-t pt-4" aria-label="Private Seitenauszüge">
     <h3>Privaten Seitenauszug vorbereiten</h3>
     <p>Der Auszug enthält sichtbare Seiten als Bilder. Suchtext, eingebettete Rechnungsdaten und elektronische Signaturen werden nicht übernommen. Der erzeugte Auszug bleibt zunächst privat. Eine Freigabe für einen Zielbereich erfordert eine separate Sichtprüfung.</p>
-    <fieldset disabled={blocked || !!pending || !canRead || accessDenied} className="space-y-3">
+    <fieldset disabled={blocked || !!pending || !canRead || accessDenied}>
       <div className="select-caption-stack"><label htmlFor={selectionId}>Beleg für den Auszug</label>
         <Select id={selectionId} className="w-full select-tight" value={logical} onChange={event => {
           setLogical(event.target.value); setReason(''); setSaved(null); setDisclosure(null); setError(null); setItems([]); setCursor(null); setNext(null);

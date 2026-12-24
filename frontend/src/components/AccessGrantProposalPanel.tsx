@@ -106,7 +106,7 @@ export function AccessGrantProposalPanel({snapshotId,digest,items,complete,revie
     </> : loaded && <>
       {(!complete || !reviewed) && <p>Alle Einträge laden und den Prüfstand als geprüft vermerken, bevor Änderungen vorgeschlagen werden.</p>}
       <form onSubmit={event => event.preventDefault()}>
-      <fieldset disabled={busy || !complete || !reviewed} className="space-y-3">
+      <fieldset disabled={busy || !complete || !reviewed}>
         <label className="select-caption-stack">Datenbereich<Select className="w-full select-tight" value={selected} onChange={e=>{setSelected(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{entries.map(item=>{const t=target(item)!;return <option key={item.id} value={item.id}>{labels[t.kind]} · {item.resource_id}</option>;})}</Select></label>
         <label className="select-caption-stack">Teammitglied<Select className="w-full select-tight" value={member} onChange={e=>{setMember(e.target.value);setCaps(["read"]);}}><option value="">Bitte auswählen</option>{members.map(item=><option key={item.id} value={item.resource_id}>{item.resource_id} · {String(item.references.role ?? "Ohne Rolle")}{item.references.active ? "" : " · inaktiv"}</option>)}</Select></label>
         <label className="select-caption-stack">Änderung<Select className="w-full select-tight" value={action} onChange={e=>setAction(e.target.value)}><option value="set">Freigabe erteilen oder ersetzen</option><option value="revoke">Freigabe widerrufen</option></Select></label>

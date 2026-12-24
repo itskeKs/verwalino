@@ -67,7 +67,7 @@ function ItemActions({ item, batchId, refresh, disabled }: { item: IntakeItem; b
       : 'Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Prüfauftrag.'); }
     finally { setBusy(false); }
   }
-  return <fieldset disabled={disabled} className="min-w-0 space-y-2">
+  return <fieldset disabled={disabled} className="min-w-0">
     {!disabled && item.can_export && item.original_id && <a className="btn" href={intakeApi.content(item.original_id)}>Original herunterladen</a>}
     {item.can_upload && <div className="space-y-2">
       <label className="intake-filename">Fehlende Datei erneut auswählen: {item.filename}<FileField aria-label={`Fehlende Datei erneut auswählen: ${item.filename}`} disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>

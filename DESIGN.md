@@ -157,8 +157,17 @@ stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a he
 to the first field and above an `.actions` group following a sibling. The zero-specificity
 base supplies these defaults. A paragraph, button, fieldset or heading that follows a caption,
 a file field or a field grid keeps its type selector outside `:where()` so that it ties with Tailwind's
-reset (`margin: 0`) and gets the gap; a choice leaves 8 px. Flex and grid parents, including the dialog body,
-space their own children. Keep at least 8 px between consecutive visible blocks,
+reset (`margin: 0`) and gets the gap; a choice leaves 8 px.
+
+A container spaces its children in one way. A flex or grid container (a form, a fieldset, the dialog body,
+a field grid, an action row, every class that sets `display: flex` or `grid`, and the Tailwind or inline
+`flex` and `grid`) uses `gap`; a margin on its children would add to the gap. Margin rhythm exists only in
+plain block flow, through `--block-flow` (a registered number that does not inherit): it is 1 on the child of every
+parent the gate in `index.css` does not list and 0 on the child of a listed one, and each rhythm margin is
+`calc(var(--block-flow, 1) * gap)`. A new flex or grid rule is added to the list; `blockFlow.test.ts` fails
+until it is. In a form or fieldset no `space-x/y-*` and no margin utility or inline margin sits on the element or
+on its direct children: the grid gap alone is the distance between two fields, so the distance equals the form's
+gap. Keep at least 8 px between consecutive visible blocks,
 including paragraphs, captions of different fields and action groups.
 In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
 Action groups wrap with 8 px gaps.
@@ -1090,8 +1099,10 @@ Hover fills the row with accent, press adds an inset line on muted, keyboard foc
 draws a 3 px inset outline, disabled rows use muted ink and refused rows use a
 destructive inset line; a refused choice shows its message on its own line below the
 row. Main-content summaries have the same minimum height and
-interaction surfaces. A control that was focused with the keyboard drops its ring when a
-pointer presses it (`ui/pointer-focus.ts`): the ring stays with the keyboard. The chevron mirrors the text inset and turns up on opening. Navigation
+interaction surfaces. A summary or file button that was focused with the keyboard keeps
+`:focus-visible` when the mouse presses it; the press marks it with `data-pointer` (`ui/pointer-focus.ts`) and
+the stylesheet leaves the ring out until the next key press: the ring stays with the keyboard. The handler only sets and clears that
+attribute and never moves focus, so a select, a suggestion list or a date field inside a label keeps its own focus. The chevron mirrors the text inset and turns up on opening. Navigation
 keeps its own disclosure icons.
 
 Number inputs keep their numeric constraints and keyboard behavior without spin

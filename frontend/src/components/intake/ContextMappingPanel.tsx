@@ -66,7 +66,7 @@ export function ContextMappingPanel({ allocationId, parentGeneration, parentBusy
       {stale && !submitted && <p>Grundlage geändert. Wählen Sie eine aktuelle Kennung erneut aus.</p>}
       <p className="break-words">Ausgewählt: {draft.option.value}</p>
       {draft.option.kind === 'meter_number' && <p>Eine Zählernummer belegt keine frühere Installation oder Zuständigkeit für das gesamte Objekt.</p>}
-      <fieldset className="min-w-0 space-y-3" disabled={blocked || submitted || stale || !view?.can_activate}>
+      <fieldset className="min-w-0" disabled={blocked || submitted || stale || !view?.can_activate}>
         <label className="block">Leistungszeitraum gültig ab<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value, consent: false })} /></label>
         <label className="block">Leistungszeitraum gültig bis<DateField className="block w-full max-w-full rounded-md border border-input bg-background px-3 py-2" value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value, consent: false })} /></label>
         <label className="block">Begründung der wiederverwendbaren Zuordnung<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value, consent: false })} /></label>

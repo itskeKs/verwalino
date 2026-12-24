@@ -86,7 +86,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
             scope: { id: candidate.scope_id, label: candidate.scope_label, scope_type: candidate.scope_type },
             mappingNote: candidate.mappings?.[0] ? `Gespeicherter Hinweis ${candidate.mappings[0].id}, gültig ${candidate.mappings[0].valid_from} bis ${candidate.mappings[0].valid_to}; erneut manuell prüfen.` : undefined,
             reason: draft.reason || `Belegangabe auf Seite ${candidate.evidence[0].page_number}: ${candidate.evidence[0].quotation}`.slice(0, 1000) }); }} />
-        <fieldset disabled={blocked || submitted || !ready} className="space-y-3 min-w-0">
+        <fieldset disabled={blocked || submitted || !ready} className="min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
             value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${scope.scope_type}`} />
           {draft.scope && <p className="break-words">{draft.scope.label} · {draft.scope.scope_type}</p>}

@@ -161,7 +161,7 @@ export function LettersPage() {
           <label style={{ gridColumn: "1 / -1" }}>Brieftext *<textarea required rows={10} value={editor.form.body} onChange={event => setEditor({ ...editor, form: { ...editor.form, body: event.target.value } })} /></label>
         </fieldset>
         {saveError && <p className="error-text" role="alert">{saveError}</p>}
-        <div className="actions" style={{ marginTop: "1rem" }}>
+        <div className="actions">
           <button className="btn btn--primary" disabled={!!busy || !editor.form.name.trim() || !editor.form.subject.trim() || !editor.form.body.trim()} type="submit">{busy === "save" ? "Speichert…" : "Vorlage speichern"}</button>
           <button className="btn" type="button" disabled={!!busy} onClick={() => { if (!lock.current) { setEditor(null); setSaveError(null); } }}>Abbrechen</button>
         </div>

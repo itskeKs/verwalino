@@ -126,7 +126,7 @@ export function DatevExport({ properties }: { properties: Property[] }) {
     <p>Vollständiger aktueller Bestand im Zeitraum, kein Delta: Ein erneuter Import kann Doppelbuchungen verursachen. Eine heruntergeladene Datei ist kein Importerfolg in DATEV.</p>
     <p>Nur geprüfte Bruttobuchungen ohne Umsatzsteueraufteilung und ohne BU-Schlüssel. Keine automatische Umsatzsteuerunterstützung oder steuerliche Kontenempfehlung.</p>
     <p>Rechnungen gegen Verrechnungskonten, Bankbewegungen gegen Konten je Zahlungstyp zuordnen. Die expliziten Zuordnungen müssen doppelte Aufwendungen verhindern; Kosten nicht nochmals über die Bank als Aufwand buchen.</p>
-    <form noValidate className="space-y-4" onSubmit={event => { event.preventDefault(); void showPreview(); }}>
+    <form noValidate onSubmit={event => { event.preventDefault(); void showPreview(); }}>
       <div className="select-caption-row"><label htmlFor="datev-property">DATEV-Objekt *</label><Select id="datev-property" required value={propertyId} onChange={event => {
         invalidate(true); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
       }}><option value="">Bitte wählen</option>{properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select></div>
@@ -144,7 +144,7 @@ export function DatevExport({ properties }: { properties: Property[] }) {
       <div className="select-caption-row"><label htmlFor="datev-client">Mandantennummer *</label><input id="datev-client" inputMode="numeric" required value={client} onChange={event => { invalidate(); setClient(event.target.value); }} /></div>
       <div className="select-caption-row"><label htmlFor="datev-length">Sachkontenlänge *</label><input id="datev-length" type="number" min="4" max="8" step="1" required value={accountLength} onChange={event => { invalidate(); setAccountLength(event.target.value); setReviewed(false); }} /></div>
       <p>Alle Konten ausdrücklich mit der gewählten Sachkontenlänge (4–8 Stellen) konfigurieren. Es gibt keine vorbelegten Konten; beim Wechsel des Kontenrahmens werden Zuordnungen und Bestätigung gelöscht.</p>
-      {sources && <fieldset className="space-y-4"><legend>Kontenzuordnungen für die geladenen Quellen</legend>
+      {sources && <fieldset><legend>Kontenzuordnungen für die geladenen Quellen</legend>
         <p>Zahlungen: {formatMoney(centsFromDecimal(sources.payment_total))} · Kosten: {formatMoney(centsFromDecimal(sources.cost_total))}</p>
         {sources.banks.map(bank => <div key={bank.id}><label htmlFor={`datev-bank-${bank.id}`}>Bankkonto {bank.label} *</label><input id={`datev-bank-${bank.id}`} required inputMode="numeric" value={banks[bank.id] ?? ""} onChange={event => {
           invalidate(); setReviewed(false); setBanks({ ...banks, [bank.id]: event.target.value });

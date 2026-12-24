@@ -105,7 +105,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     {error && <p role="alert" className="error-text">{error}</p>}
     {account && <>
       <p>Bankkonto: {account.bank.label} · IBAN {account.bank.iban ? formatIban(account.bank.iban) : "fehlt – bestehendes Bankkonto separat bearbeiten"} · BIC {account.bank.bic || "nicht hinterlegt"}. Die Bank-IBAN wird hier nicht bearbeitet.</p>
-      <fieldset disabled={!!busy} className="space-y-4" key={revision} onChange={invalidate}>
+      <fieldset disabled={!!busy} key={revision} onChange={invalidate}>
         {canWrite ? <CreditorForm creditor={account.creditor} onSave={value => mutate(() => saveSepaCreditor(bankId, value))} /> : <p>Gläubiger: {account.creditor ? `${account.creditor.name} · ${account.creditor.creditor_id} · ${account.creditor.country} · ${account.creditor.town} · Bankvereinbarung ${account.creditor.bank_authorized ? "bestätigt" : "nicht bestätigt"}` : "Noch nicht konfiguriert"}. Nur Schreibberechtigte dürfen Gläubiger und Mandate konfigurieren.</p>}
         <h3>Registrierte Mandate</h3>
         <p>Eine Checkbox erzeugt kein unterschriebenes Mandat und ersetzt keine rechtliche Prüfung. Das vollständige unterschriebene Original muss beim Gläubiger aufbewahrt werden; die externe Aufbewahrungsreferenz dient nur dem Wiederauffinden. Identitätsdaten können nicht überschrieben werden: bei Änderungen widerrufen und mit neuer Referenz registrieren.</p>
@@ -129,7 +129,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
 function CreditorForm({ creditor, onSave }: { creditor: SepaCreditor | null; onSave: (value: SepaCreditor & { bank_authorized: true }) => void }) {
   const [value, setValue] = useState<SepaCreditor>(creditor ?? { creditor_id: "", name: "", country: "", town: "", bank_authorized: false });
   const valid = !!value.creditor_id.trim() && !!value.name.trim() && countryValid(value.country) && !!value.town.trim() && value.bank_authorized;
-  return <form noValidate className="space-y-4" onSubmit={event => { event.preventDefault(); if (valid) onSave({ ...value, bank_authorized: true }); }}>
+  return <form noValidate onSubmit={event => { event.preventDefault(); if (valid) onSave({ ...value, bank_authorized: true }); }}>
     <h3>Gläubiger und Bankvereinbarung</h3>
     {([ ["creditor_id", "Gläubiger-ID *"], ["name", "Gläubigername *"], ["country", "Gläubiger-Land (ISO) *"], ["town", "Gläubigerort *"] ] as const).map(([key, label]) => <div key={key}><label htmlFor={`sepa-creditor-${key}`}>{label}</label><input id={`sepa-creditor-${key}`} value={value[key]} maxLength={key === "country" ? 2 : undefined} onChange={event => setValue({ ...value, [key]: event.target.value, bank_authorized: false })} /></div>)}
     <label><input type="checkbox" checked={value.bank_authorized} onChange={event => setValue({ ...value, bank_authorized: event.target.checked })} /> Gläubigerangaben und bestehende Lastschriftvereinbarung mit der Bank sind geprüft.</label>
@@ -146,7 +146,7 @@ function MandateForm({ tenants, onSave }: { tenants: SepaAccount["tenants"]; onS
   const tenant = tenants.find(item => item.tenant_profile_id === tenantId);
   const valid = !!tenant?.iban && normalizedIban(iban) === normalizedIban(tenant.iban) && !!reference.trim() && reference.length <= 35 && validDate(signedOn) && !!sequence && countryValid(country) && !!original.trim() && confirmed
     && (sequence === "FRST" ? !lastUsed : validDate(lastUsed) && lastUsed >= signedOn);
-  return <form noValidate className="space-y-4" onSubmit={event => {
+  return <form noValidate onSubmit={event => {
     event.preventDefault(); if (!valid || !sequence) return;
     onSave({ tenant_profile_id: tenantId, reference, signed_on: signedOn, sequence_type: sequence, last_used_on: lastUsed || null, debtor_country: country, ...(bic.trim() ? { debtor_bic: bic.trim() } : {}), confirmed_iban: normalizedIban(iban), original_reference: original, mandate_confirmed: true });
   }}>
@@ -195,7 +195,7 @@ function ExportForm({ bankId, scopeId, configured, busy, onChange, onPreview }: 
   const validPeriod = /^(?:[1-9]|1[0-4])$/.test(days) && (days === "14" || shorter);
   const validTiming = validDate(noticeOn) && validDate(collection) && new Date(`${noticeOn}T00:00:00Z`).getTime() + Number(days) * 86400000 <= new Date(`${collection}T00:00:00Z`).getTime();
   const valid = configured && /^[1-9]\d{3}$/.test(year) && /^(?:[1-9]|1[0-2])$/.test(month) && !!messageId.trim() && messageId.length <= 35 && validPeriod && validTiming && noticeConfirmed && bankConfirmed;
-  return <form noValidate className="space-y-4" onChange={onChange} onSubmit={event => {
+  return <form noValidate onChange={onChange} onSubmit={event => {
     event.preventDefault(); if (!valid || busy) return;
     onPreview({ bank_account_id: bankId, accounting_scope_id: scopeId, year: Number(year), month: Number(month), collection_date: collection, message_id: messageId, pre_notification_on: noticeOn, notice_period_days: Number(days), shorter_period_agreed: shorter, pre_notification_confirmed: true, bank_profile_confirmed: true });
   }}>

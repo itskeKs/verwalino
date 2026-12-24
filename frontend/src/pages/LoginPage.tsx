@@ -97,7 +97,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       <PublicAuthLayout title={useRecovery ? "Wiederherstellungscode eingeben" : "Code aus der Authenticator-App"} description={`Für ${email} ist ein zweiter Faktor eingerichtet.`}>
         <form onSubmit={handleSecondFactor} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
           {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
-          <fieldset disabled={loading} className="min-w-0 space-y-5">
+          <fieldset disabled={loading} className="min-w-0">
             {!useRecovery ? (
               <div className="public-auth-field">
                 <Label htmlFor="login-second-factor-code">6-stelliger Code</Label>
@@ -132,7 +132,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
       {sessionEnded && <p role="status" className="public-auth-message public-auth-message--status">Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</p>}
       <form onSubmit={handleSubmit} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
         {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
-        <fieldset disabled={loading} className="min-w-0 space-y-5">
+        <fieldset disabled={loading} className="min-w-0">
           <div className="public-auth-field">
             <Label htmlFor="login-email">E-Mail</Label>
             <Input id="login-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" autoFocus />

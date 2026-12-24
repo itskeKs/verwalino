@@ -134,7 +134,7 @@ export function SourcePartitionPanel({ refId, documents, parentBusy, parentGener
       {state.can_review && draft && <>
         {stale && !submitted && <div className="space-y-2"><p>Für eine neue Prüfung übernehmen Sie zuerst den aktuellen Stand. Dabei werden die Eingaben in diesem Formular zurückgesetzt.</p>
           <button className="btn" disabled={blocked} onClick={() => { updateDraft(draftFrom(state)); setConflict(false); setError(null); setSaved(null); }}>Neueste Aufteilung übernehmen</button></div>}
-        <fieldset disabled={blocked || submitted} className="min-w-0 space-y-3">
+        <fieldset disabled={blocked || submitted} className="min-w-0">
           <legend className="font-semibold">Belege für die Aufteilung auswählen</legend>
           <div className="max-h-64 overflow-auto space-y-2">{documents.map((item, index) => <label key={item.id} className="flex items-start gap-2">
             <input type="checkbox" aria-label={`${range(item)} in Aufteilung aufnehmen`} checked={draft.selected.includes(item.id)} onChange={event => {
@@ -201,7 +201,7 @@ function RangeCreator({ refId, documents, pages, disabled, onDenied, onCreated, 
   }
   return <details className="space-y-3"><summary className="cursor-pointer">Weiteren Seitenbereich anlegen</summary>
     <p>Seiten beziehen sich auf ihre Reihenfolge im Original. Ein neuer Bereich bleibt ein ungeprüfter Vorschlag; ausgewertet wird er erst, wenn Sie eine Aufteilung mit ihm gespeichert haben.</p>
-    <fieldset disabled={disabled || busy || submitted} className="space-y-3">
+    <fieldset disabled={disabled || busy || submitted}>
       <div className="grid min-w-0 grid-cols-2 gap-3"><label>Erste Seite<input className={inputClass} type="number" min={1} max={pages} value={start} onChange={event => setStart(event.target.value)} /></label>
         <label>Letzte Seite<input className={inputClass} type="number" min={1} max={pages} value={end} onChange={event => setEnd(event.target.value)} /></label></div>
       <label className="block">Grund für den Seitenbereich<input className={inputClass} maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>

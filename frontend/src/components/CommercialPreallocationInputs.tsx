@@ -33,7 +33,7 @@ export function CommercialPreallocationInputs({ options, rules, onChange, disabl
             aria-invalid={error?.field === 'value'} aria-describedby={error?.field === 'value' ? errorId : undefined}
             onChange={event => update(option.id, mode === 'percent' ? { commercial_share_percent: event.target.value } : { commercial_amount: event.target.value })} /></label>}
         </div>
-        {mode !== 'none' && rule && <div className="form-grid" style={{ marginTop: '0.75rem' }}><label style={{ gridColumn: '1 / -1' }}>Begründung<textarea value={rule.commercial_reason ?? ''} maxLength={2000} rows={3}
+        {mode !== 'none' && rule && <div className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Begründung<textarea value={rule.commercial_reason ?? ''} maxLength={2000} rows={3}
           aria-invalid={error?.field === 'reason'} aria-describedby={error?.field === 'reason' ? errorId : undefined}
           onChange={event => update(option.id, { commercial_reason: event.target.value })} /></label></div>}
         {error && <p id={errorId} className="error-text">{error.message}</p>}
