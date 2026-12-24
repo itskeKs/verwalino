@@ -34,6 +34,7 @@ from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world a
 from tests.test_weg_record_rows import Property, _payload, chronological, plan_amounts
 from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant  # noqa: F401
 from tests.weg_record_clock import at, clock as clock  # noqa: F401
+from tests.weg_statement import statement_block
 from tests.weg_record_rows import ROWS, H, cor, fin, pay
 
 D = Decimal
@@ -239,7 +240,7 @@ async def compute_with_roster(api, run):
     return await api.post(f"/api/weg-settlements/{run}/compute", json=values)
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignment_and_its_storno_is_taken_back_by_the_assignment(
         client_a_admin, seed_data, clock):
     """Row 45. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and has no Soll, and pays Hausgeld 600,00
@@ -289,8 +290,9 @@ async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignmen
     computed = await compute_with_roster(api, run_2027)
     assert computed.status_code == 200
     # the take-back of 2027 is the whole 600,00 EUR that 2026 credited (the assignment of 60,00 EUR only decides the reserve), and
-    # its line names the payment of 10.03.2026, 2026 and the Storno of 10.02.2027 (#1121)
-    anna = next(row for row in computed.json()["owner_results"] if row["owner_profile_id"] == w["anna"])
+    # its line names the payment of 10.03.2026, 2026 and the Storno of 10.02.2027 (#1121); the block statement says it on the
+    # block of the group that holds the unit with her (she holds no unit of her own in 2026), where 2026 credited it
+    anna = statement_block(computed.json(), w["anna"])
     assert anna["takebacks"] == [{
         "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2026-03-10", "reversed_on": "2027-02-10",
         "credited": [{"start": "2026-01-01", "end": "2026-12-31"}], "amount": "600.00"}]

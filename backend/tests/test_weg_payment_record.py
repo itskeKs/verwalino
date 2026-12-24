@@ -142,7 +142,7 @@ def _organization_of(run):
         return uuid.UUID(str(cursor.fetchone()[0]))
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(client_a_admin, seed_data, app_rw_session):
     """No query per owner or per payment: after a year counted by the assigned month (where each payer outside the units

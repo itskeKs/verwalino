@@ -237,8 +237,12 @@ async def test_unit_dunning_cannot_use_a_foreign_plan_or_a_foreign_unit(
     assert response.status_code == 404, response.text
 
 
-@pytest.mark.engine_m4_19
-async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_the_key_date(client_a_admin, ownership_world):
+@pytest.mark.parametrize('legacy_pdf', [
+    pytest.param(True, marks=pytest.mark.engine_m4_19, id='legacy-pdf'),
+    pytest.param(False, marks=pytest.mark.engine_m4_20, id='blocks'),
+])
+async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_the_key_date(
+        client_a_admin, ownership_world, legacy_pdf):
     w, api = ownership_world, client_a_admin
     seed_financial_inputs(w)
     seller = await create_owner(api, w)
@@ -258,27 +262,39 @@ async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_t
     response = await api.post(f"/api/weg-settlements/{run}/compute", json=values)
     assert response.status_code == 200, response.text
     data = response.json()
-    totals = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
-              for line in data["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
-    # The buyer owns the unit on 31.12.: the 365.00 of the year are the unit's and his, not split 181 / 184 by days (#899);
-    # the seller keeps her Hausgeld block of the plan, with no cost.
-    assert totals == {w["seller"]: Decimal("0.00"), w["buyer"]: Decimal("365.00")}
-    cost_lines = {line["addressee_owner_profile_id"]: line for line in data["lines"]
-                  if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"}
-    assert set(cost_lines) == {w["buyer"]}
+    if legacy_pdf:
+        totals = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
+                  for line in data["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
+        # The buyer owns the unit on 31.12.: the 365.00 of the year are the unit's and his, not split 181 / 184 by days (#899);
+        # the seller keeps her Hausgeld block of the plan, with no cost.
+        assert totals == {w["seller"]: Decimal("0.00"), w["buyer"]: Decimal("365.00")}
+        cost_lines = {line["addressee_owner_profile_id"]: line for line in data["lines"]
+                      if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"}
+        assert set(cost_lines) == {w["buyer"]}
+        cost_line = cost_lines[w["buyer"]]
+    else:
+        # The same figures per block: the seller's block (until 30.06.) carries no cost, the block of the owner on the key date
+        # (the buyer since 01.07.) the 365.00 of the year, and the cost line is addressed to that block.
+        totals = {owner: Decimal(statement_block(data, w[owner])["owner_cost_total"]) for owner in ("seller", "buyer")}
+        assert totals == {"seller": Decimal("0.00"), "buyer": Decimal("365.00")}
+        cost_lines = [line for line in data["lines"] if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"]
+        assert [(line["addressee_unit_id"], line["addressee_since"]) for line in cost_lines] == [(w["unit"], "2026-07-01")]
+        cost_line = cost_lines[0]
     # The cost is charged in the year it was paid (#903): no days, the note names the payment.
-    assert cost_lines[w["buyer"]]["time_share_days"] is None
-    assert "gezahlt am 03.06.2026" in cost_lines[w["buyer"]]["note"]
+    assert cost_line["time_share_days"] is None
+    assert "gezahlt am 03.06.2026" in cost_line["note"]
     response = await api.post(f"/api/weg-settlements/{run}/finalize", json=values)
     assert response.status_code == 200, response.text
     frozen = response.json()
     assert frozen["status"] == "finalized" and frozen["snapshot_sha256"]
-    pdf = await api.get(f"/api/weg-settlements/{run}/pdf")
-    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    if legacy_pdf:
+        pdf = await api.get(f"/api/weg-settlements/{run}/pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
     # Ending history later must not rewrite an already released statement/document.
     await end_owner(api, seller, "2026-06-29")
     assert (await api.get(f"/api/weg-settlements/{run}")).json() == frozen
-    assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf.content
+    if legacy_pdf:
+        assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf.content
 
 
 @pytest.mark.parametrize("body", [

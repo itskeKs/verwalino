@@ -14,3 +14,10 @@ def test_statement_block_requires_one_matching_group():
     for owner in ("B", "missing"):
         with pytest.raises(AssertionError, match="one.*two"):
             statement_block(run, owner)
+
+
+@pytest.mark.no_db
+def test_statement_block_of_a_legacy_run_says_so_and_lists_the_payload():
+    run = {"engine_version": "m4.19.0", "owner_results": [], "lines": []}
+    with pytest.raises(AssertionError, match=r"no block_results.*'m4\.19\.0'.*engine_m4_20.*\['engine_version', 'lines', 'owner_results'\]"):
+        statement_block(run, "A")

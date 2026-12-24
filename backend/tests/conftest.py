@@ -177,7 +177,7 @@ def _diagnostic_connection_factory(factory):
 
 
 def pytest_configure(config):
-    for pin in ("engine_m4_19", "engine_m4_20"):
+    for pin in ENGINE_PINS:
         config.addinivalue_line("markers", f"{pin}: WEG annual statement engine")
     if target_url():
         return
@@ -223,21 +223,36 @@ def pytest_runtest_makereport(item, call):
     yield
 
 
+ENGINE_PINS = {"engine_m4_19": "m4.19.0", "engine_m4_20": "m4.20.0"}
+UNPINNED_STATEMENT = "WEG statement requires engine_m4_19 or engine_m4_20"
+
+
+def engine_pins(item):
+    return [pin for pin in ENGINE_PINS if item.get_closest_marker(pin)]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """Both pins on one test fail that test; a hook that raised for it would stop the whole session."""
+    pins = engine_pins(item)
+    if len(pins) > 1:
+        pytest.fail(f"{item.nodeid} carries {' and '.join(pins)}: a test names one WEG statement engine", pytrace=False)
+
+
 @contextmanager
 def statement_engine(item):
-    """Both compute and finalize enter this service method, including corrections."""
+    """A pinned test runs with its engine in `ENGINE_VERSION`. A test without a pin (or with both) fails where a statement is
+    computed: compute and finalize, corrections included, enter `_compute_weg_engine`."""
     from app.services import weg_settlement_service as service
 
-    pins = [version for mark, version in (("engine_m4_19", "m4.19.0"), ("engine_m4_20", "m4.20.0"))
-            if item.get_closest_marker(mark)]
-    if pins:
-        assert len(pins) == 1, "Conflicting WEG statement engines"
-        with patch.object(service, "ENGINE_VERSION", pins[0]):
+    pins = engine_pins(item)
+    if len(pins) == 1:
+        with patch.object(service, "ENGINE_VERSION", ENGINE_PINS[pins[0]]):
             yield
         return
 
     async def unpinned(*args, **kwargs):
-        pytest.fail("WEG statement requires engine_m4_19 or engine_m4_20")
+        pytest.fail(UNPINNED_STATEMENT, pytrace=False)
 
     with patch.object(service.WegSettlementService, "_compute_weg_engine", unpinned):
         yield
