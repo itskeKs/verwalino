@@ -288,6 +288,39 @@ AUDIT = r"""names => {
           fail(e,'label '+e.innerText.slice(0,32),[label.left,label.right,left,right]);
       }
     },
+    rhythm() {
+      // Measure rendered rows, including child margins. Shorter grid items do not end a row.
+      const containers = 'form,fieldset,.form-grid,.card,.actions,.form-actions,.list-search,.dialog-body,.dialog-footer,.property-actions,.table-toolbar';
+      for (const parent of all(containers)) {
+        const boxes = [...parent.children].filter(e => visible(e) && rect(e).height &&
+          !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only') &&
+          !['absolute','fixed'].includes(style(e).position) && style(e).display !== 'inline')
+          .map(e => ({top:rect(e).top, bottom:rect(e).bottom, left:rect(e).left, right:rect(e).right,
+            caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')})).sort((a,b) => a.top-b.top || a.left-b.left);
+        const rows = [];
+        for (const box of boxes) {
+          const last = rows.at(-1);
+          if (!last || box.top >= last.bottom - .5) rows.push({top:box.top, bottom:box.bottom, cells:[box]});
+          else {
+            last.cells.push(box);
+            last.bottom = Math.max(last.bottom,box.bottom);
+          }
+        }
+        const gaps = new Map();
+        function measure(axis, gap) {
+          if (![6,8,16,24].some(step => Math.abs(step-gap)<.5) ||
+              (gaps.has(axis) && Math.abs(gaps.get(axis)-gap) >= .5)) fail(parent,axis+' gap',gap);
+          gaps.set(axis,gap);
+        }
+        rows.forEach((row,i) => {
+          // A separate caption and its field are one group, distinct from the gap to the next field.
+          if (i) measure(rows[i-1].cells.every(box => box.caption) ? 'caption' : 'row',row.top-rows[i-1].bottom);
+          row.cells.sort((a,b) => a.left-b.left).forEach((box,j) => {
+            if (j) measure('column',box.left-row.cells[j-1].right);
+          });
+        });
+      }
+    },
     touching() {
       const containers = 'form,fieldset,dialog,[role=dialog]';
       const fields = 'label,fieldset,.form-grid,.select-caption-stack,input,textarea,.ui-date,.ui-select';
@@ -487,6 +520,7 @@ FAMILIES = {
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
         "/wirtschaftsplaene/:planId": "plan",
     },
+    "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
     "settlement": {"/abrechnungen/:runId": "draft"},
     "weg": {"/weg-abrechnungen/:runId": "original"},
     "asset report": {"/vermoegensberichte/:runId": "recipient_report"},
@@ -499,7 +533,7 @@ FAMILIES = {
 EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
-    "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
+    "/klaerungsfaelle/:caseId": "P3",
     "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
 }
 
@@ -674,7 +708,6 @@ OTHER_CONTROLS = {
     "/quellenfreigaben": ["Liste neu laden"],
     "/teilungserklaerung/import/:importId": ["Import starten"],
     "/teilungserklaerung/import/:importId/review": [
-        "Sichere Vorschläge akzeptieren (1)",
         "Akzeptieren",
         "Korrektur speichern",
         "Klärung anfordern",
@@ -756,6 +789,8 @@ async def opened_checks(page, pattern, checks):
             continue
         elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
             continue
+        elif pattern == "/teilungserklaerung/import/:importId/review" and re.fullmatch(r"Sichere Vorschläge akzeptieren \(\d+\)", name):
+            continue  # Writes decisions for the selected proposals.
         elif pattern == "/teilungserklaerung/import/:importId/review" and re.match(r"Quelle auf Seite [0-9]+: ", name):
             continue  # Opens the original PDF in a frame.
         elif pattern == "/weg-abrechnungen/:runId" and re.match(r"Einheit [0-9]+ · ", name):
@@ -770,7 +805,10 @@ async def opened_checks(page, pattern, checks):
         assert not await button.evaluate("b => !!b.form && b.type === 'submit'")
         await button.click()
         await page.wait_for_load_state("networkidle")
-        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
+        opened = checks
+        if "rhythm" in checks and await page.locator(".dialog-content").count():
+            opened += " dialog footer"
+        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, opened))
         failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
         if name == "CSV-Stammdaten importieren":
             csv = (
@@ -783,7 +821,7 @@ async def opened_checks(page, pattern, checks):
             )
             await page.get_by_role("button", name="Vorschau prüfen").click()
             await page.get_by_role("checkbox", name="Ich bestätige, dass die geprüften CSV-Zeilen").wait_for()
-            failures.extend(f"Importvorschau: {item}" for item in await audit(page, "overflow"))
+            failures.extend(f"Importvorschau: {item}" for item in await audit(page, checks if "rhythm" in checks else "overflow"))
         if name in {"Passwort ändern", "Kalender öffnen"}:
             await page.keyboard.press("Escape")
             await page.get_by_role("dialog").wait_for(state="hidden")
@@ -804,7 +842,17 @@ async def route_checks(browser_world, family, names):
         "/signup": ("meta", {"deployment_mode": "hosted"}),
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
-    paths = dict(FAMILIES[family])
+    if family == "master data":
+        paths = {path: key for path, key in FAMILIES["work"].items()
+                 if path.startswith(("/mandate/", "/personen/", "/objekte/"))}
+        paths.update(dict.fromkeys(("/mandate", "/personen", "/objekte", "/kautionen", "/teilungserklaerung/import")))
+    elif family == "declaration draft":
+        draft = "/teilungserklaerung/import/:importId"
+        paths = {draft: FAMILIES["sources"][draft]}
+    elif family == "ownership":
+        paths = {}
+    else:
+        paths = dict(FAMILIES[family])
     required = {
         "/": ".today-row",
         "/objekte/:propertyId/einheiten/:unitId": 'button:has-text("Staffelmiete anlegen")',
@@ -817,13 +865,14 @@ async def route_checks(browser_world, family, names):
         paths["/vermoegensberichte"] = None
         required["/vermoegensberichte"] = "td .btn"
     unit = None
-    if family == "weg":
+    if family in {"weg", "ownership"}:
         weg = data["weg"]
         unit = f"/objekte/{weg['property']}/einheiten/{weg['u1']}"
-        paths["/weg-abrechnungen"] = None
         paths[unit] = None
         required[unit] = 'td button:has-text("Eigentum beenden")'
-        paths["/weg-abrechnungen/:draft"] = "correction"
+        if family == "weg":
+            paths["/weg-abrechnungen"] = None
+            paths["/weg-abrechnungen/:draft"] = "correction"
     if family == "work":
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
@@ -861,7 +910,7 @@ async def route_checks(browser_world, family, names):
                 checks += " loaded"
             if pattern in required:
                 await expect(page.locator(required[pattern]).first).to_be_visible()
-            if family == "weg" and pattern == unit:
+            if pattern == unit:
                 await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
             route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern

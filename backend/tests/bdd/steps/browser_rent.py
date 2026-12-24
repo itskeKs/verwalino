@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, fill_date, ledger, ledger_row
+from tests.bdd.steps.browser_common import browser_step, button, choose, euro, field, fill_date, ledger, ledger_row, value_cell
 from tests.bdd.steps.browser_setup import bank_account, rental
 
 
@@ -32,11 +32,11 @@ async def history(browser_world):
     page = browser_world.page
     await page.reload()
     table = page.get_by_role("table", name="Miethistorie:", exact=False)
-    row = table.get_by_role("row").filter(has=page.get_by_role("cell", name="01.04.2026", exact=True))
+    row = table.get_by_role("row").filter(has=value_cell(page, "01.04.2026"))
     await expect(row.get_by_role("cell")).to_have_text(["01.04.2026", "750,00 €", "150,00 €", "0,00 €", "Mietänderung"])
-    original = page.get_by_role("row").filter(has=page.get_by_role("cell", name=browser_world.world.data["people"][0].name, exact=True))
-    await expect(original.get_by_role("cell", name="700,00 €", exact=True)).to_be_visible()
-    await expect(original.get_by_role("cell", name="150,00 €", exact=True)).to_be_visible()
+    original = page.get_by_role("row").filter(has=value_cell(page, browser_world.world.data["people"][0].name))
+    await expect(value_cell(original, "700,00 €")).to_be_visible()
+    await expect(value_cell(original, "150,00 €")).to_be_visible()
 
 
 @then("the annual rent account shows the old rent until March and the new rent from April")
@@ -72,7 +72,7 @@ async def open_deposits(browser_world):
 
 async def assert_deposit(browser, paid, refunded, held):
     page = browser.page
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name="Wohnung 1", exact=True))
+    row = page.get_by_role("row").filter(has=value_cell(page, "Wohnung 1"))
     await expect(row.get_by_role("cell")).to_have_text([
         f"{browser.world.data['people'][0].name}Mietvertrag ab 01.01.2026 (laufend)", browser.world.data["property"]["name"], "Wohnung 1",
         euro(1800), euro(paid), euro(refunded), euro(held),
@@ -189,7 +189,7 @@ async def combined_history(browser_world):
     page = browser_world.page
     await page.reload()
     table = page.get_by_role("table", name="Miethistorie:", exact=False)
-    row = table.get_by_role("row").filter(has=page.get_by_role("cell", name="01.04.2026", exact=True))
+    row = table.get_by_role("row").filter(has=value_cell(page, "01.04.2026"))
     await expect(row.get_by_role("cell")).to_have_text([
         "01.04.2026", "750,00 €", "240,00 € inkl. Heizkosten", "—", "Mietänderung"])
 

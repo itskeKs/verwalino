@@ -44,6 +44,9 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
     ("decimals", '<p>5.00 €</p>'),
+    ("rhythm", '<form style="display:grid"><input><input></form>'),
+    ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),
+    ("rhythm", '<form style="display:grid;gap:8px"><input><input><input style="margin-top:8px"></form>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
