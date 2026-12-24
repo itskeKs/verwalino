@@ -47,6 +47,17 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("rhythm", '<form style="display:grid"><input><input></form>'),
     ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),
     ("rhythm", '<form style="display:grid;gap:8px"><input><input><input style="margin-top:8px"></form>'),
+    # A child margin that adds to the container's gap lands on the scale (16 + 8 = 24) and agrees, so only the margin gives it away.
+    ("rhythm", '<main style="display:grid;gap:16px"><p style="margin-top:8px">A</p><p style="margin-top:8px">B</p><p style="margin-top:8px">C</p></main>'),
+    ("rhythm", '<main style="display:flex;gap:8px"><button>A</button><button style="margin-left:8px">B</button></main>'),
+    # Page roots, sections and header rows are layout containers too, not only forms, cards and action groups.
+    ("rhythm", '<main><div style="display:grid;gap:24px"><p>Text</p><div class="actions" style="display:flex;gap:8px;margin-top:16px"><button>A</button></div></div></main>'),
+    ("rhythm", '<main><section style="display:grid;gap:16px"><h2 style="margin:0 0 12px">Titel</h2><p>Text</p></section></main>'),
+    ("rhythm", '<main><div style="display:grid;gap:24px"><h1 style="margin:0 0 20px">Titel</h1><p>Text</p></div></main>'),
+    ("rhythm", '<main><div style="display:flex;gap:40px"><h2>Titel</h2><button>Aktion</button></div></main>'),
+    ("rhythm", '<main><section><h2 style="margin:0 0 20px">Titel</h2><div style="height:20px">Text</div></section></main>'),
+    ("rhythm", '<main><section><div style="height:20px">A</div><div style="height:20px">B</div></section></main>'),
+    ("rhythm", '<div role="dialog" style="display:grid;gap:12px"><p>A</p><p>B</p></div>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
@@ -71,6 +82,29 @@ async def probe(page, name, markup):
         </div></main>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
     assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("markup", [
+    '<main><label style="display:grid;gap:6px">Name<input></label></main>',
+    '<main style="display:grid;gap:8px"><p>A</p><p>B</p></main>',
+    '<main style="display:grid;gap:24px"><p>A</p><section style="display:grid;gap:16px"><h2>Titel</h2><p>B</p></section></main>',
+    '<main><div class="actions" style="display:flex;gap:8px"><button>A</button><button>B</button></div></main>',
+    # Free space handed out by justify-content or an auto margin is not a gap.
+    '<main><div style="display:flex;justify-content:space-between;gap:8px"><h2>Titel</h2><button>Aktion</button></div></main>',
+    '<main><div style="display:flex;gap:8px"><h2>Titel</h2><button style="margin-left:auto">Aktion</button></div></main>',
+    '<main><form style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><label style="display:grid;gap:6px">A<input></label><label style="display:grid;gap:6px">B<input></label><label style="display:grid;gap:6px">C<input></label></form></main>',
+    '<main><div style="display:flex;flex-wrap:wrap;gap:8px;width:200px"><button>One</button><button>Two</button><button>Three</button></div></main>',
+    # Named exceptions: table internals, bullet lists in block flow and inline text flow.
+    '<main><table><tr><td>A</td></tr><tr><td>B</td></tr></table><ul><li>A</li><li>B</li></ul><p><strong>A</strong> <em>B</em></p></main>',
+])
+def test_rhythm_accepts_the_scale(browser_world, markup):
+    browser_world.run(accepts_rhythm(browser_world.page, markup))
+
+
+async def accepts_rhythm(page, markup):
+    await page.set_content("<!doctype html><style>body {margin:0} button, input {height:44px} p, h1, h2 {margin:0}</style>" + markup)
+    assert (await page.evaluate(AUDIT, ["rhythm"]))["failures"] == []
 
 
 @pytest.mark.browser

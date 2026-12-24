@@ -289,13 +289,38 @@ AUDIT = r"""names => {
       }
     },
     rhythm() {
-      // Measure rendered rows, including child margins. Shorter grid items do not end a row.
-      const containers = 'form,fieldset,.form-grid,.card,.actions,.form-actions,.list-search,.dialog-body,.dialog-footer,.property-actions,.table-toolbar';
-      for (const parent of all(containers)) {
-        const boxes = [...parent.children].filter(e => visible(e) && rect(e).height &&
+      // Measure the rendered distance between neighbours (boxes, so margins count) in every layout container of
+      // the page: root, sections, cards, forms, header rows, dialogs. It must lie on the scale, agree within its
+      // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
+      // Exceptions, all named: table internals (their rows draw the separators), control internals (icon and label
+      // of a button or link, select and date composites, the top bar and navigation: the frame), bullet lists in
+      // block flow (text lines), free space that `justify-content: space-*` or an auto margin hands out, and
+      // inline-level children (text flow).
+      const scale = [6, 8, 16, 24];
+      const on = gap => scale.some(step => Math.abs(step - gap) < .5);
+      const sides = {top:['margin-top'], bottom:['margin-bottom'], left:['margin-left','margin-inline-start','margin-inline'], right:['margin-right','margin-inline-end','margin-inline']};
+      const flatten = rules => [...rules].flatMap(rule => rule.cssRules
+        ? (rule.media && !matchMedia(rule.media.mediaText).matches ? [] : flatten(rule.cssRules)) : [rule]);
+      const rules = [...document.styleSheets].flatMap(sheet => { try { return flatten(sheet.cssRules); } catch { return []; } })
+        .filter(rule => rule.selectorText && rule.style);
+      // Chromium reports the used length of `margin: auto`, so ask the declarations whether a side is auto.
+      const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
+        rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
+      const own = 'table,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
+      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
+      // The app shell is the frame's. A fragment without main or dialog is measured whole.
+      const roots = document.querySelector('main, dialog, [role=dialog]') ? 'main, dialog, [role=dialog]' : 'body';
+      for (const parent of all(roots.split(', ').flatMap(root => [root, root + ' *']).join(', '))) {
+        if (parent.matches(own) || parent.closest(frame)) continue;
+        const s = style(parent), flex = /flex/.test(s.display), grid = /grid/.test(s.display);
+        if (/^(inline|contents|none)$/.test(s.display) || (!flex && !grid && parent.matches('ul,ol'))) continue;
+        const owner = (flex || grid) && (parseFloat(s.rowGap) > 0 || parseFloat(s.columnGap) > 0);
+        const freeColumn = /^space-/.test(s.justifyContent) && !(flex && s.flexDirection.startsWith('column'));
+        const freeRow = /^space-/.test(flex && s.flexDirection.startsWith('column') ? s.justifyContent : s.alignContent);
+        const boxes = [...parent.children].filter(e => visible(e) && rect(e).height && rect(e).width &&
           !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only') &&
-          !['absolute','fixed'].includes(style(e).position) && style(e).display !== 'inline')
-          .map(e => ({top:rect(e).top, bottom:rect(e).bottom, left:rect(e).left, right:rect(e).right,
+          !['absolute','fixed'].includes(style(e).position) && !/^(inline|contents)/.test(style(e).display))
+          .map(e => ({e, top:rect(e).top, bottom:rect(e).bottom, left:rect(e).left, right:rect(e).right,
             caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')})).sort((a,b) => a.top-b.top || a.left-b.left);
         const rows = [];
         for (const box of boxes) {
@@ -306,17 +331,30 @@ AUDIT = r"""names => {
             last.bottom = Math.max(last.bottom,box.bottom);
           }
         }
+        const seen = new Set();
+        function report(e, property, value) {
+          if (seen.has(property)) return;
+          seen.add(property);
+          fail(e, property, value);
+        }
         const gaps = new Map();
-        function measure(axis, gap) {
-          if (![6,8,16,24].some(step => Math.abs(step-gap)<.5) ||
-              (gaps.has(axis) && Math.abs(gaps.get(axis)-gap) >= .5)) fail(parent,axis+' gap',gap);
+        const name = e => e.localName + [...e.classList].slice(0,2).map(c => '.'+c).join('') + ' "' + (e.innerText || '').trim().slice(0,20).replace(/\s+/g,' ') + '"';
+        function measure(axis, gap, before, after) {
+          if (!on(gap) || (gaps.has(axis) && Math.abs(gaps.get(axis)-gap) >= .5))
+            report(parent, axis+' gap', gap + ' between ' + name(before.e) + ' and ' + name(after.e));
           gaps.set(axis,gap);
         }
         rows.forEach((row,i) => {
+          row.cells.sort((a,b) => a.left-b.left);
           // A separate caption and its field are one group, distinct from the gap to the next field.
-          if (i) measure(rows[i-1].cells.every(box => box.caption) ? 'caption' : 'row',row.top-rows[i-1].bottom);
-          row.cells.sort((a,b) => a.left-b.left).forEach((box,j) => {
-            if (j) measure('column',box.left-row.cells[j-1].right);
+          if (i && !freeRow) measure(rows[i-1].cells.every(box => box.caption) ? 'caption' : 'row',row.top-rows[i-1].bottom,rows[i-1].cells.at(-1),row.cells[0]);
+          const spread = freeColumn || row.cells.some(box => auto(box.e,'left') || auto(box.e,'right'));
+          row.cells.forEach((box,j) => {
+            if (j && !spread) measure('column',box.left-row.cells[j-1].right,row.cells[j-1],box);
+            if (!owner) return;
+            const margin = side => Math.abs(parseFloat(style(box.e)[sides[side][0].replace(/-(\w)/g, (_,c) => c.toUpperCase())])) > .5 && !auto(box.e, side);
+            if ((i && margin('top')) || (i < rows.length-1 && margin('bottom')) || (!spread && ((j && margin('left')) || (j < row.cells.length-1 && margin('right')))))
+              report(box.e, 'child margin adds to the gap', style(box.e).margin);
           });
         });
       }
