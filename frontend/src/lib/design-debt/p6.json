@@ -61,6 +61,7 @@
       ":where(.data-table td a)",
       ":where(.data-table td a)",
       ":where(td .actions, td .form-actions)",
+      ":where(td:has(> .choice-cell))",
       ":where(.pinned-actions tr > :last-child)",
       ".data-table :is(td[data-label])",
       ":where(.action-table, .action-table > tbody, .action-table > tbody > tr, .action-table > tbody > tr > td)",

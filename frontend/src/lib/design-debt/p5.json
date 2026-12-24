@@ -49,7 +49,6 @@
     "pages/MeetingDetailPage.tsx": {
       "tables": 1,
       "confirms": 4,
-      "fonts": 2,
       "colours": 21,
       "aliases": 10
     },
