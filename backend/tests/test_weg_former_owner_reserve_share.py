@@ -562,7 +562,9 @@ def _frozen_owner(run, owner):
     """The owner's result as the finalized payload froze it."""
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT snapshot_payload->'result'->'owners' FROM settlement_run WHERE id=%s", (run,))
-        return next(row for row in cursor.fetchone()[0] if row['owner_profile_id'] == owner)
+        rows = [row for row in cursor.fetchone()[0] or [] if row['owner_profile_id'] == owner]
+    assert len(rows) == 1, f"Expected one owner row for {owner} in the payload of {run}, got {len(rows)}: a block statement has none"
+    return rows[0]
 
 
 async def _issue_example(api, seed_data):

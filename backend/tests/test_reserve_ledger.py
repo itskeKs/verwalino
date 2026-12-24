@@ -1013,12 +1013,13 @@ async def test_a_booking_after_the_year_is_listed_once_by_the_report_that_counts
     assert ledger['contributions_total'] == '0.00'
     assert [row['kind'] for row in ledger['entries'] if row.get('payment_id') == late_payment] == ['LATE_CASH']
     # The only other late row is what left the reserve for the share, taken back with it; the closed year is not recovered. Its
-    # row names the block of the payer (the unit of owner A since 01.01.2000), as every row of the block ledger does.
+    # row names the block of the payer (the unit of owner A since 01.01.2000) and, as every row with a unit, the unit's number
+    # (`display_entries` adds it; the unit of `_seed_weg` is number 1, as `test_unit_contribution_corrections_consume_...` reads).
     others = [row for row in ledger['entries'] if row['kind'] == 'LATE_CASH' and not row.get('payment_id')]
     assert others == ([{
         'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': f'{year}-12-31', 'amount': '1938.46',
-        'owner_profile_id': w['owner_a'], 'unit_id': w['u1'], 'since': '2000-01-01', 'movement_id': late_payment,
-        'correction': 'PINNED', 'reason': 'Rücklagenanteil zurückgenommen (Zahlung vom 01.02.2025)',
+        'owner_profile_id': w['owner_a'], 'unit_id': w['u1'], 'unit_number': '1', 'since': '2000-01-01',
+        'movement_id': late_payment, 'correction': 'PINNED', 'reason': 'Rücklagenanteil zurückgenommen (Zahlung vom 01.02.2025)',
         'owner_name': 'Anton Eigentuemer', 'payment_note': None,
         'cost_document_number': None, 'register_sequence_number': None,
     }] if late_kind == 'reserve-storno' else [])
@@ -6463,8 +6464,14 @@ async def teil_finalize(api, w, run, *costs):
 
 
 async def teil_paid(api, w, run):
+    """What the statement shows as paid for Anna, the only owner of the one unit: her row of a per-owner statement (m4.19.0), the
+    one block of the unit in a block statement (m4.20.0, which has no `owner_results`)."""
     shown = (await api.get(f'/api/weg-settlements/{run}')).json()
-    return Decimal(next(row['paid'] for row in shown['owner_results'] if row['owner_profile_id'] == w['owner_a']))
+    if 'block_results' in shown:
+        return Decimal(statement_block(shown, w['owner_a'])['paid'])
+    rows = [row for row in shown['owner_results'] if row['owner_profile_id'] == w['owner_a']]
+    assert len(rows) == 1, f"Expected one owner row for Anna in a statement of {shown['engine_version']}, got {len(rows)}"
+    return Decimal(rows[0]['paid'])
 
 
 async def teil_take_back_world(api, seed, migrator_session):

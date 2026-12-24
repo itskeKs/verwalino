@@ -240,7 +240,7 @@ async def compute_with_roster(api, run):
     return await api.post(f"/api/weg-settlements/{run}/compute", json=values)
 
 
-@pytest.mark.engine_m4_20
+@pytest.mark.engine_m4_19       # the per-owner walk: a payer who holds no unit has no plan share (a block statement credits his last block)
 async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignment_and_its_storno_is_taken_back_by_the_assignment(
         client_a_admin, seed_data, clock):
     """Row 45. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and has no Soll, and pays Hausgeld 600,00
@@ -290,8 +290,62 @@ async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignmen
     computed = await compute_with_roster(api, run_2027)
     assert computed.status_code == 200
     # the take-back of 2027 is the whole 600,00 EUR that 2026 credited (the assignment of 60,00 EUR only decides the reserve), and
-    # its line names the payment of 10.03.2026, 2026 and the Storno of 10.02.2027 (#1121); the block statement says it on the
-    # block of the group that holds the unit with her (she holds no unit of her own in 2026), where 2026 credited it
+    # its line names the payment of 10.03.2026, 2026 and the Storno of 10.02.2027 (#1121)
+    anna = next(row for row in computed.json()["owner_results"] if row["owner_profile_id"] == w["anna"])
+    assert anna["takebacks"] == [{
+        "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2026-03-10", "reversed_on": "2027-02-10",
+        "credited": [{"start": "2026-01-01", "end": "2026-12-31"}], "amount": "600.00"}]
+
+
+@pytest.mark.engine_m4_20
+async def test_the_payment_of_a_seller_is_credited_to_her_last_block_so_its_reserve_share_is_known_and_its_storno_is_taken_back_there(
+        client_a_admin, seed_data, clock):
+    """Row 45 on the block statement. Anna sold the unit to Bernd at the end of 2025; in 2026 she holds no unit and pays Hausgeld
+    600,00 EUR on 10.03.2026 for March 2026, naming no unit.
+
+    By hand: the claim of March 2026 is Bernd's, so Anna owes no claim of the key and the payment is placed by the day of the
+    payer (`_day_of_payer`: she holds nothing that day, her last day before it is 31.12.2025): it is credited in full to the block
+    of her group, unit 1 since 01.01.2020 (a seller's payment never settles the buyer's month). The plan of 2026 has Hausgeld for
+    that unit and a reserve part of 0,00, so the reserve cash of the payment is known and 0,00, not unknown: nothing is
+    `UNASSIGNED`, the statement calculates without an assignment, and an assignment is refused (it is only for a payment without
+    plan share). The Storno of 10.02.2027 negates the credit of its payment in the same block: the 600,00 EUR that 2026 credited
+    are taken back on Anna's block, the reserve cash of the Storno is -0,00 and the ledger of 2027 lists nothing.
+    """
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount="12000.00")
+    await _sell_unit(api, w["unit"], "2025-12-31", "2026-01-01")
+    clock(at("2026-03-10"))
+    payment = await _owner_payment(api, w, w["anna"], "600.00", HV, "2026-03-10", assigned=(2026, 3))
+    run_2026 = await _next_statement_run(api, w)
+    names = {payment: "p"}
+    ledger = await ledger_of(api, run_2026)
+    assert listed(ledger, names) == []
+    assert (ledger["unlinked_payment_ids"], balances(ledger)) == ([], ("0.00", "0.00"))
+    refused = await api.post(f"/api/weg-settlements/{run_2026}/reserve-ledger/overrides", json={
+        "component": "CONTRIBUTION", "payment_id": payment, "amount": "60.00", "reason": "Bank statement and plan reviewed"})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "RESERVE_ASSIGNMENT_REQUIRED")
+    computed_2026 = await compute_with_roster(api, run_2026)
+    assert computed_2026.status_code == 200, computed_2026.text
+    # her block holds the 600,00 EUR she paid: no Soll, no cost, a Guthaben of the whole payment
+    anna_2026 = statement_block(computed_2026.json(), w["anna"])
+    assert (anna_2026["plan_advance"], anna_2026["paid"], anna_2026["payment_amount"]) == ("0.00", "600.00", "-600.00")
+    clock(at("2026-12-20"))
+    await _finalize_statement(api, run_2026)
+    frozen = await ledger_of(api, run_2026)
+    assert (frozen["frozen"], balances(frozen), listed(frozen, names)) == (True, ("0.00", "0.00"), [])
+
+    clock(at("2027-02-10T13:00"))
+    response = await api.post(f"/api/payments/{payment}/reverse", json={"note": "Synthetic return"})
+    assert response.status_code == 201, response.text
+    names[response.json()["id"]] = "q"
+    run_2027 = await _next_statement_run(api, w, year=2027)
+    ledger = await ledger_of(api, run_2027)
+    assert listed(ledger, names) == []
+    assert (ledger["unlinked_payment_ids"], balances(ledger)) == ([], ("0.00", "0.00"))
+    computed = await compute_with_roster(api, run_2027)
+    assert computed.status_code == 200, computed.text
+    # the take-back of 2027 is the whole 600,00 EUR that 2026 credited; its line names the payment of 10.03.2026, 2026 and the
+    # Storno of 10.02.2027 (#1121) on the block that 2026 credited it to, the one of Anna's group
     anna = statement_block(computed.json(), w["anna"])
     assert anna["takebacks"] == [{
         "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2026-03-10", "reversed_on": "2027-02-10",

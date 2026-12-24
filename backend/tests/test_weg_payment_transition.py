@@ -699,7 +699,10 @@ async def _finalized_2025(api, w, payments, credited, *, version='m4.11.0'):
 
 
 def _frozen_paid(statement, owner):
-    return Decimal(next(row['paid'] for row in statement['owner_results'] if row['owner_profile_id'] == owner))
+    rows = [row for row in statement['owner_results'] if row['owner_profile_id'] == owner]
+    assert len(rows) == 1, (f"Expected one owner row for {owner} on a statement of {statement['engine_version']}, got {len(rows)}: "
+                            "a block statement has none (read it with statement_block)")
+    return Decimal(rows[0]['paid'])
 
 
 # Hausgeld and reserve shares; a reserve share received before the year end waits for a plan reference in the ledger of
@@ -1113,5 +1116,5 @@ async def test_the_payload_freezes_the_previous_period_whenever_the_year_before_
     await _finalized_2025(api, w, [], '0.00')
     run_2026 = await _next_statement_run(api, w)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.19.0'
+    assert finalized['engine_version'] == 'm4.20.0'     # 2026 is computed new (2025 was frozen as the older engine froze it)
     assert finalized['payment_transition'] == {'previous_period_start': '2025-01-01', 'previous_period_end': '2025-12-31'}
