@@ -24,7 +24,7 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
   active?: boolean;
   setActive?: (active: boolean) => Promise<unknown>;
   endLabel?: string;
-  confirmChanges?: (changes: Partial<T>) => string | null;
+  confirmChanges?: (changes: Partial<T>) => { title: string; description: string; destructive?: boolean } | null;
   description?: string;
 }) {
   const confirm = useConfirm();
@@ -67,9 +67,8 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
     const confirmation = confirmChanges?.(changes);
     if (confirmation) {
       const current = generation.current;
-      const [question, description] = confirmation.split("? ");
       setConfirming(true);
-      const accepted = await confirm({ title: question + "?", description, action: "Änderungen speichern", destructive: true });
+      const accepted = await confirm({ title: confirmation.title, description: confirmation.description, action: "Änderungen speichern", destructive: confirmation.destructive ?? false });
       if (current !== generation.current) return;
       setConfirming(false);
       if (!accepted) return;

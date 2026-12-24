@@ -180,7 +180,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         <ArrowLeft className="h-4 w-4" /> Alle Mandate
       </Link>
 
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4 [&>*]:!my-0">
         <h1>{mandate.label || "Mandat"}</h1>
         <Badge tone={mandate.mandate_type === "WEG" ? "primary" : mandate.mandate_type === "MIET" ? "success" : "warning"}>
           {MANDATE_TYPE_LABELS[mandate.mandate_type]}
@@ -193,12 +193,12 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         <CardHeader className="pb-0">
           <CardTitle>Stammdaten</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4">
+        <CardContent className="grid gap-4 [&>*]:!my-0">
           {session?.role === "OWNER_ADMIN" && <MasterDataEditor title="Mandat bearbeiten"
             initial={{ label: mandate.label, mandate_type: mandate.mandate_type, start_date: mandate.start_date, end_date: mandate.end_date }}
             fields={[{ key: "label", label: "Bezeichnung", maxLength: 255 }, { key: "mandate_type", label: "Verwaltungsart", options: Object.entries(MANDATE_TYPE_LABELS).map(([value, label]) => ({ value, label })) }, { key: "start_date", label: "Beginn", date: true }, { key: "end_date", label: "Ende", date: true, nullable: true }]}
             save={changes => updateMandate(mandate.id, changes)} onSaved={reload}
-            confirmChanges={changes => changes.end_date ? "Mandat zum angegebenen Datum beenden? Historische Daten bleiben erhalten." : null}
+            confirmChanges={changes => changes.end_date ? { title: "Mandat zum angegebenen Datum beenden?", description: "Historische Daten bleiben erhalten." } : null}
             description="Mandatsstammdaten ändern. Gebundene Abrechnungskreise werden nicht verändert. Bereits gebundene Zeiträume oder Verwaltungsarten können gesperrt sein." />}
           <DataTable>
             <tbody>
@@ -215,7 +215,7 @@ function MandateDetail({ mandateId }: { mandateId: string }) {
         <CardHeader className="pb-0">
           <CardTitle>Zugängliche Dokumente</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4">
+        <CardContent className="grid gap-4 [&>*]:!my-0">
           <p>Diese Liste enthält nur Unterlagen mit Ihren aktuellen Leserechten und ist keine vollständige Mandatsakte. Alte Unterlagen ohne geprüfte Bereichszuordnung bleiben in Quarantäne und sind hier nicht zugänglich.</p>
           <label><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)} /> Archivierte Unterlagen anzeigen</label>
           <Button type="button" onClick={reload}>Unterlagen neu laden</Button>

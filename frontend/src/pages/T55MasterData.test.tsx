@@ -130,6 +130,10 @@ it("admin mandate editor PATCHes label only and explicitly confirms an end date"
   fireEvent.click(screen.getByRole("button", { name: "Mandat bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Ende"), { target: { value: "2026-12-31" } });
   fireEvent.click(screen.getByRole("button", { name: "Änderungen speichern" }));
+  // Saving an end date is no deletion: the question and its consequence are the caller's words, and the action is not a danger button.
+  const confirmation = within(await screen.findByRole("dialog", { name: "Mandat zum angegebenen Datum beenden?" }));
+  expect(confirmation.getByText("Historische Daten bleiben erhalten.")).toBeVisible();
+  expect(confirmation.getByRole("button", { name: "Änderungen speichern" })).not.toHaveClass("btn--danger");
   await confirmInApp("Änderungen speichern");
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1].body).toEqual({ end_date: "2026-12-31" });
@@ -228,7 +232,9 @@ it("unchanged optional object fields are omitted and invalid decimal strings nev
   for (const invalid of ["1e3", "-1", "1.234", "NaN", "1000000000000.00"]) {
     fireEvent.change(screen.getByLabelText("Gesamtfläche (m²)"), { target: { value: invalid } });
     fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-    expect(screen.getByText(/Gesamtfläche muss eine/)).toBeVisible();
+    // The field shows decimal commas, so the message names a comma example and no "Dezimalpunkt".
+    expect(screen.getByText(/Gesamtfläche muss eine/)).toHaveTextContent("zum Beispiel 604,50.");
+    expect(screen.queryByText(/Dezimalpunkt/)).not.toBeInTheDocument();
     expect(writes).toHaveLength(1);
   }
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));

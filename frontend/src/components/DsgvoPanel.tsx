@@ -69,11 +69,11 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
   async function runAction(
     fn: () => Promise<DsgvoStatus>,
     action: string,
-    confirmMsg: string,
+    confirmation: { title: string; description: string },
   ) {
     const current = generation.current;
-    const [question, description] = confirmMsg.split("? ");
-    if (!await confirm({ title: question + "?", description, destructive: true, action }) || current !== generation.current) return;
+    // Both the deletion request and the anonymisation change personal data for good.
+    if (!await confirm({ ...confirmation, destructive: true, action }) || current !== generation.current) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -173,9 +173,12 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                 onClick={() =>
                   runAction(
                     () => requestPersonDeletion(personId), "Löschung beantragen",
-                    status.decision === "RESTRICT" && !status.has_active_relationship
-                      ? "Löschung beantragen? Die Person wird unter Verarbeitungseinschränkung gestellt (aufbewahrungspflichtig gebunden)."
-                      : "Löschung beantragen? Ohne Aufbewahrungsbindung werden die Stammdaten sofort anonymisiert.",
+                    {
+                      title: "Löschung beantragen?",
+                      description: status.decision === "RESTRICT" && !status.has_active_relationship
+                        ? "Die Person wird unter Verarbeitungseinschränkung gestellt (aufbewahrungspflichtig gebunden)."
+                        : "Ohne Aufbewahrungsbindung werden die Stammdaten sofort anonymisiert.",
+                    },
                   )
                 }
               >
@@ -187,7 +190,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
                 onClick={() =>
                   runAction(
                     () => anonymizePerson(personId), "Anonymisieren",
-                    "Personenstammdaten unwiderruflich anonymisieren? Aufbewahrungspflichtige Belege bleiben unverändert.",
+                    { title: "Personenstammdaten unwiderruflich anonymisieren?", description: "Aufbewahrungspflichtige Belege bleiben unverändert." },
                   )
                 }
               >

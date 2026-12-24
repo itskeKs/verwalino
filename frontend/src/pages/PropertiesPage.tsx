@@ -113,7 +113,7 @@ export function PropertiesPage() {
     }
     const area = form.total_area == null ? null : areaDecimal(form.total_area);
     if (area != null && !/^[0-9]{1,12}(?:\.[0-9]{1,2})?$/.test(area)) {
-      setError("Gesamtfläche muss eine nichtnegative Dezimalzahl bis 999999999999.99 mit höchstens zwei Nachkommastellen sein (Dezimalpunkt)."); return;
+      setError("Gesamtfläche muss eine nichtnegative Zahl mit höchstens zwölf Vorkomma- und zwei Nachkommastellen sein, zum Beispiel 604,50."); return;
     }
     busyRef.current = true;
     const version = generation.current;
@@ -156,7 +156,7 @@ export function PropertiesPage() {
   return (
     <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2">
       <div className="property-page-header">
-        <div><p className="section-label">Ihr Bestand</p><h1>Objekte</h1></div>
+        <div className="grid gap-2 [&>*]:!my-0"><p className="section-label">Ihr Bestand</p><h1>Objekte</h1></div>
         {isWrite && <div className="property-actions">
           <button className="btn" aria-expanded={showMasterImport} aria-controls="master-import-panel" onClick={() => { setMasterImportOpened(true); setShowMasterImport(value => !value); }} {...lock}>
             CSV-Stammdaten importieren
@@ -235,15 +235,17 @@ export function PropertiesPage() {
                 onChange={(e) => setForm({ ...form, city: e.target.value })}
               />
             </label>
-            <label className="min-w-0">
-              Bundesland
-              <Select className="w-full min-w-0" aria-label="Bundesland" value={form.federal_state ?? ""}
-                onChange={event => setForm({ ...form, federal_state: event.target.value || null })}>
-                <option value="">Nicht festgelegt – bundesweite Feiertage</option>
-                {FEDERAL_STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </Select>
-            </label>
-            <p className="text-sm text-muted-foreground">Für die Mietfälligkeit gelten die landesweiten Feiertage. Örtliche Feiertage werden nicht berücksichtigt.</p>
+            <div className="grid min-w-0 gap-2 [&>*]:!my-0">
+              <label className="min-w-0">
+                Bundesland
+                <Select className="w-full min-w-0" aria-label="Bundesland" value={form.federal_state ?? ""}
+                  onChange={event => setForm({ ...form, federal_state: event.target.value || null })}>
+                  <option value="">Nicht festgelegt – bundesweite Feiertage</option>
+                  {FEDERAL_STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </Select>
+              </label>
+              <p className="text-sm text-muted-foreground">Für die Mietfälligkeit gelten die landesweiten Feiertage. Örtliche Feiertage werden nicht berücksichtigt.</p>
+            </div>
             <div className="grid gap-2">
               <MonthSelect label="Beginn des Abrechnungszeitraums" value={form.fiscal_year_start_month ?? 1}
                 onChange={event => setForm({ ...form, fiscal_year_start_month: Number(event.target.value) })} />
