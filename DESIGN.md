@@ -147,11 +147,19 @@ At phone widths, `.pinned-actions` keeps the last column visible as the data
 scrolls horizontally. In `.action-table` each record stacks with its column labels
 and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
 „Heute“ separates the full-row action from the record values so long task titles
-can wrap. Adjacent row targets leave 8 px between them. On a property card the billing period
-leaves 18 px above and below it, so it never touches the buttons.
+can wrap. Adjacent row targets leave 8 px between them.
 Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
 targets along the axis that separates them. Measure each fragment of an inline link
 against nearby controls, excluding the surrounding prose.
+
+#### Form rhythm
+
+The container owns the gap between its children. Use 6 px from a caption to its field,
+8 px between closely related controls, `--form-row-gap` (16 px) between fields and
+24 px between sections or cards. Nest related controls when they need a smaller gap.
+Remove child spacing margins, including heading defaults, so they cannot add to the gap.
+The browser audit measures visible neighbours in each row and between rows at 1280 and
+360 px. Within each axis of a container the gaps must agree.
 
 A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
 stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
@@ -166,7 +174,7 @@ and [360 px](docs/assets/design/foundation/meter-360.png).
 
 Cards use 20 px padding, 16 px below
 900 px. Stacked cards (`.card.grid`) use one `minmax(0, 1fr)` column so wide tables
-scroll inside their wrappers and the CSV confirmation wraps within the card.
+stay inside their wrappers and the CSV confirmation wraps within the card.
 Panels and dialogs have square corners, a 1 px divider and no shadow.
 Tailwind radii including `full` resolve to zero.
 
@@ -1025,7 +1033,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   or an `ArrowLeft` icon link on kit pages). Returning from a row restores the submitted search and
   filters. A direct visit links back to the bare list. The header has an `h1` and action buttons.
   Kit pages put a `Badge` beside the heading. Stacked cards follow, each with an `h2` or `CardTitle`.
-  The key-value `info-table` comes first, then related lists and
+  A key-value `DataTable` with `th scope="row"` comes first, then related lists and
   panels, each with its own "+ Neue ..." action. Loading replaces the page only on its first load
   (`if (loading && !data) return <p>Lade…</p>`). The property, person and unit detail pages retain
   loaded data and mounted panels during a save refresh. These six save surfaces disable browser
@@ -1612,8 +1620,9 @@ created lease-clipped statement afterwards at
 [360 px after](docs/assets/settlement-period/statement-notice-after-360.png).
 
 Property forms and details call the existing start-month setting "Beginn des
-Abrechnungszeitraums". The adjacent recurring bounds use `01.04. bis 31.03.`;
-concrete dates remain in labelled date controls. Statement and batch forms offer
+Abrechnungszeitraums". `MonthSelect` lists „Januar“ through „Dezember“. The adjacent
+recurring bounds name both months, for example April through March. The API still receives 1–12.
+In prose and tables write „März 2027“ for a month with a year. Concrete dates remain in labelled date controls. Statement and batch forms offer
 backend period labels (`2025`, `2025/2026`) and prefill both dates while retaining
 free date entry. Statement and batch defaults use the backend's most recent
 completed property period; offers never include a period that has not ended.
@@ -2307,10 +2316,12 @@ imports and on a design token nothing reads.
   its rows, which stack together) stacks below 1024 px instead of 900 px.
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
-  Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
-  reminder breakdowns, dispatch history, the lease table of a unit and the rent history of a lease use this layout.
+  Master data, deposits and the CSV preview use the same stacked layout. A row header
+  names the value in each key-value row, including privacy and mandate details.
+  The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
+  of a unit and the rent history of a lease use `DataTable`. Legacy `.info-table` rows stack their two cells.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
-  Legacy exceptions remain in the six `lib/design-debt/p*.json` files until their screen groups switch.
+  Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
   (German separators, original precision).
@@ -2348,8 +2359,10 @@ imports and on a design token nothing reads.
 - **Dialogs.** Default is `ui/dialog.tsx`: `MasterDataEditor.tsx` (edit fields), `MasterDataDelete.tsx`
   (confirm: title, description naming the consequence, "Löschen bestätigen", "Abbrechen"; Esc and outside
   click are blocked while the request runs), `AttachmentsPanel.tsx` (archive with reason), `Topbar.tsx`
-  (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
-  (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
+  (password). The declaration approval summary
+  and the knowledge source viewer use the kit and restore focus on close. Master data changes,
+  account closure, privacy actions and mandate document deletion use `useConfirm`.
+  Other mechanisms include inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
   and focus restoration), and legacy browser confirmations recorded by group (the design-debt
   ratchet counts `window.confirm`, `window.alert` and `window.prompt` per file, so a new one fails it).
@@ -2450,6 +2463,16 @@ Hide write actions for `READ_ONLY`. Admin-only pages say "Zugriff nur für Inhab
 admin-only nav group.
 
 ## Copy and formats
+
+### Master data and imports
+
+Use German domain labels for CSV row types, field names and categorical values.
+`formatDecimal` preserves precision in area fields („75,50“) and formats fractional file
+sizes („1,5 MB“). Paged property, person and scope searches follow the server's
+lowercase sort with an ID tie-breaker. They do not apply German dictionary order.
+Show save outcomes in a `Notice` in the page flow. Clear stale success messages on
+failure. Keep the unit share refusal by its field. The declaration import shows a
+preparation message only while waiting for the draft, with one file picker for the PDFs.
 
 ### Date field feedback
 
