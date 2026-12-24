@@ -8,6 +8,7 @@ import type { DepositAccount, LeaseRecord } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
+import { headerRow } from "../lib/utils";
 
 export function DepositsPage() {
   const { session } = useAuth();
@@ -58,7 +59,7 @@ export function DepositsPage() {
 
   return (
     <div className="grid gap-6">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={headerRow}>
         <h1>Kautionen</h1>
         {canWrite && <Link className="btn btn--primary" to="/zahlungen">Zahlung erfassen</Link>}
       </div>

@@ -9,6 +9,11 @@
    frame's resting background. This rule outranks every row state rule; table.test.ts keeps it so. */
 .data-table > tbody > tr:has(> :is(td, th):only-child .data-table) { background: none; }
 .table-wrap .btn { max-width: 100%; }
+/* A key/value table (no header row; every row is a row header and its value) is read-only. One label column on every
+   page, and a row without a control takes no hover, focus-within or press tint. This rule outranks every row state
+   rule; table.test.ts keeps it so. */
+:where(.data-table:not(:has(> thead)) > tbody > tr > th[scope="row"]:first-child:has(+ td:last-child)) { width: 180px; }
+.data-table:not(:has(> thead)) > tbody > tr:not(:has(a, button, [tabindex], .ui-select, .ui-date)) { background: none; }
 /* Values may wrap anywhere; a heading or a button label never breaks inside a word. */
 .table-wrap :is(th, .btn, button:not([class])) { overflow-wrap: normal; word-break: normal; }
 /* A wide table holds short values: its words stay whole and the table stacks before they would not fit. */

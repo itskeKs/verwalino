@@ -42,7 +42,7 @@ export function DeclarationImportProgress({ steps, receivedAt }: { steps: Declar
             {step.state === "RUNNING" && <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             {step.state === "WAITING" && <Circle className="h-4 w-4" />}
           </span>
-          <span className="min-w-0">
+          <span className="grid min-w-0 gap-[6px]">
             <span className={`block text-sm break-words ${step.state === "WAITING" ? "text-muted-foreground" : "font-semibold"}`}>
               {step.label}
             </span>

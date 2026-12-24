@@ -63,6 +63,7 @@ import { MeterPanel } from "../components/MeterPanel";
 import { LeaseDocuments } from "../components/LeaseDocuments";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 interface OwnershipFormData {
   owner_profile_id: string;
@@ -387,7 +388,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {/* Ownership History */}
       <MeterPanel key={`${unit.id}:${meterRevision}`} propertyId={property.id} unitId={unit.id} canWrite={canWriteOwnership} />
 
-      <div className="flex flex-wrap items-center gap-2 [&>*]:!my-0">
+      <div className={headerRow}>
         <h2>Eigentümer-Historie</h2>
         {canWriteOwnership && <button className="btn btn--primary" disabled={savingOwner} onClick={() => {
           setOwnerFormError(null);
@@ -521,7 +522,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {/* Lease Agreements */}
-      <div className="flex flex-wrap items-center gap-2 [&>*]:!my-0">
+      <div className={headerRow}>
         <h2>Mietverträge</h2>
         {canWriteOwnership && <button className="btn btn--primary" onClick={() => {
           setLeaseFormError(null);
@@ -1081,7 +1082,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
 
   const source = rateAt(validFrom);
   const contractLabel = `${tenantLabel} · ${formatDate(lease.valid_from)} bis ${lease.valid_to ? formatDate(lease.valid_to) : "offen"}`;
-  return <section aria-label={`Mietänderungen: ${contractLabel}`}>
+  return <section className="grid gap-4 [&>*]:!my-0" aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
     <DataTable wide aria-label={`Miethistorie: ${contractLabel}`}>

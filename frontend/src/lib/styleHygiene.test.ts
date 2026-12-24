@@ -98,6 +98,16 @@ describe("style hygiene", () => {
     expect(undefinedClasses).toEqual([]);
   });
 
+  // Issue #1514: rules whose last reader was removed stay deleted. A class on this list may not return in a stylesheet or
+  // a component; a rule nobody reads is how the card list of the property page outlived its markup.
+  it("keeps the retired classes out of the stylesheets and the components", () => {
+    const retired = ["property-card", "property-cards", "property-card-heading", "property-card-address", "property-card-period",
+      "property-card-actions", "knowledge-viewer", "knowledge-viewer-actions", "declaration-document-main",
+      "declaration-document-actions", "declaration-approval-dialog", "knowledge-section-heading"];
+    expect([...defined].filter((name) => retired.includes(name))).toEqual([]);
+    expect([...usedClasses().keys()].filter((name) => retired.includes(name))).toEqual([]);
+  });
+
   it("writes legacy component modifiers with two hyphens", () => {
     const typos = [...usedClasses().keys()].filter((token) => /^(btn|badge)-[a-z]/.test(token));
     expect(typos).toEqual([]);
@@ -397,12 +407,10 @@ const sharedWrapperRules = new Set([
   ':where(form, fieldset)',
   ':where(form, fieldset, dialog, [role="dialog"], :has(> .ui-file-field), :has(> label > :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-select, .ui-date)))',
   ':where(label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)))',
-  // This grid spaces the two fields. Each child label owns its caption spacing.
-  '.declaration-document-main',
   '.form-grid', '.form-grid.select-caption-grid :is(label, .search-choice)',
   '.form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack))',
   '.select-caption-stack', '.select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label))',
-  '.form-grid .select-caption-stack', '.search-choice.select-caption-stack',
+  '.form-grid .select-caption-stack', '.search-choice.select-caption-stack', '.form-grid.select-caption-grid .search-choice.select-caption-stack',
   '.select-caption-row', '.select-caption-row.actions', '.select-caption-column', '.search-choice', '.property-selector',
   '.form-grid .property-selector', ':where(.property-selector > label)', ':where(.form-grid .property-selector > label)',
 ]);

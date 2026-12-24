@@ -14,6 +14,7 @@ import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
+import { headerRow } from "../lib/utils";
 
 interface PersonFormData {
   first_name: string;
@@ -142,7 +143,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
 
   return (
     <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2" style={{ overflowAnchor: "none" }}>
-      <div className="flex flex-wrap items-center gap-2 [&>*]:!my-0">
+      <div className={headerRow}>
         <h1>Personen</h1>
         {canWrite && <button className="btn btn--primary" onClick={openCreate}>
           + Neue Person

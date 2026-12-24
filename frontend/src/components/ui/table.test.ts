@@ -76,3 +76,22 @@ it("keeps the frame of a nested table free of every row tint", () => {
   expect(tints.length).toBeGreaterThanOrEqual(3);
   for (const tint of tints) expect(specificity(frame!.selector), tint.selector).toBeGreaterThan(tint.weight);
 });
+
+// A key/value table shows no reaction on rows without a control: its rule has to win over every tint a row can get.
+it("keeps the rows of a read-only key/value table free of every row tint", () => {
+  const readOnly = postcss.parse(css).nodes.find((node): node is postcss.Rule =>
+    node.type === "rule" && node.selector.includes(":not(:has(a, button"));
+  expect(readOnly?.selector).toBe(".data-table:not(:has(> thead)) > tbody > tr:not(:has(a, button, [tabindex], .ui-select, .ui-date))");
+  expect(readOnly!.nodes.map(node => node.toString())).toEqual(["background: none"]);
+  for (const sheet of Object.values(stylesheets)) {
+    postcss.parse(sheet).walkRules(rule => {
+      if (!rule.nodes.some(node => node.type === "decl" && /^background(-color)?$/.test(node.prop) && !/^(none|transparent)$/.test(node.value))) return;
+      for (const selector of topLevel(rule.selector)) {
+        const subject = selector.trim().replace(/^:where\((.*)\)$/, "$1").split(/[\s>+~]+(?![^(]*\))/).pop()!;
+        if (/^tr\b/.test(subject) && /:(hover|focus-within|active)/.test(subject) && /\.(data-table|table-wrap)\b/.test(selector)) {
+          expect(specificity(readOnly!.selector), selector).toBeGreaterThan(specificity(selector));
+        }
+      }
+    });
+  }
+});

@@ -6,6 +6,9 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
+/** One rule for the header row of a page or card: the title on the left, its actions on the right, both centred on one line. */
+export const headerRow = "flex flex-wrap items-center justify-between gap-4 [&>*]:!my-0";
+
 export function canonicalValue(input: string): string | null {
   const trimmed = input.trim();
   const normalized = /^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(trimmed)

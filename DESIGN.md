@@ -140,8 +140,8 @@ ordinary component rules cannot split a word. Stack the group or let its cell gr
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
-direct action buttons in `.actions`, `.form-actions`, `.property-actions` and
-`.property-card-actions` stack at full width. Inside a scrolling table, keep the stack
+direct action buttons in `.actions`, `.form-actions` and `.property-actions`
+stack at full width. Inside a scrolling table, keep the stack
 within the visible column after page gutters, card borders and padding, and cell padding.
 At phone widths, `.pinned-actions` keeps the last column visible as the data
 scrolls horizontally. In `.action-table` each record stacks with its column labels
@@ -158,8 +158,29 @@ The container owns the gap between its children. Use 6 px from a caption to its 
 8 px between closely related controls, `--form-row-gap` (16 px) between fields and
 24 px between sections or cards. Nest related controls when they need a smaller gap.
 Remove child spacing margins, including heading defaults, so they cannot add to the gap.
-The browser audit measures visible neighbours in each row and between rows at 1280 and
-360 px. Within each axis of a container the gaps must agree.
+In a grid or flex container a child margin that faces a neighbour fails even when the sum
+lands on the scale (a 16 px gap plus an 8 px margin is 24 px). The zero-specificity global
+defaults (`* + .actions`, caption and heading margins) lose only to a class or an important
+utility, so a root, section or card that owns a gap resets them with `[&>*]:!my-0`.
+
+The browser audit (`rhythm`) measures the rendered distance between neighbouring visible
+children in every layout container of `main` and of each dialog at 1280 and 360 px, not only
+in forms: page roots, sections, cards, header rows, fieldsets and dialogs. It fails when a
+distance is off the 6/8/16/24 px scale, when the distances of one axis (rows or columns)
+of a container differ, and when a child margin adds to the gap of a grid or flex container.
+Named exceptions: table internals (rows draw their own separators); control internals (the
+children of a button, link, summary, badge, select, text field, composite select or date
+field, the top bar and the navigation); bullet lists in block flow; free space that
+`justify-content: space-*`, `align-content: space-*` or an auto margin hands out; inline-level
+children (text flow); and the rendered `legend` of a fieldset, whose margin is the 6 px
+caption gap. A notice puts its icon and text 8 px apart.
+
+The header of a page or card with actions is one row for all screens (`headerRow` in
+`lib/utils.ts`): the title on the left, the actions on the right, centred on one line, 16 px
+apart, wrapping below the title on narrow screens. A key/value `DataTable` (no `thead`, a
+`th scope="row"` and one value cell per row) has a 180 px label column on every page, and its
+rows without a control show no hover, focus-within or press tint. A dialog title and
+footer carry no margin, and a dialog without body content renders no empty body.
 
 A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
 stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
@@ -2467,6 +2488,15 @@ admin-only nav group.
 ### Master data and imports
 
 Use German domain labels for CSV row types, field names and categorical values.
+Declaration proposals name themselves: the heading identifies the item („Einheit Wohnung 1 ·
+EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlicher Bezug: Grundbuch“,
+„Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
+translated codes and decimal commas (`lib/candidateDisplay.ts`). Stored JSON never appears
+on screen; only the correction field still takes and shows the stored value as JSON.
+The knowledge page titles each rule topic through `ruleTopicLabel` (an unknown topic reads
+„Weitere Regelungen“), lists rules of topics that read alike under one heading and states
+a rule's scope as a sentence (`lib/ruleDisplay.ts`). Its source viewer footer holds the
+primary „PDF neu laden“ and the plain „PDF separat öffnen“ at one height.
 `formatDecimal` preserves precision in area fields („75,50“) and formats fractional file
 sizes („1,5 MB“). Paged property, person and scope searches follow the server's
 lowercase sort with an ID tie-breaker. They do not apply German dictionary order.

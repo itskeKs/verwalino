@@ -52,8 +52,8 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
   });
 
   return (
-    <section className="declaration-review-group card grid gap-4" aria-labelledby={`review-group-${title}`}>
-      <div className="declaration-review-group-heading">
+    <section className="card grid gap-4" aria-labelledby={`review-group-${title}`}>
+      <div className="declaration-review-group-heading [&>*]:!my-0">
         <h2 id={`review-group-${title}`}>{title}</h2>
         {safeIds.length > 0 && (
           <button

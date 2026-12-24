@@ -383,7 +383,7 @@ export function DeclarationImportPage() {
   const documentTitles = documents.filter((document) => document.status === "uploaded").map((document) => document.title);
   const heading = (
     <div className="declaration-import-heading">
-      <div>
+      <div className="[&>*]:!my-0">
         <h1>Teilungserklärung einlesen</h1>
         <p className="empty-hint">Der Import erstellt zunächst nur einen prüfbaren Entwurf. Daten werden erst nach fachlicher Freigabe übernommen.</p>
       </div>

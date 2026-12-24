@@ -21,6 +21,7 @@ import { useAuth } from "../auth/useAuth";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge, type BadgeTone } from "../components/ui/badge";
+import { headerRow } from "../lib/utils";
 
 const TYPE_LABELS: Record<Mandate["mandate_type"], string> = {
   WEG: "WEG-Verwaltung",
@@ -90,7 +91,7 @@ export function MandatePage() {
 
   return (
     <div className="grid gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className={headerRow}>
         <h1>Mandate</h1>
         {isAdmin && (
           <Button onClick={openCreate}>

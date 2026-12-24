@@ -229,7 +229,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   return (
     <main className="declaration-review-page grid gap-6 [&>*]:!my-0">
       <div className="declaration-review-heading">
-        <div>
+        <div className="[&>*]:!my-0">
           <h1>Teilungserklärung prüfen</h1>
           <p className="empty-hint">Jede Übernahme bleibt mit ihrer Quelle verbunden. Für risikoreiche Vorschläge ist eine Einzelprüfung erforderlich.</p>
         </div>
@@ -242,7 +242,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       {!loading && preview && (
         <>
           {importHints.length > 0 && (
-            <section className="declaration-review-group card" aria-labelledby="declaration-import-hints-heading">
+            <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-import-hints-heading">
               <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
               <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>
             </section>
@@ -263,7 +263,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               bulkPending={bulkPending}
             />
           ))}
-          <section className="card grid gap-4 [&>*]:!my-0 declaration-approval-panel" aria-labelledby="declaration-approval-heading">
+          <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
             {preview && !preview.can_approve && <p>Die Freigabe ist noch nicht möglich: noch {preview.pending_candidate_ids.length} offene Vorschläge oder gesperrte Hinweise.</p>}
             <button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>

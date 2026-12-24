@@ -123,7 +123,7 @@ const DialogContent = React.forwardRef<
       }}
     >
       {header.length > 0 && <div className="dialog-heading">{header}</div>}
-      <div className="dialog-body">{body}</div>
+      {body.length > 0 && <div className="dialog-body">{body}</div>}
       {footer}
       <DialogPrimitive.Close className="dialog-close">
         <X size={18} />
@@ -164,7 +164,7 @@ const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={`text-lg font-semibold leading-none tracking-tight ${className || ""}`}
+    className={`m-0 text-lg font-semibold leading-none tracking-tight ${className || ""}`}
     {...props}
   />
 ));

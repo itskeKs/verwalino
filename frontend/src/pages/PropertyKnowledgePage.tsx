@@ -8,6 +8,7 @@ import type { KnowledgeAnswerOut, KnowledgeSource, PropertyKnowledgeOverview, Pr
 import { ApiError } from "../api/client";
 import { countOf } from "../lib/format";
 import { ruleTopicLabel } from "../lib/domainLabels";
+import { headerRow } from "../lib/utils";
 import { PropertyDocuments } from "../components/knowledge/PropertyDocuments";
 import { RuleCard } from "../components/knowledge/RuleCard";
 import { KnowledgeSearch } from "../components/knowledge/KnowledgeSearch";
@@ -76,14 +77,14 @@ export function PropertyKnowledgePage() {
   const ruleCount = [...topics.values()].flat().length;
   return <div className="knowledge-page grid !gap-6 [&>*]:!my-0">
     <p><Link to={`/objekte/${propertyId}`} className="link">← Zum Objekt</Link></p>
-    <div className="knowledge-page-heading">
-      <div><h1>Dokumente &amp; Wissen</h1><p>Freigegebene Teilungserklärungsdaten mit nachvollziehbaren Quellen.</p></div>
+    <div className={`knowledge-page-heading ${headerRow}`}>
+      <div className="[&>*]:!my-0"><h1>Dokumente &amp; Wissen</h1><p>Freigegebene Teilungserklärungsdaten mit nachvollziehbaren Quellen.</p></div>
       <span className="knowledge-counts">{countOf(overview.documents.length, "Dokument", "Dokumente")} · {countOf(ruleCount, "Regel", "Regeln")}</span>
     </div>
     <PropertyDocuments documents={overview.documents} relations={overview.document_relations} />
 
     <section className="knowledge-section grid !gap-4 [&>*]:!my-0" aria-labelledby="knowledge-rules-heading">
-      <div className="knowledge-section-heading"><h2 id="knowledge-rules-heading">Geltende Regeln</h2><button type="button" className="btn btn--small" aria-pressed={showHistory} onClick={() => setShowHistory((value) => !value)}>{showHistory ? "Verlauf ausblenden" : "Verlauf anzeigen"}</button></div>
+      <div className={headerRow}><h2 id="knowledge-rules-heading">Geltende Regeln</h2><button type="button" className="btn btn--small" aria-pressed={showHistory} onClick={() => setShowHistory((value) => !value)}>{showHistory ? "Verlauf ausblenden" : "Verlauf anzeigen"}</button></div>
       <ListState loading={false} error={null} retry={load} empty={shownTopics.length ? null : "Noch keine freigegebenen Regeln vorhanden."} />
       {shownTopics.map(([label, topicRules], index) => <section key={label} className="knowledge-topic" aria-labelledby={`knowledge-topic-${index}`}>
         <h3 id={`knowledge-topic-${index}`}>{label}</h3>

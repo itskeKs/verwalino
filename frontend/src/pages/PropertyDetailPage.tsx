@@ -25,6 +25,7 @@ import { WegDunningFees } from "../components/WegDunningFees";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 const USAGE_TYPES = Object.entries(usageLabels).map(([value, label]) => ({ value, label }));
 
@@ -318,7 +319,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
 
       <MeterPanel key={property.id} propertyId={property.id} canWrite={isWrite} />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={headerRow}>
         <h2 id="einheiten" ref={unitsHeading} tabIndex={-1}>Einheiten</h2>
         {isWrite && <div className="actions">
           <Link className="btn max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>

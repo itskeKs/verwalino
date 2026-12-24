@@ -1,7 +1,7 @@
 .ui-notice {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px;
   padding: 16px;
   border-inline-start: 4px solid currentColor;
   overflow-wrap: anywhere;
