@@ -121,7 +121,7 @@ it.each(["decreasing", "duplicate-start"])("does not invent consumption for %s r
 it("makes list errors visible and retries the same context", async () => {
   vi.mocked(endpoints.listMeters).mockRejectedValueOnce(new ApiError(403, "Kein Zugriff"));
   show(); expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByText("W-1")).toBeVisible();
   expect(endpoints.listMeters).toHaveBeenLastCalledWith("property", undefined);
 });

@@ -1,3 +1,5 @@
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useRef, useState } from 'react';
@@ -121,18 +123,17 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
     finally { setLoading(false); }
   }
 
-  return <Card className="mt-4 min-w-0">
-    <CardHeader><CardTitle className="break-words">Vertragsdokumente · {tenantLabel}</CardTitle></CardHeader>
-    <CardContent><section className="min-w-0 space-y-3" aria-label="Vertragsdokumente">
+  return <Card className="min-w-0 grid gap-4">
+    <CardHeader className="pb-0"><CardTitle className="break-words">Vertragsdokumente · {tenantLabel}</CardTitle></CardHeader>
+    <CardContent><section className="min-w-0 grid gap-4" aria-label="Vertragsdokumente">
     <div className="actions">
       {canWrite && <Button variant="outline" onClick={() => { setError(null); requestId.current = null; setOpen(true); }}>Mietvertrag erstellen</Button>}
       {canWrite && <Button variant="outline" onClick={() => { setError(null); changed(); setHandoverOpen(true); void loadMeters(); }}>Übergabeprotokoll</Button>}
       <Button variant="outline" disabled={loading} onClick={() => { void loadHistory(); }}>Vertragsdokumente anzeigen</Button>
     </div>
-    {loading && <p role="status">Vertragsdokumente werden geladen…</p>}
-    {historyError && <p role="alert" className="error-text">{historyError}</p>}
-    {historyOpen && !loading && !historyError && documents.length === 0 && <p>Noch keine Vertragsdokumente.</p>}
-    {documents.length > 0 && <ul className="space-y-2 break-words">
+    <ListState loading={loading} error={historyError} retry={() => void loadHistory()}
+      empty={historyOpen && !documents.length ? "Noch keine Vertragsdokumente." : null} />
+    {documents.length > 0 && <ul className="grid gap-4 break-words">
       {documents.map(row => <li key={row.id}><a className="link" href={row.pdf_url} target="_blank" rel="noopener noreferrer">{row.subject} · PDF öffnen</a></li>)}
     </ul>}
     <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
@@ -145,7 +146,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-handover-date`}>Übergabedatum</Label><DateField className={inputClassName} id={`${leaseId}-handover-date`} required value={handoverDate} onChange={event => { requestId.current = null; setHandoverDate(event.target.value); }} /></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-agreements`}>Freitext: weitere Vereinbarungen</Label><textarea id={`${leaseId}-agreements`} rows={5} maxLength={10000} className="w-full rounded-md border border-input p-3" value={agreements} onChange={event => { requestId.current = null; setAgreements(event.target.value); }} /></div>
           </fieldset>
-          {error && <p role="alert" className="error-text">{error}</p>}
+          {error && <Notice tone="error">{error}</Notice>}
         </form>
         <DialogFooter><Button type="button" variant="outline" disabled={saving} onClick={() => setOpen(false)}>Abbrechen</Button><Button form={`${leaseId}-submit`} type="submit" className="whitespace-normal" disabled={saving}>{saving ? 'Speichert…' : 'PDF erstellen und speichern'}</Button></DialogFooter>
       </DialogContent>
@@ -160,10 +161,10 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-type`}>Art</Label><Select id={`${leaseId}-type`} className="w-full select-tight" value={type} onChange={event => { changed(); setType(event.target.value); }}><option>Einzug</option><option>Auszug</option></Select></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-parties`}>Anwesende Parteien</Label><textarea id={`${leaseId}-parties`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={parties} onChange={event => { changed(); setParties(event.target.value); }} /></div>
             {meterLoading && <p role="status">Zählerstände werden geladen…</p>}
-            {meterError && <div><p role="alert" className="error-text">{meterError}</p><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div>}
+            {meterError && <div><Notice tone="error">{meterError}</Notice><Button type="button" variant="outline" onClick={() => { void loadMeters(); }}>Zähler erneut laden</Button></div>}
             {!meterLoading && !meterError && meters.length === 0 && <p>Dieser Einheit sind keine Zähler zugeordnet.</p>}
             {meters.map((meter, index) => <div className="select-caption-stack break-words" key={meter.id}><Label htmlFor={`${leaseId}-${meter.id}`}>Zählerstand {meter.meter_number}</Label><span className="text-sm text-muted-foreground">{meter.meter_type} · {meter.location}</span><Input id={`${leaseId}-${meter.id}`} inputMode="decimal" required value={meter.value ?? prefilledValue(meter)?.replace('.', ',') ?? ''} onChange={event => { changed(); setMeters(previous => previous.map((row, i) => i === index ? { ...row, value: event.target.value } : row)); }} /></div>)}
-            <fieldset className="min-w-0 space-y-3"><legend className="font-medium">Schlüssel</legend>
+            <fieldset className="min-w-0 grid gap-4"><legend className="font-medium">Schlüssel</legend>
               {keys.map((key, index) => <div className="grid gap-2 rounded-md border border-border p-3" key={index}>
                 <Label htmlFor={`${leaseId}-key-${index}`}>Schlüsselart {index + 1}</Label><Input id={`${leaseId}-key-${index}`} required maxLength={100} value={key.type} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, type: event.target.value } : row)); }} />
                 <Label htmlFor={`${leaseId}-count-${index}`}>Anzahl {index + 1}</Label><Input id={`${leaseId}-count-${index}`} type="number" required min={0} max={1000} step={1} value={key.count} onChange={event => { changed(); setKeys(previous => previous.map((row, i) => i === index ? { ...row, count: event.target.value } : row)); }} />
@@ -178,7 +179,7 @@ export function LeaseDocuments({ leaseId, propertyId, unitId, tenantLabel, canWr
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-notes`}>Mängel / Notizen</Label><textarea id={`${leaseId}-notes`} rows={4} maxLength={10000} className="w-full rounded-md border border-input p-3" value={notes} onChange={event => { changed(); setNotes(event.target.value); }} /></div>
             <div className="select-caption-stack"><Label htmlFor={`${leaseId}-signatures`}>Unterschriften (Namen)</Label><textarea id={`${leaseId}-signatures`} required rows={3} maxLength={4000} className="w-full rounded-md border border-input p-3" value={signatures} onChange={event => { changed(); setSignatures(event.target.value); }} /></div>
           </fieldset>
-          {error && <p role="alert" className="error-text">{error}</p>}
+          {error && <Notice tone="error">{error}</Notice>}
         </form>
         <DialogFooter><Button type="button" variant="outline" disabled={saving} onClick={() => setHandoverOpen(false)}>Abbrechen</Button><Button form={`${leaseId}-submitHandover`} type="submit" className="whitespace-normal" disabled={saving || meterLoading || !!meterError}>{saving ? 'Speichert…' : 'Protokoll und Ablesungen speichern'}</Button></DialogFooter>
       </DialogContent>

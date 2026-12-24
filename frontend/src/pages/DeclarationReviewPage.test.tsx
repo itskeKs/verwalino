@@ -93,6 +93,12 @@ afterEach(() => {
 });
 
 describe("Teilungserklärung review", () => {
+  it("preserves additional details when a proposed value is structured", async () => {
+    mockReviewData([candidate({ proposed_value_json: { value: "Erdgeschoss", location: "Vorderhaus" } })]);
+    renderReview();
+    expect(await screen.findByText(/Vorderhaus/, { selector: "pre" })).toBeVisible();
+  });
+
   it.each([
     ["PREPARATION", "Der objektbezogene Quellschutz ist noch aus."],
     ["ENFORCED", "Mitarbeitende sehen nur ausdrücklich freigegebene Objektdaten"],
@@ -241,7 +247,7 @@ describe("Teilungserklärung review", () => {
 
     await screen.findByText("Stammdaten");
     expect(screen.getAllByRole("checkbox", { name: /für sammelfreigabe auswählen/i })).toHaveLength(1);
-    expect(screen.getByLabelText("Prüfstatus: CORRECTED")).toBeVisible();
+    expect(screen.getByLabelText("Prüfstatus: Korrigiert")).toBeVisible();
     expect(screen.getByRole("button", { name: /sichere vorschläge akzeptieren/i })).toBeEnabled();
   });
 
@@ -342,13 +348,13 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
     expect(review.mock.calls[0][2]).toMatchObject({ draft_revision: 3, decision: "ACCEPTED" });
 
     // The first decision is saved, its reload is still running: the page shows revision 3.
-    const second = cardOf("city").getByRole("button", { name: "Akzeptieren" });
+    const second = cardOf("Ort").getByRole("button", { name: "Akzeptieren" });
     expect(second).toBeDisabled();
     fireEvent.click(second);
     expect(review).toHaveBeenCalledTimes(1);
@@ -371,12 +377,12 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
 
-    expect(cardOf("city").getByLabelText("Kommentar")).toBeEnabled();
-    expect(cardOf("city").getByLabelText("Korrigierter JSON-Wert")).toBeEnabled();
+    expect(cardOf("Ort").getByLabelText("Kommentar")).toBeEnabled();
+    expect(cardOf("Ort").getByLabelText("Korrigierter JSON-Wert")).toBeEnabled();
     reload.resolve();
     await screen.findByText("Entwurfsstand 4");
   });
@@ -387,14 +393,14 @@ describe("Teilungserklärung review", () => {
 
     await screen.findByText("Entwurfsstand 3");
     draft.revision = 4; // another browser tab saved a decision after this page loaded
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Akzeptieren" }));
 
     expect(await screen.findByText(/Der Entwurf wurde parallel geändert/)).toBeVisible();
     expect(await screen.findByText("Entwurfsstand 4")).toBeVisible();
     expect(draft.previewCalls).toBe(2);
-    await waitFor(() => expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled());
+    await waitFor(() => expect(cardOf("Ort").getByRole("button", { name: "Akzeptieren" })).toBeEnabled());
 
-    fireEvent.click(cardOf("city").getByRole("button", { name: "Akzeptieren" }));
+    fireEvent.click(cardOf("Ort").getByRole("button", { name: "Akzeptieren" }));
     await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
     expect(review.mock.calls[1][2]).toMatchObject({ draft_revision: 4, decision: "ACCEPTED" });
   });
@@ -403,14 +409,14 @@ describe("Teilungserklärung review", () => {
     const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })]);
     renderReview();
 
-    await screen.findByRole("heading", { name: "street" });
-    fireEvent.change(cardOf("street").getByLabelText("Korrigierter JSON-Wert"), { target: { value: "{" } });
-    fireEvent.click(cardOf("street").getByRole("button", { name: "Korrektur speichern" }));
+    await screen.findByRole("heading", { name: "Straße" });
+    fireEvent.change(cardOf("Straße").getByLabelText("Korrigierter JSON-Wert"), { target: { value: "{" } });
+    fireEvent.click(cardOf("Straße").getByRole("button", { name: "Korrektur speichern" }));
 
     expect(await screen.findByText("Der korrigierte Wert muss gültiges JSON sein.")).toBeVisible();
     expect(review).not.toHaveBeenCalled();
-    expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
-    expect(cardOf("street").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    expect(cardOf("Ort").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    expect(cardOf("Straße").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
   });
 
   it("does not enable final approval while the server reports unresolved review work", async () => {
@@ -453,8 +459,9 @@ describe("Teilungserklärung review", () => {
     vi.stubGlobal("crypto", { randomUUID });
     renderReview();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
-    fireEvent.click(screen.getByRole("button", { name: "Übernahme vorbereiten" }));
+    const trigger = await screen.findByRole("button", { name: "Übernahme vorbereiten" });
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
     expect(randomUUID).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toHaveTextContent(/Neue Einträge\s*1/);
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toHaveTextContent(/Aktualisierungen\s*1/);
@@ -488,10 +495,10 @@ describe("Teilungserklärung review", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Übernahme vorbereiten" }));
     expect(screen.getByRole("dialog", { name: "Übernahme bestätigen" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Zu Import B wechseln" }));
+    fireEvent.click(screen.getByText("Zu Import B wechseln"));
 
     expect(screen.queryByRole("dialog", { name: "Übernahme bestätigen" })).not.toBeInTheDocument();
-    expect(screen.getByText("Review-Daten werden geladen.")).toBeVisible();
+    expect(screen.getByText("Wird geladen …")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Endgültig übernehmen" })).not.toBeInTheDocument();
     expect(approve).not.toHaveBeenCalled();
 

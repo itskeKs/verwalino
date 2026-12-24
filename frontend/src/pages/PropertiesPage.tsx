@@ -1,3 +1,8 @@
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
+import { MonthSelect } from "../components/ui/month-select";
+import { ListState } from "../components/ui/list-state";
+import { areaDecimal, formatDecimal } from "../lib/format";
 import { managementLabel, managementLabels } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
 /**
@@ -9,7 +14,6 @@ import { useListReturnState } from "../lib/listNavigation";
 import { settlementPeriodPattern } from "../lib/settlementPeriod";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Building2, ArrowRight } from "lucide-react";
 import { createProperty, updateProperty } from "../api/endpoints";
 import type { Property, PropertyCreate, ManagementType } from "../api/types";
 import { ListSearch, MoreResults } from "../components/ListSearch";
@@ -90,7 +94,7 @@ export function PropertiesPage() {
     setForm({
       federal_state: p.federal_state ?? null,
       construction_year: p.construction_year ?? null,
-      total_area: p.total_area ?? null,
+      total_area: p.total_area ? formatDecimal(p.total_area).replaceAll(".", "") : null,
       name: p.name,
       street: p.street,
       zip_code: p.zip_code,
@@ -107,7 +111,8 @@ export function PropertiesPage() {
     if (form.construction_year != null && (!Number.isInteger(form.construction_year) || form.construction_year < 1 || form.construction_year > 9999)) {
       setError("Baujahr muss eine ganze Zahl zwischen 1 und 9999 sein."); return;
     }
-    if (form.total_area != null && !/^[0-9]{1,12}(?:\.[0-9]{1,2})?$/.test(form.total_area)) {
+    const area = form.total_area == null ? null : areaDecimal(form.total_area);
+    if (area != null && !/^[0-9]{1,12}(?:\.[0-9]{1,2})?$/.test(area)) {
       setError("Gesamtfläche muss eine nichtnegative Dezimalzahl bis 999999999999.99 mit höchstens zwei Nachkommastellen sein (Dezimalpunkt)."); return;
     }
     busyRef.current = true;
@@ -117,14 +122,14 @@ export function PropertiesPage() {
     setZipError(null);
     try {
       if (editId) {
-        const { construction_year, total_area, ...otherFields } = form;
+        const { construction_year, total_area, ...otherFields } = { ...form, total_area: area };
         await updateProperty(editId, {
           ...otherFields,
           ...(construction_year !== originalBuilding.current.construction_year ? { construction_year } : {}),
           ...(total_area !== originalBuilding.current.total_area ? { total_area } : {}),
         });
       } else {
-        await createProperty({ ...form, ...(withAudience && session ? { data_audience: {
+        await createProperty({ ...form, total_area: area, ...(withAudience && session ? { data_audience: {
           label: form.name.trim(), reason: audienceReason.trim(), grants: [{
             user_id: session.user_id, capabilities: ["read", "prepare", "approve", "export"], reason: audienceReason.trim(),
           }],
@@ -149,7 +154,7 @@ export function PropertiesPage() {
   }
 
   return (
-    <div className="paged-list">
+    <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2">
       <div className="property-page-header">
         <div><p className="section-label">Ihr Bestand</p><h1>Objekte</h1></div>
         {isWrite && <div className="property-actions">
@@ -166,14 +171,14 @@ export function PropertiesPage() {
           </button>
         </div>}
       </div>
-      {isWrite && coolingOff && <p id="properties-read-only-reason" className="mb-3 text-sm text-muted-foreground">{COOLING_OFF_READ_ONLY_REASON}</p>}
+      {isWrite && coolingOff && <p id="properties-read-only-reason" className="text-sm text-muted-foreground">{COOLING_OFF_READ_ONLY_REASON}</p>}
 
       {isWrite && masterImportOpened && <div id="master-import-panel" hidden={!showMasterImport}><MasterImport onImported={reload} /></div>}
       <ListSearch label="Objekte suchen" initialValue={page.query} onSearch={page.setQuery} />
-      {(error || page.error) && <p className="error-text">{error || page.error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {isWrite && showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editId ? "Objekt bearbeiten" : "Neues Objekt anlegen"}</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <fieldset disabled={saving} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
@@ -220,7 +225,7 @@ export function PropertiesPage() {
                   }}
                 />
               </label>
-              {zipError && <p id="property-zip-code-error" role="alert" className="error-text mt-1">{zipError}</p>}
+              {zipError && <p id="property-zip-code-error" role="alert" className="error-text">{zipError}</p>}
             </div>
             <label>
               Stadt
@@ -239,26 +244,18 @@ export function PropertiesPage() {
               </Select>
             </label>
             <p className="text-sm text-muted-foreground">Für die Mietfälligkeit gelten die landesweiten Feiertage. Örtliche Feiertage werden nicht berücksichtigt.</p>
-            <label>
-              Beginn des Abrechnungszeitraums
-              <Select
-                aria-label="Beginn des Abrechnungszeitraums"
-                value={form.fiscal_year_start_month ?? 1}
-                onChange={(e) => setForm({ ...form, fiscal_year_start_month: Number(e.target.value) })}
-              >
-                {Array.from({ length: 12 }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>{i + 1}</option>
-                ))}
-              </Select>
-            </label>
-            <p className="text-sm text-muted-foreground">{settlementPeriodPattern(form.fiscal_year_start_month ?? 1)}</p>
+            <div className="grid gap-2">
+              <MonthSelect label="Beginn des Abrechnungszeitraums" value={form.fiscal_year_start_month ?? 1}
+                onChange={event => setForm({ ...form, fiscal_year_start_month: Number(event.target.value) })} />
+              <p className="text-sm text-muted-foreground">{settlementPeriodPattern(form.fiscal_year_start_month ?? 1)}</p>
+            </div>
             <label>Baujahr
               <input type="number" min="1" max="9999" step="1" value={form.construction_year ?? ""} onChange={event => setForm({ ...form, construction_year: event.target.value === "" ? null : Number(event.target.value) })} />
             </label>
             <label>Gesamtfläche (m²)
               <input type="text" inputMode="decimal" value={form.total_area ?? ""} onChange={event => setForm({ ...form, total_area: event.target.value || null })} />
             </label>
-            {!editId && session?.role === "OWNER_ADMIN" && <fieldset style={{ gridColumn: "1 / -1", minWidth: 0, display: "grid", gap: "0.65rem" }}>
+            {!editId && session?.role === "OWNER_ADMIN" && <fieldset style={{ gridColumn: "1 / -1", minWidth: 0, display: "grid", gap: "16px" }}>
               <legend>Datenfreigabe für das neue Objekt</legend>
               <label>
                 <input type="checkbox" checked={withAudience} onChange={event => setWithAudience(event.target.checked)} />
@@ -269,7 +266,7 @@ export function PropertiesPage() {
               </label>}
               <p className="muted">Weitere Teamfreigaben können anschließend unter Gebäudedaten-Rechte eingerichtet werden.</p>
             </fieldset>}
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>
                 {saving ? "Speichern…" : "Speichern"}
               </button>
@@ -282,13 +279,11 @@ export function PropertiesPage() {
         </div>
       )}
 
-      {loading && properties.length === 0 ? (
-        <p>Lade…</p>
-      ) : properties.length === 0 ? (
-        <p className="empty-hint">{page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."}</p>
-      ) : (
-        <><div className="card paged-table property-table">
-          <table className="data-table">
+      <ListState loading={loading && !properties.length} error={page.error} retry={reload}
+        empty={properties.length ? null : page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."} />
+      {properties.length > 0 && (
+        <div className="card grid gap-4 [&>*]:!my-0 paged-table">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Name</th>
@@ -317,17 +312,8 @@ export function PropertiesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
-        <div className="property-cards">
-          {properties.map(property => <article className="property-card" key={property.id}>
-            <div className="property-card-heading"><Building2 aria-hidden="true" /><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></div>
-            <h2><Link className="link" to={`/objekte/${property.id}`} state={listReturnState}>{property.name}</Link></h2>
-            <p className="property-card-address">{[property.street, property.zip_code, property.city].filter(Boolean).join(", ") || "Keine Adresse hinterlegt"}</p>
-            <dl className="property-card-period"><dt>Abrechnungszeitraum</dt><dd>{settlementPeriodPattern(property.fiscal_year_start_month)}</dd></dl>
-            <div className="property-card-actions"><Link className="btn" to={`/objekte/${property.id}`} state={listReturnState}>Objekt öffnen<ArrowRight size={15} aria-hidden="true" /></Link>{isWrite && <button className="btn" onClick={() => openEdit(property)} {...lock}>Bearbeiten</button>}</div>
-          </article>)}
-        </div></>
       )}
       <MoreResults available={!!page.nextCursor} loading={loading} onMore={() => void page.loadMore()} />
     </div>

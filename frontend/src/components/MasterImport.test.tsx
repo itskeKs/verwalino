@@ -60,22 +60,22 @@ it("previews all three kinds, preserves decimal text and requires explicit confi
   const reload = show(); await cleanPreview();
   expect(post).toHaveBeenCalledWith({ csv_text: csv, data_audience: null }, expect.any(AbortSignal));
   const table = screen.getByRole("table", { name: "CSV-Vorschau" });
-  for (const text of ["property", "unit", "person", "75,25", "ada@example.test"]) expect(within(table).getByText(text)).toBeVisible();
+  for (const text of ["Objekt", "Einheit", "Person", "Vorname", "Fläche", "75,25", "ada@example.test"]) expect(within(table).getByText(text)).toBeVisible();
   expect(screen.getByText("1 Objekt · 1 Einheit · 1 Kontakt")).toBeVisible();
   expect(screen.getByRole("button", { name: "Stammdaten importieren" })).toBeDisabled();
   confirm(); fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));
   await screen.findByRole("region", { name: "Importergebnis" });
   expect(apply).toHaveBeenCalledTimes(1); expect(reload).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("link", { name: "property house: property-id" })).toHaveAttribute("href", "/objekte/property-id");
-  expect(screen.getByRole("link", { name: "unit flat: unit-id" })).toHaveAttribute("href", "/objekte/property-id/einheiten/unit-id");
-  expect(screen.getByRole("link", { name: "person contact: person-id" })).toHaveAttribute("href", "/personen/person-id");
+  expect(screen.getByRole("link", { name: "Objekt house: property-id" })).toHaveAttribute("href", "/objekte/property-id");
+  expect(screen.getByRole("link", { name: "Einheit flat: unit-id" })).toHaveAttribute("href", "/objekte/property-id/einheiten/unit-id");
+  expect(screen.getByRole("link", { name: "Person contact: person-id" })).toHaveAttribute("href", "/personen/person-id");
   expect(screen.queryByRole("button", { name: "Stammdaten importieren" })).not.toBeInTheDocument();
 });
 it("shows successful preview row errors and blocks apply", async () => {
   vi.spyOn(imports, "previewMasterImport").mockResolvedValue({ ...preview, errors: [{ line: 3, field: "area", message: "Ungültige Fläche" }] });
   const apply = vi.spyOn(imports, "applyMasterImport"); show(); await cleanPreview();
   const errors = screen.getByRole("region", { name: "Zeilenfehler" });
-  expect(errors).toHaveTextContent("Zeile 3 · area: Ungültige Fläche");
+  expect(errors).toHaveTextContent("Zeile 3 · Fläche: Ungültige Fläche");
   expect(screen.queryByRole("checkbox", { name: /geprüften CSV-Zeilen/ })).not.toBeInTheDocument();
   expect(apply).not.toHaveBeenCalled();
 });

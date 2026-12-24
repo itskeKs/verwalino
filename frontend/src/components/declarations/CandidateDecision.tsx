@@ -1,3 +1,4 @@
+import { Notice } from "../ui/notice";
 import { useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { reviewDeclarationCandidate } from "../../api/endpoints";
@@ -84,22 +85,22 @@ export function CandidateDecision({ importId, candidate, draftRevision, decision
   };
 
   return (
-    <fieldset className="candidate-decision" disabled={pending}>
+    <fieldset className="candidate-decision !pt-4 !gap-4 [&>*]:!my-0" disabled={pending}>
       <legend>Entscheidung</legend>
       <p><strong>Risiko:</strong> {riskText(candidate)}</p>
       {candidate.requires_individual_review && <p>Dieser Vorschlag kann nicht gesammelt freigegeben werden.</p>}
-      <label htmlFor={`candidate-correction-${candidate.id}`}>Korrigierter JSON-Wert</label>
+      <div className="grid gap-[6px] [&>label]:!my-0"><label htmlFor={`candidate-correction-${candidate.id}`}>Korrigierter JSON-Wert</label>
       <textarea
         id={`candidate-correction-${candidate.id}`}
         value={correction}
         onChange={(event) => setCorrection(event.target.value)}
         rows={4}
         aria-describedby={`candidate-correction-help-${candidate.id}`}
-      />
+      /></div>
       <p id={`candidate-correction-help-${candidate.id}`} className="empty-hint">Strukturierte Werte wie MEA und Formeln werden als JSON gespeichert.</p>
-      <label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
-      <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
-      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="grid gap-[6px] [&>label]:!my-0"><label htmlFor={`candidate-comment-${candidate.id}`}>Kommentar</label>
+      <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} /></div>
+      {error && <Notice tone="error">{error}</Notice>}
       <div className="actions declaration-decision-actions">
         <button type="button" className="btn btn--primary" disabled={decisionLock.pending} onClick={() => void submit("ACCEPTED")}>Akzeptieren</button>
         <button type="button" className="btn" disabled={decisionLock.pending} onClick={() => void submit("CORRECTED")}>Korrektur speichern</button>

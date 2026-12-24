@@ -1,3 +1,5 @@
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -62,8 +64,6 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const reloadGeneration = useRef(0);
   const hasLoaded = useRef(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const approvalTriggerRef = useRef<HTMLButtonElement>(null);
   const openingConfirmation = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const approvalInFlight = useRef(false);
@@ -110,22 +110,6 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       .catch(() => { if (current) setBudgetError(true); });
     return () => { current = false; };
   }, [importId]);
-
-  useEffect(() => {
-    if (!showConfirmation) return;
-    const dialog = dialogRef.current;
-    const trigger = approvalTriggerRef.current;
-    if (!dialog) return;
-    try {
-      if (!dialog.open) dialog.showModal();
-    } catch {
-      dialog.setAttribute("open", "");
-    }
-    return () => {
-      if (dialog.open) dialog.close?.();
-      trigger?.focus();
-    };
-  }, [showConfirmation]);
 
   const documentTitles = useMemo(() => new Map(documents.map((document) => [document.id, document.title])), [documents]);
   // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
@@ -232,10 +216,10 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
     }
   };
 
-  if (!importId) return <main className="declaration-review-page"><p className="error-text">Die Import-ID fehlt.</p></main>;
+  if (!importId) return <main className="declaration-review-page grid gap-6 [&>*]:!my-0"><Notice tone="error">Die Import-ID fehlt.</Notice></main>;
 
   return (
-    <main className="declaration-review-page">
+    <main className="declaration-review-page grid gap-6 [&>*]:!my-0">
       <div className="declaration-review-heading">
         <div>
           <h1>Teilungserklärung prüfen</h1>
@@ -245,8 +229,9 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       </div>
       {budgetError && <p role="alert">Der Verbrauch konnte nicht geladen werden.</p>}
       <DeclarationRunBudget runs={importDetails?.runs ?? []} />
-      {error && <p className="error-text" role="alert">{error}</p>}
-      {loading ? <p aria-live="polite">Review-Daten werden geladen.</p> : (
+      <ListState loading={loading} error={error} retry={() => void reload()}
+        empty={candidates.length ? null : "Es liegen keine Vorschläge zur Prüfung vor."} />
+      {!loading && preview && (
         <>
           {importHints.length > 0 && (
             <section className="declaration-review-group card" aria-labelledby="declaration-import-hints-heading">
@@ -269,11 +254,10 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               bulkPending={bulkPending}
             />
           ))}
-          {candidates.length === 0 && <p className="empty-hint">Es liegen keine Vorschläge zur Prüfung vor.</p>}
-          <section className="card declaration-approval-panel" aria-labelledby="declaration-approval-heading">
+          <section className="card grid gap-4 [&>*]:!my-0 declaration-approval-panel" aria-labelledby="declaration-approval-heading">
             <h2 id="declaration-approval-heading">Übernahme</h2>
             {preview && !preview.can_approve && <p>Die Freigabe ist noch nicht möglich: noch {preview.pending_candidate_ids.length} offene Vorschläge oder gesperrte Hinweise.</p>}
-            <button ref={approvalTriggerRef} type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>
+            <button type="button" className="btn btn--primary" disabled={!preview?.can_approve} onClick={openConfirmation}>Übernahme vorbereiten</button>
           </section>
         </>
       )}
@@ -286,10 +270,9 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
           onConfirm={() => void applyApproval()}
           onClose={closeConfirmation}
           error={approvalError}
-          dialogRef={dialogRef}
           confirmationBlocked={audienceInvalid}
         >
-          {canPrepareAudience && <fieldset className="declaration-publication-audience" disabled={approvalPending || approvalAttempted}>
+          {canPrepareAudience && <fieldset className="declaration-publication-audience !pt-4 !my-0 !gap-4 [&>*]:!my-0" disabled={approvalPending || approvalAttempted}>
             <legend>Gebäudedatenrechte vorbereiten</legend>
             <p>Die Rechte werden mit der Übernahme gespeichert.</p>
             <SourceSecurityNotice key={session.organization_id} />

@@ -1,3 +1,6 @@
+import { Notice } from "./ui/notice";
+import { ListState } from "./ui/list-state";
+import { DataTable } from "./ui/table";
 import { DateField } from "./ui/date-field";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -143,14 +146,12 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     }
   }
   const difference = consumption(readings);
-  return <section aria-label="Zähler" style={{ marginBlock: "2rem" }}>
+  return <section aria-label="Zähler" className="grid gap-4 [&>*]:!my-0">
     <h2>Zähler</h2>
-    {loading && <p>Zähler werden geladen …</p>}
-    {listError && <div role="alert" className="mb-2">{listError} <button type="button" className="btn" onClick={() => {
+    <ListState loading={loading} error={listError} retry={() => {
       setLoading(true); setListError(null); setListVersion(value => value + 1);
-    }}>Erneut versuchen</button></div>}
-    {!loading && !listError && meters.length === 0 && <p>Keine Zähler vorhanden.</p>}
-    {!listError && meters.length > 0 && <table className="data-table" aria-label="Zählerliste">
+    }} empty={meters.length ? null : "Keine Zähler vorhanden."} />
+    {!listError && meters.length > 0 && <DataTable wide aria-label="Zählerliste">
       <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
         <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "—"}</td>
@@ -159,24 +160,24 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
             {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}
         </div></td>
       </tr>)}</tbody>
-    </table>}
-    {canWrite && <button type="button" className="btn mt-4" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
+    </DataTable>}
+    {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
     {selected && <section aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
-      {historyLoading && <p>Ablesungen werden geladen …</p>}
-      {historyError && <div role="alert">{historyError} <button type="button" className="btn" disabled={saving} onClick={() => choose(selected)}>Verlauf erneut laden</button></div>}
+      <ListState loading={historyLoading} error={historyError} retry={() => choose(selected)}
+        empty={readings.length ? null : "Keine Ablesungen vorhanden."} />
       {!historyLoading && !historyError && <>
-        {readings.length === 0 ? <p>Keine Ablesungen vorhanden.</p> : <table className="data-table" aria-label="Ablesungen">
+        {readings.length > 0 && <DataTable wide aria-label="Ablesungen">
           <thead><tr><th>Ablesedatum</th><th>Zählerstand</th><th>Zeitraum</th></tr></thead>
           <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "—"}</td></tr>)}</tbody>
-        </table>}
+        </DataTable>}
         {difference && <p role="status" aria-label="Verbrauch">{difference}</p>}
         {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}
       </>}
     </section>}
-    {form && canWrite && <form className="mt-4" onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
+    {form && canWrite && <form onSubmit={submit} noValidate aria-label={form === "reading" ? "Stand erfassen" : "Zählerdaten"}>
       <h3>{form === "reading" ? "Stand erfassen" : form === "create" ? "Zähler anlegen" : "Zähler bearbeiten"}</h3>
-      {formError && <p role="alert">{formError}</p>}
+      {formError && <Notice tone="error">{formError}</Notice>}
       <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
         {form === "reading" ? <>
           <label>Ablesedatum *<DateField required value={readingForm.date} onChange={event => setReadingForm({ ...readingForm, date: event.target.value })} /></label>

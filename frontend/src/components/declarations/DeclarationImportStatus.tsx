@@ -1,3 +1,4 @@
+import { Notice } from "../ui/notice";
 import { Link } from "react-router-dom";
 import { formatDateTime } from "../../lib/format";
 import type { DeclarationImport, DeclarationImportMode } from "../../api/types";
@@ -6,7 +7,7 @@ import { DeclarationImportProgress } from "./DeclarationImportProgress";
 /** What the import is for: a new property or an amendment to the property whose page opened it. */
 export function DeclarationImportTarget({ mode, propertyId }: { mode: DeclarationImportMode; propertyId?: string | null }) {
   if (mode === "EXISTING_PROPERTY") {
-    return <p><strong>Nachtrag für das aktuelle Objekt einlesen</strong><br />Objekt-ID: {propertyId}. Das Ziel ist über diese Seite festgelegt.</p>;
+    return <p><strong>Nachtrag für das aktuelle Objekt einlesen</strong><br />Das Ziel ist über diese Seite festgelegt. {propertyId && <Link className="link" to={`/objekte/${propertyId}`}>Zum Objekt</Link>}</p>;
   }
   return <p><strong>Neues Objekt aus einer Teilungserklärung anlegen</strong><br />Die erkannten Angaben werden später vor der Übernahme fachlich geprüft.</p>;
 }
@@ -30,17 +31,17 @@ export function DeclarationImportStatus({ item, documentTitles, receivedAt, fail
   );
   const ended = ["NEEDS_REVIEW", "APPLIED", "CANCELLED", "FAILED"].includes(item.status);
   return <>
-    <section className="card declaration-import-section" aria-labelledby="declaration-summary-heading">
+    <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-summary-heading">
       <h2 id="declaration-summary-heading">Import</h2>
       <DeclarationImportTarget mode={item.mode} propertyId={item.target_property_id} />
       {documentTitles.length > 0 && <>
-        <p className="mt-3">Dokumente:</p>
+        <p>Dokumente:</p>
         <ul className="list-disc pl-5 min-w-0">{documentTitles.map((title, index) => <li key={index} className="break-words">{title}</li>)}</ul>
       </>}
-      {item.started_at && <p className="mt-3">Gestartet: {formatDateTime(item.started_at)}</p>}
+      {item.started_at && <p>Gestartet: {formatDateTime(item.started_at)}</p>}
     </section>
 
-    {item.steps.length > 0 && <section className="card declaration-import-section" aria-labelledby="declaration-processing-heading">
+    {item.steps.length > 0 && <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-processing-heading">
       <h2 id="declaration-processing-heading">Verarbeitung</h2>
       <DeclarationImportProgress steps={item.steps} receivedAt={receivedAt} />
       {!["NEEDS_REVIEW", "APPLYING", "APPLIED"].includes(item.status) && (
@@ -50,7 +51,7 @@ export function DeclarationImportStatus({ item, documentTitles, receivedAt, fail
       )}
     </section>}
 
-    {ended && <section className="card declaration-import-section" aria-labelledby="declaration-result-heading">
+    {ended && <section className="card grid gap-4 [&>*]:!my-0 declaration-import-section" aria-labelledby="declaration-result-heading">
       <h2 id="declaration-result-heading">Ergebnis</h2>
       {item.status === "NEEDS_REVIEW" && <>
         <p><strong>Bereit für die fachliche Prüfung</strong><br />Die erkannten Angaben liegen als Entwurf zur Prüfung vor.</p>
@@ -59,7 +60,7 @@ export function DeclarationImportStatus({ item, documentTitles, receivedAt, fail
       {item.status === "APPLIED" && <p><strong>Übernommen</strong><br />Der freigegebene Entwurf wurde in das Objekt übernommen.</p>}
       {item.status === "CANCELLED" && <><p><strong>Abgebrochen</strong><br />{failureMessage ?? "Der Import wurde abgebrochen."}</p>{retryButton}</>}
       {item.status === "FAILED" && <>
-        <p className="error-text" role="alert"><strong>Verarbeitung fehlgeschlagen.</strong><br />{failureMessage ?? "Der Import kann nicht fortgesetzt werden."}</p>
+        <Notice tone="error"><strong>Verarbeitung fehlgeschlagen.</strong><br />{failureMessage ?? "Der Import kann nicht fortgesetzt werden."}</Notice>
         {retryButton}
       </>}
     </section>}

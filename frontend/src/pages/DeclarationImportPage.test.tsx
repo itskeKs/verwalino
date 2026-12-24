@@ -286,6 +286,7 @@ describe("Teilungserklärung upload wizard", () => {
     }
 
     expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText("Importentwurf wird vorbereitet.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(endpoint, expect.objectContaining({ method: "POST" }));
     expect(screen.queryByText(new RegExp(`${code}|Request-ID|${requestId}`))).not.toBeInTheDocument();
   });
@@ -306,7 +307,7 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/objekte/property-42/teilungserklaerung/import");
 
     expect(await screen.findByText("Nachtrag für das aktuelle Objekt einlesen")).toBeVisible();
-    expect(screen.getByText(/Objekt-ID: property-42/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Zum Objekt" })).toHaveAttribute("href", "/objekte/property-42");
     expect(declarationApi.createDeclarationImport).toHaveBeenCalledWith({
       mode: "EXISTING_PROPERTY",
       target_property_id: "property-42",
@@ -319,7 +320,7 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
     const input = await screen.findByLabelText<HTMLInputElement>("PDF-Dateien auswählen");
     await waitFor(() => expect(input).toBeEnabled());
-    expect(screen.getAllByText("PDF-Dateien auswählen")).toHaveLength(1);
+    expect(screen.getAllByText("Dateien auswählen")).toHaveLength(1);
     const user = userEvent.setup({ applyAccept: false });
     await user.upload(input, new File(["text"], "notiz.txt", { type: "text/plain" }));
     expect(await screen.findByText(/nur PDF-Dateien/i)).toBeVisible();
@@ -438,7 +439,7 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
 
     expect(await screen.findByText("Bereit für die fachliche Prüfung")).toBeVisible();
-    expect(screen.getByText(/Objekt-ID: property-42/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Zum Objekt" })).toHaveAttribute("href", "/objekte/property-42");
     expect(pollSpy).toHaveBeenCalledWith("import-1", expect.objectContaining({ intervalMs: 5_000 }));
   });
 
@@ -822,8 +823,8 @@ describe("status page of a started Teilungserklärung import", () => {
 
     const items = within(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Dateien prüfenErledigt",
-      "Seiten lesenErledigt · 12 Seiten gelesen",
+      "Dateien prüfen · Erledigt",
+      "Seiten lesen · Erledigt · 12 Seiten gelesen",
       "Angaben auslesenLäuft seit 1 Min. 35 s · 2 Modellanfragen abgeschlossen",
       "Angaben abgleichenWartet",
       "Zur Prüfung bereitWartet",

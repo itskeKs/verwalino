@@ -1,4 +1,4 @@
-import type { ManagementType, UsageType } from "../api/types";
+import type { ManagementType, UsageType, KnowledgeStatus, DeclarationCandidate } from "../api/types";
 import { APPORTIONABILITY_LABELS, DISTRIBUTION_KEY_LABELS, fromDbDistributionKey, fromDbApportionability } from "./costVocabulary";
 
 export function apportionabilityLabel(value: string) {
@@ -43,3 +43,28 @@ export function originLabel(value: string) {
 export function runLabel(value: string) {
   return Object.hasOwn(runLabels, value) ? runLabels[value] : "Unbekannter Abrechnungstyp";
 }
+
+const importLabels: Record<string, string> = {
+  mea: "Miteigentumsanteil", mea_denominator: "MEA-Nenner", location: "Lage", building_part: "Gebäudeteil",
+  property: "Objekt", person: "Person", unit: "Einheit", kind: "Art", key: "Schlüssel",
+  property_key: "Objektschlüssel", name: "Name", street: "Straße", zip_code: "PLZ", city: "Ort",
+  management_type: "Verwaltungsart", number: "Nummer", area: "Fläche", heated_area: "Beheizte Fläche",
+  usage_type: "Nutzungsart", first_name: "Vorname", last_name: "Nachname", email: "E-Mail",
+  phone: "Telefon", company_name: "Firma",
+};
+
+export function masterImportLabel(key: string) {
+  return importLabels[key] ?? "Angabe";
+}
+
+export const knowledgeStatusLabels: Record<KnowledgeStatus, string> = {
+  EFFECTIVE: "Geltend", SUPERSEDED: "Historisch · abgelöst", RETRACTED: "Zurückgezogen", NEEDS_CLARIFICATION: "Klärungsbedarf",
+};
+
+export const reviewStatusLabels: Record<DeclarationCandidate["review_status"], string> = {
+  PENDING: "Offen", ACCEPTED: "Akzeptiert", CORRECTED: "Korrigiert", REJECTED: "Abgelehnt", NEEDS_CLARIFICATION: "Klärungsbedarf",
+};
+
+export const operationLabels: Record<DeclarationCandidate["operation"], string> = {
+  CREATE: "Anlegen", UPDATE: "Ändern", KEEP: "Beibehalten",
+};

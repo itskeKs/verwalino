@@ -1,3 +1,4 @@
+import { Notice } from "./ui/notice";
 import { DateField } from "./ui/date-field";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -99,9 +100,9 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
   }
 
   return (
-    <section className="card" aria-labelledby="weg-dunning-fees-heading" style={{ marginBottom: "1.5rem" }}>
+    <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="weg-dunning-fees-heading">
       <h2 id="weg-dunning-fees-heading">Mahngebühren für Eigentümer</h2>
-      <p className="muted mb-3">
+      <p className="muted">
         Die Gebühr je Mahnstufe, die die Eigentümer dieser WEG beschlossen haben, mit dem Datum des Beschlusses.
         Ohne hinterlegte Gebühr berechnet eine Mahnung an Eigentümer dieses Objekts keine Mahngebühr (0,00&nbsp;€).
         Die Mahngebühren der Mahneinstellungen gelten nur für Mieter.
@@ -112,11 +113,14 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
           <fieldset disabled={saving} className="form-grid min-w-0 border-0 p-0">
             {LEVELS.map(({ level, name }) => (
               <div key={level} className="form-full-width grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
+                <div className="grid gap-2">
                 <label>
                   Gebühr Stufe {level} – {name} (EUR)
-                  <input inputMode="decimal" readOnly={!canEdit} placeholder={canEdit ? "nicht beschlossen" : "—"}
+                  <input inputMode="decimal" readOnly={!canEdit}
                     value={rows[level]?.amount ?? ""} onChange={event => change(level, { amount: event.target.value })} />
                 </label>
+                {!rows[level]?.amount && <span className="muted">Nicht beschlossen</span>}
+                </div>
                 <label>
                   Beschluss vom (Stufe {level})
                   <DateField readOnly={!canEdit} value={rows[level]?.resolvedOn ?? ""}
@@ -125,12 +129,12 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
               </div>
             ))}
           </fieldset>
-          {canEdit && <button className="btn btn--primary mt-2" disabled={saving}>Mahngebühren speichern</button>}
+          {canEdit && <button className="btn btn--primary" disabled={saving}>Mahngebühren speichern</button>}
         </form>
       )}
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       {!held && error && <button className="btn" onClick={() => { setError(""); setRevision(value => value + 1); }}>Erneut laden</button>}
-      {message && <p role="status" className="mt-2">{message}</p>}
+      {message && <Notice tone="success">{message}</Notice>}
     </section>
   );
 }

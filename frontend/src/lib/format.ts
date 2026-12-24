@@ -129,3 +129,8 @@ export function formatDecimal(value: string | null | undefined): string {
   const [whole, fraction] = value.split(".");
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (fraction ? "," + fraction : "");
 }
+
+/** Normalize the decimal separator of an area without rounding or accepting grouped input. */
+export function areaDecimal(value: string) {
+  return value.replace(",", ".");
+}

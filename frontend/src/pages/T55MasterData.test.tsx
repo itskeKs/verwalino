@@ -1,3 +1,5 @@
+import { confirmInApp } from "../test/confirm";
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -21,7 +23,7 @@ const house = { id: "house", name: "Haus", street: "", zip_code: "", city: "", m
 const vendor = { id: "vendor", person_id: "person", tax_id: "123", vat_id: null, notes: "Alt" };
 const mandate = { id: "mandate", label: "Verwaltung", mandate_type: "MIET", start_date: "2025-01-01", end_date: null };
 function mount(path: string, component: React.ReactNode, role = "OWNER_ADMIN", route = path) {
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><Routes><Route path={route} element={component} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  return render(<ConfirmProvider><AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><Routes><Route path={route} element={component} /></Routes></MemoryRouter></AuthCtx.Provider></ConfirmProvider>);
 }
 function setup(options: { failure?: number; canPrepare?: boolean; unknownBuilding?: boolean } = {}) {
   let currentBank = { ...bank, is_active: true };
@@ -58,7 +60,7 @@ function setup(options: { failure?: number; canPrepare?: boolean; unknownBuildin
 }
 it("bank rename persists by PATCH; cancel writes nothing and history stays visible after confirmed end/reactivation", async () => {
   const { writes } = setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+
   mount("/bankkonten", <BankAccountsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "Bankkonto bearbeiten" }));
   let dialog = screen.getByRole("dialog", { name: "Bankkonto bearbeiten" });
@@ -72,13 +74,14 @@ it("bank rename persists by PATCH; cancel writes nothing and history stays visib
   expect(await screen.findByText("Neues Konto")).toBeVisible();
   expect(writes[0]).toEqual({ url: "/api/bank-accounts/bank", method: "PATCH", body: { label: "Neues Konto" } });
   fireEvent.click(screen.getByRole("button", { name: "Bankkonto beenden" }));
-  expect(confirm).toHaveBeenCalled(); expect(writes).toHaveLength(1);
-  confirm.mockReturnValue(true);
+  await confirmInApp("Abbrechen"); expect(writes).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Bankkonto beenden" }));
+  await confirmInApp("Bankkonto beenden");
   expect(await screen.findByText("Beendet")).toBeVisible();
   expect(screen.getByRole("link", { name: "Umsätze" })).toBeVisible();
   expect(writes[1].body).toEqual({ is_active: false });
   fireEvent.click(screen.getByRole("button", { name: "Bankkonto reaktivieren" }));
+  await confirmInApp("Bankkonto reaktivieren");
   await screen.findByRole("button", { name: "Bankkonto beenden" });
   expect(writes[2].body).toEqual({ is_active: true });
 });
@@ -99,7 +102,7 @@ it("read-only bank controls are hidden", async () => {
   expect(screen.queryByRole("button", { name: /Neues Bankkonto|Bankkonto bearbeiten|Bankkonto beenden/ })).not.toBeInTheDocument();
 });
 it("vendor edits the profile, not its linked person, and confirms ending", async () => {
-  const { writes } = setup(); vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { writes } = setup();
   mount("/personen/person", <PersonDetailPage />, "CLERK", "/personen/:personId");
   fireEvent.click(await screen.findByRole("button", { name: "Dienstleister bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Steuer-Nr."), { target: { value: "456" } });
@@ -108,6 +111,7 @@ it("vendor edits the profile, not its linked person, and confirms ending", async
   await screen.findByText("456");
   expect(writes[0]).toEqual({ url: "/api/vendors/vendor", method: "PUT", body: { tax_id: "456", notes: "Neu" } });
   fireEvent.click(screen.getByRole("button", { name: "Dienstleister beenden" }));
+  await confirmInApp("Dienstleister beenden");
   await screen.findByText("Beendet"); expect(writes[1].body).toEqual({ is_active: false });
 });
 it.each([["READ_ONLY", true], ["CLERK", false]])("vendor editor respects role %s and can_prepare %s", async (role, canPrepare) => {
@@ -116,7 +120,7 @@ it.each([["READ_ONLY", true], ["CLERK", false]])("vendor editor respects role %s
   expect(screen.queryByRole("button", { name: /Dienstleister bearbeiten|Dienstleister beenden/ })).not.toBeInTheDocument();
 });
 it("admin mandate editor PATCHes label only and explicitly confirms an end date", async () => {
-  const { writes } = setup(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { writes } = setup();
   mount("/mandate/mandate", <MandateDetailPage />, "OWNER_ADMIN", "/mandate/:mandateId");
   fireEvent.click(await screen.findByRole("button", { name: "Mandat bearbeiten" }));
   fireEvent.change(within(screen.getByRole("dialog")).getByLabelText("Bezeichnung"), { target: { value: "Neu" } });
@@ -126,7 +130,8 @@ it("admin mandate editor PATCHes label only and explicitly confirms an end date"
   fireEvent.click(screen.getByRole("button", { name: "Mandat bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Ende"), { target: { value: "2026-12-31" } });
   fireEvent.click(screen.getByRole("button", { name: "Änderungen speichern" }));
-  await waitFor(() => expect(writes).toHaveLength(2)); expect(confirm).toHaveBeenCalled();
+  await confirmInApp("Änderungen speichern");
+  await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1].body).toEqual({ end_date: "2026-12-31" });
 });
 it.each(["CLERK", "READ_ONLY"])("mandate editing is admin only (%s)", async role => {
@@ -137,6 +142,7 @@ it.each(["CLERK", "READ_ONLY"])("mandate editing is admin only (%s)", async role
 it("property editing keeps decimal area as a string and clears both optional fields with null", async () => {
   const { writes } = setup(); mount("/objekte", <PropertiesPage />);
   fireEvent.click((await screen.findAllByRole("button", { name: "Bearbeiten" }))[0]);
+  expect(screen.getByLabelText("Gesamtfläche (m²)")).toHaveValue("123,45");
   expect(screen.getByLabelText("Baujahr")).toHaveValue(1901);
   fireEvent.change(screen.getByLabelText("Gesamtfläche (m²)"), { target: { value: "999999999999.99" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
@@ -202,8 +208,9 @@ it("cancelled vendor and mandate forms do not persist changes", async () => {
   mount("/mandate/mandate", <MandateDetailPage />, "OWNER_ADMIN", "/mandate/:mandateId");
   fireEvent.click(await screen.findByRole("button", { name: "Mandat bearbeiten" }));
   fireEvent.change(screen.getByLabelText("Ende"), { target: { value: "2026-12-31" } });
-  vi.spyOn(window, "confirm").mockReturnValue(false);
+
   fireEvent.click(screen.getByRole("button", { name: "Änderungen speichern" }));
+  await confirmInApp("Abbrechen");
   expect(next.writes).toHaveLength(0); expect(screen.getByRole("dialog")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   expect(screen.getByText("laufend")).toBeVisible();

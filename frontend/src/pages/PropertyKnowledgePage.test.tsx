@@ -85,7 +85,7 @@ describe("Dokumente & Wissen", () => {
     const dialog = screen.getByRole("dialog", { name: "Originalquelle: Teilungserklärung" });
     expect(within(dialog).getByText(/§ 8 Abs. 5/)).toBeVisible();
     expect(within(dialog).getByText(/gedruckte Seite 5/)).toBeVisible();
-    expect(screen.getByText("AMENDS: Nachtrag")).toBeVisible();
+    expect(screen.getByText("Nachtrag zu: Nachtrag")).toBeVisible();
     expect(screen.getByRole("button", { name: "PDF neu laden" })).toBeVisible();
     expect(screen.getByRole("link", { name: "PDF separat öffnen" })).toHaveAttribute("href", "/api/properties/property-1/documents/document-1/content#page=7");
   });
@@ -117,7 +117,7 @@ describe("Dokumente & Wissen", () => {
     const reloadedFrame = screen.getByTitle("Originalquelle: Teilungserklärung");
     expect(reloadedFrame).not.toBe(firstFrame);
     expect(reloadedFrame).toHaveAttribute("src", "/api/properties/property-1/documents/document-1/content#page=7");
-    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 

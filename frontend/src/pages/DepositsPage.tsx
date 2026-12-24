@@ -1,3 +1,6 @@
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
+import { ListState } from "../components/ui/list-state";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { listDeposits, listLeases } from "../api/endpoints";
@@ -54,12 +57,12 @@ export function DepositsPage() {
   }
 
   return (
-    <div>
-      <div className="actions justify-between mb-4">
+    <div className="grid gap-6">
+      <div className="flex flex-wrap items-center gap-2">
         <h1>Kautionen</h1>
         {canWrite && <Link className="btn btn--primary" to="/zahlungen">Zahlung erfassen</Link>}
       </div>
-      <div className="card mb-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <AccountingScopeSelector capability="read" value={scopeId} onChange={changeScope} onValidityChange={setScopeValid} />
         <p className="muted">Kautionen werden getrennt vom Mietsaldo geführt. Zahlungen und Rückzahlungen werden unter Zahlungen mit Typ Kaution erfasst.</p>
         <button className="btn" disabled={loading || !scopeValid} onClick={() => {
@@ -69,29 +72,27 @@ export function DepositsPage() {
           setRevision(value => value + 1);
         }}>Aktualisieren</button>
       </div>
-      {!scopeValid && <p role="alert" className="error-text">Bitte einen verfügbaren Abrechnungskreis wählen.</p>}
-      {error && <p role="alert" className="error-text">{error}</p>}
-      {loading && <p role="status">Lade Kautionen…</p>}
-      {!loading && !error && scopeValid && result && (
-        result.accounts.length === 0 ? <p className="empty-hint">Keine Kautionen vorhanden.</p> : (
-          <div className="card" style={{ overflowX: "auto" }}>
-            <table className="data-table">
+      {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Abrechnungskreis wählen.</Notice>}
+      <ListState loading={loading} error={error} retry={() => setRevision(value => value + 1)}
+        empty={scopeValid && result?.accounts.length === 0 ? "Keine Kautionen vorhanden." : null} />
+      {!loading && !error && scopeValid && result && result.accounts.length > 0 && (
+          <div className="card grid gap-4 [&>*]:!my-0">
+            <DataTable wide>
               <thead><tr>
                 <th>Mieter</th><th>Objekt</th><th>Einheit</th>
-                {["Soll", "Gezahlt", "Zurück", "Bestand"].map(label => <th key={label} style={{ textAlign: "right" }}>{label}</th>)}
+                {["Soll", "Gezahlt", "Zurück", "Bestand"].map(label => <th key={label} className="numeric">{label}</th>)}
               </tr></thead>
               <tbody>{result.accounts.map(account => (
                 <tr key={account.lease_agreement_id}>
                   <td>{account.tenant_name}<div className="muted text-xs">{leaseLabel(account.lease_agreement_id)}</div></td>
                   <td>{account.property_name}</td><td>{account.unit_label}</td>
                   {[account.expected_amount, account.paid_amount, account.refunded_amount, account.held_amount].map((amount, index) => (
-                    <td key={index} style={{ textAlign: "right", fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(amount))}</td>
+                    <td key={index} className="numeric">{formatMoney(centsFromDecimal(amount))}</td>
                   ))}
                 </tr>
               ))}</tbody>
-            </table>
+            </DataTable>
           </div>
-        )
       )}
     </div>
   );

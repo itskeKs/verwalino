@@ -1,3 +1,7 @@
+import { Notice } from "./ui/notice";
+import { DataTable } from "./ui/table";
+import { masterImportLabel, managementLabel, usageLabel } from "../lib/domainLabels";
+import { areaDecimal, formatDecimal } from "../lib/format";
 import { FileField } from "./ui/file-field";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -142,13 +146,16 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
   }
 
   if (!isWrite) return null;
-  return <section className="card grid gap-4" aria-label="CSV-Stammdatenimport" style={{ marginBottom: "1rem" }}>
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="CSV-Stammdatenimport">
     <h2>CSV-Stammdatenimport</h2>
-    <p>Objekte (property), Einheiten (unit) und Kontakte (person) neu anlegen. Bestehende Datensätze werden nicht verändert.
-      Kontakte werden ausschließlich als Personen angelegt, ohne Profile, Mietverträge oder geerbte Objektfreigaben.</p>
-    <p>UTF-8 (BOM erlaubt), höchstens 256 KiB und 500 Datenzeilen. Semikolon als Trennzeichen, exakte Kopfzeile wie in der Vorlage.
-      key muss je Datei eindeutig sein. property_key verweist bei Einheiten auf den CSV-Schlüssel eines Objekts oder ausdrücklich auf die UUID eines bestehenden Objekts; bei Kontakten bleibt es leer.
-      Flächen als einfache Dezimalzahlen mit Komma oder Punkt, ohne Tausendertrennzeichen.</p>
+    <p>Neue Objekte, Einheiten und Kontakte anlegen. Bestehende Daten bleiben unverändert.
+      Kontakte erhalten keine Profile, Mietverträge oder Objektfreigaben.</p>
+    <ul className="grid gap-2">
+      <li>UTF-8 mit oder ohne BOM, höchstens 256 KiB und 500 Datenzeilen. Spalten mit Semikolon trennen.</li>
+      <li>Die Kopfzeile aus der Vorlage übernehmen und jeden Schlüssel nur einmal vergeben.</li>
+      <li>Für Einheiten den Objektschlüssel oder die UUID eines vorhandenen Objekts angeben. Bei Kontakten bleibt das Feld leer.</li>
+      <li>Flächen mit Komma oder Punkt und ohne Tausendertrennzeichen eingeben.</li>
+    </ul>
     <details><summary>CSV-Kopfzeile anzeigen</summary><code style={{ overflowWrap: "anywhere" }}>{CSV_HEADER}</code></details>
     <p><a className="btn" href="/api/properties/import/template.csv" download="master-data-template.csv">CSV-Vorlage herunterladen</a></p>
     <FileField caption="CSV-Datei" accept=".csv,text/csv" onChange={event => void selectFile(event.target.files?.[0])} />
@@ -168,20 +175,22 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
     <p>Änderungen an Datei oder Datenfreigabe verwerfen Vorschau und Wiederholungsschlüssel. Bei unklarem Importausgang zuerst denselben Import erneut versuchen, statt die Eingaben zu ändern.</p>
     <button type="button" className="btn" disabled={!!busy || csvText === null || !audienceValid || applyStarted || !!result} onClick={() => void loadPreview()}>Vorschau prüfen</button>
     {busy && <p role="status">{busy === "file" ? "CSV-Datei wird gelesen…" : busy === "preview" ? "Vorschau wird geprüft…" : "Import läuft…"}</p>}
-    {error && <div role="alert" className="error-text"><p>{error}</p>
+    {error && <Notice tone="error"><p>{error}</p>
       {uncertain && <p>Der Importausgang ist unklar. Erneut versuchen verwendet dieselbe Anfrage und denselben Wiederholungsschlüssel; es wird kein zweiter Import gestartet.</p>}
-    </div>}
-    {preview && !result && <section aria-label="Importvorschau">
+    </Notice>}
+    {preview && !result && <section className="grid min-w-0 gap-4 [&>*]:!my-0" aria-label="Importvorschau">
       <h3>Vorschau</h3><p>{countsText(preview.counts)}</p>
-      <div style={{ overflowX: "auto" }}><table className="data-table" aria-label="CSV-Vorschau">
+      <DataTable aria-label="CSV-Vorschau">
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
-          <td>{row.line}</td><td>{row.kind}</td><td>{row.key}</td>
-          <td><dl>{Object.entries(row.values).map(([field, value]) => <div key={field}><dt>{field}</dt><dd>{value}</dd></div>)}</dl></td>
+          <td>{row.line}</td><td>{masterImportLabel(row.kind)}</td><td>{row.key}</td>
+          <td><dl className="grid gap-2">{Object.entries(row.values).map(([field, value]) => <div key={field}><dt>{masterImportLabel(field)}</dt>
+            <dd>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
+              : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</dd></div>)}</dl></td>
         </tr>)}</tbody>
-      </table></div>
+      </DataTable>
       {preview.errors.length > 0 ? <section aria-label="Zeilenfehler"><h3>Zeilenfehler</h3>
-        <ul>{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {row.field}: {row.message}</li>)}</ul>
+        <ul>{preview.errors.map((row, index) => <li key={index}>Zeile {row.line} · {masterImportLabel(row.field)}: {row.message}</li>)}</ul>
         <p>Bitte die CSV-Datei korrigieren und erneut auswählen. Import ist bei Zeilenfehlern gesperrt.</p>
       </section> : preview.rows.length > 0 ? <>
         <label>
@@ -193,10 +202,10 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         </button>
       </> : <p>Keine importierbaren Zeilen vorhanden.</p>}
     </section>}
-    {result && <section aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>
+    {result && <section className="grid gap-4 [&>*]:!my-0" aria-label="Importergebnis"><h3>Import abgeschlossen</h3><p>{countsText(result.counts)}</p>
       <ul>{result.rows.map(row => {
         const path = resultPath(row);
-        const label = `${row.kind} ${row.key}: ${row.id}`;
+        const label = `${masterImportLabel(row.kind)} ${row.key}: ${row.id}`;
         return <li key={`${row.kind}-${row.key}`}>Zeile {row.line} · {path ? <Link to={path}>{label}</Link> : label}</li>;
       })}</ul>
     </section>}

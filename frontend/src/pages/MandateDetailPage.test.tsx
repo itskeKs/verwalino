@@ -1,3 +1,5 @@
+import { confirmInApp } from "../test/confirm";
+import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -47,7 +49,7 @@ it("hides stale documents after a failed reload instead of claiming an empty man
   await screen.findByText("Source contract");
   failing = true;
   fireEvent.click(screen.getByRole("button", { name: "Unterlagen neu laden" }));
-  await screen.findByRole("alert");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Unterlagen derzeit nicht verfügbar");
   expect(screen.queryByText("Source contract")).toBeNull();
   expect(screen.queryByText("Keine zugänglichen Unterlagen für diese Auswahl.")).toBeNull();
 });
@@ -63,4 +65,22 @@ it("requires an explicit scope and review reason before uploading an independent
   fireEvent.change(file, { target: { files: [new File(["synthetic original"], "original.pdf", { type: "application/pdf" })] } });
   expect(screen.getByRole("button", { name: "Hochladen" })).toBeDisabled();
   expect(screen.getByText(/eigenständig vorliegendes Original/)).toBeVisible();
+});
+
+it("formats a file size and ignores a deletion confirmed after leaving the mandate", async () => {
+  vi.spyOn(api, "get").mockImplementation(async url => {
+    if (url.includes("/documents")) return [{ ...doc, content_byte_size: 1572864, accounting_scope_id: null }];
+    if (url.includes("/accounting-scopes")) return { items: [], next_cursor: null };
+    return mandate;
+  });
+  const remove = vi.spyOn(api, "delete");
+  const view = render(<ConfirmProvider><MemoryRouter initialEntries={["/mandate/mandate"]}>
+    <Routes><Route path="/mandate/:mandateId" element={<MandateDetailPage />} /></Routes>
+  </MemoryRouter></ConfirmProvider>);
+  await screen.findByText(/1,5 MB/);
+  fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+  expect(screen.getByRole("dialog", { name: "Dokument wirklich löschen?" })).toBeVisible();
+  view.rerender(<ConfirmProvider><p>Andere Seite</p></ConfirmProvider>);
+  await confirmInApp("Löschen");
+  expect(remove).not.toHaveBeenCalled();
 });

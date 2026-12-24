@@ -1,3 +1,5 @@
+import { confirmInApp } from "../test/confirm";
+import { ConfirmProvider } from "./ui/confirm-dialog";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DsgvoPanel } from "./DsgvoPanel";
@@ -21,4 +23,17 @@ it("removes a previous export when renewed access is denied", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Daten anzeigen (Art. 15)" }));
   await screen.findByText("Error: Export access expired");
   expect(screen.queryByText("export-only@example.test")).not.toBeInTheDocument();
+});
+
+it("cancels a privacy request and ignores a late answer after navigation", async () => {
+  vi.spyOn(endpoints, "getDsgvoStatus").mockResolvedValue({ bindings: [], decision: "ANONYMIZE_NOW" } as unknown as DsgvoStatus);
+  const request = vi.spyOn(endpoints, "requestPersonDeletion");
+  const view = render(<ConfirmProvider><DsgvoPanel personId="one" canPrepare canExport /></ConfirmProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Löschung beantragen (Art. 17)" }));
+  await confirmInApp("Abbrechen");
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Löschung beantragen (Art. 17)" }));
+  view.rerender(<ConfirmProvider><p>Andere Seite</p></ConfirmProvider>);
+  await confirmInApp("Löschung beantragen");
+  expect(request).not.toHaveBeenCalled();
 });

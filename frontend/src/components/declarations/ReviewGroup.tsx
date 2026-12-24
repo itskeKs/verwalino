@@ -1,3 +1,5 @@
+import { masterImportLabel, managementLabel, usageLabel, reviewStatusLabels, operationLabels } from "../../lib/domainLabels";
+import { formatDecimal } from "../../lib/format";
 import { useMemo, useState } from "react";
 import type { CandidateReviewResult, DeclarationCandidate } from "../../api/types";
 import { CandidateDecision, type DecisionLock } from "./CandidateDecision";
@@ -27,6 +29,18 @@ function isSafeForBulk(candidate: DeclarationCandidate): boolean {
     && !candidate.requires_individual_review
     && !hasBlockingIssue
     && !["RULE", "DOCUMENT_RELATION", "MEA_RESCALE"].includes(candidate.candidate_type);
+}
+
+function displayCandidate(field: string | null, data: Record<string, unknown> | null) {
+  if (!data) return "—";
+  if (data.kind === "MEA") return `${data.numerator} / ${data.denominator}`;
+  if (Object.keys(data).length !== 1 || (typeof data.value !== "string" && typeof data.value !== "number")) {
+    return JSON.stringify(data, null, 2);
+  }
+  const value = String(data.value);
+  if (field === "usage_type") return usageLabel(value);
+  if (field === "management_type") return managementLabel(value);
+  return field === "area" || field === "heated_area" ? formatDecimal(value) : value;
 }
 
 function riskText(candidate: DeclarationCandidate): string {
@@ -79,7 +93,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
   });
 
   return (
-    <section className="declaration-review-group card" aria-labelledby={`review-group-${title}`}>
+    <section className="declaration-review-group card grid gap-4" aria-labelledby={`review-group-${title}`}>
       <div className="declaration-review-group-heading">
         <h2 id={`review-group-${title}`}>{title}</h2>
         {safeIds.length > 0 && (
@@ -93,26 +107,26 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, decisi
           </button>
         )}
       </div>
-      <div className="declaration-candidate-list">
+      <div className="declaration-candidate-list !gap-4">
         {candidates.map((candidate) => {
           const selectable = isSafeForBulk(candidate);
           return (
-            <article className="declaration-candidate" key={candidate.id}>
+            <article className="declaration-candidate grid gap-4 [&>*]:!my-0" key={candidate.id}>
               <header>
                 <div>
-                  <h3>{candidate.field_key ?? candidate.subject_key}</h3>
-                  <p aria-label={`Prüfstatus: ${candidate.review_status}`}><strong>Operation:</strong> {candidate.operation} · <strong>Confidence:</strong> {candidate.confidence} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {candidate.review_status}</p>
+                  <h3>{masterImportLabel(candidate.field_key ?? candidate.subject_key)}</h3>
+                  <p aria-label={`Prüfstatus: ${reviewStatusLabels[candidate.review_status]}`}><strong>Aktion:</strong> {operationLabels[candidate.operation]} · <strong>Konfidenz:</strong> {formatDecimal(candidate.confidence)} · <strong>Risiko:</strong> {riskText(candidate)} · <strong>Prüfstatus:</strong> {reviewStatusLabels[candidate.review_status]}</p>
                 </div>
                 {selectable && (
                   <label className="declaration-bulk-select">
-                    <input type="checkbox" checked={selectedIds.has(candidate.id)} onChange={() => toggle(candidate.id)} aria-label={`${candidate.field_key ?? candidate.subject_key} für Sammelfreigabe auswählen`} />
+                    <input type="checkbox" checked={selectedIds.has(candidate.id)} onChange={() => toggle(candidate.id)} aria-label={`${masterImportLabel(candidate.field_key ?? candidate.subject_key)} für Sammelfreigabe auswählen`} />
                     Für Sammelfreigabe auswählen
                   </label>
                 )}
               </header>
               <div className="declaration-value-grid">
-                <section><h4>Alter Wert</h4><pre>{JSON.stringify(candidate.previous_value_json, null, 2) ?? "—"}</pre></section>
-                <section><h4>Vorschlag</h4><pre>{JSON.stringify(candidate.proposed_value_json, null, 2) ?? "—"}</pre></section>
+                <section><h4>Alter Wert</h4><pre>{displayCandidate(candidate.field_key, candidate.previous_value_json)}</pre></section>
+                <section><h4>Vorschlag</h4><pre>{displayCandidate(candidate.field_key, candidate.proposed_value_json)}</pre></section>
               </div>
               <p><strong>Quellen: {candidate.evidence.length}</strong></p>
               {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>}

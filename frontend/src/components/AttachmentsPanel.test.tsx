@@ -158,7 +158,7 @@ it("lists person documents across properties but requires a real human-readable 
 it("retries failed list/property requests and paginates without losing earlier documents", async () => {
   vi.mocked(endpoints.listAttachments).mockRejectedValueOnce(new ApiError(403, "denied")).mockResolvedValueOnce({ items: [document], next_offset: 50 }).mockResolvedValue({ items: [{ ...document, id: "next", title: "Weiterer Vertrag" }], next_offset: null });
   render(<AttachmentsPanel propertyId="property" canWrite={false} />); await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" })); await screen.findByText("Vertrag");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" })); await screen.findByText("Vertrag");
   fireEvent.click(screen.getByRole("button", { name: "Weitere Dokumente laden" })); await screen.findByText("Weiterer Vertrag"); expect(screen.getByText("Vertrag")).toBeVisible();
   expect(endpoints.listAttachments).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
 });

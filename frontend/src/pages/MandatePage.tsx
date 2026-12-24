@@ -1,3 +1,6 @@
+import { Notice } from "../components/ui/notice";
+import { DataTable } from "../components/ui/table";
+import { ListState } from "../components/ui/list-state";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -86,9 +89,9 @@ export function MandatePage() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0">Mandate</h1>
+    <div className="grid gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1>Mandate</h1>
         {isAdmin && (
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" />
@@ -104,13 +107,13 @@ export function MandatePage() {
         Kostenpositionen und Abrechnungen können einem Mandat zugeordnet werden.
       </p>
 
-      {error && <p className="error-text">{error}</p>}
+
 
       {showForm && (
         <Card>
           <CardContent className="p-5">
             <h2>Neues Mandat anlegen</h2>
-            {formError && <p className="error-text">{formError}</p>}
+            {formError && <Notice tone="error">{formError}</Notice>}
             <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
               <label>
                 Art des Mandats *
@@ -157,7 +160,7 @@ export function MandatePage() {
                   }
                 />
               </label>
-              <div className="form-actions">
+              <div className="actions form-full-width">
                 <Button type="submit" disabled={saving}>
                   {saving ? "Speichern…" : "Mandat anlegen"}
                 </Button>
@@ -174,47 +177,34 @@ export function MandatePage() {
         </Card>
       )}
 
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Lade…</p>
-      ) : mandates.length === 0 ? (
-        <Card>
-          <CardContent className="p-8 text-center">
-            <p className="text-sm text-muted-foreground">
-              Noch keine Mandate angelegt.
-              {isAdmin
-                ? " Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."
-                : ""}
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
+      <ListState loading={loading} error={error} retry={reload} empty={mandates.length ? null : "Noch keine Mandate angelegt."} />
+      {!loading && !error && mandates.length > 0 && (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="data-table pinned-actions">
+            <DataTable>
                 <thead>
                   <tr>
-                    <th className="pl-5">Art</th>
+                    <th>Art</th>
                     <th>Bezeichnung</th>
                     <th>Beginn</th>
                     <th>Ende</th>
-                    <th className="pr-5"></th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {mandates.map((m) => (
                     <tr key={m.id}>
-                      <td className="pl-5">
+                      <td>
                         <Badge tone={TYPE_TONES[m.mandate_type]}>
                           {TYPE_LABELS[m.mandate_type]}
                         </Badge>
                       </td>
-                      <td className="font-medium">{m.label || "—"}</td>
-                      <td className="tabular-nums">{formatDate(m.start_date)}</td>
-                      <td className="tabular-nums">
+                      <td>{m.label || "—"}</td>
+                      <td>{formatDate(m.start_date)}</td>
+                      <td>
                         {m.end_date ? formatDate(m.end_date) : "laufend"}
                       </td>
-                      <td className="pr-5 text-right">
+                      <td>
                         <Link to={`/mandate/${m.id}`} className="btn btn--small">
                           Öffnen
                         </Link>
@@ -222,8 +212,7 @@ export function MandatePage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
           </CardContent>
         </Card>
       )}

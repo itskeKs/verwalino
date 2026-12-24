@@ -1,3 +1,5 @@
+import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 import { DateField } from "./ui/date-field";
 import { useEffect, useRef, useState } from 'react';
 import { getUnitHousehold, replaceUnitHousehold } from '../api/endpoints';
@@ -50,14 +52,16 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
     }
   }
 
-  return <section className="card" aria-label="Personen im Haushalt">
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Personen im Haushalt">
     <h2>Personen im Haushalt</h2>
     <p className="muted">Belegung und Leerstand werden getrennt erfasst. Die Personenzahl gilt ab dem eingetragenen Datum bis zur nächsten Änderung derselben Art. Fehlende Angaben verhindern die Verteilung nach Personen.</p>
     <p className="muted">Für Leerstand wird 1 Person vorgeschlagen. Erst Speichern übernimmt den Wert; der Leerstandsanteil verbleibt beim Eigentümer.</p>
-    {error && <p className="error-text" role="alert">{error}</p>}
-    {status && <p role="status">{status}</p>}
-    {loading ? <p>Haushalt wird geladen …</p> : editing ? <form onSubmit={save}>
-      <fieldset disabled={saving || !canWrite} className="min-w-0 space-y-4">
+    {editing ? error && <Notice tone="error">{error}</Notice> :
+      <ListState loading={loading} error={error} retry={() => setRetry(value => value + 1)}
+        empty={rows.length ? null : "Keine Haushaltsangaben gespeichert."} />}
+    {status && <Notice tone="success">{status}</Notice>}
+    {loading ? null : editing ? <form onSubmit={save}>
+      <fieldset disabled={saving || !canWrite} className="min-w-0 grid gap-4">
         {draft.map((row, index) => <fieldset key={index} className="min-w-0 rounded-md border border-border p-3">
           <legend>{row.is_vacancy ? 'Leerstand' : 'Belegung'} {index + 1}</legend>
           <div className="form-grid">
@@ -78,10 +82,10 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
         </div>
       </fieldset>
     </form> : <>
-      {rows.length ? <ul className="mb-3 space-y-1">{rows.map(r => <li key={`${r.is_vacancy}:${r.valid_from}`}>
+      {rows.length > 0 && <ul className="grid gap-4">{rows.map(r => <li key={`${r.is_vacancy}:${r.valid_from}`}>
         {r.is_vacancy ? 'Leerstand: ' : ''}{r.persons.toLocaleString('de-DE')} {r.persons === 1 ? 'Person' : 'Personen'} ab {formatDate(r.valid_from)}
-      </li>)}</ul> : !error && <p>Keine Haushaltsangaben gespeichert.</p>}
-      {error ? <button type="button" className="btn" onClick={() => setRetry(value => value + 1)}>Haushalt erneut laden</button> : canWrite && <button type="button" className="btn" onClick={() => {
+      </li>)}</ul>}
+      {!error && canWrite && <button type="button" className="btn" onClick={() => {
         setDraft(rows.map(r => ({ ...r, persons: String(r.persons) }))); setEditing(true); setStatus(null);
       }}>Haushalt bearbeiten</button>}
     </>}

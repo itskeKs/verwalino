@@ -84,7 +84,7 @@ it("lets READ_ONLY read without a write link", async () => {
 it("shows loading and then an empty result", async () => {
   let finish!: (value: DepositAccount[]) => void;
   deposits = () => new Promise(resolve => { finish = resolve; }); show();
-  expect(screen.getByRole("status")).toHaveTextContent("Lade");
+  expect(screen.getByRole("status")).toHaveTextContent("Wird geladen …");
   expect(screen.queryByText("Keine Kautionen vorhanden.")).toBeNull();
   await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/payments/deposits"));
   await act(async () => finish([]));
