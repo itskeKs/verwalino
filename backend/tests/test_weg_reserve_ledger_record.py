@@ -111,7 +111,7 @@ def names_naming(ledger, *ids) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- 1. an asset report of a period
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_back_and_the_next_statement_does_not_list_it_again(
         client_a_admin, seed_data, clock):
     """Story S, but 2026 is a Vermögensbericht (its plan 2026 exists, no Jahresabrechnung 2026 is made).
@@ -151,7 +151,7 @@ async def test_an_asset_report_of_a_period_without_a_statement_books_the_take_ba
 
 
 # ------------------------------------------------------------------------------------------------ 2. the copy of the statement
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 async def test_an_asset_report_of_a_period_with_a_statement_shows_exactly_its_frozen_ledger(client_a_admin, seed_data, clock):
     """The Vermögensbericht of a year that a finalized Jahresabrechnung covers copies its reserve ledger: the entries, the opening
     and the closing, in the draft and once finalized (`test_finalized_year_freezes_cash_and_carries_closing_into_next_period` and
@@ -461,7 +461,7 @@ async def whole_property_scope(api, seed, part):
     return {**part, "scope": scope["id"], "bank_giro": bank["id"]}
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_and_the_whole_property_scope_lists_none_of_it(
         worker_tenant, clock):
     """Row 17: story S in a Teil-Abrechnungskreis (its own account), and beside it a whole-property scope of the same property
@@ -530,7 +530,7 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     assert not [e for e in _payload(whole_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_never_the_whole_property_scope_beside_it(
         worker_tenant, clock):
     """Row 17 for #1122: a Teil-Abrechnungskreis (its own account) and beside it a whole-property scope of the same property, both
@@ -569,10 +569,10 @@ async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_neve
     carried = lambda run: [e for e in _payload(run)[0]["inputs"]["payment_record"] if e["role"] == "carried"]  # noqa: E731
     assert [(e["movement_id"], e["cash"], e["closed_by"]) for e in carried(part_2026)] == [(late, "600.00", part_2025)]
     assert whole_2025 != part_2025 and carried(whole_2026) == []
-    line = (await api.get(f"/api/weg-settlements/{part_2026}")).json()["owner_results"][0]["late_bookings"]
+    line = (await api.get(f"/api/weg-settlements/{part_2026}")).json()["block_results"][0]["late_bookings"]
     assert line == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
                      "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
-    assert "late_bookings" not in (await api.get(f"/api/weg-settlements/{whole_2026}")).json()["owner_results"][0]
+    assert "late_bookings" not in (await api.get(f"/api/weg-settlements/{whole_2026}")).json()["block_results"][0]
 
 
 # --------------------------------------------------------------- 7. a typed opening of v0.1.x (review round 1 of PR #1182, B1)

@@ -776,7 +776,7 @@ async def check_show(house, show):
                      ledger.get("opening_corrections", "0.00"))
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_statement_of_another_property_is_never_read(client_a_admin, seed_data, clock):
     """Row 17: the placement reads the payments and the statements of its own property and reserve only (#1118).
@@ -822,7 +822,7 @@ async def test_a_statement_of_another_property_is_never_read(client_a_admin, see
     assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["-600.00"]
 
 
-@pytest.mark.engine_m4_19
+@pytest.mark.engine_m4_20
 @pytest.mark.asyncio
 async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_beside_it(client_a_admin, seed_data, clock):
     """Row 17 for #1122: two properties of one organization each finalize 2025 with eleven payments of 600,00 € (no November) on
@@ -860,7 +860,7 @@ async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_b
     assert finalized_2025[first["property"]] != finalized_2025[second["property"]]
     assert [row["paid_total"] for row in figures["first"]["paid_advances"]] == ["600.00"]
     assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["1200.00"]
-    shown = {key: (await api.get(f"/api/weg-settlements/{run}")).json()["owner_results"][0] for key, run in runs.items()}
+    shown = {key: (await api.get(f"/api/weg-settlements/{run}")).json()["block_results"][0] for key, run in runs.items()}
     assert "late_bookings" not in shown["first"]
     assert shown["second"]["late_bookings"] == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
                                                   "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
