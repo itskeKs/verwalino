@@ -27,6 +27,17 @@ def rent_change(world):
     assert response.status_code == 201, world.describe_response()
 
 
+async def assert_touch_target(link):
+    """A link in a stacked row keeps a 44 px target: the points 11.5 px above and below its text still hit it."""
+    await link.evaluate("link => link.scrollIntoView({ block: 'center' })")
+    hit = await link.evaluate("""link => {
+      const box = link.getBoundingClientRect(), x = box.left + 4;
+      const owns = y => link.contains(document.elementFromPoint(x, y));
+      return [owns(box.top - 11.5), owns(box.bottom + 11.5), box.height];
+    }""")
+    assert hit[:2] == [True, True] and hit[2] + 23 >= 44, hit
+
+
 @then("the shared building blocks fit and speak German")
 @browser_step
 async def blocks(browser_world):
@@ -79,6 +90,9 @@ async def blocks(browser_world):
     await page.reload()
     await page.locator("tbody tr").first.wait_for()
     await check("people")
+    phone = page.viewport_size["width"] < 900
+    if phone:
+        await assert_touch_target(page.locator("tbody td a.link").first)
     search = page.get_by_role("searchbox", name="Personen suchen")
     await search.fill("Nichtvorhanden")
     await search.press("Enter")
@@ -96,7 +110,7 @@ async def blocks(browser_world):
     await page.locator("tbody tr").first.wait_for()
     await browser_world.visit("/objekte")
     await page.get_by_role("link", name=data["property"]["name"]).first.wait_for()
-    if page.viewport_size["width"] < 900:
+    if phone:
         # The billing period must not touch the buttons below it.
         card = page.locator(".property-card").first
         gap = await card.evaluate("card => card.querySelector('.property-card-actions').getBoundingClientRect().top - "
@@ -106,6 +120,8 @@ async def blocks(browser_world):
     await page.get_by_role("link", name="Wohnung 1").first.wait_for()
     await page.get_by_role("link", name="Wohnung 1").first.scroll_into_view_if_needed()
     await check("units")
+    if phone:
+        await assert_touch_target(page.get_by_role("link", name="Wohnung 1").first)
     await page.get_by_role("link", name="Wohnung 1").first.click()
     await page.get_by_text("Fläche", exact=True).first.wait_for()
     await expect(page.get_by_text("Fläche", exact=True).first.locator("..")).to_contain_text("70,00 m²")
