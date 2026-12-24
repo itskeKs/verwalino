@@ -30,6 +30,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 export function PersonDetailPage() {
   const { personId } = useParams<{ personId: string }>();
@@ -163,8 +164,10 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       <p>
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
-      <h1>{person.first_name} {person.last_name}</h1>
-      {isWrite && person.can_prepare && <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />}
+      <div className={headerRow}>
+        <h1>{person.first_name} {person.last_name}</h1>
+        {isWrite && person.can_prepare && <div className="actions"><MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} /></div>}
+      </div>
 
       {error && <Notice tone="error">{error}</Notice>}
       {actionError && <Notice tone="error">{actionError}</Notice>}
@@ -269,13 +272,13 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Dienstleister-Details</h2>
           {vendors.map((v) => (
-            <section key={v.id}>
+            <section key={v.id} className="grid gap-4 [&>*]:!my-0">
             {v.is_active === false && <p>Beendet</p>}
-            {isWrite && person.can_prepare && <MasterDataEditor title="Dienstleister bearbeiten"
+            {isWrite && person.can_prepare && <div className="actions"><MasterDataEditor title="Dienstleister bearbeiten"
               initial={{ tax_id: v.tax_id, vat_id: v.vat_id, notes: v.notes }}
               fields={[{ key: "tax_id", label: "Steuer-Nr.", maxLength: 20, nullable: true }, { key: "vat_id", label: "USt-IdNr.", maxLength: 20, nullable: true }, { key: "notes", label: "Notizen", maxLength: 1000 }]}
               save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess("Dienstleister gespeichert."); reload(); }}
-              active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} />}
+              active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} /></div>}
             <DataTable>
               <tbody>
                 <tr><th scope="row">Steuer-Nr.</th><td>{v.tax_id ?? "—"}</td></tr>

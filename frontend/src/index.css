@@ -967,12 +967,15 @@ label.select-caption-stack, label.select-caption-row,
   margin: 0;
 }
 
-/* The label column is as wide as the one of a key/value table (components/ui/table.css). */
+/* The label column is as wide as the one of a key/value table (components/ui/table.css). A value keeps at least 12rem: in a
+   row that is narrower than label, gap and value, the value wraps below its label, so no word of either breaks in the middle. */
 :where(.declaration-rule-details div, .knowledge-rule-details div) {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px 16px;
 }
+:where(.declaration-rule-details dt, .knowledge-rule-details dt) { flex: 0 0 180px; max-width: 100%; }
+:where(.declaration-rule-details dd, .knowledge-rule-details dd) { flex: 1 1 12rem; min-width: 0; }
 :where(.knowledge-rule-details dt) { color: hsl(var(--muted-foreground)); font-size: 14px; }
 :where(.knowledge-rule-details dd) { margin: 0; }
 
@@ -1202,6 +1205,7 @@ dialog, .dialog-content {
 .knowledge-rule-expanded { display: contents; }
 .knowledge-rule .knowledge-sources { align-self: start; grid-column: 2; grid-row: 1 / span 2; }
 .knowledge-rule-toggle { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; font-weight: inherit; padding: 0; text-align: left; }
+.knowledge-rule-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 .knowledge-rule-details {
   display: grid;
@@ -1275,8 +1279,7 @@ dialog, .dialog-content {
     grid-template-columns: 1fr 1fr;
   }
 
-  .declaration-value-grid,
-  :where(.declaration-rule-details div, .knowledge-rule-details div) {
+  .declaration-value-grid {
     grid-template-columns: 1fr;
   }
 

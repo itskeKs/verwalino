@@ -358,10 +358,12 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       <p>
         <Link to={`/objekte/${propertyId}`} state={listReturnState} className="link">&larr; {property.name}</Link>
       </p>
-      <h1>Einheit {unit.number}</h1>
-      <div className="actions">
-        {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
-        {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className={headerRow}>
+        <h1>Einheit {unit.number}</h1>
+        <div className="actions empty:hidden">
+          {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
+          {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+        </div>
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}
@@ -665,7 +667,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td><span className="[overflow-wrap:anywhere]">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
+                    <td><span className="cell-name">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
                     <td>{formatDate(la.valid_from)}</td>
                     <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
                     <td className="numeric">{formatMoney(centsFromDecimal(la.base_rent))}</td>

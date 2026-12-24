@@ -162,7 +162,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       </tr>)}</tbody>
     </DataTable>}
     {canWrite && <button type="button" className="btn" disabled={loading || saving || Boolean(listError)} onClick={() => open("create")}>Zähler anlegen</button>}
-    {selected && <section aria-label={`Verlauf: ${selected.meter_number}`}>
+    {selected && <section className="grid gap-4 [&>*]:!my-0" aria-label={`Verlauf: ${selected.meter_number}`}>
       <h3>Verlauf: {selected.meter_number}</h3>
       <ListState loading={historyLoading} error={historyError} retry={() => choose(selected)}
         empty={readings.length ? null : "Keine Ablesungen vorhanden."} />

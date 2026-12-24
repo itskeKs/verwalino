@@ -248,11 +248,13 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       <p>
         <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
-      <h1>{property.name}</h1>
-      <div className="actions">
-        <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
-        {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
-        {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className={headerRow}>
+        <h1>{property.name}</h1>
+        <div className="actions">
+          <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
+          {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
+          {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+        </div>
       </div>
 
       {error && <Notice tone="error">{error}</Notice>}

@@ -184,7 +184,7 @@ export function MasterImport({ onImported }: { onImported: () => void }) {
         <thead><tr><th>Zeile</th><th>Art</th><th>Schlüssel</th><th>Werte</th></tr></thead>
         <tbody>{preview.rows.map(row => <tr key={`${row.line}-${row.kind}-${row.key}`}>
           <td>{row.line}</td><td>{masterImportLabel(row.kind)}</td><td>{row.key}</td>
-          <td><dl className="grid gap-2">{Object.entries(row.values).map(([field, value]) => <div key={field}><dt>{masterImportLabel(field)}</dt>
+          <td><dl className="grid gap-2 [&>*]:!my-0">{Object.entries(row.values).map(([field, value]) => <div key={field} className="grid gap-1.5"><dt>{masterImportLabel(field)}</dt>
             <dd>{field === "management_type" ? managementLabel(value) : field === "usage_type" ? usageLabel(value)
               : (field === "area" || field === "heated_area") && value ? formatDecimal(areaDecimal(value)) : value}</dd></div>)}</dl></td>
         </tr>)}</tbody>
