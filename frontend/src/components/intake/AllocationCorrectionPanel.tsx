@@ -29,7 +29,7 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
   return <div className="space-y-3">
     <p>Die Bestätigung ersetzt alle bisherigen Teilkosten gemeinsam. Frühere Kosten und Belegversionen bleiben erhalten. Betroffene Finanzvorgänge müssen anschließend gesondert bearbeitet werden.</p>
     {visual && <p>Der bereits aufbewahrte Auszug bleibt der Beleg für diese Korrektur, auch nach Widerruf seiner vorübergehenden Freigabe.</p>}
-    <fieldset className="min-w-0" disabled={disabled}>
+    <fieldset className="min-w-0 space-y-3" disabled={disabled}>
       {covered.length > 0 && <div className="space-y-2">
         <h4>Bankumsätze übernehmen</h4>
         <p>Wählen Sie für jede bereits zugeordnete Position den passenden neuen Teil. Der Bankumsatz bleibt mit der bisherigen Position verknüpft.</p>

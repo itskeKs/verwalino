@@ -652,7 +652,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
           {paidOwners.map((id) => <label className="weg-paid-owner" key={id}>{paidLabel(id)}
             <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
           </label>)}
-          <div>
+          <div style={{ marginBottom: "1rem" }}>
             <button className="btn" onClick={handleTakePaidAdvances} disabled={busy}>
               Aus Zahlenstand übernehmen
             </button>
@@ -670,7 +670,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} formatError={wegReviewError} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id), true); }} />}
           <p>Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.</p>
-          <div className="form-actions">
+          <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>

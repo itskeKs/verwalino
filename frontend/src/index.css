@@ -537,193 +537,12 @@ main details:where([open]) > * + * {
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
-/* Sibling margins belong to block flow. A flex or grid container spaces its children with `gap`, and a margin
-   on top of that adds to the gap. `--block-flow` is 1 on the child of every parent that is not listed below and
-   0 elsewhere (it does not inherit), so a rule that spaces siblings by margin multiplies by it and adds nothing
-   inside a container. The list names every rule of the stylesheets that sets `display: flex` or `grid`; Tailwind
-   and inline display utilities are caught by their names. `src/lib/blockFlow.test.ts` fails when one is missing. */
-@property --block-flow {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
-:where(:not(:is(
-  .public-auth,
-  .public-auth-layout,
-  .public-auth .public-auth-content,
-  .public-auth form,
-  .public-auth .public-auth-field,
-  .public-auth a,
-  .public-auth .public-auth-recovery,
-  .ui-date,
-  .ui-date button.ui-date-icon,
-  .ui-date-calendar .ui-date-header,
-  .ui-date-calendar button.ui-date-nav,
-  .ui-file,
-  .ui-file-field,
-  label:has(> .ui-file),
-  .ui-select,
-  .ui-select-trigger,
-  .ui-select-option,
-  .app-layout,
-  .app-topbar,
-  .app-topbar .topbar-actions,
-  .app-topbar :is(a, button),
-  .navigation-close,
-  .meldung-row,
-  .app-desktop-nav :is(.app-navigation, .primary-navigation),
-  .app-nav-link,
-  .navigation-summary,
-  .navigation-drawer .app-sidebar,
-  .navigation-drawer .app-brand,
-  .app-topbar .app-menu-button,
-  .page-heading,
-  .theme-options,
-  .theme-mini,
-  .theme-mini-nav,
-  .theme-mini-columns,
-  .theme-mini-columns > div,
-  .theme-option-caption,
-  .theme-save-row,
-  .property-page-header,
-  .list-search,
-  .list-back-link,
-  .property-actions,
-  .property-card-heading,
-  .property-card dl,
-  .property-card-actions,
-  .property-cards,
-  .extraction-fields > div,
-  .data-table td a,
-  .badge,
-  .actions,
-  .form-actions,
-  .btn,
-  button:not([class]),
-  label:not(.select-caption-row):has(> :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, .ui-select, .ui-date)),
-  form,
-  fieldset,
-  .form-grid,
-  .form-grid :where(label, .search-choice, .property-selector):where(:not(.select-caption-row, .select-caption-stack)),
-  [type="checkbox"],
-  [type="radio"],
-  :where(label):has(> :is([type="checkbox"], [type="radio"])),
-  summary:where(main details > summary),
-  :where(label[data-field-error]):has(> :is([type="checkbox"], [type="radio"])),
-  .select-caption-stack,
-  .select-caption-grid:not(.form-grid) > :where(label:not(:has(> :is([type="checkbox"], [type="radio"]))), div:has(> label)),
-  .select-caption-row,
-  .select-caption-column,
-  .search-choice,
-  .property-selector,
-  .property-selector > label,
-  .form-grid .property-selector > label,
-  .profile-badges,
-  .declaration-import-heading,
-  .declaration-import-steps,
-  .declaration-document-list,
-  .declaration-document-main,
-  .declaration-review-heading,
-  .declaration-review-group-heading,
-  .declaration-candidate > header,
-  .declaration-candidate-list,
-  .declaration-bulk-select,
-  .declaration-decision-actions,
-  .declaration-value-grid,
-  .declaration-rule-details,
-  .declaration-rule-details div,
-  .declaration-evidence-list,
-  .dialog-content,
-  .dialog-heading,
-  .dialog-body,
-  .dialog-close,
-  .declaration-publication-audience,
-  .declaration-publication-field,
-  .declaration-approval-summary,
-  .declaration-approval-summary div,
-  .knowledge-page,
-  .knowledge-section,
-  .knowledge-page-heading,
-  .knowledge-section-heading,
-  .knowledge-rule header,
-  .knowledge-viewer header,
-  .knowledge-document-list,
-  .knowledge-hit-list,
-  .knowledge-document,
-  .knowledge-topic,
-  .knowledge-rule,
-  .knowledge-rule-details,
-  .knowledge-rule-details div,
-  .knowledge-sources,
-  .knowledge-search-label,
-  .knowledge-question-form label,
-  .knowledge-question-form,
-  .knowledge-viewer[open],
-  .knowledge-viewer-actions,
-  .weg-owner-balance dl > div,
-  .reserve-correction-dialog form,
-  .scope-setup .form-grid .ui-select,
-  .scope-setup .scope-capabilities,
-  .second-factor-enrolment,
-  .recovery-codes,
-  .bank-review-actions,
-  .bank-review[data-layout="mobile"] .bank-review-table tr,
-  .today-context,
-  .today-heading,
-  .today-totals,
-  .today-totals > div,
-  .today-totals dd,
-  .today-totals a,
-  .today-financial,
-  .today-workspace,
-  .today-list-heading,
-  .today-controls,
-  .today-filters,
-  .today-columns,
-  .today-record-fields,
-  .today-row-arrow,
-  .today-pagination,
-  .today-pagination > .link,
-  .today-dossier-fields,
-  .today-back,
-  .today-action,
-  .today-supplement,
-  .today-quick-action,
-  .today[data-layout="mobile"][data-dossier="true"],
-  .dunning-journey .dunning-back,
-  .dunning-journey .dunning-context dl,
-  .intake-journey a:not(.btn),
-  .intake-review-grid,
-  .intake-page-numbers,
-  .settlement-context dl,
-  .settlement-journey a,
-  .settlement-journey .settlement-summary-table tr,
-  .correction-group fieldset,
-  .correction-group .correction-removed,
-  .correction-group label,
-  .correction-group .form-actions,
-  .weg-review,
-  .weg-review .weg-unit-list,
-  .weg-overview,
-  .weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link,
-  .weg-settlement-journey .weg-paid-owner,
-  .weg-settlement-journey .weg-owner-balance dl > div,
-  [class*="flex"], [class*="grid"], [style*="flex"], [style*="grid"]
-)) > *) {
-  --block-flow: 1;
-}
-:where(* + .actions),
-:where(:is(h1,h2,h3,h4,p,label,.ui-file-field) + :is(.ui-file-field, label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
+:where(:not(form, fieldset, .form-grid) > * + .actions),
+:where(:not(form, fieldset, .form-grid, .actions, .select-caption-row, .select-caption-grid) > :is(h1,h2,h3,h4,p,label,.ui-file-field) + :is(.ui-file-field:not(.grid > *), label:has(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea, .ui-date, .ui-select), .form-grid)),
+:where(:not(.form-grid, form, fieldset, .actions, .select-caption-row) > :is(label, .ui-file-field) + :is(p,button,fieldset)),
+:where(:not(form,fieldset) > fieldset + p),
 :where(p:has(a) + .list-back-link, p:has(a) + div > .list-back-link:first-child) {
-  margin-block-start: calc(var(--block-flow, 1) * var(--form-row-gap));
-}
-/* Tailwind's preflight resets the margin of p, headings, fieldset, button and lists at (0,0,1), so a
-   `:where()` target (0,0,0) never gets its gap. These keep the target's type outside `:where()`: they tie
-   with the reset, win by order and still lose to any class. */
-:where(label, .ui-file-field) + :is(p, button, fieldset),
-:where(h1,h2,h3,h4,p,label,.ui-file-field) + fieldset:where(.form-grid),
-:where(fieldset) + p {
-  margin-block-start: calc(var(--block-flow, 1) * var(--form-row-gap));
+  margin-block-start: var(--form-row-gap);
 }
 
 .form-grid {
@@ -815,16 +634,12 @@ summary:where(main details > summary) {
   overflow-wrap: anywhere;
 }
 :where(.property-selector + label):has(> :is([type="checkbox"], [type="radio"])) { align-self: end; }
-/* Leave space around standalone rows in block flow; containers space their own children. */
-:where(* + label:has(> :is([type="checkbox"], [type="radio"]))) {
-  margin-block-start: calc(var(--block-flow, 1) * 8px);
+/* Leave space around standalone rows. Grid and flex groups supply their own gaps. */
+:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > * + label:has(> :is([type="checkbox"], [type="radio"]))) {
+  margin-block-start: 8px;
 }
-:where(label:has(> :is([type="checkbox"], [type="radio"])) + *) {
-  margin-block-start: calc(var(--block-flow, 1) * 8px);
-}
-/* The reset elements of the rule above, outside `:where()` so that they beat the preflight margin. */
-:where(label:has(> :is([type="checkbox"], [type="radio"]))) + :is(p, button, fieldset, h1, h2, h3, h4, ul, ol) {
-  margin-block-start: calc(var(--block-flow, 1) * 8px);
+:where(:not(.flex, .grid, form, fieldset, .form-grid, .actions) > label:has(> :is([type="checkbox"], [type="radio"])) + *) {
+  margin-block-start: 8px;
 }
 :where(label):has(:is([type="checkbox"], [type="radio"]):enabled):hover,
 :where(main details > summary):hover { background: hsl(var(--accent)); }
@@ -973,7 +788,7 @@ label.select-caption-stack, label.select-caption-row,
 
 .form-actions {
   grid-column: 1 / -1;
-  margin-top: calc(var(--block-flow, 1) * 8px);
+  margin-top: 8px;
 }
 
 .profile-badges {
@@ -1550,7 +1365,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 
 /* Reviewed accounting-scope setup uses the same controls as master-data forms. */
 .scope-setup .card { margin-block: 1rem; }
-.scope-setup .form-grid { padding: 0; margin-top: calc(var(--block-flow, 1) * 1rem); }
+.scope-setup .form-grid { padding: 0; margin-top: 1rem; }
 .scope-setup .form-grid :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]) { width: 100%; }
 .scope-setup .form-grid .ui-select { display: grid; width: 100%; }
 :where(.scope-setup .form-grid > button) { justify-self: start; align-self: end; }

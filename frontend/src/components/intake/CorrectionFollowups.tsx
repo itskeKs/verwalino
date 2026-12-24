@@ -81,7 +81,7 @@ function Followup({ item, pending, setPending, parentBusy, generation }: {
       {status.blocker && <p>{blockers[status.blocker] ?? 'Vollständige aktuelle Prüfung erforderlich.'}</p>}
       {status.target_id && <a className="block underline" href={correctionDestination({ ...item.snapshot, id: status.target_id })}>Geprüften Finanzvorgang öffnen</a>}
       {status.source_document_id && <a className="block underline" href={`/belege/${status.source_document_id}`}>Aktuelle Belegversion öffnen</a>}
-      {status.ready && status.status !== 'completed' && <fieldset disabled={disabled} className="min-w-0">
+      {status.ready && status.status !== 'completed' && <fieldset disabled={disabled} className="min-w-0 space-y-3">
         <legend>Folgearbeit bestätigen</legend>
         <p>Der Vorgang wurde mit den aktuellen Eingaben berechnet. Manuelle Angaben und fachliche Folgen müssen vollständig geprüft sein.</p>
         <label className="block">Begründung des Abschlusses<textarea className="block w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></label>

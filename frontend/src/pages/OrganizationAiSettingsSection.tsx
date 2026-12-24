@@ -101,7 +101,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
     {error && <p role="alert" className="error-text mt-4">{error}</p>}
     {!settings ? error ? <Button variant="outline" onClick={() => setReload(value => value + 1)}>Erneut laden</Button> : <p role="status" className="mt-4">KI-Einstellungen werden geladen …</p> :
       <form onSubmit={event => void submit(event)} className="mt-5">
-        <fieldset disabled={busy} className="min-w-0">
+        <fieldset disabled={busy} className="space-y-5 min-w-0">
           <div className="select-caption-stack"><Label htmlFor="ai-provider">Anbieter</Label>
             <Select id="ai-provider" className="w-full select-small" value={settings.provider} onChange={event => {
               setSettings({...settings, provider:event.target.value as OrganizationAiSettings['provider'], base_url:null, request_timeout_seconds:null, model:null, document_model:null, key_set:false, price_known:false, document_price_known:false, import_enabled:false, qa_enabled:false});
@@ -148,7 +148,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
           <ModelSelect id="ai-document-model" label="Dokumente einlesen" value={settings.document_model} models={models}
             hint="Dieses Modell liest die Seiten Ihrer Dokumente und überträgt, was dort zu sehen ist. Es muss Bilder lesen können."
             onChange={(choice, id) => { setSettings({...settings, document_model:id, document_price_known:choice?.price_known ?? false}); setMessage(''); }} />
-          {settings.import_enabled && !settings.document_model && <p className="text-sm">Für den Import von Teilungserklärungen fehlt noch ein Modell unter „Dokumente einlesen“. Ohne diese Auswahl startet kein Import; bereits hochgeladene Dokumente bleiben erhalten.{sent.length > 0 && ` ${list(sent)}, die gescannt sind oder Seiten ohne Text haben, werden dann ebenfalls nicht ausgewertet; ihre Originale bleiben erhalten.`}</p>}
+          {settings.import_enabled && !settings.document_model && <p className="text-sm -mt-3">Für den Import von Teilungserklärungen fehlt noch ein Modell unter „Dokumente einlesen“. Ohne diese Auswahl startet kein Import; bereits hochgeladene Dokumente bleiben erhalten.{sent.length > 0 && ` ${list(sent)}, die gescannt sind oder Seiten ohne Text haben, werden dann ebenfalls nicht ausgewertet; ihre Originale bleiben erhalten.`}</p>}
           <ModelSelect id="ai-model" label="Informationen extrahieren" value={settings.model} models={models}
             hint="Dieses Modell wertet das Eingelesene aus, schlägt Zuordnungen vor und beantwortet Fragen zum Objektwissen. Alle vom Anbieter gelisteten Modelle sind auswählbar. „geprüft“ kennzeichnet bestandene Verwalino-Evaluationen. Andere Modelle können erforderliche Funktionen ablehnen."
             onChange={(choice, id) => { setSettings({...settings, model:id, price_known:choice?.price_known ?? false}); setMessage(''); }} />
@@ -166,7 +166,7 @@ export function OrganizationAiSettingsSection({ organizationId }: { organization
           </div>
           <Button type="submit" disabled={busy}>{busy ? 'Wird gespeichert …' : 'KI-Einstellungen speichern'}</Button>
         </fieldset>
-        <p role="status" className="text-sm">{message}</p>
+        <p role="status" className="text-sm mt-3">{message}</p>
       </form>}
   </section>;
 }

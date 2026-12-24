@@ -57,7 +57,7 @@ export function HouseholdPanel({ unitId, canWrite }: { unitId: string; canWrite:
     {error && <p className="error-text" role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
     {loading ? <p>Haushalt wird geladen …</p> : editing ? <form onSubmit={save}>
-      <fieldset disabled={saving || !canWrite} className="min-w-0">
+      <fieldset disabled={saving || !canWrite} className="min-w-0 space-y-4">
         {draft.map((row, index) => <fieldset key={index} className="min-w-0 rounded-md border border-border p-3">
           <legend>{row.is_vacancy ? 'Leerstand' : 'Belegung'} {index + 1}</legend>
           <div className="form-grid">

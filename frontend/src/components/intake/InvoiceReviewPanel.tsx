@@ -108,7 +108,7 @@ export function InvoiceReviewPanel({ logicalId, proposal, extraction, ready, par
         {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie die geänderte Grundlage. Beim Übernehmen werden die Eingaben durch deren Startwerte ersetzt.</p>
           <button className="btn" disabled={blocked || !ready || !proposal || !extraction} onClick={() => { if (proposal && extraction) { setDraft(fresh(history, proposal, extraction)); setConflict(false); setError(null); } }}>Neue Feldgrundlage übernehmen</button></div>}
         <p>{draft.origin}</p><p>Beträge wie 1.234,56 oder 1234,56 eingeben. Bei Gutschriften das Minuszeichen ausdrücklich übernehmen. Leere Umsatzsteuerfelder bedeuten unbekannt.</p>
-        <fieldset disabled={blocked || submitted || !ready} className="min-w-0">
+        <fieldset disabled={blocked || submitted || !ready} className="min-w-0 space-y-3">
           <div className="select-caption-grid grid min-w-0 gap-3 md:grid-cols-2">
             <div><label htmlFor="review-kind">Belegart geprüft</label><Select id="review-kind" className="w-full select-padded" value={draft.form.document_kind} onChange={event => edit('document_kind', event.target.value)}><option value="">Bitte wählen</option><option value="invoice">Rechnung</option><option value="credit_note">Gutschrift</option></Select></div>
             <div><label htmlFor="review-currency">Währung geprüft</label><Select id="review-currency" className="w-full select-padded" value={draft.form.currency} onChange={event => edit('currency', event.target.value)}><option value="">Bitte wählen</option><option value="EUR">EUR</option></Select></div>

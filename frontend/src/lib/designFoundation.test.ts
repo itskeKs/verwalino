@@ -217,49 +217,6 @@ it("groups adjacent actions and lets badges inherit their size", () => {
   expect(issues).toEqual([]);
 });
 
-// Tailwind's preflight resets the margin of p, headings, fieldset, button and lists at (0,0,1): a rhythm rule that
-// must reach one of them names it outside `:where()` and ties with the reset. These are the only selectors that may,
-// each with one `margin-block-start` that `--block-flow` scales; any other selector keeps its element types weak.
-const rhythmSelectors = new Set([
-  ":where(label, .ui-file-field) + :is(p, button, fieldset)",
-  ":where(h1,h2,h3,h4,p,label,.ui-file-field) + fieldset:where(.form-grid)",
-  ":where(fieldset) + p",
-  ":where(label:has(> :is([type=\"checkbox\"], [type=\"radio\"]))) + :is(p, button, fieldset, h1, h2, h3, h4, ul, ol)",
-]);
-const scaledMargin = /^calc\(var\(--block-flow, 1\) \* (?:var\(--form-row-gap\)|8px)\)$/;
-
-/** Whether the selector is one `:where(...)` group, optionally followed by pseudo-classes or -elements only. */
-function onlyWhere(selector: string) {
-  const closing = (from: number) => {
-    let depth = 0;
-    for (let i = from; i < selector.length; i++) {
-      if (selector[i] === "(") depth++;
-      if (selector[i] === ")" && --depth === 0) return i;
-    }
-    return -1;
-  };
-  if (!selector.startsWith(":where(")) return false;
-  let at = closing(6) + 1;
-  if (at === 0) return false;
-  while (at < selector.length) {
-    const suffix = /^::?[\w-]+/.exec(selector.slice(at));
-    if (!suffix) return false;
-    at += suffix[0].length;
-    if (selector[at] === "(") { at = closing(at) + 1; if (at === 0) return false; }
-  }
-  return true;
-}
-
-/** A selector that gives a type, or `:has`, more weight than the structure it sits in should. */
-function looseSelector(rule: postcss.Rule, selector: string) {
-  if (onlyWhere(selector) || /^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) return false;
-  const nodes = parseSelector().astSync(selector).first.nodes;
-  const normalised = selector.replace(/\s+/g, " ");
-  const rhythm = rhythmSelectors.has(normalised) && rule.nodes.every(d => d.type === "decl" && d.prop === "margin-block-start" && scaledMargin.test(d.value));
-  return selector.includes(":has(") && !rhythm
-    || (!rhythm && nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")));
-}
-
 it("keeps structural defaults weak and limits important declarations", () => {
   // Protect fixed labels from emergency wraps. Invisible carriers reserve intrinsic width.
   const invariants = new Map([
@@ -271,30 +228,18 @@ it("keeps structural defaults weak and limits important declarations", () => {
   const issues: string[] = [];
   for (const [file, css] of Object.entries(styles)) postcss.parse(css).walkRules(rule => {
     const key = file + " " + rule.selector;
-    // The block-flow gate names inline `display` styles so that a container written inline is not treated as block flow.
-    const gate = rule.nodes.length === 1 && rule.nodes[0].toString() === "--block-flow: 1";
-    if (/\[\s*style/i.test(rule.selector) && !gate) issues.push(key);
+    if (/\[\s*style/i.test(rule.selector)) issues.push(key);
     rule.walkDecls(d => {
       if (d.important && !invariants.get(key)?.includes(d.prop)) issues.push(key);
     });
-    if (file === "../index.css") for (const selector of rule.selectors) if (looseSelector(rule, selector)) issues.push(selector);
+    if (file === "../index.css") for (const selector of rule.selectors) {
+      if (/^:where\(.*\)(?:::?[\w-]+)?$|^\.select-caption-|^\.search-choice\.select-caption-|^\.theme-option:has/.test(selector)) continue;
+      const nodes = parseSelector().astSync(selector).first.nodes;
+      if (selector.includes(":has(") || nodes.some((n,i) => n.type === "tag" && nodes[i-1]?.type === "combinator" && !nodes.slice(i).some(x => x.type === "combinator")))
+        issues.push(selector);
+    }
   });
   expect(issues).toEqual([]);
-});
-
-it("allows a type outside :where() only in the listed rhythm rules", () => {
-  const rule = (css: string) => postcss.parse(css).first as postcss.Rule;
-  const check = (css: string) => rule(css).selectors.some(selector => looseSelector(rule(css), selector));
-  // The listed rules pass, with their one scaled margin.
-  for (const selector of rhythmSelectors) expect(check(`${selector} { margin-block-start: calc(var(--block-flow, 1) * 8px); }`), selector).toBe(false);
-  // The same selector with another declaration or an unscaled margin does not.
-  expect(check(":where(fieldset) + p { margin-block-start: 3px; }")).toBe(true);
-  expect(check(":where(fieldset) + p { margin-block-start: calc(var(--block-flow, 1) * 8px); color: red; }")).toBe(true);
-  // Another selector that ends in a reset element is no rhythm rule, whatever its margin.
-  for (const selector of ["#app .card > p + p", ".card > p", "#app .card > :where(label) + p", ":where(#app .card) > p + p", ":where(.a) + :is(p) + p"]) {
-    expect(check(`${selector} { margin-block-start: 3px; }`), selector).toBe(true);
-    expect(check(`${selector} { margin-block-start: calc(var(--block-flow, 1) * 8px); }`), selector).toBe(true);
-  }
 });
 
 it("keeps literal text sizes at 14px even in unseeded states", () => {

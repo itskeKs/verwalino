@@ -88,7 +88,7 @@ export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () =
             <p><code className="second-factor-secret">{phase.secret}</code></p>
           </div>
         </div>
-        <fieldset disabled={busy} className="min-w-0">
+        <fieldset disabled={busy} className="min-w-0 space-y-5">
           <div className="grid gap-2">
             <Label htmlFor="second-factor-confirm-code">Aktueller 6-stelliger Code</Label>
             <Input id="second-factor-confirm-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />

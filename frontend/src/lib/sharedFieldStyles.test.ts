@@ -54,8 +54,6 @@ it("shares all authored input field rules with the custom select at equal specif
   const violations: string[] = [];
   for (const [path, css] of Object.entries(styles)) {
     postcss.parse(css).walkRules(rule => {
-      // The block-flow gate lists every container class, among them the select trigger; it styles no field.
-      if (rule.nodes.length === 1 && rule.nodes[0].toString() === "--block-flow: 1") return;
       for (const selector of rule.selectors) {
         if (unsharedField(path, selector)) violations.push(`${path}:${rule.source?.start?.line} | ${selector}`);
       }

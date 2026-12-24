@@ -132,7 +132,7 @@ export function AllocationTreatmentPanel({ logicalId, allocationId, ready, paren
       {draft && authorized && (canReview || submitted) && <>
         {stale && !submitted && <div><p>Die Grundlage hat sich geändert. Prüfen Sie die aktuelle Aufteilung erneut.</p><button className="btn" disabled={blocked || !canReview} onClick={() => { if (view.preview) { setDraft(fresh(view.preview, view.history)); setConflict(false); setError(null); } }}>Neue Behandlungsgrundlage übernehmen</button></div>}
         <p>Eigentümer- und Mieterverteilung sind getrennte Sichtweisen. Der Eigentümerbetrag bleibt der volle Zeilenbetrag; er wird nicht um den Mieteranteil vermindert.</p>
-        <fieldset disabled={blocked || submitted || !canReview} className="min-w-0">
+        <fieldset disabled={blocked || submitted || !canReview} className="space-y-4 min-w-0">
           {draft.lines.map((line, index) => { const basis = draft.preview.snapshot.lines[index]; return <div key={line.allocation_line_id} className="min-w-0 space-y-3 rounded-md border border-border p-3"><h3>Behandlung · Zeile {index + 1}</h3>
             <p className="break-words">{basis.category.code} · {basis.category.label} · {formatMoney(centsFromDecimal(basis.gross_amount))} · USt: {basis.vat_amount != null ? formatMoney(centsFromDecimal(basis.vat_amount)) : 'unbekannt'}</p>
             <details className="break-words"><summary>Kostenart zur Prüfung</summary><p>Version {basis.category.plan_version} · {basis.category.is_active ? 'aktiv' : 'inaktiv'} · {basis.category.cost_group} · Rücklagenbezug: {basis.category.reserve_relevant ? 'ja' : 'nein'}</p>

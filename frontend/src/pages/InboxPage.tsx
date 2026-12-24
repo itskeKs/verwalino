@@ -61,7 +61,7 @@ function NewIntake() {
   return <section className="card min-w-0 space-y-3" aria-label="Neuer Eingang">
     <h2>Dateien einreichen</h2>
     <p>Bis zu 100 Dateien, jeweils höchstens {formatUploadLimit(maxUploadBytes)}. Jede Datei wird einzeln übertragen und vor dem Originalabruf geprüft.</p>
-    <fieldset disabled={busy || submitted} className="min-w-0">
+    <fieldset disabled={busy || submitted} className="min-w-0 space-y-3">
       <FileField caption="Dokumente" multiple accept=".pdf,.xml,.png,.jpg,.jpeg" onChange={event => setFiles(Array.from(event.target.files ?? []))} />
       <SearchChoice<{ id: string; label: string }> label="Abrechnungskreis als Hinweis (optional)"
         endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true" value={scope} onChange={setScope} display={item => item.label} />

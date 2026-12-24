@@ -110,7 +110,7 @@ function ExceptionDetail({ id }: { id: string }) {
         {view.item.can_work && draft && <>
           {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie den aktuellen Fallstand, bevor Sie Ihre Aktion darauf anwenden.</p>
             <button className="btn" disabled={blocked} onClick={() => { setDraft({ ...draft, expected: view.item.revision_id }); setConflict(false); setError(null); }}>Aktuellen Fallstand übernehmen</button></div>}
-          <fieldset disabled={blocked || submitted} className="min-w-0">
+          <fieldset disabled={blocked || submitted} className="space-y-3 min-w-0">
             <div className="select-caption-stack"><label htmlFor="exception-action">Aktion</label>
             <Select id="exception-action" className="w-full select-padded" value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value as ExceptionAction })}>
               <option value="claim">Für mich beanspruchen</option><option value="release" disabled={!ownClaim}>Meinen Anspruch freigeben</option>

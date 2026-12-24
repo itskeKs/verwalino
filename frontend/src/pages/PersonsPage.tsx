@@ -212,7 +212,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
               />
             </label>
 
-            <div className="form-full-width" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.75rem" }}>
+            <div className="form-full-width" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.75rem", marginTop: "0.25rem" }}>
               <strong style={{ fontSize: "14px", color: "var(--text-muted)" }}>Bankdaten (optional)</strong>
             </div>
             <label>

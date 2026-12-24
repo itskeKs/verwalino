@@ -61,7 +61,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
         <button className="btn" disabled={busy || loadingSources} onClick={() => void loadSources()}>Freigegebene Belege auswählen</button>
       </div>
       {loadingSources && <p role="status">Lade Belege dieses Abrechnungskreises…</p>}
-      {sourcesLoaded && <fieldset disabled={busy || loadingSources} className="min-w-0"><legend>Geprüfte Belege im Nachweis</legend>
+      {sourcesLoaded && <fieldset disabled={busy || loadingSources} className="min-w-0 space-y-2"><legend>Geprüfte Belege im Nachweis</legend>
         {sources.length === 0 && <p>Keine freigegebenen Belege für diesen Vorgang verfügbar.</p>}
         {sources.map(source => <div key={source.id} className="financial-source-row flex min-w-0 items-start gap-2">
           <label className="min-w-0 break-words"><input type="checkbox" checked={selectedSources.includes(source.id)} onChange={event => setSelectedSources(previous => event.target.checked ? [...previous, source.id] : previous.filter(id => id !== source.id))} /><span className="min-w-0 break-words">{source.document_number || source.original_filename || 'Freigegebener Beleg'} · Version {source.version}</span></label>

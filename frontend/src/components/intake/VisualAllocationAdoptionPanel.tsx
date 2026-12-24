@@ -120,7 +120,7 @@ export function VisualAllocationAdoptionPanel({ logicalId, reviewId, enabled, pa
       {preview && !preview.can_adopt && <p role="status">Übernahme derzeit nicht möglich. Aktuelle Freigabe, vollständige Kostenprüfung und Belegkonflikte prüfen.</p>}
       {preview?.can_adopt && <>
         <p>Abrechnungskreis: {preview.scope_label} · {preview.cost_count} Teilkosten · {preview.gross_amount != null ? formatMoney(centsFromDecimal(preview.gross_amount)) : 'unbekannt'} · {preview.output_page_count} Belegseiten</p>
-        <fieldset disabled={blocked}>
+        <fieldset className="space-y-3" disabled={blocked}>
           <label className="block">Begründung der Übernahme mit Auszug<textarea className="block w-full min-w-0" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setCosts(false); setRetained(false); }} /></label>
           <label className="flex items-start gap-2"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} />Alle Teilkosten, Beträge und Verteilungen geprüft; verbindlich bestätigen.</label>
           <label className="flex items-start gap-2"><input type="checkbox" checked={retained} onChange={event => setRetained(event.target.checked)} />Genau diesen Auszug geöffnet und geprüft; dauerhafte Aufbewahrung als Finanzbeleg für diesen Abrechnungskreis bestätigen.</label>

@@ -155,19 +155,7 @@ against nearby controls, excluding the surrounding prose.
 A stacked caption leaves 6 px to its own field border. In forms, fieldsets and other
 stacks of captioned fields, use `--form-row-gap` (16 px) between rows, from a heading
 to the first field and above an `.actions` group following a sibling. The zero-specificity
-base supplies these defaults. A paragraph, button, fieldset or heading that follows a caption,
-a file field or a field grid keeps its type selector outside `:where()` so that it ties with Tailwind's
-reset (`margin: 0`) and gets the gap; a choice leaves 8 px.
-
-A container spaces its children in one way. A flex or grid container (a form, a fieldset, the dialog body,
-a field grid, an action row, every class that sets `display: flex` or `grid`, and the Tailwind or inline
-`flex` and `grid`) uses `gap`; a margin on its children would add to the gap. Margin rhythm exists only in
-plain block flow, through `--block-flow` (a registered number that does not inherit): it is 1 on the child of every
-parent the gate in `index.css` does not list and 0 on the child of a listed one, and each rhythm margin is
-`calc(var(--block-flow, 1) * gap)`. A new flex or grid rule is added to the list; `blockFlow.test.ts` fails
-until it is. In a form or fieldset no `space-x/y-*` and no margin utility or inline margin sits on the element or
-on its direct children: the grid gap alone is the distance between two fields, so the distance equals the form's
-gap. Keep at least 8 px between consecutive visible blocks,
+base supplies these defaults. Keep at least 8 px between consecutive visible blocks,
 including paragraphs, captions of different fields and action groups.
 In the main area, open disclosures leave at least 8 px after the summary and between content blocks.
 Action groups wrap with 8 px gaps.

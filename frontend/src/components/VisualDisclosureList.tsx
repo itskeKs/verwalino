@@ -67,7 +67,7 @@ export function VisualDisclosureList({ endpoint, refreshGeneration = 0, enabled 
     </div>}
     {(selected || pending) && <div className="rounded-md border p-3 space-y-3" role="group" aria-label="Widerruf prüfen">
       <p>Der Widerruf sperrt den weiteren Abruf dieser Freigabe. Bereits heruntergeladene Dateien bleiben bei ihren Empfängern.</p>
-      <fieldset disabled={sending || !!pending}>
+      <fieldset disabled={sending || !!pending} className="space-y-3">
         <label className="block">Grund des Widerrufs<input className="w-full rounded-md border p-2" maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="flex gap-2"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)} />Weitere Abrufe dieser Freigabe ausdrücklich sperren.</label>
       </fieldset>

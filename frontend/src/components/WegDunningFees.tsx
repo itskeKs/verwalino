@@ -125,7 +125,7 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
               </div>
             ))}
           </fieldset>
-          {canEdit && <button className="btn btn--primary" disabled={saving}>Mahngebühren speichern</button>}
+          {canEdit && <button className="btn btn--primary mt-2" disabled={saving}>Mahngebühren speichern</button>}
         </form>
       )}
       {error && <p role="alert" className="error-text">{error}</p>}

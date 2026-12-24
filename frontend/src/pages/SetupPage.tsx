@@ -66,7 +66,7 @@ export function SetupPage({ onComplete = () => window.location.replace("/"), onC
         <CardDescription>Erstellen Sie Ihre Organisation und Ihren Administratorzugang. Den Einrichtungs-Token finden Sie im Terminal nach dem Start.</CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
+        <form className="space-y-4" onSubmit={submit} aria-busy={busy} aria-describedby={error ? "setup-error" : undefined}>
           {error && <p id="setup-error" role="alert" className="break-words text-sm text-destructive">{error}</p>}
           <div className="select-caption-stack"><Label htmlFor="setup-org">Organisation</Label>
             <Input id="setup-org" value={organization} onChange={(e) => setOrganization(e.target.value)} maxLength={255} required autoComplete="organization" className="h-11" /></div>

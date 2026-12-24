@@ -107,7 +107,7 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
       {pair.history.next_before_revision && <p>Die letzten 20 lesbaren Paarvergleiche werden angezeigt.</p>}
       {stale && !submitted && <p>Die Vergleichsgrundlage wurde geändert. Schließen Sie diesen Entwurf und wählen Sie die aktuellen Prüfstände neu aus.</p>}
       {!canCompare && !submitted && <p>Dieser Vergleich kann derzeit nur gelesen werden.</p>}
-      <fieldset disabled={blocked || submitted || !canCompare || stale}>
+      <fieldset disabled={blocked || submitted || !canCompare || stale} className="space-y-3">
         <div className="select-caption-stack"><label htmlFor="duplicate-verdict">Ergebnis des Belegvergleichs</label><Select id="duplicate-verdict" className="w-full select-padded" value={draft.verdict} onChange={event => setDraft({ ...draft, verdict: event.target.value as Draft['verdict'], acknowledged: false })}>
           <option value="">Bitte wählen</option><option value="same_document">Derselbe Beleg</option>{!draft.candidate.evidence.match_reasons.includes('same_bytes_and_range') && <><option value="distinct_documents">Verschiedene Belege</option><option value="replacement_requested">Ausgangsbeleg soll Vergleichsbeleg ersetzen</option></>}</Select></div>
         <p>Eine angefragte Ersetzung benötigt später eine gesonderte Korrekturverknüpfung.</p>

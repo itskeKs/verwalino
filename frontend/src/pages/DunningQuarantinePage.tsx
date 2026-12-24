@@ -43,7 +43,7 @@ function ObservationCard({ row }: { row: Observation }) {
     <details><summary>Prüfkennung anzeigen</summary><code className="block break-all">{row.snapshot_digest}</code></details>
     {receipt ? <p role="status">Quarantäne geprüft · {reasons[receipt.reason]} · {formatDateTime(receipt.reviewed_at)}</p>
       : <form onSubmit={event => void review(event)}>
-        <fieldset disabled={busy} className="border-0 p-0">
+        <fieldset disabled={busy} className="space-y-3 border-0 p-0">
           <label className="select-caption-stack">Grund für die weitere Quarantäne
             <Select className="w-full select-tight" value={reason} onChange={event => setReason(event.target.value as Reason)}>
               {Object.entries(reasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
