@@ -292,11 +292,18 @@ AUDIT = r"""names => {
       // Measure the rendered distance between neighbours (boxes, so margins count) in every layout container of
       // the page: root, sections, cards, forms, header rows, dialogs. It must lie on the scale, agree within its
       // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
-      // Exceptions, all named: table internals (their rows draw the separators), control internals (icon and label
-      // of a button or link, select and date composites, the top bar and navigation: the frame), bullet lists in
-      // block flow (text lines), free space that `justify-content: space-*` or an auto margin hands out,
-      // inline-level children (text flow) and the rendered legend of a fieldset (it sits outside the fieldset's
-      // grid; its margin is the caption-to-field gap that the captions check owns).
+      // Exceptions, all named: table internals (their rows draw the separators); control internals (icon and label
+      // of a button or link, select and date composites, the top bar and navigation: the frame); bullet lists in
+      // block flow (text lines); free space that `justify-content: space-*` or `align-content: space-*` hands out;
+      // the one gap an auto margin sits on (the other gaps of its row stay measured); inline-level children (text
+      // flow); out-of-flow children (absolute, fixed); items that span several rows of a grid; the alignment
+      // slack of an item that is narrower than its grid track (max-width, justify-self: its track distance counts
+      // instead of its box); and the rendered legend of a fieldset (it sits outside the fieldset's grid; its
+      // margin is the caption-to-field gap that the captions check owns). A `display: contents` wrapper passes its
+      // children to the nearest box. A sticky child is measured where the flow puts it, a `visibility: hidden`
+      // placeholder takes its place like any other box.
+      // Not measured: margin before the first or after the last child of a wrapper, padding used as spacing, the
+      // inside of links and buttons, and the margin of a single child.
       const scale = [6, 8, 16, 24];
       const on = gap => scale.some(step => Math.abs(step - gap) < .5);
       const sides = {top:['margin-top'], bottom:['margin-bottom'], left:['margin-left','margin-inline-start','margin-inline'], right:['margin-right','margin-inline-end','margin-inline']};
@@ -309,20 +316,59 @@ AUDIT = r"""names => {
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
       const own = 'table,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
       const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
+      // The children as the layout sees them: a `display: contents` child is replaced by its own children.
+      const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
+      // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
+      const occupies = e => e.checkVisibility() && !e.closest('.sr-only, [hidden], script, style, option');
+      // A sticky box is measured where the flow puts it, not where scrolling has pinned it.
+      const placed = e => {
+        if (style(e).position !== 'sticky') return rect(e);
+        const before = e.style.position;
+        e.style.position = 'static';
+        const box = rect(e);
+        e.style.position = before;
+        return box;
+      };
+      // The resolved tracks of a grid container as [start, end] pairs in viewport pixels, or null.
+      const tracks = parent => {
+        const s = style(parent);
+        if (!/grid/.test(s.display)) return null;
+        const axis = (list, gap, start) => {
+          const sizes = list.split(/\s+/).map(parseFloat);
+          if (!sizes.length || sizes.some(Number.isNaN)) return null;
+          return sizes.map(size => { const track = [start, start + size]; start += size + gap; return track; });
+        };
+        const box = rect(parent);
+        const columns = axis(s.gridTemplateColumns, parseFloat(s.columnGap) || 0, box.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft));
+        const rows = axis(s.gridTemplateRows, parseFloat(s.rowGap) || 0, box.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop));
+        return columns && rows ? {columns, rows} : null;
+      };
+      const overlapping = (list, low, high) => list.filter(([a, b]) => Math.min(b, high) - Math.max(a, low) > 1).length;
+      // An item that is placed over several row tracks (`grid-row: 1 / span 2`) is a neighbour of none of them, however
+      // short its own box is (`align-self: start`).
+      const spansRows = e => {
+        const s = style(e), start = parseInt(s.gridRowStart), end = parseInt(s.gridRowEnd);
+        const span = /span\s+(\d+)/.exec(s.gridRowEnd + ' ' + s.gridRowStart);
+        return (span && Number(span[1]) > 1) || (Number.isInteger(start) && Number.isInteger(end) && end - start > 1);
+      };
+      const trackAt = (list, point) => list.findIndex(([a, b]) => point >= a - .5 && point <= b + .5);
       // The app shell is the frame's. A fragment without main or dialog is measured whole.
       const roots = document.querySelector('main, dialog, [role=dialog]') ? 'main, dialog, [role=dialog]' : 'body';
       for (const parent of all(roots.split(', ').flatMap(root => [root, root + ' *']).join(', '))) {
         if (parent.matches(own) || parent.closest(frame)) continue;
         const s = style(parent), flex = /flex/.test(s.display), grid = /grid/.test(s.display);
-        if (/^(inline|contents|none)$/.test(s.display) || (!flex && !grid && parent.matches('ul,ol'))) continue;
+        if (/^(inline|contents|none)$/.test(s.display) || (!flex && !grid && parent.matches('ul') && s.listStyleType !== 'none')) continue;
         const owner = (flex || grid) && (parseFloat(s.rowGap) > 0 || parseFloat(s.columnGap) > 0);
         const freeColumn = /^space-/.test(s.justifyContent) && !(flex && s.flexDirection.startsWith('column'));
         const freeRow = /^space-/.test(flex && s.flexDirection.startsWith('column') ? s.justifyContent : s.alignContent);
-        const boxes = [...parent.children].filter(e => visible(e) && rect(e).height && rect(e).width &&
+        const grids = tracks(parent);
+        const boxes = laidOut(parent).filter(e => occupies(e) && rect(e).height && rect(e).width &&
           !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only,legend') &&
           !['absolute','fixed'].includes(style(e).position) && !/^(inline|contents)/.test(style(e).display))
-          .map(e => ({e, top:rect(e).top, bottom:rect(e).bottom, left:rect(e).left, right:rect(e).right,
-            caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')})).sort((a,b) => a.top-b.top || a.left-b.left);
+          .map(e => { const box = placed(e); return {e, top:box.top, bottom:box.bottom, left:box.left, right:box.right,
+            caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')}; })
+          .filter(box => !grids || (overlapping(grids.rows, box.top, box.bottom) < 2 && !spansRows(box.e)))
+          .sort((a,b) => a.top-b.top || a.left-b.left);
         const rows = [];
         for (const box of boxes) {
           const last = rows.at(-1);
@@ -345,16 +391,36 @@ AUDIT = r"""names => {
             report(parent, axis+' gap', gap + ' between ' + name(before.e) + ' and ' + name(after.e));
           gaps.set(axis,gap);
         }
+        // The distance between two neighbours of a row: their boxes, or their tracks when one of them is narrower
+        // than its track and the box edge would add alignment slack to the gap.
+        function between(before, after) {
+          const columns = grids?.columns;
+          if (columns) {
+            const from = trackAt(columns, (before.left + before.right) / 2), to = trackAt(columns, (after.left + after.right) / 2);
+            if (from >= 0 && to >= 0 && (before.right < columns[from][1] - .5 || after.left > columns[to][0] + .5))
+              return to === from + 1 ? columns[to][0] - columns[from][1] : null;
+          }
+          return after.left - before.right;
+        }
         rows.forEach((row,i) => {
           row.cells.sort((a,b) => a.left-b.left);
+          const previous = rows[i-1];
+          // The gap between two rows is free space when one side hands it out with an auto margin.
+          const handedOut = i && (freeRow || previous.cells.some(box => auto(box.e,'bottom')) || row.cells.some(box => auto(box.e,'top')));
           // A separate caption and its field are one group, distinct from the gap to the next field.
-          if (i && !freeRow) measure(rows[i-1].cells.every(box => box.caption) ? 'caption' : 'row',row.top-rows[i-1].bottom,rows[i-1].cells.at(-1),row.cells[0]);
-          const spread = freeColumn || row.cells.some(box => auto(box.e,'left') || auto(box.e,'right'));
+          if (i && !handedOut) measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',row.top-previous.bottom,previous.cells.at(-1),row.cells[0]);
           row.cells.forEach((box,j) => {
-            if (j && !spread) measure('column',box.left-row.cells[j-1].right,row.cells[j-1],box);
+            const before = row.cells[j-1];
+            const free = j && (freeColumn || auto(before.e,'right') || auto(box.e,'left'));
+            if (j && !free) {
+              const gap = between(before, box);
+              if (gap !== null) measure('column',gap,before,box);
+            }
             if (!owner) return;
             const margin = side => Math.abs(parseFloat(style(box.e)[sides[side][0].replace(/-(\w)/g, (_,c) => c.toUpperCase())])) > .5 && !auto(box.e, side);
-            if ((i && margin('top')) || (i < rows.length-1 && margin('bottom')) || (!spread && ((j && margin('left')) || (j < row.cells.length-1 && margin('right')))))
+            const faces = j < row.cells.length-1 && !(freeColumn || auto(box.e,'right') || auto(row.cells[j+1].e,'left'));
+            if ((i && !handedOut && margin('top')) || (i < rows.length-1 && !(freeRow || auto(box.e,'bottom') || rows[i+1].cells.some(next => auto(next.e,'top'))) && margin('bottom')) ||
+                (j && !free && margin('left')) || (faces && margin('right')))
               report(box.e, 'child margin adds to the gap', style(box.e).margin);
           });
         });
