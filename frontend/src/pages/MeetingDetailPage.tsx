@@ -42,6 +42,7 @@ import type {
 import { ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { formatDate } from "../lib/format";
+import { formatMeaNumber } from "../lib/mea";
 
 const STATUS_LABELS: Record<string, string> = {
   PLANNED: "Geplant",
@@ -840,13 +841,13 @@ export function MeetingDetailPage() {
                               >
                                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
                                 {res.votes_yes_mea && (
-                                  <span> | MEA Ja: {res.votes_yes_mea}</span>
+                                  <span> | MEA Ja: {formatMeaNumber(res.votes_yes_mea)}</span>
                                 )}
                                 {res.votes_no_mea && (
-                                  <span> | MEA Nein: {res.votes_no_mea}</span>
+                                  <span> | MEA Nein: {formatMeaNumber(res.votes_no_mea)}</span>
                                 )}
                                 {res.votes_abstain_mea && (
-                                  <span> | MEA Enthaltung: {res.votes_abstain_mea}</span>
+                                  <span> | MEA Enthaltung: {formatMeaNumber(res.votes_abstain_mea)}</span>
                                 )}
                                 {res.majority_type && (
                                   <span> | Mehrheitsart: {res.majority_type}</span>
@@ -953,9 +954,9 @@ export function MeetingDetailPage() {
                 }}
               >
                 Ja: {res.votes_yes} / Nein: {res.votes_no} / Enthaltung: {res.votes_abstain}
-                {res.votes_yes_mea && <span> | MEA Ja: {res.votes_yes_mea}</span>}
-                {res.votes_no_mea && <span> | MEA Nein: {res.votes_no_mea}</span>}
-                {res.votes_abstain_mea && <span> | MEA Enthaltung: {res.votes_abstain_mea}</span>}
+                {res.votes_yes_mea && <span> | MEA Ja: {formatMeaNumber(res.votes_yes_mea)}</span>}
+                {res.votes_no_mea && <span> | MEA Nein: {formatMeaNumber(res.votes_no_mea)}</span>}
+                {res.votes_abstain_mea && <span> | MEA Enthaltung: {formatMeaNumber(res.votes_abstain_mea)}</span>}
                 {res.majority_type && <span> | Mehrheitsart: {res.majority_type}</span>}
               </div>
               <div className="actions">

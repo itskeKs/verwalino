@@ -1,3 +1,4 @@
+import { DataTable } from "../components/ui/table";
 /**
  * Persons list page -- shows all Personen with inline creation/editing.
  */
@@ -139,8 +140,14 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         </button>}
       </div>
 
-      <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery} />
-      {(error || page.error) && <p className="error-text">{error || page.error}</p>}
+      <ListSearch label="Personen suchen" initialValue={page.query} onSearch={page.setQuery}
+        state={{
+          loading: loading && !persons.length,
+          error: page.error,
+          retry: page.retry,
+          empty: persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden.",
+        }} />
+      {error && <p className="error-text">{error}</p>}
 
       {canWrite && showForm && (
         <div className="card" style={{ marginBottom: "1rem" }}>
@@ -253,13 +260,9 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
       )}
 
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
-      {loading && persons.length === 0 ? (
-        <p>Lade…</p>
-      ) : persons.length === 0 ? (
-        !(error || page.error) && <p className="empty-hint">Keine Personen vorhanden.</p>
-      ) : (
+      {persons.length > 0 && (
         <div className="card paged-table">
-          <table className="data-table pinned-actions">
+          <DataTable>
             <thead>
               <tr>
                 <th>Name</th>
@@ -290,10 +293,10 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
-      <MoreResults available={!!page.nextCursor} loading={loading} onMore={() => void page.loadMore()} />
+      <MoreResults available={!!page.nextCursor && !page.error} loading={loading} onMore={() => void page.loadMore()} />
     </div>
   );
 }

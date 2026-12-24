@@ -1,3 +1,5 @@
+import { usageLabel } from "../lib/domainLabels";
+import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -45,8 +47,8 @@ import type {
   LeaseRentChange,
 } from "../api/types";
 import { ApiError } from "../api/client";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
-import { formatLegalMea } from "../lib/mea";
+import { centsFromDecimal, formatDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { formatLegalMea, formatMeaShare } from "../lib/mea";
 import { rentAmount } from "../lib/rentAmount";
 import { amountInputValue } from "../lib/germanAmount";
 import { ownershipEntryOwner } from "../lib/ownershipEntry";
@@ -368,10 +370,10 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <tbody>
             <tr><td>Nummer</td><td>{unit.number}</td></tr>
             <tr><td>Lage</td><td>{unit.location || "—"}</td></tr>
-            <tr><td>Nutzungsart</td><td>{unit.usage_type}</td></tr>
+            <tr><td>Nutzungsart</td><td>{usageLabel(unit.usage_type)}</td></tr>
             <tr><td>Gebäudeteil</td><td>{unit.building_part || "—"}</td></tr>
-            <tr><td>Fläche</td><td>{unit.area ? `${unit.area} m²` : "—"}</td></tr>
-            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${unit.heated_area} m²` : "—"}</td></tr>
+            <tr><td>Fläche</td><td>{unit.area ? `${formatDecimal(unit.area)} m²` : "—"}</td></tr>
+            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${formatDecimal(unit.heated_area)} m²` : "—"}</td></tr>
             <tr><td>MEA</td><td>{formatLegalMea(unit.mea, property)}</td></tr>
           </tbody>
         </table>
@@ -482,7 +484,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                   </td>
                   <td data-label="Von">{formatDate(o.valid_from)}</td>
                   <td data-label="Bis">{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
-                  <td data-label="MEA-Anteil">{o.mea_share ?? "—"}</td>
+                  <td data-label="MEA-Anteil">{formatMeaShare(o.mea_share)}</td>
                   {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <div className="actions">
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
@@ -643,16 +645,17 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {leases.length === 0 ? (
         <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
-        <><div className="card overflow-x-auto">
-          <table className="data-table action-table">
+        <><div className="card">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Mieter</th>
                 <th>Von</th>
                 <th>Bis</th>
-                <th>Kaltmiete</th>
-                <th>Betriebskosten-Vorauszahlung</th><th>Heizkosten-Vorauszahlung</th>
-                <th>Kaution</th>
+                <th className="numeric">Kaltmiete</th>
+                <th className="numeric">Betriebskosten-Vorauszahlung</th>
+                <th className="numeric">Heizkosten-Vorauszahlung</th>
+                <th className="numeric">Kaution</th>
                 <th>Aktion</th>
               </tr>
             </thead>
@@ -660,13 +663,14 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               {leases.map((la) => (
                 <Fragment key={la.id}>
                   <tr>
-                    <td data-label="Mieter">{tenantProfileLabel(la.tenant_profile_id)}</td>
-                    <td data-label="Von">{formatDate(la.valid_from)}</td>
-                    <td data-label="Bis">{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
-                    <td data-label="Kaltmiete">{formatMoney(centsFromDecimal(la.base_rent))}</td>
-                    <td data-label="Betriebskosten-Vorauszahlung">{advanceCell(la)}</td><td data-label="Heizkosten-Vorauszahlung">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
-                    <td data-label="Kaution">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
-                    <td><div className="actions">
+                    <td><span className="[overflow-wrap:anywhere]">{tenantProfileLabel(la.tenant_profile_id)}</span></td>
+                    <td>{formatDate(la.valid_from)}</td>
+                    <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
+                    <td className="numeric">{formatMoney(centsFromDecimal(la.base_rent))}</td>
+                    <td className="numeric">{advanceCell(la)}</td>
+                    <td className="numeric">{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
+                    <td className="numeric">{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
+                    <td data-label=""><div className="actions">
                       {canWriteOwnership && <button className="btn" onClick={() => {
                         setEditingLease(la);
                         setLeaseFormError(null);
@@ -688,7 +692,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 </Fragment>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
           {leases.map(la => <LeaseDocuments key={la.id} leaseId={la.id} propertyId={property.id} unitId={unit.id} tenantLabel={tenantProfileLabel(la.tenant_profile_id)} canWrite={canWriteOwnership} onReadingsSaved={() => setMeterRevision(value => value + 1)} />)}
         </>
@@ -767,7 +771,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
       <DialogContent>
         <DialogTitle>Eigentum beenden</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
           Der letzte Eigentumstag gilt einschließlich. Eigentümer, Beginn und MEA bleiben unverändert.
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
@@ -836,7 +840,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
       <DialogContent>
         <DialogTitle>Eintrag korrigieren</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {formatMeaShare(ownership.mea_share)}.
           Der korrigierte Eintrag ersetzt diesen. Dieser bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.
           Finalisierte Abrechnungen und Wirtschaftspläne werden nicht neu berechnet. Besteht für den Zeitraum ein finalisierter
           Wirtschaftsplan, kann das Hausgeld-Soll danach abgelehnt werden, bis Sie unter „Wirtschaftspläne“ mit „Korrektur erstellen“
@@ -1079,13 +1083,13 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   return <section aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
-    <table className="data-table" aria-label={`Miethistorie: ${contractLabel}`}>
-      <thead><tr><th>Gültig ab</th><th>Kaltmiete (EUR)</th><th>Betriebskosten-Vorauszahlung (EUR)</th><th>Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
+    <DataTable wide aria-label={`Miethistorie: ${contractLabel}`}>
+      <thead><tr><th>Gültig ab</th><th className="numeric">Kaltmiete (EUR)</th><th className="numeric">Betriebskosten-Vorauszahlung (EUR)</th><th className="numeric">Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
       <tbody>
-        <tr><td>{formatDate(lease.valid_from)}</td><td>{formatMoney(centsFromDecimal(lease.base_rent))}</td><td>{advanceCell(lease)}</td><td>{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
-        {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td>{formatMoney(centsFromDecimal(row.base_rent))}</td><td>{advanceCell(row)}</td><td>{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
+        <tr><td>{formatDate(lease.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(lease.base_rent))}</td><td className="numeric">{advanceCell(lease)}</td><td className="numeric">{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
+        {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td className="numeric">{formatMoney(centsFromDecimal(row.base_rent))}</td><td className="numeric">{advanceCell(row)}</td><td className="numeric">{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
-    </table>
+    </DataTable>
     {loading && <p role="status">Lade Mietänderungen…</p>}
     {loadError && <div><p role="alert" className="error-text">{loadError}</p>
       <button type="button" className="btn" onClick={() => setRevision(previous => previous + 1)}>Mietänderungen erneut laden</button>

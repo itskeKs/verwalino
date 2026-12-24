@@ -1,3 +1,4 @@
+import { categoryLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -209,7 +210,7 @@ export function CostEntriesPage() {
 
   function getCategoryLabel(id: string): string {
     const cat = categories.find((c) => c.id === id);
-    return cat ? `${cat.code} ${cat.label}` : id.slice(0, 8);
+    return categoryLabel(cat);
   }
 
   function getPropertyName(id: string): string {
@@ -387,7 +388,7 @@ export function CostEntriesPage() {
                 <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
               </Select>

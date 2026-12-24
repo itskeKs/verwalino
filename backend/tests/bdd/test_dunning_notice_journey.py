@@ -6,7 +6,7 @@ import re
 from playwright.async_api import expect
 from pytest_bdd import scenarios, given, when, then, parsers
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, expect_date, field, fill_date, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, expect_date, field, fill_date, native, submit, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create, rental, sparkasse_rental
 from tests.bdd.test_weg_settlement import create_balance_world
 from tests.bdd.test_weg_settlement import dated_owners as create_dated_owners
@@ -60,7 +60,7 @@ def create_dated_owner_drafts(browser_world, dated_owners):
                 table = b.page.locator('.card').filter(has=b.page.get_by_role('heading', name='Rückstandsaufstellung', exact=True)).get_by_role('table')
                 await expect(table.locator('tbody tr')).to_have_count(6)
                 for month in months:
-                    await expect(table.get_by_role('cell', name=f'2026/{month:02}', exact=True)).to_be_visible()
+                    await expect(value_cell(table, f'2026/{month:02}')).to_be_visible()
             notices.append(notice)
             await b.page.set_viewport_size({'width': 1440, 'height': 1000})
         return notices

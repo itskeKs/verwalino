@@ -1,4 +1,5 @@
 import { DateField } from "../components/ui/date-field";
+import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notices list page -- Mahnungen with filters, creation form,
@@ -753,76 +754,58 @@ export function DunningNoticesPage() {
         <p className="empty-hint">Keine Mahnungen vorhanden.</p>
       ) : (
         <div className="card">
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Datum</th>
-                  <th>Empfänger</th>
-                  <th>Typ</th>
-                  <th>Stufe</th>
-                  <th style={{ textAlign: "right" }}>Hauptforderung</th>
-                  <th style={{ textAlign: "right" }}>Gebühr</th>
-                  <th style={{ textAlign: "right" }}>Gesamt</th>
-                  <th>Status</th>
-                  <th></th>
+          <DataTable wide>
+            <thead>
+              <tr>
+                <th>Datum</th>
+                <th>Empfänger</th>
+                <th>Typ</th>
+                <th>Stufe</th>
+                <th className="numeric">Hauptforderung</th>
+                <th className="numeric">Gebühr</th>
+                <th className="numeric">Gesamt</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {notices.map((n) => (
+                <tr key={n.id}>
+                  <td>{formatDate(n.issue_date)}</td>
+                  <td>{getRecipientName(n)}</td>
+                  <td>{getRecipientType(n)}</td>
+                  <td>
+                    Stufe {n.level}
+                    <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
+                      {LEVEL_LABELS[n.level] ?? ""}
+                    </div>
+                  </td>
+                  <td className="numeric">
+                    {formatMoney(centsFromDecimal(n.principal_amount))}
+                  </td>
+                  <td className="numeric">
+                    {formatMoney(centsFromDecimal(n.fee_amount))}
+                  </td>
+                  <td className="numeric">
+                    <span className="font-semibold">{formatMoney(centsFromDecimal(n.total_amount))}</span>
+                  </td>
+                  <td>
+                    <span className={`badge ${STATUS_CSS[n.status] ?? ""}`}>
+                      {STATUS_LABELS[n.status] ?? n.status}
+                    </span>
+                  </td>
+                  <td>
+                    <Link
+                      to={`/mahnungen/${n.id}`} state={listReturnState}
+                      className="btn btn--small"
+                    >
+                      Details
+                    </Link>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {notices.map((n) => (
-                  <tr key={n.id}>
-                    <td>{formatDate(n.issue_date)}</td>
-                    <td>{getRecipientName(n)}</td>
-                    <td style={{ fontSize: "14px" }}>{getRecipientType(n)}</td>
-                    <td>
-                      Stufe {n.level}
-                      <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
-                        {LEVEL_LABELS[n.level] ?? ""}
-                      </div>
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "var(--mono)",
-                      }}
-                    >
-                      {formatMoney(centsFromDecimal(n.principal_amount))}
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "var(--mono)",
-                      }}
-                    >
-                      {formatMoney(centsFromDecimal(n.fee_amount))}
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "var(--mono)",
-                        fontWeight: 600,
-                      }}
-                    >
-                      {formatMoney(centsFromDecimal(n.total_amount))}
-                    </td>
-                    <td>
-                      <span className={`badge ${STATUS_CSS[n.status] ?? ""}`}>
-                        {STATUS_LABELS[n.status] ?? n.status}
-                      </span>
-                    </td>
-                    <td>
-                      <Link
-                        to={`/mahnungen/${n.id}`} state={listReturnState}
-                        className="btn btn--small"
-                      >
-                        Details
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         </div>
       ))}
     </div>

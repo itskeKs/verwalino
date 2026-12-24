@@ -230,6 +230,19 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ owner_profile_id: expect.anything() }));
 });
 
+it("labels stacked reminder values and keeps the details action unlabelled by a column", async () => {
+  vi.mocked(endpoints.listDunningNotices).mockResolvedValueOnce([{ ...notice, issue_date: "2026-04-15" } as never]);
+  render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  const details = await screen.findByRole("link", { name: "Details" });
+  expect(details).toHaveAttribute("href", "/mahnungen/notice");
+  const cells = screen.getAllByRole("cell");
+  expect(cells.map(cell => cell.dataset.header)).toEqual([
+    "Datum", "Empfänger", "Typ", "Stufe", "Hauptforderung", "Gebühr", "Gesamt", "Status", undefined,
+  ]);
+  for (const cell of cells.slice(4, 7)) expect(cell).toHaveClass("numeric");
+  expect(cells[8]).toContainElement(details);
+});
+
 it("does not present unavailable notices as an empty result and offers retry", async () => {
   vi.mocked(endpoints.listDunningNotices).mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce([]);
   render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);

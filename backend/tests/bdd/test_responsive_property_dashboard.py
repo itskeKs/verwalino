@@ -75,9 +75,10 @@ def open_pages(browser_world, width, tmp_path):
         table = page.get_by_role("table").filter(has=page.get_by_role("columnheader", name="Gebäudeteil", exact=True))
         await table.evaluate("e => e.scrollIntoView({block: 'start'})")
         await capture("detail-objekt")
-        scroll = await table.evaluate("e => {const p = e.parentElement; p.scrollLeft = 200; return {left: p.scrollLeft, overflow: getComputedStyle(p).overflowX}}")
-        if width == 360 and (scroll["left"] == 0 or scroll["overflow"] != "auto"):
-            failures.append(f"Units do not scroll locally: {scroll}")
+        # Below 1024 px the unit rows stack (`<DataTable wide>`, ui/table.css): nothing scrolls inside the card.
+        scroll = await table.evaluate("e => {const p = e.parentElement; p.scrollLeft = 200; return {left: p.scrollLeft, display: getComputedStyle(e).display}}")
+        if width == 360 and (scroll["left"] != 0 or scroll["display"] != "block"):
+            failures.append(f"Units do not stack: {scroll}")
         upload = page.get_by_role("button", name="Dokument hochladen", exact=True)
         await upload.scroll_into_view_if_needed()
         await capture("detail-upload")

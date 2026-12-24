@@ -109,3 +109,15 @@ it("shows the API's own reason for a held meeting instead of a text of its own",
   fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
   expect(await screen.findByText("Durchgeführte Versammlungen können nicht gelöscht werden.")).toBeInTheDocument();
 });
+
+it("shows the MEA votes of a resolution in German notation", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda")) return json([]);
+    if (url.endsWith("/resolutions")) return json([{ ...resolution(1), votes_yes_mea: "600.000000", votes_no_mea: "1000.500000", votes_abstain_mea: "0.000000" }]);
+    return json(meeting);
+  }));
+  mount();
+  const line = await screen.findByText(/MEA Ja:/);
+  expect(line.closest("div")).toHaveTextContent("MEA Ja: 600 | MEA Nein: 1.000,5 | MEA Enthaltung: 0");
+});

@@ -11,9 +11,9 @@ const auth = vi.hoisted(() => ({ role: "CLERK" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: auth.role } }) }));
 vi.mock("../components/AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { propertyId?: string; capability: string; label?: string; onChange: (id: string | null) => void }) => <select aria-label={p.label ?? `Abrechnungskreis ${p.capability}`} onChange={e => p.onChange(e.target.value || null)}><option value="">Kreis wählen</option><option value={`scope-${p.propertyId}`}>WEG Gesamtobjekt</option><option value="scope-other">Weiterer WEG-Kreis</option></select> }));
 const levy = { id: "levy", property_id: "p1", accounting_scope_id: "scope-p1", amount: "10000.00", due_date: "2026-06-15", resolution_id: null, allocations: [
-  { owner_profile_id: "o1", unit_id: "u1", mea: "300", amount: "3000.00" },
-  { owner_profile_id: "o2", unit_id: "u2", mea: "300", amount: "3000.00" },
-  { owner_profile_id: "o3", unit_id: "u3", mea: "400", amount: "4000.00" },
+  { owner_profile_id: "o1", unit_id: "u1", mea: "300.000000", amount: "3000.00" },
+  { owner_profile_id: "o2", unit_id: "u2", mea: "300.000000", amount: "3000.00" },
+  { owner_profile_id: "o3", unit_id: "u3", mea: "400.000000", amount: "4000.00" },
 ] };
 let getRows: () => Promise<typeof levy[]>;
 beforeEach(() => {
@@ -60,6 +60,8 @@ it("creates an exact decimal payload and displays only frozen server shares with
   expect(screen.getAllByText("3.000,00 €")).toHaveLength(2);
   expect(screen.getByText("4.000,00 €")).toBeVisible();
   expect(screen.getByText("Wohnung 3")).toBeVisible();
+  expect(screen.getAllByText("300")).toHaveLength(2);
+  expect(screen.getByText("400")).toBeVisible();
 });
 it.each(["READ_ONLY", "UNKNOWN"])("%s cannot save but can list in READ scope", async role => {
   auth.role = role; show(); await choose();

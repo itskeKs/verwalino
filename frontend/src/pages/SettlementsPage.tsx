@@ -1,3 +1,4 @@
+import { runLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -498,7 +499,7 @@ export function SettlementsPage() {
                       ? leaseLabel(settlementContext(run, records))
                       : "—"}
                   </td>
-                  <td data-label="Typ">{run.run_type}</td>
+                  <td data-label="Typ">{runLabel(run.run_type)}</td>
                   <td data-label="Ergebnis" className="settlement-money min-[900px]:text-right" style={{ fontFamily: "var(--mono)" }}>
                     {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
                   </td>

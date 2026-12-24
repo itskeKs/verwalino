@@ -1,3 +1,4 @@
+import { ConfirmProvider } from "./ui/confirm-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
@@ -14,7 +15,7 @@ interface Props {
 
 /** The frame every signed-in page sits in; the entry for the Meldungen and the list page read one answer of the server. */
 export function AppShell({ children }: Props) {
-  return <MeldungenProvider><AppFrame>{children}</AppFrame></MeldungenProvider>;
+  return <MeldungenProvider><ConfirmProvider><AppFrame>{children}</AppFrame></ConfirmProvider></MeldungenProvider>;
 }
 
 function AppFrame({ children }: Props) {

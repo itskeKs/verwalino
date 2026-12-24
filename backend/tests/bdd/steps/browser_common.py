@@ -362,6 +362,21 @@ def field(scope, name):
     return scope.get_by_label(name, exact=True)
 
 
+def value_cell(scope, text):
+    """The cell whose own text is `text`, in the table and in the stacked layout of a phone.
+
+    A stacked cell shows its heading through `::before`, which Chromium counts into the accessible name
+    (`get_by_role("cell", name=...)` then reads „Monat 2026/01“); the text of the cell stays the value.
+    """
+    return scope.get_by_role("cell").filter(has_text=re.compile(rf"^{re.escape(text)}$"))
+
+
+def german_share(share):
+    """A MEA share as the pages write it (`formatMeaNumber` in lib/mea.ts): no trailing zeros, comma decimals, dot thousands."""
+    text = f"{Decimal(str(share)):,f}".translate(str.maketrans(",.", ".,"))
+    return text.rstrip("0").rstrip(",") if "," in text else text
+
+
 async def submit(browser, name, path, *, scope=None, status=201):
     page = browser.page
     async with page.expect_response(lambda response: response.request.method == "POST" and urlsplit(response.url).path == path) as pending:
@@ -390,3 +405,9 @@ async def ledger_row(browser, period, kind, expected):
     await expect(cells.nth(0).get_by_text(period, exact=True)).to_be_visible()
     for index, value in enumerate([kind, *[euro(value) for value in expected]], start=1):
         await expect(cells.nth(index)).to_have_text(value)
+
+
+async def confirm_in_app(page, action: str, *, accept: bool = True):
+    dialog = page.get_by_role("dialog")
+    await dialog.get_by_role("button", name=action if accept else "Abbrechen", exact=True).click()
+    await expect(dialog).to_be_hidden()

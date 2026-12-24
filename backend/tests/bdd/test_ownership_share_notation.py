@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, fill_date
+from tests.bdd.steps.browser_common import browser_step, button, fill_date, german_share, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
@@ -178,7 +178,7 @@ async def assign_instead(browser_world, typed):
 async def lists_entry(browser_world, share):
     row = browser_world.page.get_by_role("row").filter(has_text="Eigentümerin")
     await expect(row).to_have_count(1)
-    await expect(row).to_contain_text(f"{Decimal(share):.6f}")
+    await expect(value_cell(row, german_share(share))).to_be_visible()
 
 
 @when(parsers.parse("I open the correction of the entry on the unit page at {width:d} px"))
@@ -209,7 +209,7 @@ async def save_correction(browser_world):
 async def corrected_row_in_view(browser_world, share):
     row = browser_world.page.get_by_role("row").filter(has_text="01.02.2020")
     await expect(row).to_have_count(1)
-    await expect(row).to_contain_text(f"{share:.6f}")
+    await expect(value_cell(row, german_share(share))).to_be_visible()
 
 
 @then(parsers.parse("the unit page lists the corrected entry from 01.02.2020 with the MEA share {share:g}"))

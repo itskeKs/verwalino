@@ -1,3 +1,4 @@
+import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
 /**
@@ -77,7 +78,7 @@ export function AssetReportsPage() {
               WEG-Objekt *
               <Select required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
                 <option value="">-- Objekt wählen --</option>
-                {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>)}
+                {wegProps.map((p) => <option key={p.id} value={p.id}>{p.name} ({managementLabel(p.management_type)})</option>)}
               </Select>
             </label>
             <label>Zeitraum von *

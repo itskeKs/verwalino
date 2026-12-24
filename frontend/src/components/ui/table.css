@@ -1,0 +1,107 @@
+.table-wrap { min-width: 0; max-width: 100%; }
+.table-wrap > .data-table { width: 100%; overflow-wrap: anywhere; }
+.table-wrap .numeric { text-align: right; }
+.table-wrap td.numeric { white-space: nowrap; }
+.table-wrap tbody tr:focus-within { background: hsl(var(--accent)); }
+.table-wrap tbody tr:active { background: color-mix(in srgb, hsl(var(--accent)) 90%, hsl(var(--foreground))); }
+/* A row whose only cell hosts a nested table (the rent history under a lease) is a frame, not a record. It takes no
+   hover, focus-within, press or selected tint of its own, so the rows of the nested table show theirs against the
+   frame's resting background. This rule outranks every row state rule; table.test.ts keeps it so. */
+.data-table > tbody > tr:has(> :is(td, th):only-child .data-table) { background: none; }
+.table-wrap .btn { max-width: 100%; }
+/* Values may wrap anywhere; a heading or a button label never breaks inside a word. */
+.table-wrap :is(th, .btn, button:not([class])) { overflow-wrap: normal; word-break: normal; }
+/* A wide table holds short values: its words stay whole and the table stacks before they would not fit. */
+.table-wrap--wide > .data-table { overflow-wrap: break-word; }
+.paged-list .paged-table:has(> .table-wrap) { overflow: visible; }
+
+/* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
+   The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */
+@media (max-width: 899.98px) {
+  .table-wrap > table, .info-table,
+  :is(.table-wrap > table, .info-table) > tbody,
+  :is(.table-wrap > table, .info-table) > tbody > tr,
+  :is(.table-wrap > table, .info-table) > tbody > tr > :is(td, th) {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :is(.table-wrap > table, .info-table) > tbody > tr {
+    padding-block: 12px;
+    border-bottom: 1px solid hsl(var(--ui-border));
+  }
+  :is(.table-wrap > table, .info-table) > tbody > tr:last-child { border-bottom: 0; }
+  :is(.table-wrap > table, .info-table) > tbody > tr > :is(td, th) {
+    padding-block: 6px;
+    border: 0;
+    text-align: start;
+  }
+  .table-wrap > table > tbody > tr > .numeric { text-align: start; }
+  .info-table > tbody > tr > td:first-child { padding-bottom: 0; }
+  .table-wrap td:is([data-header], [data-label]:not([data-label=""]))::before {
+    content: attr(data-header);
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 600;
+    color: hsl(var(--muted-foreground));
+  }
+  .table-wrap td[data-label]:not([data-label=""])::before { content: attr(data-label); }
+  /* A link keeps its 44 px target without making its cell taller than the others. */
+  .table-wrap td a:not(.btn) { min-height: 0; position: relative; }
+  .table-wrap td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
+  .table-wrap td > .badge { margin-block: -1px; }
+  /* A cell without a label holds the row's actions: each is one full-width target. */
+  .table-wrap td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
+  .table-wrap td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
+}
+
+@media (min-width: 900px) and (max-width: 1023.98px) {
+  .table-wrap--wide > table,
+  .table-wrap--wide > table > tbody,
+  .table-wrap--wide > table > tbody > tr,
+  .table-wrap--wide > table > tbody > tr > :is(td, th) {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow-wrap: anywhere;
+  }
+  .table-wrap--wide > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table-wrap--wide > table > tbody > tr {
+    padding-block: 12px;
+    border-bottom: 1px solid hsl(var(--ui-border));
+  }
+  .table-wrap--wide > table > tbody > tr:last-child { border-bottom: 0; }
+  .table-wrap--wide > table > tbody > tr > :is(td, th) {
+    padding-block: 6px;
+    border: 0;
+    text-align: start;
+  }
+  .table-wrap--wide > table > tbody > tr > .numeric { text-align: start; }
+  .table-wrap--wide td:is([data-header], [data-label]:not([data-label=""]))::before {
+    content: attr(data-header);
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 600;
+    color: hsl(var(--muted-foreground));
+  }
+  .table-wrap--wide td[data-label]:not([data-label=""])::before { content: attr(data-label); }
+  .table-wrap--wide td a:not(.btn) { min-height: 0; position: relative; }
+  .table-wrap--wide td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
+  .table-wrap--wide td > .badge { margin-block: -1px; }
+  .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
+  .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
+}

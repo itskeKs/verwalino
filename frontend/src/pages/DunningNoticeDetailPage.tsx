@@ -1,3 +1,4 @@
+import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
 /**
  * Dunning notice detail page -- view, issue (draft->issued), delete draft,
@@ -30,7 +31,7 @@ import type {
   OwnerProfile,
   Person,
 } from "../api/types";
-import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../lib/format";
 import { api, ApiError } from "../api/client";
 import { MailDispatch } from "../components/MailDispatch";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -520,39 +521,39 @@ export function DunningNoticeDetailPage() {
             {notice.interest_snapshot.premium_rule === "unit_usage" && <p>{premiumRule(notice.interest_snapshot.premium)}</p>}
           </>
           : <>
-            <p>Basiszinssatz: {notice.interest_snapshot.base_interest_rate} %</p>
-            <p>Jahreszinssatz: {notice.interest_snapshot.annual_rate} % (Basiszinssatz + 5 Prozentpunkte)</p>
+            <p>Basiszinssatz: {formatDecimal(notice.interest_snapshot.base_interest_rate)} %</p>
+            <p>Jahreszinssatz: {formatDecimal(notice.interest_snapshot.annual_rate)} % (Basiszinssatz + 5 Prozentpunkte)</p>
           </>}
         <p>Stichtag: <span>{formatDate(notice.interest_snapshot.reference_date)}</span></p>
         <p className="muted">Gespeicherte Werte dieser Mahnung; keine Neuberechnung mit heutigen Zinssätzen.</p>
-        <div style={{ overflowX: "auto" }}><table className="data-table">
-          <thead><tr><th>Hauptforderung</th><th>Zinsen</th><th>Typ</th><th>Periode</th><th>Fälligkeit</th><th>Tage</th></tr></thead>
+        <DataTable>
+          <thead><tr><th className="numeric">Hauptforderung</th><th className="numeric">Zinsen</th><th>Typ</th><th>Periode</th><th>Fälligkeit</th><th className="numeric">Tage</th></tr></thead>
           <tbody>{notice.interest_snapshot.items.map((item, index) => <tr key={index}>
-            <td className="whitespace-nowrap">
+            <td className="numeric">
               <span>{formatMoney(centsFromDecimal(item.principal))}</span>
               {item.interest_start && ["KALTMIETE", "NK_VORAUSZAHLUNG"].includes(item.payment_type) &&
                 <div className="text-xs font-normal">Zinsbeginn:<br />{formatDate(item.interest_start)}</div>}
-            </td><td className="whitespace-nowrap">{formatMoney(centsFromDecimal(item.interest))}</td>
+            </td><td className="numeric">{formatMoney(centsFromDecimal(item.interest))}</td>
             <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
             <td>{item.period_year === null ? "—" : `${item.period_year}${item.period_month === null ? "" : `/${String(item.period_month).padStart(2, "0")}`}`}</td>
-            <td>{formatDate(item.due_date)}</td><td>{item.days}</td>
+            <td>{formatDate(item.due_date)}</td><td className="numeric">{item.days}</td>
           </tr>)}</tbody>
-        </table></div>
+        </DataTable>
         {notice.interest_snapshot.premium && <div className="mt-4">
           <h3>Zinsabschnitte</h3>
-          <div className="overflow-x-auto"><table className="data-table">
-            <thead><tr><th>Zinszeitraum</th><th>Zinsen</th><th>Hauptforderung</th><th>Jahreszinssatz</th><th>Basiszinssatz</th><th>Tage</th><th>Typ</th></tr></thead>
+          <DataTable>
+            <thead><tr><th>Zinszeitraum</th><th className="numeric">Zinsen</th><th className="numeric">Hauptforderung</th><th className="numeric">Jahreszinssatz</th><th className="numeric">Basiszinssatz</th><th className="numeric">Tage</th><th>Typ</th></tr></thead>
             <tbody>{notice.interest_snapshot.items.flatMap((item, index) => item.segments?.map(segment =>
               <tr key={`${index}-${segment.start}`}>
                 <td>{formatDate(segment.start)} bis {formatDate(segment.end)}</td>
-                <td className="whitespace-nowrap">{formatMoney(centsFromDecimal(segment.interest))}</td>
-                <td className="whitespace-nowrap">{formatMoney(centsFromDecimal(segment.principal))}</td>
-                <td>{segment.annual_rate.replace(".", ",")} %</td>
-                <td>{segment.base_interest_rate.replace(".", ",")} %</td>
-                <td>{segment.days}</td>
+                <td className="numeric">{formatMoney(centsFromDecimal(segment.interest))}</td>
+                <td className="numeric">{formatMoney(centsFromDecimal(segment.principal))}</td>
+                <td className="numeric">{segment.annual_rate.replace(".", ",")} %</td>
+                <td className="numeric">{segment.base_interest_rate.replace(".", ",")} %</td>
+                <td className="numeric">{segment.days}</td>
                 <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
               </tr>) ?? [])}</tbody>
-          </table></div>
+          </DataTable>
         </div>}
       </section>}
 
@@ -560,13 +561,12 @@ export function DunningNoticeDetailPage() {
       {includedItems.length > 0 && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Rückstandsaufstellung</h2>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <DataTable>
               <thead>
                 <tr>
-                  <th style={{ textAlign: "right" }}>Offen</th>
-                  <th style={{ textAlign: "right" }}>Soll</th>
-                  <th style={{ textAlign: "right" }}>Ist</th>
+                  <th className="numeric">Offen</th>
+                  <th className="numeric">Soll</th>
+                  <th className="numeric">Ist</th>
                   <th>Periode</th>
                   <th>Typ</th>
                 </tr>
@@ -576,34 +576,22 @@ export function DunningNoticeDetailPage() {
                   const hasOpenAmount = /[1-9]/.test(item.open_amount);
                   return (
                     <tr key={idx}>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                          fontWeight: 600,
-                          color: !hasOpenAmount ? undefined : item.open_amount.startsWith("-") ? "#2e7d32" : "#b71c1c",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.open_amount))}
+                      <td className="numeric">
+                        <span
+                          style={{
+                            fontFamily: "var(--mono)",
+                            fontWeight: 600,
+                            color: !hasOpenAmount ? undefined : item.open_amount.startsWith("-") ? "#2e7d32" : "#b71c1c",
+                          }}
+                        >
+                          {formatMoney(centsFromDecimal(item.open_amount))}
+                        </span>
                       </td>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.soll))}
+                      <td className="numeric">
+                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.soll))}</span>
                       </td>
-                      <td
-                        className="whitespace-nowrap"
-                        style={{
-                          textAlign: "right",
-                          fontFamily: "var(--mono)",
-                        }}
-                      >
-                        {formatMoney(centsFromDecimal(item.ist))}
+                      <td className="numeric">
+                        <span style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td>
                         {item.period_year
@@ -617,8 +605,7 @@ export function DunningNoticeDetailPage() {
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
         </div>
       )}
 

@@ -1,3 +1,4 @@
+import { documentLabels, categoryLabel } from "../lib/domainLabels";
 import { FileField } from "../components/ui/file-field";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
@@ -427,7 +428,7 @@ export function InvoiceDocumentDetailPage() {
           className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
           style={{ verticalAlign: "middle" }}
         >
-          {doc.status}
+          {documentLabels[doc.status] ?? "Unbekannt"}
         </span>
         {isReleased && (
           <span
@@ -774,7 +775,7 @@ export function InvoiceDocumentDetailPage() {
                 <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} {c.label}
+                    {categoryLabel(c)}
                   </option>
                 ))}
               </Select>

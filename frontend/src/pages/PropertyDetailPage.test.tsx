@@ -212,8 +212,8 @@ it("saves a location edit without resubmitting legacy negative areas", async () 
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
   expect(update).toHaveBeenCalledWith("unit-0", expect.objectContaining({ location: "Vorderhaus" }));
   expect(await screen.findByRole("cell", { name: "Vorderhaus" })).toBeVisible();
-  expect(screen.getByRole("cell", { name: "-12.50" })).toBeVisible();
-  expect(screen.getByRole("cell", { name: "-4.00" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "-12,50" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "-4,00" })).toBeVisible();
 });
 
 it.each([

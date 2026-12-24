@@ -3,12 +3,14 @@ import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import postcss from "postcss";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { UnitDetailPage } from "./UnitDetailPage";
 import * as endpoints from "../api/endpoints";
 import { AuthCtx } from "../auth/useAuth";
 import type { LeaseRecord, OwnershipRecord } from "../api/types";
 import { api, ApiError } from "../api/client";
+import tableCss from "../components/ui/table.css?raw";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -70,6 +72,35 @@ it("keeps unit panels mounted while a saved lease refreshes", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent("Mietvertrag gespeichert.");
   expect(panel).toBeInTheDocument();
   await act(async () => finish({ id: "unit", number: "1" } as never));
+});
+
+it("aligns the amounts of the lease and rent history tables and stacks both below 1024 px", async () => {
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ ...original, deposit: "1800.00" }]);
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  for (const table of [leases, history]) expect(table.parentElement).toHaveClass("table-wrap--wide");
+  const amount = /^(Kaltmiete|Betriebskosten-Vorauszahlung|Heizkosten-Vorauszahlung|Kaution)/;
+  for (const table of [leases, history]) {
+    const headings = [...table.tHead!.rows[0].cells].filter(cell => amount.test(cell.textContent!));
+    expect(headings.length).toBeGreaterThanOrEqual(3);
+    for (const heading of headings) {
+      expect(heading).toHaveClass("numeric");
+      for (const row of table.tBodies[0].rows) if (row.cells.length > heading.cellIndex) expect(row.cells[heading.cellIndex]).toHaveClass("numeric");
+    }
+  }
+  expect(within(leases).getByText("1.800,00 €").closest("td")).toHaveClass("numeric");
+});
+
+it("holds the rent history in a frame row that takes no row tint of its own", async () => {
+  show();
+  const history = await screen.findByRole<HTMLTableElement>("table", { name: /^Miethistorie:/ });
+  let frame = "";
+  postcss.parse(tableCss).walkRules(rule => { if (rule.selector.includes(":only-child .data-table)")) frame = rule.selector; });
+  const leases = screen.getByRole("columnheader", { name: "Mieter" }).closest("table")!;
+  expect(history.closest("tr")).toHaveProperty("cells.length", 1);
+  expect([...leases.tBodies[0].rows].map(row => row.matches(frame))).toEqual([false, true]);
+  expect([...history.tBodies[0].rows].some(row => row.matches(frame))).toBe(false);
 });
 
 it.each([
@@ -570,7 +601,7 @@ it("T26 ends June 30, preserves source data, persists and requires an explicit b
   expect(ownershipPatches()).toHaveLength(1); expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: "2026-06-30" });
   expect(posts()).toHaveLength(0); expect(screen.getByRole("status")).toHaveTextContent(/30\.06\.2026/);
   const row = screen.getByRole("row", { name: /Anna Alt/ });
-  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(row).toHaveTextContent("125.0000");
+  expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^125$/);
   expect(within(row).queryByRole("button", { name: "Eigentum beenden" })).not.toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Korrigieren" })).toBeVisible(); // an ended entry can still be corrected (#668)
   expect(nativeSelect(screen.getByRole("combobox", { name: "Eigentümer *" }))).toHaveValue("");
@@ -1081,7 +1112,7 @@ it("#668 shows a corrected entry as corrected with who and when and offers no ac
   const rows = await screen.findAllByRole("row", { name: /Anna Alt/ });
   expect(within(rows[0]).getByText("Korrigiert")).toBeVisible();
   expect(rows[0]).toHaveTextContent(/15\.11\.2026.*Chris Admin/);
-  expect(rows[0]).toHaveTextContent("30.000000");
+  expect(within(rows[0]).getAllByRole("cell")[3]).toHaveTextContent(/^30$/);
   expect(within(rows[0]).queryByRole("button")).not.toBeInTheDocument();
   expect(within(rows[1]).queryByText("Korrigiert")).not.toBeInTheDocument();
   expect(within(rows[1]).getAllByRole("button").map(button => button.textContent)).toEqual(["Eigentum beenden", "Korrigieren"]);

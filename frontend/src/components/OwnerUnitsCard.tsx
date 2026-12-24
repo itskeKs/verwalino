@@ -9,6 +9,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { listOwnership, listProperties, listUnits } from "../api/endpoints";
 import type { OwnershipRecord, Property, Unit } from "../api/types";
 import { formatDate } from "../lib/format";
+import { formatMeaShare } from "../lib/mea";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 interface Loaded {
@@ -82,7 +83,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
                     </td>
                     <td>{formatDate(row.valid_from)}</td>
                     <td>{row.valid_to ? formatDate(row.valid_to) : "offen"}</td>
-                    <td>{row.mea_share ?? "—"}</td>
+                    <td>{formatMeaShare(row.mea_share)}</td>
                   </tr>
                 );
               })}

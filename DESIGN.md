@@ -147,7 +147,8 @@ At phone widths, `.pinned-actions` keeps the last column visible as the data
 scrolls horizontally. In `.action-table` each record stacks with its column labels
 and actions. The top bar keeps its own 44 px icon targets with 8 px between them.
 „Heute“ separates the full-row action from the record values so long task titles
-can wrap. Adjacent row targets leave 8 px between them.
+can wrap. Adjacent row targets leave 8 px between them. On a property card the billing period
+leaves 18 px above and below it, so it never touches the buttons.
 Plain links (`a[href]` and `.link`) count as targets too. Leave at least 8 px between
 targets along the axis that separates them. Measure each fragment of an inline link
 against nearby controls, excluding the surrounding prose.
@@ -1400,13 +1401,14 @@ at the form and keeps „Entwurf öffnen“ available. A successful booking show
 to the „Gebucht“ result, including when the draft was opened directly. On „Umsätze“, the
 assignment result links to each affected payment by type and amount, including split lines.
 
-The result uses `role="status"` and the amber „Hinweis“ badge with one of two messages.
+The result uses `role="status"` and a warning Notice headed „Hinweis“ with one of two messages.
 `DEPOSIT_ACCOUNT_TYPE_MISMATCH` reads „Kautionszahlungen gehören auf ein Kautionskonto.“
 `RESERVE_ACCOUNT_TYPE_MISMATCH` reads „Rücklagenzahlungen gehören auf ein Rücklagenkonto.“
 On the expected account, the action follows its usual success flow.
 
-The captures use a synthetic lease with a 1,500.00 EUR deposit and a current account on the shared
-test database. The split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
+The captures predate the shared Notice and show the earlier amber „Hinweis“ badge. They use a
+synthetic lease with a 1,500.00 EUR deposit and a current account on the shared test database. The
+split assigns 1,500.00 EUR to the deposit and 100.00 EUR to rent.
 
 | Screen | 1280 px | 360 px |
 | --- | --- | --- |
@@ -2190,7 +2192,7 @@ and 12345.67 EUR each for Grundsteuer and the reserve contribution:
 ## Components
 
 New screens use the kit components and tokens. Reuse global classes only for what has no kit
-counterpart yet (tables, key-value tables, form grid, error and empty text). Do not add new global
+counterpart yet (key-value tables and form grids). Do not add new global
 classes or inline `style={{}}` for new domain screens; the existing inline styles
 (about 470) are known debt. The shared design layouts above are owned global classes.
 
@@ -2202,6 +2204,11 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `badge.tsx` | `Badge`, `BadgeTone` | default, primary, info, success, warning, destructive, outline | Short labels |
 | `card.tsx` | `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter` | Shared panel | Title 1.35 rem at 600 |
 | `dialog.tsx` | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogPortal`, `DialogOverlay` | Modal | Focused tasks |
+| `table.tsx` | `DataTable` | Header labels or cell overrides | Lists and histories |
+| `confirm-dialog.tsx`, `useConfirm.ts` | `ConfirmProvider`, `useConfirm` | Primary or destructive | Confirm a single action |
+| `notice.tsx` | `Notice` | info, success, warning, error | Explanations and outcomes |
+| `list-state.tsx` | `ListState` | Loading, error, empty | A paged list with retry |
+| `month-select.tsx` | `MonthSelect` | Januar through Dezember | Named months with values 1–12 |
 | `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection |
 | `input.tsx`, `label.tsx` | `Input`, `inputClassName`, `Label` | Shared field and caption | Associate by id or wrap the control |
 
@@ -2229,7 +2236,7 @@ The create form's "Abbrechen" in `MandatePage.tsx` explicitly uses `outline`.
 | `.error-text`, `.empty-hint`, `.muted` | error line (destructive), empty-state line (muted), muted text colour for a hint under a control or heading |
 | `.link`, `.link-button` | text link; button that looks like a link |
 | `.topbar-meldungen`, `.topbar-count`, `.topbar-count--open`, `.meldung-row` | the topbar entry „Meldungen“ and its count tag (muted; primary above 0); a Meldung of the list (a `card` that is a link as a whole) |
-| `.paged-list`, `.paged-list .paged-table` | list page wrapper; horizontally scrollable table wrapper only inside `.paged-list` |
+| `.paged-list`, `.paged-list .paged-table` | List page and legacy scrolling wrapper. A direct `.table-wrap` child disables scrolling. |
 
 Legacy modifiers use two hyphens (`btn--primary`, `badge--warning`); `btn-primary` is a typo. A class in a
 `className` literal must be defined in `index.css`, `PublicAuthLayout.css` or by Tailwind: a class nobody
@@ -2278,20 +2285,42 @@ imports and on a design token nothing reads.
   [April contract](docs/assets/design/dated-rent-documents/ended-contract-pdf.png) and
   [February circular](docs/assets/design/dated-rent-documents/ended-letter-pdf.png).
 
-- **Tables.** Legacy: `<div class="card paged-table"><table class="data-table">`. Kit:
-  `Card > CardContent p-0 > div.overflow-x-auto > table.data-table` (`MandatePage.tsx`). First column is
-  the `.link` to the detail page, last column holds row actions as `btn btn--small` ("Bearbeiten",
-  "Öffnen"), numeric columns `tabular-nums`. Cursor paging through `hooks/usePagedList.ts` and
-  `MoreResults` in `ListSearch.tsx`. Export previews (`DatevExport`, `SepaExport`, `ReportsPage`) use
-  unclassed tables inside `overflow-x-auto`.
-- **Status badges.** One label-and-tone map per domain next to the page, never the raw enum:
+- **Tables.** Use `DataTable` inside the panel. Keep native headings and body rows.
+  Below 900 px `ui/table.css` stacks each row and places its heading 6 px above the value.
+  Blank headings leave actions unlabelled. A cell can override the heading with `data-label`
+  or suppress it with an empty label. The last header covering a column supplies its label.
+  Spanning body cells occupy the full stacked width without an inferred label. New rows
+  inherit labels. Use `.numeric` for amounts and numbers. Values stay on one line and
+  align right on desktop, then align to the start when stacked. The row tint covers the
+  full row on hover, focus within and press. A row whose only cell hosts a nested `DataTable` (a
+  detail row, such as the rent history under a lease) is a frame and takes no tint of its own, at
+  every width: only the rows of the nested table tint, against the unchanged background of the
+  frame (`ui/table.css`, kept above every row state rule by `ui/table.test.ts`). The nested table
+  sits inside the frame cell's 12 px padding: its left edge aligns with the text of the cells above,
+  it ends 12 px before the outer table's right edge, and its own cells keep their 12 px padding.
+  Cells retain 12 px of horizontal padding.
+  Every stacked cell has the same distance between label and value: a link keeps its 44 px
+  target without growing its cell. A cell with a blank heading holds the row's actions, and each
+  button fills the row. An empty cell without a label disappears. Headings and button labels
+  never break inside a word; values may. A table whose columns do not fit before 1024 px
+  (`<DataTable wide>`: the reminder and unit lists, the lease table of a unit and the rent history nested in
+  its rows, which stack together) stacks below 1024 px instead of 900 px.
+  Never put a `style` attribute or a text utility class on a cell: it would change the value
+  but not the generated label, so format inside the cell with a `span`.
+  Key-value `.info-table` rows stack their two cells. The people, unit and reminder lists,
+  reminder breakdowns, dispatch history, the lease table of a unit and the rent history of a lease use this layout.
+  `DataTable` takes an optional `aria-label` for a table that its heading does not name.
+  Legacy exceptions remain in the six `lib/design-debt/p*.json` files until their screen groups switch.
+- **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
+  shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
+  (German separators, original precision).
   Heute groups records under “Überfällig” and “Fällig”. A positive overdue-open-item count
   appears under “Überfällig” and uses the destructive “Überfällig” badge in the Fristenmonitor.
   Mandate types in `MandatePage.tsx`
   (WEG primary, MIET success, SEV warning); `components/SourceBadge.tsx` (E-Rechnung primary, PDF-Import
   info, Manuell default, unknown outline); legacy maps `STATUS_CSS` in `CostEntriesPage.tsx` and
   `SettlementsPage.tsx`. `InvoiceProcessingStatus.tsx` and the rule pill in `knowledge/RuleCard.tsx` are
-  plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
+  plain `role="status"` text/pills, not `Badge`. Property badges read „Mietobjekt“, „WEG“, „SEV“ or „Mischobjekt“.
 - **Heute metrics.** The date and heading sit next to a four-column metric strip, which wraps to
   two columns on phones. A positive “Überfällige Posten” count adds one overdue entry to “Fristen
   überfällig”. “Überfällige Posten” displays the underlying count. A successful
@@ -2305,6 +2334,9 @@ imports and on a design token nothing reads.
   | Rental scope „Gartenhof Miete 2026“ (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-360.png) |
   | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
   | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
+- **Notices.** A square `Notice` has a 4 px leading bar and an icon beside the message.
+  Information and warnings use `note`, success uses `status`, errors use `alert`.
+  Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
@@ -2319,12 +2351,19 @@ imports and on a design token nothing reads.
   (password; the only dialog fully in kit components). Other mechanisms exist: native `<dialog>`
   (`declarations/ApprovalSummary.tsx`, knowledge viewer), inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
-  and focus restoration), and `window.confirm` (22 calls in 11 files) for one-line irreversible confirmations.
-  New code uses `ui/dialog.tsx`.
+  and focus restoration), and legacy browser confirmations recorded by group (the design-debt
+  ratchet counts `window.confirm`, `window.alert` and `window.prompt` per file, so a new one fails it).
+  For a single decision, await `useConfirm()` from the shell provider. Name the consequence
+  and action („E-Mail versenden“). Keep the description in the dialog heading. For destructive
+  decisions put primary „Abbrechen“ before the danger button. Otherwise put the primary
+  action before outline „Abbrechen“. Focus starts on
+  „Abbrechen“. Escape, closing and outside clicks also resolve to false.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
-  searches, errors as `role="alert"`, "Weitere laden" for more pages.
+  searches, errors as `role="alert"`, "Weitere laden" for more pages. The full property list
+  uses German numeric collation; the paged property and accounting scope selectors retain server
+  ordering across pages pending a backend change.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline
   button labelled „Datei auswählen“ or „Dateien auswählen“. The status beside it wraps
   below when necessary and shows „Keine Datei ausgewählt“, one filename or a count
@@ -2345,6 +2384,15 @@ imports and on a design token nothing reads.
   strings: no floats.
 
 ## States
+
+`ListSearch` accepts a `ListState` for the submitted query. On „Personen“ it shows
+„Wird geladen …“, a German error with „Erneut laden“, or the empty sentence, one at a time.
+An empty list reads „Keine Personen vorhanden.“ and a search miss reads „Keine Personen für
+diese Suche gefunden.“ An optional action follows the empty sentence. Retrying preserves
+the search. The older page-specific states below remain during conversion.
+
+Captures of the shared states (dispatch history, dispatch confirmation, the four notice tones and
+the offline people search) are taken once at the full walk of #1401, not per change.
 
 Shared disabled controls use the opaque muted palette described under Interaction.
 Stringifying an API refusal returns its message without a type prefix. A lost reply keeps its original exception so callers can retry with the same key.
@@ -2393,7 +2441,7 @@ indicator is the running step of the declaration import status page (a lucide ic
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
 | Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
-| Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
+| Confirm | `useConfirm` (`ui/confirm-dialog.tsx`) | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
 "everything OK" when there is nothing to report. Unavailable data shows `—` or "Nicht verfügbar", not zero.
@@ -2437,7 +2485,9 @@ the affected file.
   location, an amount not yet known); never `-` or `–`. A count agrees with its noun: `countOf` in
   `lib/format.ts` gives "1 Kontakt", "2 Kontakte", "1 geeigneter Rückstand".
 - A MEA reads in German notation, without the API's six decimals: "600 / 1.000" (`formatLegalMea` in
-  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). Visible text names no
+  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). An ownership's „MEA-Anteil“ on the
+  unit page and the person page reads "250" (`formatMeaShare`), never "250,000000"; `callSites.test.ts` fails a MEA
+  written through `formatDecimal`. Visible text names no
   developer reference: no id, no ADR number, no bracketed tag such as "[§18]" in a person's GDPR block.
 - Roles have one name each, in `lib/roles.ts`: "Inhaber/Admin", "Sachbearbeiter:in", "Lesender
   Benutzer". The top bar, the users page and the read-only hint of the dashboard read it.

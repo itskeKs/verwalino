@@ -200,7 +200,9 @@
 .property-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 :where(.property-card-heading svg) { color: hsl(var(--primary)); width: 26px; height: 26px; stroke-width: 1.5; }
 .property-card-address { color: hsl(var(--muted-foreground)); font-size: 14px; overflow-wrap: anywhere; }
-:where(.property-card dl) { display: grid; grid-template-columns: 1fr; gap: 4px; border-top: 1px solid hsl(var(--ui-border)); padding-top: 15px; margin: 18px 0; font-size: 14px; }
+:where(.property-card dl) { display: grid; grid-template-columns: 1fr; gap: 4px; border-top: 1px solid hsl(var(--ui-border)); padding-top: 15px; font-size: 14px; }
+/* A class, because Tailwind's reset (dl { margin: 0 }) outranks the zero-specificity rule above. */
+.property-card-period { margin: 18px 0; }
 :where(.property-card dt) { color: hsl(var(--muted-foreground)); }
 :where(.property-card dd) { margin: 0; }
 .property-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }

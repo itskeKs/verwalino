@@ -91,8 +91,9 @@ def open_selector_page(browser_world, property_selector_records, screen, width):
             }
         world.data['selector_costs'] = property_selector_records['costs']
     if screen == 'CostForm':
-        longest = max(categories.json(), key=lambda item: len(item['code'] + ' ' + item['label']))
-        category_label = f'{longest["code"]} {longest["label"]}'
+        # The form lists a category by its label alone (`categoryLabel` in lib/domainLabels.ts).
+        longest = max(categories.json(), key=lambda item: len(item['label']))
+        category_label = longest['label']
 
     async def open_page():
         await browser_world.page.set_viewport_size({'width': width, 'height': 900})

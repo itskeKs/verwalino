@@ -1,3 +1,4 @@
+import { MonthSelect } from "./ui/month-select";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
@@ -83,11 +84,7 @@ function KpiSelection({ properties, requiresScope }: Props) {
             invalidate(); setPropertyId(event.target.value); setScopeId(null); setScopeValid(true);
           }}><option value="">Objekt auswählen</option>{properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select>
         </label>
-        <label>Mietmonat
-          <Select value={month} onChange={event => { invalidate(); setMonth(event.target.value); }}>
-            {Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-          </Select>
-        </label>
+        <MonthSelect label="Mietmonat" value={month} onChange={event => { invalidate(); setMonth(event.target.value); }} />
         <label>Mietjahr
           <input type="number" min="1" max="9998" step="1" value={year} aria-invalid={!validYear} onChange={event => { invalidate(); setYear(event.target.value); }} />
         </label>

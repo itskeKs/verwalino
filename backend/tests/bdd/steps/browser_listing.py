@@ -180,5 +180,6 @@ def search_persons(browser_world, text):
 @then("the page reports that no persons exist")
 def no_persons(browser_world):
     async def run():
-        await expect(browser_world.page.get_by_text("Keine Personen vorhanden.", exact=True)).to_be_visible()
+        # A search that finds nothing says so; „Keine Personen vorhanden.“ is the message of an empty list without a search.
+        await expect(browser_world.page.get_by_text("Keine Personen für diese Suche gefunden.", exact=True)).to_be_visible()
     browser_world.run(run())

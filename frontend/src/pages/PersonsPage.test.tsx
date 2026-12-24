@@ -81,3 +81,42 @@ it.each([401, 403])("invalidates an outstanding person save after the list confi
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([, options]) => !options?.method)).toHaveLength(reads);
 });
+
+it("retries a failed list refresh from the first page, not from the stale cursor", async () => {
+  const person = { id: "person", first_name: "Anna", last_name: "Beispiel", street: "", zip_code: "", city: "", can_prepare: true };
+  let saved = false;
+  let refreshFailed = false;
+  const fetchMock = vi.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === "PUT") { saved = true; return json({ ...person, last_name: "Neu" }); }
+    if (!saved) return json({ items: [person], next_cursor: "stale" });
+    if (!refreshFailed) { refreshFailed = true; return json({ detail: "Server nicht erreichbar" }, 500); }
+    return json({ items: [{ ...person, last_name: "Neu" }], next_cursor: null });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><PersonsPage /></MemoryRouter></AuthCtx.Provider>);
+  await screen.findByRole("link", { name: "Anna Beispiel" });
+  fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
+  fireEvent.change(screen.getByLabelText("Nachname *"), { target: { value: "Neu" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("link", { name: "Anna Neu" })).toBeVisible();
+  const reads = fetchMock.mock.calls.filter(([, options]) => !options?.method).map(([url]) => String(url));
+  expect(reads).toHaveLength(3);
+  expect(reads[2]).not.toContain("cursor=");
+});
+
+it("retries a failed next page at its cursor", async () => {
+  const people = ["A", "B"].map(id => ({ id, first_name: "Kontakt", last_name: id, street: "", zip_code: "", city: "", can_prepare: true }));
+  let failed = false;
+  const fetchMock = vi.fn(async (url: string) => {
+    if (!String(url).includes("cursor=")) return json({ items: [people[0]], next_cursor: "next" });
+    if (!failed) { failed = true; return json({ detail: "Server nicht erreichbar" }, 500); }
+    return json({ items: [people[1]], next_cursor: null });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><PersonsPage /></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Weitere laden" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Erneut laden" }));
+  expect(await screen.findByRole("link", { name: "Kontakt B" })).toBeVisible();
+  expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes("cursor=next"))).toHaveLength(2);
+});

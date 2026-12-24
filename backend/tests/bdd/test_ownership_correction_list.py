@@ -1,12 +1,11 @@
 """The Eigentümer-Historie shows a corrected entry at once, without a reload of the unit page (#1232)."""
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, fill_date
+from tests.bdd.steps.browser_common import browser_step, button, fill_date, german_share, value_cell
 from tests.bdd.steps.browser_setup import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
@@ -51,9 +50,9 @@ def history_rows(page):
     return page.get_by_role("row").filter(has_text="Eigentümerin")
 
 
-def share_text(share):
-    """The share as the history table prints the stored value."""
-    return f"{Decimal(share):.6f}"
+def with_share(rows, share):
+    """The rows whose MEA-Anteil cell reads the share as the history table writes it (`formatMeaShare`)."""
+    return rows.filter(has=value_cell(rows.page, german_share(share)))
 
 
 async def open_unit(b, width):
@@ -94,7 +93,7 @@ async def correct_start(browser_world, width):
 @when(parsers.parse("I correct the entry with the MEA share {old:d} to the MEA share {new:d} without leaving the page"))
 @browser_step
 async def correct_again(browser_world, old, new):
-    current = history_rows(browser_world.page).filter(has_text=share_text(old)).filter(has_not_text="Korrigiert")
+    current = with_share(history_rows(browser_world.page), old).filter(has_not_text="Korrigiert")
     await correct_entry(browser_world, current, share=new)
 
 
@@ -107,10 +106,10 @@ async def entries_in_view(b, corrected, current):
     rows = history_rows(b.page)
     await expect(rows).to_have_count(len(corrected) + 1)
     for share in corrected:
-        row = rows.filter(has_text=share_text(share))
+        row = with_share(rows, share)
         await expect(row).to_have_count(1)
         await expect(row).to_contain_text("Korrigiert")
-    row = rows.filter(has_text=share_text(current))
+    row = with_share(rows, current)
     await expect(row).to_have_count(1)
     await expect(row).not_to_contain_text("Korrigiert")
     await no_reload(b.page)
@@ -135,8 +134,8 @@ async def lists_from_nothing(browser_world, new):
     await expect(rows).to_have_count(2)
     corrected = rows.filter(has_text="Korrigiert")
     await expect(corrected).to_have_count(1)
-    await expect(corrected).not_to_contain_text(share_text(new))
-    current = rows.filter(has_text=share_text(new))
+    await expect(with_share(corrected, new)).to_have_count(0)
+    current = with_share(rows, new)
     await expect(current).to_have_count(1)
     await expect(current).not_to_contain_text("Korrigiert")
     await no_reload(browser_world.page)

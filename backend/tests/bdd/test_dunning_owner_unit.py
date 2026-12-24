@@ -10,7 +10,7 @@ import pytest
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, native, submit
+from tests.bdd.steps.browser_common import browser_step, button, choose, field, fill_date, native, submit, value_cell
 from tests.bdd.world import target_url
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
@@ -203,7 +203,7 @@ async def months_of(page, expected):
     table = page.locator(".card").filter(has=page.get_by_role("heading", name="Rückstandsaufstellung", exact=True)).get_by_role("table")
     await expect(table.locator("tbody tr")).to_have_count(len(expected))
     for month in expected:
-        await expect(table.get_by_role("cell", name=f"2026/{month:02d}", exact=True)).to_be_visible()
+        await expect(value_cell(table, f"2026/{month:02d}")).to_be_visible()
 
 
 @when(parsers.parse(
@@ -266,7 +266,7 @@ async def draft_is_addressed(browser_world, names, total):
 async def list_shows_notice(browser_world, names, level):
     page = browser_world.page
     await browser_world.visit("/mahnungen")
-    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name=names, exact=True))
+    row = page.get_by_role("row").filter(has=value_cell(page, names))
     await expect(row).to_have_count(1)
     for text in ("Eigentümer", "Ausgestellt", f"Stufe {level}", "80,00 €"):
         await expect(row).to_contain_text(text)

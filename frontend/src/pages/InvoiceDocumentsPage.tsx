@@ -1,3 +1,4 @@
+import { documentLabels } from "../lib/domainLabels";
 import { clearFileInput } from "../components/ui/form-control";
 import { FileField } from "../components/ui/file-field";
 import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
@@ -152,7 +153,7 @@ export function InvoiceDocumentsPage() {
                           : "badge--superseded"
                       }`}
                     >
-                      {doc.status}<br /><InvoiceProcessingStatus document={doc} />
+                      {documentLabels[doc.status] ?? "Unbekannt"}<br /><InvoiceProcessingStatus document={doc} />
                     </span>
                     {doc.released_at && (
                       <span

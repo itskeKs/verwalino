@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, errorMessage } from "../api/client";
 
 export interface Page<T> { items: T[]; next_cursor: string | null }
 
@@ -26,6 +26,8 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
   const request = useRef<AbortController | null>(null);
   const previousFetch = useRef<typeof fetchPage | null>(null);
   const loadedPages = useRef(1);
+  // Which request failed decides the retry: a lost next page continues at the cursor, a lost reload starts again.
+  const moreFailed = useRef(false);
 
   const fetchPage = useCallback((controller: AbortController, cursor?: string) => {
     const url = new URL(endpoint, window.location.origin);
@@ -41,6 +43,7 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
       if (controller.signal.aborted) return;
       setLoading(true);
       setError(null);
+      moreFailed.current = false;
       if (!keepOnReload || previousFetch.current !== fetchPage) {
         setItems([]);
         setNextCursor(null);
@@ -66,7 +69,7 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
       } catch (e) {
         if (!controller.signal.aborted) {
           if (e instanceof ApiError && [401, 403, 404].includes(e.status)) { setAccessDenied(true); setItems([]); setNextCursor(null); }
-          setError(String(e));
+          setError(errorMessage(e));
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -83,6 +86,7 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
     request.current = controller;
     setLoading(true);
     setError(null);
+    moreFailed.current = false;
     try {
       const page = await fetchPage(controller, nextCursor);
       if (!controller.signal.aborted) {
@@ -93,7 +97,8 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
     } catch (e) {
       if (!controller.signal.aborted) {
         if (keepOnReload && e instanceof ApiError && [401, 403, 404].includes(e.status)) { setAccessDenied(true); setItems([]); setNextCursor(null); }
-        setError(String(e));
+        moreFailed.current = true;
+        setError(errorMessage(e));
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -101,5 +106,6 @@ export function usePagedList<T extends { id: string }>(endpoint: string, { keepO
   }, [fetchPage, loading, nextCursor, keepOnReload]);
 
   const reload = useCallback(() => setRevision(value => value + 1), []);
-  return { items, query, setQuery, loading, error, accessDenied, nextCursor, loadMore, reload };
+  const retry = useCallback(() => { if (moreFailed.current) void loadMore(); else reload(); }, [loadMore, reload]);
+  return { items, query, setQuery, loading, error, accessDenied, nextCursor, loadMore, reload, retry };
 }
