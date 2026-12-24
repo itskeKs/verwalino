@@ -2109,7 +2109,17 @@ gap, including in the coverage review and mail history. Meeting status and the
 finalizing a plan, statement or report, creating a correction plan, marking a meeting
 as held or deleting a draft, meeting, TOP or resolution. For irreversible actions
 „Abbrechen“ is the primary button and comes first. The previous-year proposal
-uses the shared dialog with „Plan aus Vorjahr anlegen“ first.
+uses the shared dialog with „Plan aus Vorjahr anlegen“ first. Each of these dialogs
+states its consequence in a sentence; none renders an empty description.
+
+Every container owns the gaps between its children on the 6 / 8 / 16 / 24 px scale; no
+child adds a margin. A page title with its action sits in a plain `flex flex-wrap`
+row with a 16 px gap, because `.actions` is for button rows. The owner balance is a
+16 px grid. A card without rows renders no empty table. At 360 px the plan editor's
+category, amount and „×“ share one width, and so do an asset report item's label,
+amount and „×“. A TOP number and its title are one inline heading that wraps inside
+the card. The Abrechnungsspitze amount is red when the owner owes it and green when
+it is a credit (`weg-amount--owed`, `weg-amount--credit`).
 
 Synthetic long-owner statements from the test database, at 1280 px and 360 px wide
 (the capture height fits the entire owner card):
