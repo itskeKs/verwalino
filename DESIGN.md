@@ -168,16 +168,35 @@ children in every layout container of `main` and of each dialog at 1280 and 360 
 in forms: page roots, sections, cards, header rows, fieldsets and dialogs. It fails when a
 distance is off the 6/8/16/24 px scale, when the distances of one axis (rows or columns)
 of a container differ, and when a child margin adds to the gap of a grid or flex container.
-Named exceptions: table internals (rows draw their own separators); control internals (the
-children of a button, link, summary, badge, select, text field, composite select or date
-field, the top bar and the navigation); bullet lists in block flow; free space that
-`justify-content: space-*`, `align-content: space-*` or an auto margin hands out; inline-level
-children (text flow); and the rendered `legend` of a fieldset, whose margin is the 6 px
-caption gap. A notice puts its icon and text 8 px apart.
+Named exceptions, and no others:
+
+- table internals (rows draw their own separators);
+- control internals: the children of a button, link, summary, badge, select, text field,
+  composite select or date field, the top bar and the navigation;
+- bullet lists (`ul` with a visible marker) in block flow, whose items are text lines; a list
+  with `list-style: none` is a stack of rows and is measured;
+- free space that `justify-content: space-*` or `align-content: space-*` hands out;
+- an auto margin: it exempts only the one gap it sits on (the other gaps of that row or
+  column stay measured, and the auto margin itself is no spacing margin);
+- inline-level children (text flow) and out-of-flow children (absolute, fixed);
+- an item that spans several rows of a grid, which is a neighbour of none of them;
+- a grid item narrower than its track (`max-width`, `justify-self`): the distance between
+  the tracks counts, not the alignment slack between the boxes;
+- the rendered `legend` of a fieldset, whose margin is the 6 px caption gap.
+
+A `display: contents` wrapper passes its children to the nearest box, so their distances and
+margins count there. A sticky child is measured where the flow puts it, not where scrolling
+has pinned it, and a `visibility: hidden` placeholder still takes its place. A notice puts
+its icon and text 8 px apart.
+
+Not measured, so a review has to look at them: a margin before the first or after the last
+child of a wrapper, padding used as spacing, the inside of links and buttons, and the margin
+of a single child. The check is a guard with these limits, not a proof of the rhythm.
 
 The header of a page or card with actions is one row for all screens (`headerRow` in
 `lib/utils.ts`): the title on the left, the actions on the right, centred on one line, 16 px
-apart, wrapping below the title on narrow screens. A key/value `DataTable` (no `thead`, a
+apart, wrapping below the title on narrow screens. The property, person and unit detail pages
+put their `h1` and their `.actions` group into this one row. A key/value `DataTable` (no `thead`, a
 `th scope="row"` and one value cell per row) has a 180 px label column on every page, and its
 rows without a control show no hover, focus-within or press tint. A dialog title and
 footer carry no margin, and a dialog without body content renders no empty body.
@@ -2493,6 +2512,17 @@ EG links“, „Regel: Heizkosten“, „Zuordnung: Stellplatz 3“, „Rechtlic
 „Dokumentbeziehung: …“, a property field by its label) and the values are labelled rows with
 translated codes and decimal commas (`lib/candidateDisplay.ts`). Stored JSON never appears
 on screen; only the correction field still takes and shows the stored value as JSON.
+Every key the backend schema can send has one German label in `importLabels`
+(`lib/domainLabels.ts`; `test_declaration_candidate_labels.py` fails for a key without one).
+A key that still has none is not dropped: it shows as „Weitere Angabe „floor level““ next to
+the known rows, as do unknown scope, effect and rule keys. A rule with conflicting
+alternatives lists every alternative as its own block of rows („Fassung 1 · Zusammenfassung“,
+„Fassung 2 · Klärungsbedarf“, …) under a heading that names the number of readings.
+The row lists of a rule (`.declaration-rule-details`, `.knowledge-rule-details`) wrap: a label
+keeps its 180 px column and never breaks inside a word, and a value that does not fit beside
+it drops below the label. A tenant name in the lease table of a unit (`.cell-name`) stays
+whole from 1024 px up (at most 10 rem wide, wrapping between words) and breaks only a word
+that is wider than its card.
 The knowledge page titles each rule topic through `ruleTopicLabel` (an unknown topic reads
 „Weitere Regelungen“), lists rules of topics that read alike under one heading and states
 a rule's scope as a sentence (`lib/ruleDisplay.ts`). Its source viewer footer holds the
