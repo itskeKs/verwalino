@@ -71,6 +71,18 @@ async def check_states(browser_world):
       return [dd.textContent.trim(), dd.getBoundingClientRect().height - range.getBoundingClientRect().height];
     })""")
     assert extra and all(height <= 4 for _, height in extra), extra
+    # The 44 px target of the „Objekt“ link never reaches the value of a neighbouring row: a press on the first or last pixel
+    # of „Mieter“ or „Einheit“ is no press on the link.
+    reached = await page.evaluate("""() => {
+      const link = document.querySelector('.settlement-context dd a');
+      if (!link) return 'no link';
+      const x = link.getBoundingClientRect().left + 2;
+      return [...document.querySelectorAll('.settlement-context dd')].filter(dd => !dd.contains(link)).flatMap(dd => {
+        const box = dd.getBoundingClientRect();
+        return [box.top + 1, box.bottom - 1].filter(y => document.elementFromPoint(x, y)?.closest('a') === link).map(() => dd.textContent.trim());
+      });
+    }""")
+    assert reached == [], reached
 
     await browser_world.visit("/")
     await page.wait_for_load_state("networkidle")

@@ -13,9 +13,10 @@
 .settlement-journey:not(.weg-settlement-journey, .correction-group) fieldset { border: 0; padding: 0; }
 .settlement-journey:not(.weg-settlement-journey) fieldset > legend { margin-bottom: 8px; }
 .settlement-journey:not(.weg-settlement-journey) :is(.form-grid, fieldset) > div:has(> .search-choice) { display: grid; gap: 8px; }
-.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px 16px; align-items: start; }
+.settlement-context dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px 16px; align-items: start; }
 .settlement-context dd a { align-items: flex-start; min-height: 0; position: relative; }
-/* The link keeps its 44 px target without making its row taller than the others of the list. */
+/* The link keeps its 44 px target without making its row taller than the others: the target reaches into the 12 px gap
+   between the rows (half of what a line of about 22 px lacks to 44 px is 11 px), never into the row beside it. */
 .settlement-context dd a::after { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
 .settlement-form-context { grid-column: 1 / -1; }
 .settlement-journey .settlement-correction-hint { order: 1; flex-basis: 100%; }
@@ -30,7 +31,7 @@
   .settlement-journey .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 899.98px) {
-  .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .settlement-context dl { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 
 .correction-group fieldset, .correction-group .correction-removed {

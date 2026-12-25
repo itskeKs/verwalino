@@ -41,17 +41,22 @@ it("takes the pressed tint of a list row from one token", () => {
   expect(table).toMatch(/tbody tr:active \{ background: var\(--row-pressed\)/);
 });
 
-it("gives the link of a key/value row its 44 px target without growing the row", () => {
+it("gives the link of a key/value row its 44 px target inside the gap of its rows, so it never reaches a neighbour", () => {
   const root = postcss.parse(journey);
   const own: Record<string, string> = {}, target: Record<string, string> = {};
+  const gaps: string[] = [];
   root.walkRules(rule => {
     if (rule.selector === ".settlement-context dd a") rule.walkDecls(declaration => { own[declaration.prop] = declaration.value; });
     if (rule.selector === ".settlement-context dd a::after") rule.walkDecls(declaration => { target[declaration.prop] = declaration.value; });
+    if (rule.selector === ".settlement-context dl") rule.walkDecls("gap", declaration => { gaps.push(declaration.value); });
   });
   expect(own["min-height"]).toBe("0");
   expect(own.position).toBe("relative");
   expect(target.position).toBe("absolute");
   expect(target["inset-block"]).toBe("min(0px, calc((100% - 44px) / 2))");
+  // A one-line value is about 22 px high: its target reaches 11 px above and below, which the gap between the rows must hold.
+  expect(gaps.length).toBe(2);
+  for (const gap of gaps) expect(Number.parseFloat(gap.split(" ")[0])).toBeGreaterThanOrEqual(12);
 });
 
 it("never hyphenates the title of a dialog", () => {
