@@ -1,4 +1,4 @@
-import { centsFromDecimal, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { centsFromDecimal, formatBalance, formatDate, formatMoney, formatMonthYear } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { headerRow } from "../lib/utils";
@@ -194,7 +194,7 @@ export function OpenItemsPage() {
 
   function rowContext(row: LeaseOpenItems, focus: OpenItemsContext["focus"]): OpenItemsContext {
     return { sessionKey, leaseId: row.lease.id, tenantId: row.lease.tenant_profile_id,
-      periodStart, periodEnd, scopeId, periodBalance: formatMoney(row.totalOpen), focus };
+      periodStart, periodEnd, scopeId, periodBalance: formatBalance(row.totalOpen), focus };
   }
 
   function rememberReturn(event: MouseEvent<HTMLAnchorElement>, context: OpenItemsContext) {
@@ -267,7 +267,7 @@ export function OpenItemsPage() {
               </span>
             </h2>
             <span className="amount font-semibold">
-              Zeitraumsaldo: {formatMoney(r.totalOpen)}
+              Zeitraumsaldo: {formatBalance(r.totalOpen)}
             </span>
           </div>
 
@@ -286,7 +286,7 @@ export function OpenItemsPage() {
                   return (
                     <tr key={idx}>
                       <td className="numeric">
-                        <span className="amount">{formatMoney(centsFromDecimal(item.open_amount))}</span>
+                        <span className="amount">{formatBalance(centsFromDecimal(item.open_amount))}</span>
                       </td>
                       <td className="numeric">
                         <span className="amount">{formatMoney(centsFromDecimal(item.soll))}</span>

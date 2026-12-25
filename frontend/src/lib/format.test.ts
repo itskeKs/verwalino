@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, formatBalance, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -161,5 +161,19 @@ describe("formatFileSize", () => {
     [1048064, "1,0 MB"], [1572864, "1,5 MB"], [26214400, "25,0 MB"], [1572864000, "1.500,0 MB"],
   ])("writes %i bytes as %s, number and unit joined by a non-breaking space", (bytes, text) => {
     expect(formatFileSize(bytes)).toBe(text.replace(" ", "\u00a0"));
+  });
+});
+
+describe("formatBalance", () => {
+  it("names a credit by the word and the unsigned amount, never by a minus", () => {
+    expect(formatBalance(-14460n)).toBe("Guthaben 144,60 €");
+    expect(formatBalance(-273000n, "Nachzahlung")).toBe("Guthaben 2.730,00 €");
+  });
+
+  it("names an amount owed only when the call site gives the word, and prints zero plain", () => {
+    expect(formatBalance(273000n)).toBe("2.730,00 €");
+    expect(formatBalance(273000n, "Nachzahlung")).toBe("Nachzahlung 2.730,00 €");
+    expect(formatBalance(14460n, "Rückstand")).toBe("Rückstand 144,60 €");
+    expect(formatBalance(0n, "Rückstand")).toBe("0,00 €");
   });
 });

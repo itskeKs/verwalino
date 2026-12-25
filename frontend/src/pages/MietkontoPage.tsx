@@ -1,4 +1,4 @@
-import { centsFromDecimal, formatDate, formatMoney, formatMonthYear } from "../lib/format";
+import { centsFromDecimal, formatBalance, formatDate, formatMoney, formatMonthYear } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { keyTerm } from "../lib/utils";
@@ -405,22 +405,19 @@ export function MietkontoPage() {
                   <strong>Saldo</strong>
                 </span></th>
                 <td>
-                  <span className="amount font-semibold">{formatMoney(centsFromDecimal(result.balance))}</span>
-                  {parseFloat(result.balance) < 0 && " (Guthaben)"}
+                  <span className="amount font-semibold">{formatBalance(centsFromDecimal(result.balance))}</span>
                 </td>
               </tr>
               {"due_balance" in result && <>
                 <tr>
                   <th scope="row"><span className={keyTerm}>davon fällig</span></th>
                   <td>
-                    <span className="amount">{formatMoney(centsFromDecimal(result.due_balance))}
-                    {parseFloat(result.due_balance) > 0 && " (Rückstand)"}
-                    {parseFloat(result.due_balance) < 0 && " (Guthaben)"}</span>
+                    <span className="amount">{formatBalance(centsFromDecimal(result.due_balance), "Rückstand")}</span>
                   </td>
                 </tr>
                 <tr>
                   <th scope="row"><span className={keyTerm}>noch nicht fällig</span></th>
-                  <td><span className="amount">{formatMoney(centsFromDecimal(result.not_yet_due_balance))}</span></td>
+                  <td><span className="amount">{formatBalance(centsFromDecimal(result.not_yet_due_balance))}</span></td>
                 </tr>
               </>}
             </tbody>
@@ -471,7 +468,7 @@ export function MietkontoPage() {
                         <span className="amount">{formatMoney(centsFromDecimal(item.ist))}</span>
                       </td>
                       <td className="numeric">
-                        <span className="amount">{formatMoney(centsFromDecimal(item.open_amount))}</span>
+                        <span className="amount">{formatBalance(centsFromDecimal(item.open_amount))}</span>
                       </td>
                     </tr>
                   ))}
@@ -483,7 +480,7 @@ export function MietkontoPage() {
               <h3>Ausgestellte Mahnungen</h3>
               <p className="muted">Gebühren und Verzugszinsen dienen hier der Information. Soll, Ist und Saldo bleiben davon unberührt.</p>
               <DataTable wide>
-                <thead><tr><th>Mahnung</th><th>Mahngebühr</th><th>Verzugszinsen</th></tr></thead>
+                <thead><tr><th>Mahnung</th><th className="numeric">Mahngebühr</th><th className="numeric">Verzugszinsen</th></tr></thead>
                 <tbody>{result.dunning_notices.map(notice => (
                   <tr key={notice.id}>
                     <td><Link to={`/mahnungen/${notice.id}`}>{formatDate(notice.issue_date)}<br />Stufe {notice.level}</Link></td>

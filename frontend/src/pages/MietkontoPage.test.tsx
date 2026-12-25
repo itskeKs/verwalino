@@ -84,9 +84,9 @@ it("keeps the full-year balance and labels only the selected cutoff's due part a
   const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
   expect(saldo).toHaveTextContent("1.900,00 €");
   expect(saldo).not.toHaveTextContent(/R[uü]e?ckstand/);
-  expect(screen.getByText("davon fällig").closest("tr")).toHaveTextContent("100,00 € (Rückstand)");
+  expect(screen.getByText("davon fällig").closest("tr")).toHaveTextContent("Rückstand 100,00 €");
   expect(screen.getAllByText("noch nicht fällig")[0].closest("tr")).toHaveTextContent("1.800,00 €");
-  for (const [period, status, amount] of [["April 2026", "fällig", "100,00 €"], ["November 2026", "noch nicht fällig", "750,00 €"], ["Dezember 2026", "noch nicht fällig", "-50,00 €"], ["Oktober 2026", "ausgeglichen", "0,00 €"]]) {
+  for (const [period, status, amount] of [["April 2026", "fällig", "100,00 €"], ["November 2026", "noch nicht fällig", "750,00 €"], ["Dezember 2026", "noch nicht fällig", "Guthaben 50,00 €"], ["Oktober 2026", "ausgeglichen", "0,00 €"]]) {
     const row = screen.getByText(period).closest("tr")!;
     expect(within(row).getByText(status)).toBeVisible();
     expect(row).toHaveTextContent(amount);
@@ -138,10 +138,10 @@ it("shows no row for other accounting scopes when none of their payments counts"
 
 describe("Mietkonto saldo (Soll minus Ist)", () => {
   it.each([
-    { ist: "6600.00", balance: "600.00", shown: "600,00 €", label: null },
-    { ist: "7800.00", balance: "-600.00", shown: "-600,00 €", label: "Guthaben" },
-    { ist: "7200.00", balance: "0.00", shown: "0,00 €", label: null },
-  ])("shows $balance correctly for 7200.00 Soll and $ist Ist", async ({ ist, balance, shown, label }) => {
+    { ist: "6600.00", balance: "600.00", shown: "600,00 €" },
+    { ist: "7800.00", balance: "-600.00", shown: "Guthaben 600,00 €" },
+    { ist: "7200.00", balance: "0.00", shown: "0,00 €" },
+  ])("shows $balance correctly for 7200.00 Soll and $ist Ist", async ({ ist, balance, shown }) => {
     vi.mocked(api.leaseStatement).mockResolvedValue({
       soll_total: "7200.00", ist_total: ist, balance,
       dunning_notices: [], other_scope_ist: null, due_balance: balance, not_yet_due_balance: "0.00",
@@ -165,10 +165,11 @@ describe("Mietkonto saldo (Soll minus Ist)", () => {
     await user.click(screen.getByRole("button", { name: "Abrufen" }));
     const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
     const amount = within(saldo).getByRole("cell");
-    expect(amount.textContent).toBe(`${shown}${label ? ` (${label})` : ""}`);
+    expect(amount.textContent).toBe(shown);
     expect(amount.querySelector(".amount")).toHaveTextContent(shown);
     const due = screen.getByText("davon fällig").closest("tr")!;
-    expect(due).toHaveTextContent(`${shown}${Number(balance) > 0 ? " (Rückstand)" : Number(balance) < 0 ? " (Guthaben)" : ""}`);
+    expect(due).toHaveTextContent(Number(balance) > 0 ? `Rückstand ${shown}` : shown);
+    expect(saldo).not.toHaveTextContent("-");
     expect(api.leaseStatement).toHaveBeenCalledWith("lease-t12", "2025-01-01", "2025-12-31", undefined, expect.any(String));
   });
 });
@@ -210,7 +211,7 @@ it("loads frozen levy dues for a unit without an economic plan using an explicit
   chooseOption(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   await waitFor(() => expect(api.unitStatement).toHaveBeenCalledWith("unit-2", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String)));
-  expect(await screen.findByText("3.000,00 € (Rückstand)")).toBeVisible();
+  expect(await screen.findByText("Rückstand 3.000,00 €")).toBeVisible();
 });
 
 
