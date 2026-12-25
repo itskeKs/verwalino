@@ -249,9 +249,11 @@ AUDIT = r"""names => {
       }
     },
     cardinset() {
-      // Cards of one page have one inset, whatever they hold.
+      // The cards of one page that hold a section (they start with a heading) have one inset, whatever they hold. A tile of
+      // figures (the counts of a batch) has no heading and is smaller on purpose.
       const insets = new Map();
-      for (const card of all('.card')) insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
+      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3)')))
+        insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
       if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
     },
     captions() {

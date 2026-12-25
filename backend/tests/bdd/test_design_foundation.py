@@ -74,7 +74,7 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
                  '<table style="width:400px"><tbody><tr style="height:44px"><th scope="row" style="width:120px">B</th><td>2</td></tr></tbody></table></main>'),
     ("keyvalue", '<main><table><tbody><tr style="height:44px"><th scope="row">A</th><td style="text-align:right">1</td></tr></tbody></table></main>'),
     ("lastrule", '<main><ul><li style="border-bottom:1px solid #999">A</li><li style="border-bottom:1px solid #999">B</li></ul></main>'),
-    ("cardinset", '<main><div class="card" style="padding:20px">A</div><div class="card" style="padding:24px">B</div></main>'),
+    ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><h2>B</h2></div></main>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
