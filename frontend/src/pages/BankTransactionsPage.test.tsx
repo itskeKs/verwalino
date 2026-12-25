@@ -666,7 +666,7 @@ it("meldet Zielladefehler und erlaubt Wiederholung ohne rohe UUID-Eingabe", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Ziele nicht verfügbar");
   expect(screen.getByRole("button", { name: "Zuordnung buchen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Ziele erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await screen.findAllByRole("option", { hidden: true, name: /Anna Muster.*01\.01\.2025/ });
   expect(screen.getByRole("button", { name: "Zuordnung buchen" })).toBeEnabled();
   expect(posts(fetchMock)).toHaveLength(0);

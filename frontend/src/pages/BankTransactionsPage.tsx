@@ -392,9 +392,9 @@ function AccountTransactions({ id }: { id: string }) {
           <p>Gesamtbetrag: {money(preview.total_amount)} · Davon neu: {money(preview.new_total_amount)}</p>
           {preview.preview_truncated && <p>Vorschau gekürzt. Die Übernahme umfasst alle oben gezählten Umsätze der Datei.</p>}
           <DataTable wide>
-            <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Importstatus</th></tr></thead>
+            <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td className="numeric">{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </DataTable>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -440,10 +440,7 @@ function AccountTransactions({ id }: { id: string }) {
           {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>
       </div>
-      {listError && <div className="grid gap-2 [&>*]:!my-0">
-        <ListState loading={false} error={listError} empty={null} />
-        <button className="btn" onClick={() => { resetList(); setRevision(value => value + 1); }}>Erneut laden</button>
-      </div>}
+      {listError && <ListState loading={false} error={listError} retry={() => { resetList(); setRevision(value => value + 1); }} empty={null} />}
       {loading && items.length === 0 ? <ListState loading error={null} empty={null} /> : items.length === 0 ? !listError && (status === "" ? <ListState loading={false} error={null} empty="Keine Umsätze vorhanden." flush /> : <div className="grid gap-4 [&>*]:!my-0">
         <ListState loading={false} error={null} empty={`Keine Umsätze mit Status ${STATUS_LABELS[status]}.`} flush />
         <p className="actions [&>*]:!my-0">
@@ -451,9 +448,9 @@ function AccountTransactions({ id }: { id: string }) {
           <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
         </p>
       </div>) : <DataTable wide>
-          <thead><tr><th>Buchung</th><th>Gegenpartei</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th><span className="sr-only">Auswahl</span></th></tr></thead>
+          <thead><tr><th>Buchung</th><th>Gegenpartei</th><th>Verwendungszweck</th><th className="numeric">Betrag</th><th>Status</th><th><span className="sr-only">Auswahl</span></th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id} className={selected?.id === item.id ? "bg-accent" : undefined}>
-            <td>{date(item.booking_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td>{date(item.booking_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.purpose ?? "—"}</td><td className="numeric">{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
             <td><button type="button" className="today-row-arrow aria-[current=true]:bg-primary aria-[current=true]:text-primary-foreground" aria-current={selected?.id === item.id ? "true" : undefined}
               aria-label={`Umsatz prüfen: ${item.counterparty_name ?? "Unbekannte Gegenpartei"}, ${date(item.booking_date)}, ${money(item.amount)}, ${item.purpose ?? ""}`}
               ref={button => { if (button) rowButtons.current.set(item.id, button); else rowButtons.current.delete(item.id); }}
@@ -757,7 +754,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onReturnFocus
         <SuggestionDetails suggestion={suggestion} unitNumbers={Object.fromEntries((targets?.units ?? []).map(unit => [unit.id, unit.number]))} />
         {transaction.suggestions.length > 1 && <button type="button" className="btn" disabled={busy} onClick={() => { setRows(suggestion.lines.length ? suggestion.lines.slice(0, 100).map((line, index) => row(index, line)) : [row(0)]); setValidation(null); }}>Vorschlag {index + 1} laden: {suggestion.target_name}</button>}
       </div>)}
-      {targetError && <div><Notice tone="error">{targetError}</Notice><button className="btn" onClick={() => setTargetRevision(value => value + 1)}>Ziele erneut laden</button></div>}
+      {targetError && <ListState loading={false} error={targetError} retry={() => setTargetRevision(value => value + 1)} empty={null} />}
       {!targets && !targetError && <p>Lade Ziele…</p>}
       {validation && <p ref={validationRef} role="alert" className="error-text">{validation.message}</p>}
       {error && <Notice tone="error">{error}</Notice>}

@@ -1,4 +1,5 @@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./ui/dialog";
+import { ListState } from "./ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "./ui/date-field";
@@ -161,7 +162,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       <p>Zeitraum: {formatDate(periodStart)} bis {formatDate(periodEnd)}. Der Stichtag ist ausdrücklich anzugeben.</p>
       <p>Es entstehen nur Mahnentwürfe. Originale bleiben unverändert; Entwürfe werden nicht ausgestellt, versendet oder als PDF erzeugt.</p>
       <p>Gebühren und Verzugszinsen richten sich nach den Mahneinstellungen der Organisation.</p>
-      {policyError && <div role="alert">Berechtigungskontext nicht verfügbar: {policyError} <button type="button" className="btn" onClick={() => setPolicyRevision(value => value + 1)}>Berechtigung erneut prüfen</button></div>}
+      {policyError && <ListState loading={false} error={policyError} retry={() => setPolicyRevision(value => value + 1)} empty={null} />}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
       {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
       <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0">
@@ -170,8 +171,8 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>
         <label className="min-w-0">Immobilie für Abrechnungskreis<Select className="w-full" value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setScopeId(null); setScopeValid(!e.target.value); }}><option value="">Ohne expliziten Abrechnungskreis</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
-        {propertyId && <AccountingScopeSelector key={propertyId} propertyId={propertyId} kind="MIET" capability="prepare" explainNone value={scopeId}
-          onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} />}
+        {propertyId && <div className="form-full-width"><AccountingScopeSelector key={propertyId} propertyId={propertyId} kind="MIET" capability="prepare" explainNone value={scopeId}
+          onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} /></div>}
       </fieldset>
       {thresholdRefused && <p id="dunning-threshold-error" role="alert" className="error-text">{amountMessage("Mindestrückstand (EUR)", true)}</p>}
       <button type="button" className="btn btn--primary" disabled={!inputValid || busy || !!pending} onClick={() => void loadPreview()}>Mahnlauf prüfen</button>
@@ -187,11 +188,11 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
           <button type="button" className="btn" onClick={() => setSelected(currentPreview.data.candidates.map(row => row.lease_agreement_id))}>Alle geeigneten Rückstände auswählen</button>
           <button type="button" className="btn" onClick={() => setSelected([])}>Auswahl aufheben</button>
         </div>
-        <DataTable wide><thead><tr><th>Auswahl</th><th>Mieter</th><th>Objekt / Einheit</th><th>Hauptforderung</th><th>Gebühr</th><th>Zinsen</th><th>Gesamt</th><th>Stufe</th></tr></thead><tbody>
+        <DataTable wide><thead><tr><th>Auswahl</th><th>Mieter</th><th>Objekt / Einheit</th><th className="numeric">Hauptforderung</th><th className="numeric">Gebühr</th><th className="numeric">Zinsen</th><th className="numeric">Gesamt</th><th>Stufe</th></tr></thead><tbody>
           {currentPreview.data.candidates.map(row => <tr key={row.lease_agreement_id}>
             <td><label className="choice-cell"><input type="checkbox" aria-label={`${row.person_name} · ${row.property_name} / Einheit ${row.unit_number} auswählen`} checked={selected.includes(row.lease_agreement_id)} onChange={e => { setConfirming(false); setSelected(e.target.checked ? [...selected, row.lease_agreement_id] : selected.filter(id => id !== row.lease_agreement_id)); }} /></label></td>
             <td>{row.person_name}</td>
-            <td>{row.property_name} / {row.unit_number}</td><td><span className="amount">{formatMoney(centsFromDecimal(row.principal_amount))}</span></td><td><span className="amount">{formatMoney(centsFromDecimal(row.fee_amount))}</span></td><td><span className="amount">{formatMoney(centsFromDecimal(row.interest_amount))}</span></td><td><span className="amount">{formatMoney(centsFromDecimal(row.total_amount))}</span></td><td>{row.level}</td>
+            <td>{row.property_name} / {row.unit_number}</td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.principal_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.fee_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.interest_amount))}</span></td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.total_amount))}</span></td><td>{row.level}</td>
           </tr>)}
         </tbody></DataTable>
         <div className="actions [&>*]:!my-0">

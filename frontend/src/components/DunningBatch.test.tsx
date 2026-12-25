@@ -141,7 +141,7 @@ it("requires a preparation scope when the session policy demands one and retries
   fireEvent.change(screen.getByLabelText("Stichtag *"), { target: { value: "2026-10-01" } });
   fireEvent.change(screen.getByLabelText("Mindestrückstand (EUR) *"), { target: { value: "0" } });
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Berechtigung erneut prüfen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await screen.findByText(/Für diesen Mahnlauf einen MIET-Abrechnungskreis/);
   expect(screen.getByRole("button", { name: "Mahnlauf prüfen" })).toBeDisabled();
   chooseOption(screen.getByLabelText("Immobilie für Abrechnungskreis"), "property");
