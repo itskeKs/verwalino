@@ -59,6 +59,21 @@ it("refreshes loaded figures when the month changes", async () => {
   expect(await screen.findByText(/^900,00 €$/)).toBeVisible();
   expect(getDashboardKpis).toHaveBeenLastCalledWith(expect.objectContaining({ month: 11 }), expect.any(AbortSignal));
 });
+it("requests the new month after a failed load instead of leaving the cleared error and nothing", async () => {
+  vi.mocked(getDashboardKpis).mockRejectedValueOnce(new ApiError(500, "Server nicht erreichbar"));
+  show(); select(); load();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Server nicht erreichbar");
+  vi.mocked(getDashboardKpis).mockResolvedValueOnce({ ...result, month: 11, expected_rent: "900.00" });
+  chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
+  expect(await screen.findByText(/^900,00 €$/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(getDashboardKpis).toHaveBeenCalledTimes(2);
+  expect(getDashboardKpis).toHaveBeenLastCalledWith(expect.objectContaining({ month: 11 }), expect.any(AbortSignal));
+});
+it("does not request anything when the month changes before the first load", async () => {
+  show(); select(); chooseOption(screen.getByRole("combobox", { name: "Mietmonat" }), "11");
+  expect(getDashboardKpis).not.toHaveBeenCalled();
+});
 it("aborts obsolete work, discards a late reply, and guards duplicate loading", async () => {
   let resolve!: (value: DashboardKpiResult) => void;
   vi.mocked(getDashboardKpis).mockReturnValueOnce(new Promise(r => { resolve = r; }));

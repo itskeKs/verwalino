@@ -86,8 +86,9 @@ function KpiSelection({ properties, requiresScope }: Props) {
           }}><option value="">Objekt auswählen</option>{properties?.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</Select>
         </label>
         <MonthSelect label="Mietmonat" value={month} onChange={event => { const next = event.target.value;
+          const asked = result || loading || error; // A figure, a pending load or a failed one: the figures follow the month.
           invalidate(); setMonth(next);
-          if (result || loading) void load(next); }} />
+          if (asked) void load(next); }} />
         <label>Mietjahr
           <input className="w-full" type="number" min="1" max="9998" step="1" value={year} aria-invalid={!validYear} onChange={event => { invalidate(); setYear(event.target.value); }} />
         </label>
