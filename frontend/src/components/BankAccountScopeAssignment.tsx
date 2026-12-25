@@ -53,7 +53,7 @@ export function BankAccountScopeAssignment({ account, onAssigned }: { account: B
         </DialogDescription>
         <form onSubmit={submit} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0">
           <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0, display: "contents" }}>
-            <div className="form-full-width"><AccountingScopeSelector propertyId={account.property_id}
+            <div className="form-full-width empty:hidden"><AccountingScopeSelector propertyId={account.property_id}
               kind={account.account_type === "KAUTION" ? "MIET" : account.account_type === "RUECKLAGE" ? "WEG" : undefined}
               value={scopeId} onChange={setScopeId} onValidityChange={setValid} /></div>
             <p className="muted form-full-width">Angeboten werden Abrechnungskreise dieses Objekts, für die Sie das Recht „Vorbereiten“ haben. Fehlt der passende, legen Sie ihn unter <Link className="link underline" to="/berechtigungen/teamrechte">Teamrechte</Link> an und erteilen Sie sich das Recht.</p>

@@ -685,7 +685,7 @@ export function DunningNoticesPage() {
               </>
             )}
 
-            <div className="form-full-width"><AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.unit_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
+            <div className="form-full-width empty:hidden"><AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.unit_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
               onValidityChange={setScopeValid} propertyId={creationProperty} kind={recipientType === "tenant" ? "MIET" : "WEG"} explainNone
               value={recipientType === "tenant" ? tenantForm.accounting_scope_id : ownerForm.accounting_scope_id}
               onChange={accounting_scope_id => recipientType === "tenant"

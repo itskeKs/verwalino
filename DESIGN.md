@@ -781,7 +781,8 @@ list or lookup shows the server's sentence in the error notice with the one retr
 „Erneut laden“ (`ListState`), without a prefix of its own.
 
 The „Abrechnungskreis“ choice of a filter or form row stands in a row of its own
-(`form-full-width`), so no short field sits beside its search field and choice; „Zeitraum
+(`form-full-width`; `empty:hidden` where the choice waits for an Objekt, so an empty row adds no gap),
+so no short field sits beside its search field and choice; „Zeitraum
 von“ and „Zeitraum bis“ share the next row, and on „Mietkonto“ „Fällig am“ shares the row
 with „Abrufen“. The open SEPA panel is a card with 16 px between its parts and 24 px from
 the filter row.
