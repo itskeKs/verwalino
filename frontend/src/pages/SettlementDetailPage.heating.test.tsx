@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as api from "../api/endpoints";
+import { quantityMessage } from "../lib/germanAmount";
 import { SettlementDetailPage } from "./SettlementDetailPage";
 
 vi.mock("../api/endpoints", async importOriginal => ({
@@ -178,4 +179,94 @@ it("labels every heating cell for stacked tables and shows no internal meter ide
   expect(table).toHaveTextContent("Leerstand");
   fireEvent.click(screen.getByLabelText("Verbrauch erfasst"));
   for (const cell of document.querySelectorAll(".settlement-journey .data-table:has(thead) td")) expect(cell).toHaveAttribute("data-label", expect.stringMatching(/\S/));
+});
+
+// A quantity field shows what the user typed and sends the exact decimal; it never rewrites a dot or a comma while typing.
+const baseLabel = "Grundmenge 1 01.01.2025–30.06.2025";
+const useLabel = "Heizverbrauch 1 01.01.2025–30.06.2025";
+const laterBase = "Grundmenge 1 01.07.2025–31.12.2025";
+const buttons = ["Berechnen", "Vorschau", "Finalisieren"];
+it("keeps a pasted German quantity as typed and sends it as the exact decimal", async () => {
+  show(); await activate(); change("Grundkostenschlüssel", "VOLUME");
+  await waitFor(() => expect(api.getHeatingConsumption).toHaveBeenLastCalledWith("run-1", "heat", "HEIZUNG", "VOLUME"));
+  change(baseLabel, "1.234,5"); change(laterBase, "1234,5"); change(useLabel, "1.234,5");
+  expect(screen.getByLabelText(baseLabel)).toHaveValue("1.234,5");
+  expect(screen.getByLabelText(laterBase)).toHaveValue("1234,5");
+  expect(screen.getByLabelText(useLabel)).toHaveValue("1.234,5");
+  for (const name of buttons) expect(screen.getByRole("button", { name })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ heating_inputs: [expect.objectContaining({
+    slices: expect.arrayContaining([expect.objectContaining({ period_from: rows[0].period_from, base_quantity: "1234.5", consumption: "1234.5" }),
+      expect.objectContaining({ period_from: rows[1].period_from, base_quantity: "1234.5" })]) })] })));
+});
+it.each(["1.234", "1,234.50", "-1", "1,2345678", "1,5,5", "abc"])("refuses the quantity %j at its field, keeps the text and explains the blocked buttons", async typed => {
+  show(); await activate();
+  change(baseLabel, typed); change(useLabel, typed);
+  for (const label of [baseLabel, useLabel]) {
+    expect(screen.getByLabelText(label)).toHaveValue(typed);
+    expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(quantityMessage(label))).toBeVisible();
+  }
+  for (const name of buttons) expect(screen.getByRole("button", { name })).toBeDisabled();
+  expect(screen.getByText(/Interne Heizkosten: gültige Angaben/)).toBeVisible();
+  change(baseLabel, "1234,5"); change(useLabel, "1234,5");
+  for (const label of [baseLabel, useLabel]) expect(screen.queryByText(quantityMessage(label))).toBeNull();
+  for (const name of buttons) expect(screen.getByRole("button", { name })).toBeEnabled();
+});
+it("shows stored quantities in German and sends them back unchanged", async () => {
+  const saved = { ...config, consumption_fraction: "0.65", slices: [{ unit_id: "unit-1", period_from: rows[0].period_from, period_to: rows[0].period_to,
+    consumption: "1234.5000", base_quantity: "1000" }] };
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...run, extra_inputs: { external_amounts: [], manual_amounts: [], unit_metrics: [], heating_inputs: [saved] } } as never);
+  show();
+  expect(await screen.findByLabelText(useLabel)).toHaveValue("1.234,5000");
+  expect(screen.getByLabelText(baseLabel)).toHaveValue("1000");
+  expect(screen.getByLabelText(laterBase)).toHaveValue("50,00");
+  expect(screen.getByLabelText("Heizverbrauch 1 01.07.2025–31.12.2025")).toHaveValue("20,00");
+  expect(screen.getByLabelText("Verbrauchsanteil (0,50–0,70)")).toHaveValue("0,65");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ heating_inputs: [saved] })));
+});
+it.each(["0,65", "0.65"])("keeps a typed share of %s as typed and sends 0.65", async typed => {
+  show(); await activate();
+  change("Verbrauchsanteil (0,50–0,70)", typed);
+  expect(screen.getByLabelText("Verbrauchsanteil (0,50–0,70)")).toHaveValue(typed);
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ heating_inputs: [expect.objectContaining({ consumption_fraction: "0.65" })] })));
+});
+async function openConsumption() {
+  fireEvent.click(await screen.findByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
+  return screen.findByLabelText("Verbrauch (1)");
+}
+it("reads the consumption of a unit with the German number parser", async () => {
+  show(); await openConsumption();
+  change("Verbrauch (1)", "1.234,5");
+  expect(screen.getByLabelText("Verbrauch (1)")).toHaveValue("1.234,5");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics: [{ unit_id: "unit-1", consumption: "1234.5", person_count: null }] })));
+});
+it.each(["1.234", "1,234.50", "-1", "abc"])("refuses the consumption %j at its field and on every action, and sends nothing", async typed => {
+  show(); await openConsumption();
+  change("Verbrauch (1)", typed);
+  expect(screen.getByLabelText("Verbrauch (1)")).toHaveValue(typed);
+  expect(screen.getByLabelText("Verbrauch (1)")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByText(quantityMessage("Verbrauch (1)"))).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  for (const name of ["Berechnen", "Vorschau"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.getAllByText(quantityMessage("Verbrauch (1)"))).toHaveLength(2));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
+  expect(screen.getAllByText(quantityMessage("Verbrauch (1)"))).toHaveLength(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.computeSettlement).not.toHaveBeenCalled(); expect(api.previewSettlement).not.toHaveBeenCalled(); expect(api.finalizeSettlement).not.toHaveBeenCalled();
+});
+it("shows a stored consumption in German and sends it back unchanged", async () => {
+  const unit_metrics = [{ unit_id: "unit-1", consumption: "1234.5000", person_count: null }];
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...run, extra_inputs: { external_amounts: [], manual_amounts: [], unit_metrics, heating_inputs: [] } } as never);
+  show(); expect(await openConsumption()).toHaveValue("1.234,5000");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics })));
 });

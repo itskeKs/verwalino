@@ -1176,6 +1176,25 @@ it("keeps the departing tenant's saved share and evidence together and returns f
   expect(await screen.findByRole("region", { name: "Abrechnungsergebnis" })).toHaveTextContent("2.730,00 €");
 });
 
+// The label of the result carries its direction (Nachzahlung, Guthaben), so its amount is shown without a sign.
+it.each([
+  ["-144.60", "Guthaben", "144,60 €"], ["144.60", "Nachzahlung", "144,60 €"], ["0.00", "Saldo", "0,00 €"], ["-0.01", "Guthaben", "0,01 €"],
+])("shows the result %s as %s %s, in the statement and in its preview, without a sign", async (balance, label, shown) => {
+  const result = { ...consumptionDraft, total_cost: "2015.40", balance } as SettlementRun;
+  vi.mocked(api.getSettlement).mockResolvedValue(result);
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  vi.mocked(api.previewSettlement).mockResolvedValue(result);
+  showProposal();
+  const stored = (await screen.findByRole("rowheader", { name: label })).closest("tr")!;
+  expect(stored).toHaveTextContent(`${label}${shown}`);
+  expect(stored).not.toHaveTextContent("-");
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschau" }));
+  const preview = within(await screen.findByRole("region", { name: "Vorschau (nicht gespeichert)" }));
+  const previewed = preview.getByRole("rowheader", { name: label }).closest("tr")!;
+  expect(previewed).toHaveTextContent(`${label}${shown}`);
+  expect(previewed).not.toHaveTextContent("-");
+});
+
 it("clears preview and evidence when a different draft opens, including a refused lookup", async () => {
   const line: SettlementLine = { id: "", cost_entry_id: "old-cost", line_type: "COST", cost_category_code: null,
     label: "Nur alter Entwurf", distribution_key: "WOHNFLAECHE", total_amount: "25.00", distribution_base_total: "100", distribution_base_share: "100",

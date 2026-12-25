@@ -6,7 +6,8 @@ import { useId, useRef, useState } from "react";
 import { placePopup, positionWithRetry, useAnchoredPopup } from "./ui/popup";
 import { Select } from "./ui/select";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate } from "../api/types";
-import { fractionValid, seventy, sliceKey, useHeatingCandidates } from "../lib/heatingInputs";
+import { fractionValid, quantityValid, seventy, sliceKey, useHeatingCandidates } from "../lib/heatingInputs";
+import { quantityInputValue, quantityMessage } from "../lib/germanAmount";
 import { formatDate } from "../lib/format";
 
 export interface HeatingCostOption { id: string; label: string; kind: HeatingConfig["kind"] }
@@ -41,8 +42,8 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
         {config && <>
           <p>{config.kind === "HEATING" ? "Heizung" : "Warmwasser"} · Externe Messdienstbeträge für diese Position werden nicht gesendet.</p>
           <div className="select-caption-grid form-grid">
-            <label>Verbrauchsanteil (0,50–0,70)<input type="text" inputMode="decimal" value={config.consumption_fraction.replace(".", ",")}
-              onChange={event => update(config, { consumption_fraction: event.target.value })} /></label>
+            <label>Verbrauchsanteil (0,50–0,70)<input type="text" inputMode="decimal" value={config.consumption_fraction}
+              aria-invalid={!fractionValid(config.consumption_fraction)} onChange={event => update(config, { consumption_fraction: event.target.value })} /></label>
             <label>Grundkostenschlüssel<Select value={config.base_key} onChange={event => update(config, { base_key: event.target.value as HeatingBaseKey, slices: [] })}>
               <option value="AREA">Wohnfläche (gespeicherte Einheitsbasis)</option><option value="HEATED_AREA">Beheizte Fläche (gespeicherte Einheitsbasis)</option>
               <option value="VOLUME">Volumen (manuell je Zeitraum)</option>
@@ -69,12 +70,19 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
               <tbody>{source.rows.map(row => {
                 const override = config.slices.find(slice => sliceKey(slice) === sliceKey(row));
                 const label = `${row.unit_label} ${formatDate(row.period_from)}–${formatDate(row.period_to)}`;
+                const baseLabel = `Grundmenge ${label}`, useLabel = `Heizverbrauch ${label}`;
+                const base = override?.base_quantity ?? (config.base_key === "VOLUME" ? "" : quantityInputValue(row.base_quantity));
+                const use = override?.consumption ?? quantityInputValue(row.consumption);
+                const baseInvalid = override?.base_quantity !== undefined && !quantityValid(override.base_quantity);
+                const useInvalid = override?.consumption !== undefined && !quantityValid(override.consumption);
                 return <tr key={sliceKey(row)}><td data-label="Einheit / Zeitraum">{label}</td><td data-label="Grundmenge"><div className="grid gap-2">
-                  <input aria-label={`Grundmenge ${label}`} type="text" inputMode="decimal" value={(override?.base_quantity ?? (config.base_key === "VOLUME" ? "" : row.base_quantity ?? "")).replace(".", ",")}
+                  <input aria-label={baseLabel} type="text" inputMode="decimal" value={base} aria-invalid={baseInvalid}
                     onChange={event => editSlice(config, row, "base_quantity", event.target.value)} />
-                  <small>{override?.base_quantity !== undefined ? "Manuelle Grundmenge" : config.base_key === "VOLUME" ? "Handeingabe erforderlich" : "Gespeicherte Einheitsbasis"}</small></div>
-                </td>{config.consumption_recorded && <td data-label="Verbrauch"><div className="grid gap-2"><input aria-label={`Heizverbrauch ${label}`} type="text" inputMode="decimal" value={(override?.consumption ?? row.consumption ?? "").replace(".", ",")}
-                  onChange={event => editSlice(config, row, "consumption", event.target.value)} /><small>{override?.consumption !== undefined ? "Manueller Verbrauch" : "Automatische Zählerbasis"}</small></div></td>}
+                  <small>{override?.base_quantity !== undefined ? "Manuelle Grundmenge" : config.base_key === "VOLUME" ? "Handeingabe erforderlich" : "Gespeicherte Einheitsbasis"}</small>
+                  {baseInvalid && <small role="alert" className="error-text">{quantityMessage(baseLabel)}</small>}</div>
+                </td>{config.consumption_recorded && <td data-label="Verbrauch"><div className="grid gap-2"><input aria-label={useLabel} type="text" inputMode="decimal" value={use} aria-invalid={useInvalid}
+                  onChange={event => editSlice(config, row, "consumption", event.target.value)} /><small>{override?.consumption !== undefined ? "Manueller Verbrauch" : "Automatische Zählerbasis"}</small>
+                  {useInvalid && <small role="alert" className="error-text">{quantityMessage(useLabel)}</small>}</div></td>}
                 <td data-label="Quelle / Hinweis">{row.reason || "—"}</td></tr>;
               })}</tbody></DataTable>
             {config.slices.some(slice => !source.rows.some(row => sliceKey(row) === sliceKey(slice))) && <Notice tone="error">Gespeicherte Handwerte passen nicht mehr zu den Zeiträumen. <button className="btn" type="button" onClick={() => update(config, { slices: [] })}>Heizhandwerte zurücksetzen</button></Notice>}

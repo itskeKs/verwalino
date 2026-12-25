@@ -13,9 +13,9 @@ import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
 import { HeatingInputs } from "../components/HeatingInputs";
 import { CommercialPreallocationInputs } from "../components/CommercialPreallocationInputs";
 import { commercialRulesPayload } from "../lib/commercialPreallocation";
-import { heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
+import { heatingConfigsForInput, heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
-import { amountInputValue, amountReader, parseGermanAmount, type AmountReader } from "../lib/germanAmount";
+import { amountInputValue, amountReader, parseGermanAmount, parseGermanQuantity, quantityInputValue, quantityMessage, type AmountReader } from "../lib/germanAmount";
 /**
  * Settlement detail page -- view, compute, preview, finalize, PDF download, correction.
  *
@@ -99,6 +99,17 @@ const STATUS_LABELS: Record<string, string> = {
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
   finalized: "badge--confirmed",
+};
+
+/** The label of a statement's result carries its direction, so the amount beside it has no sign (`Guthaben 144,60 €`). */
+const resultLabel = (balance: string | null) => {
+  const cents = balance == null ? 0n : centsFromDecimal(balance);
+  return cents > 0n ? "Nachzahlung" : cents < 0n ? "Guthaben" : "Saldo";
+};
+const resultAmount = (balance: string | null) => {
+  if (balance == null) return "—";
+  const cents = centsFromDecimal(balance);
+  return formatMoney(cents < 0n ? -cents : cents);
 };
 
 function formatProposalMoney(value: string): string {
@@ -345,7 +356,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
   }
 
   function initStructuredInputs(entries: CostEntry[], r: SettlementRun) {
-    setHeatingConfigs(r.extra_inputs?.heating_inputs ?? []);
+    setHeatingConfigs(heatingConfigsForInput(r.extra_inputs?.heating_inputs ?? []));
     setCommercialRules(commercialInputs(r));
     setCommercialCommands([]);
     setCommercialAttempted(false);
@@ -387,7 +398,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
     const hasConsumption = needsConsumption(entries);
     const hasPersons = r.status !== "draft" && needsPersonCount(entries);
     if (hasConsumption || hasPersons) {
-      setUnitMetrics(r.extra_inputs?.unit_metrics?.length ? r.extra_inputs.unit_metrics.map(row => ({ ...row, person_count: hasPersons ? row.person_count : null })) : [
+      setUnitMetrics(r.extra_inputs?.unit_metrics?.length ? r.extra_inputs.unit_metrics.map(row => ({ ...row,
+        consumption: row.consumption == null ? row.consumption : quantityInputValue(row.consumption), person_count: hasPersons ? row.person_count : null })) : [
         {
           unit_id: unitId,
           consumption: hasConsumption ? "" : null,
@@ -416,7 +428,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
       const saved = r.extra_inputs?.unit_metrics ?? [];
       setManualConsumptionIds(new Set(saved.filter(row => row.consumption != null).map(row => row.unit_id)));
       setUnitMetrics(previous => sources.length ? sources.map(source => ({
-        unit_id: source.unit_id, consumption: (saved.find(row => row.unit_id === source.unit_id)?.consumption ?? source.consumption ?? "").replace(".", ","),
+        unit_id: source.unit_id, consumption: quantityInputValue(saved.find(row => row.unit_id === source.unit_id)?.consumption ?? source.consumption),
         person_count: null,
       })) : previous);
     } catch (err) {
@@ -498,6 +510,10 @@ function SettlementDetail({ runId }: { runId?: string }) {
     return consumptionSuggestions.find(source => source.unit_id === id)?.unit_label ?? "Einheit";
   }
 
+  /** The label of a unit's consumption field, as its own label names it. */
+  const consumptionLabel = (unitId: string) => `Verbrauch (${getUnitLabel(unitId)})`;
+  const consumptionInvalid = (metric: UnitMetricIn) => !!metric.consumption?.trim() && parseGermanQuantity(metric.consumption) === null;
+
   function getCategoryLabel(code: string | null): string {
     if (!code) return "—";
     const cat = categories.find((c) => c.code === code);
@@ -531,14 +547,15 @@ function SettlementDetail({ runId }: { runId?: string }) {
       ...(commercialCommands.length ? { commercial_preallocations: commercialRulesPayload(commercialCommands) } : {}),
       heating_inputs: heatingPayload(heatingConfigs),
       ...readExtraAmounts(amounts),
-      unit_metrics: unitMetrics
-        .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && u.consumption)
-        .map((u) => ({
-          ...u,
-          consumption: needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) ? u.consumption?.replace(",", ".") || null : null,
-          person_count: null,
-        })),
+      unit_metrics: readUnitMetrics(amounts),
     };
+  }
+
+  /** The consumptions that were entered, as decimals; `amounts.refusal` names the first one that is no quantity. */
+  function readUnitMetrics(amounts: AmountReader) {
+    return unitMetrics
+      .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && u.consumption)
+      .map((u) => ({ ...u, consumption: amounts.quantity(consumptionLabel(u.unit_id), u.consumption ?? ""), person_count: null }));
   }
 
   // --- Actions ---
@@ -646,6 +663,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
     if (!runId || !canWrite || consumptionBlocked || heatingBlocked) return;
     const checked = amountReader();
     readExtraAmounts(checked);
+    readUnitMetrics(checked);
     if (checked.refusal) { clearActionError(); setActionError(checked.refusal.message); return; }
     const confirmed = await confirm({
       title: `Abrechnung für ${context?.tenant}, ${context?.unit}, ${context?.period} finalisieren?`,
@@ -935,10 +953,11 @@ function SettlementDetail({ runId }: { runId?: string }) {
                         type="text"
                         inputMode="decimal"
                         placeholder="0,000"
-                        aria-label={`Verbrauch (${getUnitLabel(m.unit_id)})`}
-                        aria-describedby="settlement-consumption-period-hint"
+                        aria-label={consumptionLabel(m.unit_id)}
+                        aria-describedby={consumptionInvalid(m) ? `settlement-consumption-period-hint settlement-consumption-error-${idx}` : "settlement-consumption-period-hint"}
                         disabled={consumptionLoading || actionLoading}
-                        value={m.consumption?.replace(".", ",") ?? ""}
+                        value={m.consumption ?? ""}
+                        aria-invalid={consumptionInvalid(m)}
                         onChange={(e) => {
                           const value = e.target.value;
                           const next = [...unitMetrics];
@@ -954,6 +973,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                           });
                         }}
                       />
+                      {consumptionInvalid(m) && <small id={`settlement-consumption-error-${idx}`} role="alert" className="error-text block">{quantityMessage(consumptionLabel(m.unit_id))}</small>}
                       {consumptionSuggestions.filter(source => source.unit_id === m.unit_id).map(source =>
                         <small key={source.unit_id} className="block">
                           {source.start_reading && source.end_reading
@@ -1111,16 +1131,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
             )}
             {run.balance != null && (
               <tr>
-                <th scope="row">
-                  {parseFloat(run.balance) > 0
-                    ? "Nachzahlung"
-                    : parseFloat(run.balance) < 0
-                      ? "Guthaben"
-                      : "Saldo"}
-                </th>
-                <td>
-                  {formatMoney(centsFromDecimal(run.balance))}
-                </td>
+                <th scope="row">{resultLabel(run.balance)}</th>
+                <td>{resultAmount(run.balance)}</td>
               </tr>
             )}
             {run.finalized_at && (
@@ -1299,16 +1311,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 </td>
               </tr>
               <tr>
-                <th scope="row">
-                  {previewRun.balance && parseFloat(previewRun.balance) > 0
-                    ? "Nachzahlung"
-                    : previewRun.balance &&
-                        parseFloat(previewRun.balance) < 0
-                      ? "Guthaben"
-                      : "Saldo"}
-                </th>
+                <th scope="row">{resultLabel(previewRun.balance)}</th>
                 <td>
-                  <span className="tabular-nums">{previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "—"}</span>
+                  <span className="tabular-nums">{resultAmount(previewRun.balance)}</span>
                 </td>
               </tr>
             </tbody>

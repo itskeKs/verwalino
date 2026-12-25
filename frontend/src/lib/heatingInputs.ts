@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
 import { getHeatingConsumption } from "../api/endpoints";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate, HeatingSlice } from "../api/types";
+import { parseGermanQuantity, quantityInputValue, quantityMessage } from "./germanAmount";
 
 type CandidateState = { rows: HeatingConsumptionCandidate[]; error: string | null; loading: boolean };
-const decimal = (value: string) => value.trim().replace(",", ".");
-const quantityValid = (value: string | null | undefined) => value != null && /^\d+(?:\.\d+)?$/.test(decimal(value));
+// The state of a heating form holds the text of its fields: what the user typed, or a stored quantity in the German format
+// (`heatingConfigsForInput`). `heatingPayload` reads the text back with the one German number parser, so a typed `1.234,5`
+// is sent as `1234.5` and a text the parser refuses is never sent.
+/** Whether a typed quantity is one the parser reads; a value that comes from the API instead (`apiQuantityValid`) is checked as stored. */
+export const quantityValid = (text: string) => parseGermanQuantity(text) !== null;
+const apiQuantityValid = (value: string | null | undefined) => value != null && /^\d+(?:\.\d+)?$/.test(value);
+/** Whether a field holds a quantity: its typed override, or the candidate's stored value where nothing was typed. */
+const fieldValid = (typed: string | undefined, stored: string | null | undefined) =>
+  typed !== undefined ? quantityValid(typed) : apiQuantityValid(stored);
 export const sliceKey = (row: Pick<HeatingSlice, "unit_id" | "period_from" | "period_to">) => `${row.unit_id}/${row.period_from}/${row.period_to}`;
 const requestKey = (runId: string, config: HeatingConfig) => JSON.stringify([runId, config.cost_entry_id, config.meter_type.trim(), config.base_key]);
-export const fractionValid = (value: string) => /^0\.(?:[56]\d*|70*)$/.test(decimal(value));
-export const seventy = (value: string) => /^0\.70*$/.test(decimal(value));
+export const fractionValid = (value: string) => /^0\.(?:[56]\d*|70*)$/.test(parseGermanQuantity(value) ?? "");
+export const seventy = (value: string) => /^0\.70*$/.test(parseGermanQuantity(value) ?? "");
 
 /** Candidate identity includes every GET parameter; obsolete responses cannot unlock actions. */
 export function useHeatingCandidates(runId: string, configs: HeatingConfig[], enabled: boolean) {
@@ -38,18 +46,34 @@ export function useHeatingCandidates(runId: string, configs: HeatingConfig[], en
     if (config.slices.some(slice => !source.rows.some(row => sliceKey(row) === sliceKey(slice)))) return true;
     return source.rows.some(row => {
       const override = config.slices.find(slice => sliceKey(slice) === sliceKey(row));
-      const base = override?.base_quantity ?? (config.base_key === "VOLUME" ? null : row.base_quantity);
-      return !quantityValid(base) || (config.consumption_recorded && !quantityValid(override?.consumption ?? row.consumption));
+      return !fieldValid(override?.base_quantity, config.base_key === "VOLUME" ? null : row.base_quantity)
+        || (config.consumption_recorded && !fieldValid(override?.consumption, row.consumption));
     });
   });
   return { sourceFor, blocked, retry: () => setRetry(previous => previous + 1) };
 }
 
+/** The saved heating configurations as the form shows them: every stored quantity in the German format. */
+export function heatingConfigsForInput(configs: HeatingConfig[]): HeatingConfig[] {
+  const shown = (value: string | undefined) => value === undefined ? undefined : quantityInputValue(value);
+  return configs.map(config => ({ ...config, consumption_fraction: quantityInputValue(config.consumption_fraction),
+    slices: config.slices.map(({ consumption, base_quantity, ...slice }) => ({ ...slice,
+      ...(consumption !== undefined ? { consumption: shown(consumption)! } : {}),
+      ...(base_quantity !== undefined ? { base_quantity: shown(base_quantity)! } : {}) })) }));
+}
+
+/** The text of a quantity field as the API takes it; a text the parser refuses is a defect of the caller, which blocks the actions first. */
+function sent(label: string, text: string): string {
+  const quantity = parseGermanQuantity(text);
+  if (quantity === null) throw new Error(quantityMessage(label));
+  return quantity;
+}
+
 export function heatingPayload(configs: HeatingConfig[]): HeatingConfig[] {
-  return configs.map(config => ({ ...config, meter_type: config.meter_type.trim(), consumption_fraction: decimal(config.consumption_fraction),
+  return configs.map(config => ({ ...config, meter_type: config.meter_type.trim(), consumption_fraction: sent("Verbrauchsanteil", config.consumption_fraction),
     slices: config.slices.map(slice => ({ unit_id: slice.unit_id, period_from: slice.period_from, period_to: slice.period_to,
-      ...(slice.base_quantity !== undefined ? { base_quantity: decimal(slice.base_quantity) } : {}),
-      ...(config.consumption_recorded && slice.consumption !== undefined ? { consumption: decimal(slice.consumption) } : {}),
+      ...(slice.base_quantity !== undefined ? { base_quantity: sent("Grundmenge", slice.base_quantity) } : {}),
+      ...(config.consumption_recorded && slice.consumption !== undefined ? { consumption: sent("Heizverbrauch", slice.consumption) } : {}),
     })).filter(slice => slice.base_quantity !== undefined || slice.consumption !== undefined),
   }));
 }
