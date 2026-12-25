@@ -761,8 +761,11 @@ The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“,
 „Mahnungen“, the import and SEPA previews and the reminder run use `DataTable`.
 At 360 px each value appears under its column heading. A detail table pairs a row
 header with its value. The account list groups its links and editing controls in
-one `.actions` cell. IBANs are grouped in fours. Property searches keep the
-server's order by lowercased name and ID, without German collation.
+one `.actions` cell. IBANs are grouped in fours and a grouped IBAN stays on one line from 1100 px;
+below that the groups may wrap, so the seven columns still fit between 1024 and 1100 px.
+Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
+never break between the number and „€“; the audit check `amounts` keeps it. Property
+searches keep the server's order by lowercased name and ID, without German collation.
 
 The page owns 24 px between sections. Forms and cards own 16 px between fields,
 with 6 px from caption to field and 8 px between related controls. „Listensaldo“
@@ -771,14 +774,30 @@ selection controls and table. Its confirmation puts „Mahnentwürfe anlegen“ 
 Booking, reversing, releasing or discarding a payment and issuing or discarding a
 reminder use the app confirmation dialog. A booked payment explains the GoBD
 restriction in a warning notice. Save notices with „Schließen“ clear on the next edit.
+The line under a heading's title („Offene Posten“: property, unit and contract date) is
+a line of its own 8 px under the title; the audit check `headings` keeps it. The notice
+of a draft „Rücklagenentnahme“ without evidence stands above the action row. A failed
+list or lookup shows the server's sentence in the error notice with the one retry button
+„Erneut laden“ (`ListState`), without a prefix of its own.
 
-A period reads „März 2027“, or just the year when no month is assigned. Bank splits
-use the shared month choice. Optional payment months can be left blank. SEPA starts
-with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
+The „Abrechnungskreis“ choice of a filter or form row stands in a row of its own
+(`form-full-width`), so no short field sits beside its search field and choice; „Zeitraum
+von“ and „Zeitraum bis“ share the next row, and on „Mietkonto“ „Fällig am“ shares the row
+with „Abrufen“. The open SEPA panel is a card with 16 px between its parts and 24 px from
+the filter row.
+
+A period reads „März 2027“, or just the year when no month is assigned. Every month
+field is a `MonthSelect` and stands before its year: the bank split, the optional „Periode
+Monat“ of a new payment („Ohne Monat“ first) and „Monat“ of a payment draft (the update
+ignores a blank month, so a month that is set offers no empty choice), and „Monat *“ of
+the SEPA export, which starts with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
 „Abrechnungskreis“. An „Abrechnungskreis“ choice that offers nothing says where scopes
 are created and which right it needs (`explainNone` of `AccountingScopeSelector`). The
 payment form keeps its inputs and displays a submission refusal inside the form. Amount
-feedback sits at „Betrag“.
+feedback sits at „Betrag“: a payment takes a positive amount (the database holds
+`amount > 0`, the direction carries the sign), so „0“, „0,00“ and „-5“ are refused at the
+field before anything is sent with „Betrag: Bitte einen positiven Betrag wie 1.234,56 mit
+höchstens zwei Nachkommastellen eingeben.“ (`positive` of `amountReader`).
 
 ### Bank transaction review (#1402)
 
@@ -2298,7 +2317,7 @@ classes or inline `style={{}}` for new domain screens; the existing inline style
 | `confirm-dialog.tsx`, `useConfirm.ts` | `ConfirmProvider`, `useConfirm` | Primary or destructive | Confirm a single action |
 | `notice.tsx` | `Notice` | info, success, warning, error | Explanations and outcomes |
 | `list-state.tsx` | `ListState` | Loading, error, empty | A paged list with retry |
-| `month-select.tsx` | `MonthSelect` | Januar through Dezember | Named months with values 1–12 |
+| `month-select.tsx` | `MonthSelect` | Januar through Dezember; `emptyLabel` adds a leading empty choice | Named months with values 1–12; „Ohne Monat“ for an optional month, „Bitte ausdrücklich wählen“ for one that must be chosen on purpose |
 | `date-field.tsx` | `DateField`, `DateTimeField` | Calendar and optional local time | Typed dates and calendar selection |
 | `input.tsx`, `label.tsx` | `Input`, `inputClassName`, `Label` | Shared field and caption | Associate by id or wrap the control |
 
@@ -2796,8 +2815,8 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   three decimals (`0.001`), `1,234.56`, a euro sign, spaces and any other text. Typing `abc` or `6.000,0x` keeps
   the text in the field, sends nothing and shows “Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit
   höchstens zwei Nachkommastellen eingeben.” with the label of the field in front (“nichtnegative Zahl” for a
-  field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
-  field has its own message line.
+  field that does not take a minus, “positiven Betrag” for a payment, which refuses `0,00` too); the invalid input
+  is `aria-invalid` and described by the message where the field has its own message line.
 - **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
   account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The “Kontostand” of
   an asset report is not optional: while one account is empty, “Berechnen”, “Finalisieren” and “Datengrundlage
