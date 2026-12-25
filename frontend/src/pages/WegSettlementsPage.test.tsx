@@ -79,6 +79,20 @@ it.each([
 });
 
 
+it("shows the sum of the Spitze over the owners with its sign: 1.000,00 € owed and 1.300,00 € credited are -300,00 € (#1401)", async () => {
+  const run = { id: "run", organization_id: "org", property_id: "property", period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized", balance: "-300.00", resolution_date: "2027-04-20", lines: [],
+    owner_results: [{ owner_profile_id: "a", abrechnungsspitze: "1000.00", ownership_periods: [] }, { owner_profile_id: "b", abrechnungsspitze: "-1300.00", ownership_periods: [] }] } as unknown as WegRun;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/properties") return [{ id: "property", name: "WEG Gartenstraße" }] as never;
+    if (path.startsWith("/api/weg-settlements")) return [run] as never;
+    return [] as never;
+  });
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  const cell = (await screen.findByRole("columnheader", { name: "Σ Abrechnungsspitze" })).closest("table")!.querySelector("td.numeric")!;
+  expect(cell).toHaveTextContent(/^-300,00 €$/);
+  expect(cell).not.toHaveTextContent("Guthaben");
+});
+
 it("keeps the work-list row object-wide despite a saved unit selection", async () => {
   const run = { id: "run", organization_id: "org", property_id: "property", period_start: "2026-01-01", period_end: "2026-12-31", status: "finalized", balance: "-2400.00", resolution_date: "2027-04-20", lines: [], owner_results: [{ owner_profile_id: "owner", ownership_periods: [{ unit_number: "1" }] }] } as unknown as WegRun;
   const session = { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" };
@@ -91,7 +105,7 @@ it("keeps the work-list row object-wide despite a saved unit selection", async (
     return [] as never;
   });
   render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
-  expect(await screen.findByRole("row", { name: /WEG Gartenstraße Guthaben 2.400,00 € Beschlossen am 20.04.2027/ })).toBeVisible();
+  expect(await screen.findByRole("row", { name: /WEG Gartenstraße -2.400,00 € Beschlossen am 20.04.2027/ })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "Einheit" })).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Eigentümer" })).toBeNull();
   expect(get.mock.calls.some(([path]) => path === "/api/owner-profiles" || path === "/api/persons")).toBe(false);

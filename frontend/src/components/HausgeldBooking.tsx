@@ -272,7 +272,8 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                                 </div>
                               )}
                             </td>
-                            <td>
+                            {/* A booked month shows nothing here (the plan's values are not the booked ones): no caption over nothing when the rows stack. */}
+                            <td data-label={row.booked && !row.draft && !unknown ? "" : undefined}>
                               {row.draft && <span>Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen</span>}
                               {unknown && !row.draft && <span className="text-sm text-muted-foreground">Eigentümer unbekannt</span>}
                               {!row.booked && !row.draft && !unknown && (

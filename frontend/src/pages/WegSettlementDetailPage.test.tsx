@@ -144,6 +144,21 @@ it("shows the frozen Hausgeld balance separately from the Spitze, which is provi
   expect(screen.getByText(/Der Kostenanteil, die Abrechnungsspitze/)).toBeVisible();
 });
 
+it("keeps the sign of the sum of the Spitze over the owners: one owner owes 1.000,00 €, another is owed 1.300,00 € (#1401)", async () => {
+  const owner = (id: string, spitze: string) => ({ owner_profile_id: id, owner_cost_total: "0.00", plan_soll: "0.00", paid: "0.00",
+    abrechnungsspitze: spitze, account_balance: "0.00", payment_amount: spitze, ownership_periods: [] });
+  install([{ ...draft(), status: "finalized" as const, balance: "-300.00", lines: [frozenLine("seller", seller, "0.00")],
+    owner_results: [owner(seller, "1000.00"), owner(buyer, "-1300.00")] }]); show();
+  const total = (await screen.findByText("Σ Abrechnungsspitze")).nextElementSibling!;
+  // The sum runs in both directions, so it is a neutral balance: no word, the sign of the sum, one line.
+  expect(total).toHaveTextContent(/^-300,00 €$/);
+  expect(total).toHaveClass("whitespace-nowrap");
+  expect(screen.queryByText("Guthaben 300,00 €")).toBeNull();
+  // Each owner's own figure keeps its direction as a word.
+  expect(screen.getAllByText("Nachzahlung 1.000,00 €").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Guthaben 1.300,00 €").length).toBeGreaterThan(0);
+});
+
 const unitSpitze = (over: Partial<NonNullable<WegOwnerBalance["units"]>[number]> = {}) => ({
   unit_number: "1", key_date: "2026-12-31", cost_total: "13500.00", plan_reserve_soll: "0.00", plan_advance: "12000.00",
   levy_soll: "0.00", abrechnungsspitze: "1500.00", amount: "1500.00", ...over });

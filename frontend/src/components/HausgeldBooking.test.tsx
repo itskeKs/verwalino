@@ -187,6 +187,20 @@ it("shows a booked month as booked and never submits it", async () => {
   expect(post).not.toHaveBeenCalled();
 });
 
+it("gives the empty third cell of a booked month no caption when the rows stack below 900 px", async () => {
+  mocks([...months("u1", ["anna"], 1, 1, "600.00", true), ...months("u1", ["anna"], 2, 2, "600.00", true, true), ...months("u1", ["anna"], 3, 3, "600.00")]);
+  show(); await openFor("u1");
+  const [booked, drafted, open] = dataRows().map(row => within(row).getAllByRole("cell")[2]);
+  // Nothing is shown for a booked month (the plan's values are not the booked ones): the stacked row has no caption over nothing.
+  expect(booked).toBeEmptyDOMElement();
+  expect(booked).toHaveAttribute("data-label", "");
+  expect(booked).not.toHaveAttribute("data-header");
+  // A cell with content keeps the caption of its column.
+  expect(drafted).toHaveTextContent("Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen");
+  expect(drafted).toHaveAttribute("data-header", "Betrag (EUR) und Wertstellung");
+  expect(open).toHaveAttribute("data-header", "Betrag (EUR) und Wertstellung");
+});
+
 it("offers a month with a smaller credit with its open amount", async () => {
   // Unit 2 of the Brandts owes 40,00 € for March, 20,00 € of it were paid by payments booked per owner before.
   mocks([...months("u2", ["bernd", "carla"], 1, 2, "40.00"), ...months("u2", ["bernd", "carla"], 3, 3, "20.00"), ...months("u2", ["bernd", "carla"], 4, 12, "40.00")]);
