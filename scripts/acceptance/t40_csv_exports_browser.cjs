@@ -33,6 +33,13 @@ const lastName = 'CSVmieter';
 const personName = `${firstName} ${lastName}`;
 const field = (scope, name) => scope.getByLabel(name, { exact: true });
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+// „Buchen“ asks in the app dialog, not in a browser dialog: its title names the question, its button gives the answer.
+async function bookInApp(page) {
+  await button(page, 'Buchen').click();
+  const dialog = page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Buchen', exact: true }).click();
+}
 const isApi = (method, pathname) => response => response.request().method() === method
   && new URL(response.url()).pathname === pathname;
 // Decimal strings only; no Number/float conversion, rounding or locale parsing.
@@ -428,16 +435,8 @@ let browser;
       continue;
     }
     await button(page, 'Buchen').waitFor();
-    let accepted = false;
-    page.once('dialog', async dialog => {
-      assert.equal(dialog.type(), 'confirm');
-      assert.match(dialog.message(), /^Zahlung buchen\?/);
-      accepted = true;
-      await dialog.accept();
-    });
     const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`,
-      () => button(page, 'Buchen').click(), 200);
-    assert.equal(accepted, true);
+      () => bookInApp(page), 200);
     assert.equal(booked.id, draft.id);
     assert.ok(booked.booked_at);
     checkPayment(booked, 'booked');

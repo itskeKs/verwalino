@@ -26,6 +26,13 @@ const field = (scope, name) => ['Objekt für Mietkennzahlen', 'Mietmonat', 'Abre
   ? scope.getByRole('combobox', { name, exact: true })
   : scope.getByLabel(name, { exact: true });
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+// „Buchen“ asks in the app dialog, not in a browser dialog: its title names the question, its button gives the answer.
+async function bookInApp(page) {
+  await button(page, 'Buchen').click();
+  const dialog = page.getByRole('dialog', { name: 'Zahlung buchen?', exact: true });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Buchen', exact: true }).click();
+}
 const isApi = (method, pathname) => response => response.request().method() === method
   && new URL(response.url()).pathname === pathname;
 const sorted = values => {
@@ -295,13 +302,8 @@ let browser;
     }
     assert.equal(payload.period_year, 2026); assert.equal(payload.period_month, 10); checkPayment(draft, 'draft');
     await page.waitForURL(`${base}/zahlungen/${draft.id}`); await button(page, 'Buchen').waitFor();
-    let accepted = false;
-    page.once('dialog', async dialog => {
-      assert.equal(dialog.type(), 'confirm'); assert.match(dialog.message(), /^Zahlung buchen\?/);
-      accepted = true; await dialog.accept();
-    });
-    const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`, () => button(page, 'Buchen').click(), 200);
-    assert.equal(accepted, true); assert.equal(booked.id, draft.id); assert.ok(booked.booked_at);
+    const { json: booked } = await uiWrite('POST', `/api/payments/${draft.id}/book`, () => bookInApp(page), 200);
+    assert.equal(booked.id, draft.id); assert.ok(booked.booked_at);
     checkPayment(booked, 'booked'); payments.push(booked);
   }
   async function readDetail(pathname, uiPath) {
