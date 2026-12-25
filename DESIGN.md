@@ -773,7 +773,8 @@ purpose, bank, account, scope, tenant, property or unit in a column of a `wide` 
 preview) sits in `.cell-name`: from 1024 px a name is at most `clamp(6rem, 9.5vw, 10rem)`
 wide and breaks inside a word only when the word alone is wider. Detail tables, key/value
 lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
-reminder pages and the bank review head do too. The „Umsätze“ page is one column as wide
+reminder pages and the bank review head do too, and so does the SEPA panel, whose grids
+have one `minmax(0, 1fr)` column and whose bank and tenant choices may shrink. The „Umsätze“ page is one column as wide
 as the main area (`grid-template-columns: minmax(0, 1fr)`), so the table, its queue and the
 „Umsatzakte“ divide that width and the dossier never lies over a row. The design walk of
 group P2 uses names, labels, a note, a file name and a receipt of 70 characters without a
