@@ -299,9 +299,11 @@ export function PropertiesPage() {
               {properties.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <Link to={`/objekte/${p.id}`} state={listReturnState} className="link">
-                      {p.name}
-                    </Link>
+                    <span className="cell-name">
+                      <Link to={`/objekte/${p.id}`} state={listReturnState} className="link">
+                        {p.name}
+                      </Link>
+                    </span>
                   </td>
                   <td>
                     <span className={`badge badge--${p.management_type.toLowerCase()}`}>

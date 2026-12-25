@@ -3264,10 +3264,13 @@ and label columns that do not start (measured from the table's own edge) and end
 whose first row has no row header, which cannot be told from a table that lost its header row, and the label column of a stacked
 table, where a label is a block over its value. The rows of a list (the history of a case, its duplicate hints, the scope hints
 of a document) are a `record-list` in `IntakeJourney.css`: 16 px between the rows and one rule between neighbours, none after
-the last row, which would float above the edge of its card; the `lastrule` check fails a rule below the last row of a list. The
+the last row, which would float above the edge of its card; the `lastrule` check fails a rule below the last row of a list, also a row ruled above and below (a row boxed on every side is a tile). The
 cards of a page that hold a section have one inset (`.card`, 20 px, 16 px under 900 px), also the usage card of a document („Verbrauch der
-KI-Verarbeitung“, `card grid gap-4` without a padding of its own); the `cardinset` check compares the cards that start with a heading
-(the tiles of figures at the top of a batch have none and keep their smaller inset).
+KI-Verarbeitung“, `card grid gap-4` without a padding of its own); the `cardinset` check compares the cards that start with a heading or with a header row that holds it
+(the tiles of figures at the top of a batch have none and keep their smaller inset). A link in a sentence („Objekt öffnen · Abrechnungskreis
+öffnen“ of „Gespeicherte Zuordnung“) keeps its 44 px target as a hit area (`::after`, as a link in a table does), not as a 44 px box, which would
+make its line 44 px tall and put the visible text 8 px further from its neighbours than the 16 px gap; the `linkline` check fails a link in
+a paragraph of more than that link whose box is taller than its lines (the back link is a paragraph of its own and keeps its box).
 
 A failed action says so where it happened, as a `Notice` with `role="alert"` (never a plain `error-text` line above the first
 card, which at 360 px is far from the button): the refusal of „Integrität prüfen“ stands directly under the buttons of the
@@ -3288,8 +3291,9 @@ revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice
 
 Free text wraps wherever it is shown. A cell of a `wide` list holds a name in `.cell-name` (a name wider than 10 rem wraps inside
 the cell, so a name without a break point no longer widens the table past its card between 1024 and 1150 px): the file names
-of the receipt list and of the linked receipts, and the property of the cost list (a 95-character name made that table 1328 px wide
-in a 1208 px card). The other cells of the group's tables are dates, amounts, badges, hashes and the fixed vocabulary of the cost
+of the receipt list and of the linked receipts, the property of the cost list (a 95-character name made that table 1328 px wide
+in a 1208 px card) and the property of the property list (`/objekte`, a link inside `.cell-name`, which the scenario „The property list
+holds the long name of a property“ measures at 1280, 1024 and 360 px). The other cells of the group's tables are dates, amounts, badges, hashes and the fixed vocabulary of the cost
 plan (category, distribution key), which cannot grow; the key/value tables are not `wide` and break any token
 (`overflow-wrap: anywhere`), as do the headings, labels and cards of the group. `features/design/p3.feature` measures the lists and
 details with a 61-character file name, a 95-character property, an 80-character cost number and a 90-character supplier of an
@@ -3298,8 +3302,10 @@ the walk up to a scrolling ancestor stops at `.ui-date-calendar`).
 
 A file name is shown through `FileName` (`components/ui/file-name.tsx`), in headings, cells and sentences alike: the last three
 characters of its stem and its extension („27X.PDF“) are one `white-space: nowrap` span, so a narrow box breaks the name before that
-end and never inside it („.pd“ and „f“ on two lines). The scenario „A long file name keeps the end of its name in one piece“ measures
-the end of the name on one line at every width from 320 to 480 px and from 1024 to 1150 px.
+end and never inside it („.pd“ and „f“ on two lines). The name is `hyphens: manual` (`.file-name`), also in a heading, which hyphenates
+its words: a hyphen the browser adds („Hausverwaltun-g_2026“) is no part of the name. The scenario „A long file name keeps the end of
+its name in one piece“ measures the end of the name on one line at every width from 320 to 480 px and from 1024 to 1150 px, and the
+hyphens of the name in the list and in the title.
 
 The full value of a shortened SHA-256 chip (`ShortHash`) appears above the chip, 12 px from its edge, so it covers neither the
 3 px focus ring (3 px off the chip) nor the actions that follow the chip in its row („Details“, „Ansehen“), whatever the width.

@@ -1,3 +1,6 @@
+/* A file name is never hyphenated: a heading hyphenates its words (`index.css`), and a hyphen the browser adds to „Hausverwaltung_2026“
+   is no part of the name. */
+.file-name { hyphens: manual; }
 /* The end of a file name (the last three characters of its stem and the extension) never breaks, so a narrow heading or cell
    cannot leave „.pd“ and „f“ on two lines; the rest of the name breaks wherever its box lets a long token wrap. */
 .file-name-tail { white-space: nowrap; }

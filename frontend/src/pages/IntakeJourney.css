@@ -8,6 +8,11 @@
   align-items: center;
   min-height: 44px;
 }
+/* A link in a sentence keeps its 44 px target as a hit area, like a link in a table (ui/table.css), not as a box: a 44 px box makes its
+   line 44 px tall, and the visible text stands 8 px further from its neighbours than the gap of the container. The back link is a
+   paragraph of its own with the box of a target (`.list-back-link`, index.css). */
+.intake-journey p a:not(.btn, .list-back-link) { min-height: 0; position: relative; }
+.intake-journey p a:not(.btn, .list-back-link)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
 .intake-journey .intake-filename {
   max-width: 100%;
   overflow-wrap: anywhere;
