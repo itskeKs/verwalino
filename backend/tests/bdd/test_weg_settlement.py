@@ -523,7 +523,8 @@ async def assert_weg_review_layout(page, width):
     coverage = '[aria-label="Datengrundlage bestätigen"]'
     for block in await page.locator(f'.weg-review, [aria-label="Finanzvorgang korrigieren"], {coverage}, '
                                     f'{coverage} > div, {coverage} > label:has(input), .form-grid:has(+ {coverage})').all():
-        assert await block.evaluate("""el =>
+        # The last block of a section (its action row) has no neighbour below to keep a gap from.
+        assert await block.evaluate("""el => !el.nextElementSibling ||
             el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 8
         """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
     # 44 px touch target: a checkbox or radio is measured on its label, the area a press toggles it from.

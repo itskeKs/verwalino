@@ -2,6 +2,7 @@
 import asyncio
 from pathlib import Path
 import re
+from uuid import uuid4
 
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then
@@ -22,8 +23,10 @@ def design_records(world, seed_data):
     register_meeting_with_resolution(world, held=False)
     data["planned_meeting"] = data["register_meeting"]
     meeting = data["planned_meeting"]
-    for title in ("Begrüßung", "Bericht der Verwaltung", "Instandsetzung der Gemeinschaftsflächen"):
-        create(world, f"/api/meetings/{meeting}/agenda", {"meeting_id": meeting, "title": title})
+    data["agenda"] = [
+        create(world, f"/api/meetings/{meeting}/agenda", {"meeting_id": meeting, "title": title})["id"]
+        for title in ("Begrüßung", "Bericht der Verwaltung", "Instandsetzung der Gemeinschaftsflächen")
+    ]
     data["plan"] = create(world, "/api/economic-plans", {
         "property_id": data["register_property"], "plan_year": 2027,
     })
@@ -34,6 +37,69 @@ def design_records(world, seed_data):
     create_roof_levy(world)
     data["register_meeting"] = data["levy_resolution"]["meeting_id"]
     recipient_asset_report(world, seed_data)
+
+
+def unbroken(stem, length=76):
+    """A value of `length` characters without a space or a hyphen: the browser has no place to break it."""
+    return (stem + "x" * length)[:length]
+
+
+@given("the WEG records carry names, places and notes of 76 characters without a space")
+def long_values(world):
+    """One long word of every kind of free text that a table or a list of group P5 shows: property, owner, e-mail address,
+    unit number (50 characters at most), meeting place, agenda item, resolution wording and its note. `tablefit`,
+    `bounds` and `fits` measure them at 1280, 1024 and 360 px."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    data = world.data
+    weg = data["weg"]
+
+    def put(path, body):
+        response = world.act("PUT", path, json=body)
+        assert response.status_code == 200, world.describe_response()
+
+    for stem, property_id in (("Gartenstrasse", data["property"]["id"]), ("Hofstrasse", data["register_property"])):
+        put(f"/api/properties/{property_id}", {"name": unbroken(stem)})
+    for index, owner in enumerate(data["levy_owners"]):
+        put(f"/api/persons/{owner['person_id']}", {
+            "last_name": unbroken(f"Eigentuemer{index}"), "street": "Gartenstraße 5", "zip_code": "10115", "city": "Berlin",
+            "email": f"{unbroken(f'eigentuemer{index}', 60)}@{unbroken('domain', 60)}.invalid"})
+    for index, unit in enumerate(data["levy_units"]):
+        put(f"/api/units/{unit['id']}", {"number": unbroken(f"E{index + 1}", 50)})
+    planned = data["planned_meeting"]
+    put(f"/api/meetings/{planned}", {"location": unbroken("Gemeinschaftsraum")})
+    put(f"/api/meetings/agenda/{data['agenda'][2]}", {"title": unbroken("Instandsetzung")})
+    # The planned meeting's resolution is replaced, so that its wording is long and the TOPs and buttons stay as they were.
+    assert world.act("DELETE", f"/api/meetings/resolutions/{data['register_resolution']}").status_code == 204, world.describe_response()
+    create(world, "/api/meetings/resolutions", {
+        "meeting_id": planned, "wording": unbroken("Beschluss"), "votes_yes": 5, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
+    # A held meeting of the levy's property with a registered resolution and a note on it: the register and the meeting list.
+    meeting = create(world, "/api/meetings", {
+        "property_id": data["property"]["id"], "meeting_date": "2026-05-16", "meeting_type": "ORDENTLICH", "location": unbroken("Versammlungsraum")})
+    agenda = create(world, f"/api/meetings/{meeting['id']}/agenda", {"meeting_id": meeting["id"], "title": unbroken("Tagesordnung")})
+    assert world.act("POST", f"/api/meetings/{meeting['id']}/hold").status_code == 200, world.describe_response()
+    resolution = create(world, "/api/meetings/resolutions", {
+        "meeting_id": meeting["id"], "agenda_item_id": agenda["id"], "wording": unbroken("Dachreparatur"),
+        "votes_yes": 2, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
+    entry = create(world, f"/api/meetings/resolutions/{resolution['id']}/register", {})
+    put(f"/api/meetings/register/entry/{entry['id']}/challenge", {"annotation": unbroken("Vermerk")})
+    # The SQL-seeded WEG: names that no API call is allowed to change.
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("UPDATE property SET name=%s WHERE id=%s", (unbroken("Hauptstrasse"), str(weg["property"])))
+        for index, unit in enumerate((weg["u1"], weg["u2"])):
+            cursor.execute("UPDATE unit SET number=%s WHERE id=%s", (unbroken(f"W{index + 1}", 50), str(unit)))
+        for index, person in enumerate((weg["person_a"], weg["person_b"])):
+            cursor.execute("UPDATE person SET last_name=%s WHERE id=%s", (unbroken(f"Eigentuemer{index + 2}"), str(person)))
+
+
+@given("an invitation to the meeting of the levy was sent by e-mail to its first owner")
+def levy_invitation_sent(world):
+    """One mail attempt, so the dispatch history of the meeting page is a table the audit measures at phone width."""
+    data = world.data
+    response = world.act("POST", f"/api/mail/invitation/{data['register_meeting']}", json={
+        "person_id": data["levy_owners"][0]["person_id"], "request_id": str(uuid4())})
+    assert response.status_code == 200 and response.json()["status"] == "accepted", world.describe_response()
 
 
 @then(parsers.parse('the WEG editors and confirmations pass the design checks "{names}"'))

@@ -142,6 +142,24 @@ AUDIT = r"""names => {
         if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
       }
     },
+    cardbuttons() {
+      // Below 900 px the buttons of one card either all fill its row (an `.actions` group) or none does: never both.
+      if (!mobile) return;
+      for (const card of all('.card')) {
+        const inner = rect(card).width - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
+        const own = buttons.filter(e => e.closest('.card') === card && !e.closest('table, dialog, [role=dialog]'));
+        const filling = own.filter(e => rect(e).width >= inner - 1);
+        if (filling.length && filling.length < own.length)
+          for (const e of own) if (!filling.includes(e)) fail(e, 'card buttons', [rect(e).width, inner]);
+      }
+    },
+    amountfields() {
+      // An amount field is one column of the form grid. In a table cell it fills the cell, in a dialog its one column, in an item row it keeps 12 rem.
+      for (const e of all('input[inputmode=decimal]')) {
+        if (e.closest('td, th, dialog, [role=dialog], .actions, .weg-item-amount')) continue;
+        if (!e.closest('.form-grid')) fail(e, 'amount field outside the form grid', e.getAttribute('aria-label') ?? e.closest('label')?.innerText.slice(0, 40));
+      }
+    },
     fits() {
       for (const e of buttons) if (e.scrollWidth > e.clientWidth+1 || e.scrollHeight > e.clientHeight+1)
         fail(e,'content',[e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight]);
@@ -269,7 +287,7 @@ AUDIT = r"""names => {
     },
     bounds() {
       if (!mobile) return;
-      for (const cell of all('td[data-label]')) {
+      for (const cell of all('td[data-label], td[data-header]')) {
         if (style(cell).display === 'block' && cell.scrollHeight > cell.clientHeight + 1)
           fail(cell,'stacked cell height', [cell.scrollHeight,cell.clientHeight]);
       }
@@ -297,7 +315,7 @@ AUDIT = r"""names => {
       // Measure the rendered distance between neighbours (boxes, so margins count) in every layout container of
       // the page: root, sections, cards, forms, header rows, dialogs. It must lie on the scale, agree within its
       // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
-      // Exceptions, all named: table internals (their rows draw the separators); control internals (icon and label
+      // Exceptions, all named: table internals (their rows draw the separators; a `colgroup` only sizes columns); control internals (icon and label
       // of a button or link, select and date composites, the top bar and navigation: the frame); bullet lists in
       // block flow (text lines); free space that `justify-content: space-*` or `align-content: space-*` hands out;
       // the one gap an auto margin sits on (the other gaps of its row stay measured); inline-level children (text
@@ -319,7 +337,7 @@ AUDIT = r"""names => {
       // Chromium reports the used length of `margin: auto`, so ask the declarations whether a side is auto.
       const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
         rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
-      const own = 'table,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
+      const own = 'table,colgroup,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
       const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
       // The children as the layout sees them: a `display: contents` child is replaced by its own children.
       const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
