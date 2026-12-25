@@ -66,7 +66,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSa
         {sources.length === 0 && <p>Keine freigegebenen Belege für diesen Vorgang verfügbar.</p>}
         {sources.map(source => <div key={source.id} className="financial-source-row flex min-w-0 items-start gap-2">
           <label className="flex min-w-0 items-center gap-2 break-words"><input type="checkbox" checked={selectedSources.includes(source.id)} onChange={event => setSelectedSources(previous => event.target.checked ? [...previous, source.id] : previous.filter(id => id !== source.id))} /><span className="min-w-0 break-words">{source.document_number || source.original_filename || 'Freigegebener Beleg'} · Version {source.version}</span></label>
-          <a className="shrink-0 underline" href={`/belege/${source.id}`} target="_blank" rel="noreferrer">Beleg öffnen</a>
+          <a className="inline-flex min-h-11 shrink-0 items-center underline" href={`/belege/${source.id}`} target="_blank" rel="noreferrer">Beleg öffnen</a>
         </div>)}
       </fieldset>}
       {cursor && <div className="actions">

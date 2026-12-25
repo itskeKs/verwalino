@@ -2161,6 +2161,8 @@ stacks its labels and values. The wide individual statement stacks below 1024 px
 Plan, meeting and asset report overviews use row headings. The owner balance wraps
 its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
 
+The back link of a detail page („← Alle Wirtschaftspläne“, „← Alle Vermögensberichte“,
+„← Alle WEG-Abrechnungen“) is `list-back-link`, a 44 px target like the other detail pages.
 The reserve ledger takes the labels of its cells from the table header: a hand-written
 `data-label` on a cell whose last line is a link lets the link's 44 px target (its
 `::after`) overflow the stacked cell, which the `bounds` check refuses.

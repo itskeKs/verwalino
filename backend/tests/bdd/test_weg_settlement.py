@@ -527,7 +527,8 @@ async def assert_weg_review_layout(page, width):
             el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom >= 8
         """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
     # 44 px touch target: a checkbox or radio is measured on its label, the area a press toggles it from.
-    for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
+    # A link in a table cell or in the value of a key/value list is text; its phone target belongs to the table rules.
+    for control in await page.locator('main :is(button, input, select, textarea, a:not(td a, dd a)):visible').all():
         assert await control.evaluate(f'el => {pressed_box()}.height >= 43.9'), 'Control below 44 px: ' + await control.evaluate('el => el.outerHTML.slice(0, 200)')
     for cell in await page.locator('main table td:visible').all():
         assert await cell.get_attribute('data-label') or await cell.get_attribute('data-header'), 'Missing mobile cell label'

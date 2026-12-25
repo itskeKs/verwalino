@@ -30,7 +30,7 @@
 }
 .weg-settlement-journey .weg-status { max-width: 100%; white-space: normal; letter-spacing: normal; overflow-wrap: normal; }
 .weg-settlement-journey h1 .weg-status { font-size: 14px; vertical-align: middle; }
-.weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; width: fit-content; text-decoration: underline; }
+.weg-settlement-journey :is(.settlement-state, .weg-resolution) a.link { display: flex; align-items: center; min-height: 44px; width: fit-content; text-decoration: underline; }
 .weg-settlement-journey :is(.weg-resolution, .weg-action-error):focus { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
 @media (max-width: 899.98px) {
   .weg-settlement-journey .weg-owner-balance dt { min-width: 0; }
