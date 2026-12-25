@@ -1,5 +1,4 @@
 import { headerRow } from "../lib/utils";
-import { useConfirm } from "../components/ui/useConfirm";
 import { Notice } from "../components/ui/notice";
 import { ListState } from "../components/ui/list-state";
 import { DateField } from "../components/ui/date-field";
@@ -11,7 +10,7 @@ import { createTask, deleteTask, listLeases, listProperties, listTaskAssignees, 
 import type { LeaseRecord, Property, Task, TaskInput, TaskPage, Unit, User } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { errorMessage as message } from "../api/client";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../components/ui/dialog";
 
 interface Choices { properties: Property[]; units: Unit[]; leases: LeaseRecord[]; users: User[] }
 interface Form { title: string; note: string; due: string; assigned: string; property: string; unit: string; lease: string }
@@ -42,7 +41,7 @@ function TasksContent() {
   const [choiceError, setChoiceError] = useState<string | null>(null);
   const [choiceRevision, setChoiceRevision] = useState(0);
   const [editing, setEditing] = useState<Task | "new" | null>(null);
-  const confirm = useConfirm();
+  const [deleting, setDeleting] = useState<Task | null>(null);
   const [form, setForm] = useState<Form>({ title: "", note: "", due: "", assigned: "", property: "", unit: "", lease: "" });
   const [pending, setPending] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -167,16 +166,12 @@ function TasksContent() {
     <button className="btn" disabled={pending || loading} onClick={() => setRevision(n => n + 1)}>Erneut laden</button>
     <ListState flush loading={loading} error={listError && 'Aufgaben konnten nicht geladen werden: ' + listError}
       empty={page?.items.length === 0 ? "Keine Aufgaben vorhanden." : null} />
-    {mutationError && !editing && <Notice tone="error">{mutationError}</Notice>}
+    {mutationError && !editing && !deleting && <Notice tone="error">{mutationError}</Notice>}
     {page && page.items.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{page.items.map(task => <li key={task.id} className="card grid gap-4 [&>*]:!my-0">
       <h2>{task.title}</h2>{task.note && <p className="whitespace-pre-wrap">{task.note}</p>}
       <p>{task.completed ? "Erledigt" : "Offen"} · {task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · {task.assigned_user_name || "Zuständig zugeordnet"}</p>
       <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
-      {canWrite && <div className="actions"><button className="btn" disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button className="btn" disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button className="btn" disabled={pending} onClick={async () => {
-        if (await confirm({ title: "Aufgabe löschen?", description: 'Die Aufgabe „' + task.title + '“ wird gelöscht.', action: "Aufgabe löschen", destructive: true }) && alive.current) {
-          void mutate(() => deleteTask(task.id));
-        }
-      }}>Löschen</button></div>}
+      {canWrite && <div className="actions"><button className="btn" disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button className="btn" disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button className="btn" disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
     </li>)}</ul>}
     {(showPrevious || showNext) && <div className="actions">
       {showPrevious && <button className="btn" disabled={pending || loading} onClick={() => changePage(Math.max(0, offset - 50), "previous")}>Zurück</button>}
@@ -198,6 +193,18 @@ function TasksContent() {
           {mutationError && <Notice tone="error">{mutationError}</Notice>}
           <div className="actions"><button className="btn btn--primary" type="submit">Speichern</button><button className="btn" type="button" onClick={() => { if (!lock.current) setEditing(null); }}>Abbrechen</button></div>
         </fieldset></form>
+      </DialogContent>
+    </Dialog>
+    {/* A failed delete keeps this dialog open with the refusal inside it; „Abbrechen“ comes first, as on every destructive question. */}
+    <Dialog open={!!deleting} onOpenChange={open => { if (!open && !lock.current) setDeleting(null); }}>
+      <DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }}>
+        <DialogTitle>Aufgabe löschen?</DialogTitle>
+        <DialogDescription>Die Aufgabe „{deleting?.title}“ wird gelöscht.</DialogDescription>
+        {mutationError && deleting && <Notice tone="error">{mutationError}</Notice>}
+        <DialogFooter>
+          <button className="btn btn--primary" type="button" disabled={pending} onClick={() => { if (!lock.current) setDeleting(null); }}>Abbrechen</button>
+          <button className="btn btn--danger" type="button" disabled={pending} onClick={() => { if (deleting) void mutate(() => deleteTask(deleting.id), () => setDeleting(null)); }}>Aufgabe löschen</button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;

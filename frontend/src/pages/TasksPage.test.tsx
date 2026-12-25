@@ -6,14 +6,12 @@ import { Link, MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
-import { ConfirmProvider } from "../components/ui/confirm-dialog";
-import { confirmInApp } from "../test/confirm";
 import { TasksPage } from "./TasksPage";
 import type { Task } from "../api/types";
 
 const task: Task = { id: "task-1", organization_id: "org", created_by: "user", assigned_user_id: "user", property_id: null, unit_id: null, lease_agreement_id: null, title: "Heizung prüfen", note: "<b>Nur Text</b>", due_date: "2026-10-22", completed: false, created_at: "2026-10-21", updated_at: "2026-10-21", property_name: null, unit_number: null, lease_label: null, assigned_user_name: "Anna" };
 function show(role = "CLERK", path = "/aufgaben") {
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><ConfirmProvider><TasksPage /></ConfirmProvider></MemoryRouter></AuthCtx.Provider>);
+  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={[path]}><TasksPage /></MemoryRouter></AuthCtx.Provider>);
 }
 beforeEach(() => {
   vi.spyOn(endpoints, "listTasks").mockResolvedValue({ items: [task], next_offset: null });
@@ -72,10 +70,39 @@ it("renders notes as plaintext, completes, reopens and confirms deletion", async
   fireEvent.click(await screen.findByRole("button", { name: "Wiederöffnen" }));
   await waitFor(() => expect(endpoints.updateTask).toHaveBeenCalledWith(task.id, { completed: false }));
   fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
-  expect(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).toHaveTextContent(task.title);
+  const dialog = screen.getByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(dialog).toHaveTextContent(task.title);
   expect(endpoints.deleteTask).not.toHaveBeenCalled();
-  await confirmInApp("Aufgabe löschen");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Aufgabe löschen" }));
   await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledWith(task.id));
+});
+it("keeps the delete dialog open with the refusal inside it, retries and forgets the refusal on „Abbrechen“", async () => {
+  vi.mocked(endpoints.deleteTask).mockRejectedValueOnce(new ApiError(409, "Die Aufgabe ist gesperrt."));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(1));
+  const dialog = await screen.findByRole("dialog", { name: "Aufgabe löschen?" });
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Die Aufgabe ist gesperrt.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(dialog).toContainElement(document.querySelector('[role="alert"]') as HTMLElement);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+  expect(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).queryByRole("alert")).toBeNull();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  await waitFor(() => expect(endpoints.deleteTask).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("keeps the delete dialog open for Escape and close while the request runs", async () => {
+  let finish!: () => void;
+  vi.mocked(endpoints.deleteTask).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Löschen" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).getByRole("button", { name: "Aufgabe löschen" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(screen.getByRole("dialog", { name: "Aufgabe löschen?" })).toBeVisible();
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 it("does not post on a context create link and refuses an unobserved parent", async () => {
   show("CLERK", "/aufgaben?property_id=foreign&unit_id=foreign-unit&create=1");
@@ -209,7 +236,7 @@ it("replaces private rows immediately when link context changes and ignores an o
   vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "p", name: "Haus" }, { id: "other", name: "Neues Haus" }] as never);
   let finish!: (task: Task) => void;
   vi.mocked(endpoints.updateTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/aufgaben?property_id=p"]}><Link to="/aufgaben?property_id=other">Kontext wechseln</Link><ConfirmProvider><TasksPage /></ConfirmProvider></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/aufgaben?property_id=p"]}><Link to="/aufgaben?property_id=other">Kontext wechseln</Link><TasksPage /></MemoryRouter></AuthCtx.Provider>);
   await screen.findByText(task.title); fireEvent.click(screen.getByRole("button", { name: "Erledigen" }));
   vi.mocked(endpoints.listTasks).mockResolvedValue({ items: [], next_offset: null });
   fireEvent.click(screen.getByRole("link", { name: "Kontext wechseln" }));
