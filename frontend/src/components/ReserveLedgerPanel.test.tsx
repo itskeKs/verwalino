@@ -104,7 +104,7 @@ it('shows unassigned Hausgeld at its full amount and saves an audited payment as
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   await screen.findByText('Ohne Planbezug');
-  expect(screen.getByRole('alert')).toHaveTextContent('Planbezug');
+  expect(screen.getByRole('note')).toHaveTextContent('Planbezug');
   expect(screen.getByText(/1\.300,00/, { selector: 'td' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Korrektur erfassen' }));
   chooseOption(screen.getByLabelText('Art'), 'PAYMENT_ASSIGNMENT');

@@ -3,7 +3,7 @@ import { ListState } from "./ui/list-state";
 import { useConfirm } from "./ui/useConfirm";
 import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
-import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatDateTime } from "../lib/format";
 import { ApiError } from "../api/client";
@@ -26,9 +26,11 @@ function BlockerNote({ blocker }: { blocker: MailBlocker }) {
   if (blocker.code === "no_owner_at_meeting_date") {
     return <Notice tone="warning">Zum Versammlungstermin ist noch kein Eigentümer eingetragen. Eigentümer werden bei den <Link to={`/objekte/${blocker.property_id}`} className="link">Einheiten</Link> eingetragen.</Notice>;
   }
-  return <Notice tone="warning">Für die Einladung fehlt die Postanschrift von: {blocker.owners.map((owner, index) => <Fragment key={owner.person_id}>
-    {index > 0 && ", "}<Link to={`/personen/${owner.person_id}`} className="link">{owner.name || "Person ohne Namen"}</Link>
-  </Fragment>)}</Notice>;
+  return <Notice tone="warning"><div className="grid gap-2 [&>*]:!my-0">
+    <p>Für die Einladung fehlt die Postanschrift von:</p>
+    <ul className="grid list-none gap-2 p-0 [&>*]:!my-0">{blocker.owners.map(owner => <li key={owner.person_id}>
+      <Link to={`/personen/${owner.person_id}`} className="link underline">{owner.name || "Person ohne Namen"}</Link>
+    </li>)}</ul></div></Notice>;
 }
 function unresolved(attempt: MailAttempt) {
   return attempt.status === "prepared" || attempt.status === "unknown" || !attempt.completed_at;
@@ -124,14 +126,14 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     }
   }
 
-  return <section className="card grid gap-4" aria-label="E-Mail-Versand">
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="E-Mail-Versand">
     <h2>E-Mail-Versand</h2>
     <p>Versandversuche werden lokal protokolliert. SMTP-Annahme ist kein Zustellnachweis. Zugang und Fristen sind gesondert zu prüfen.</p>
     {data && (loading || loadError) && <p>Die angezeigte Versandhistorie ist möglicherweise veraltet. Versand ist bis zur Aktualisierung gesperrt.</p>}
     {data?.blocker && <BlockerNote blocker={data.blocker} />}
-    {sendError && <p role="alert" className="error-text">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</p>}
+    {sendError && <Notice tone="error">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</Notice>}
     {!loadError && <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>}
-    {data && canSend && !data.blocker && <div className="grid gap-4">
+    {data && canSend && !data.blocker && <div className="grid gap-4 [&>*]:!my-0">
       <div className="select-caption-stack">
         <label htmlFor={selectId}>E-Mail-Empfänger</label>
         <Select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
@@ -147,8 +149,8 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
       </button>
     </div>}
     <h3>Versandhistorie</h3>
-    <ListState loading={loading} error={loadError && `Versandhistorie konnte nicht geladen werden: ${loadError}`}
-      retry={() => void reload()} empty={data && !data.attempts.length ? "Noch keine Versandversuche." : null} />
+    <ListState flush loading={loading} error={loadError && `Versandhistorie konnte nicht geladen werden: ${loadError}`}
+      retry={() => void reload()} empty={data && !data.attempts.length ? "Keine Versandversuche vorhanden." : null} />
     {!!data?.attempts.length && <DataTable wide>
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>

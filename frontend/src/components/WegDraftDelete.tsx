@@ -1,4 +1,5 @@
 import { useConfirm } from "./ui/useConfirm";
+import { Notice } from "./ui/notice";
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client';
@@ -25,12 +26,13 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
   const [refused, setRefused] = useState(false);
   // The result of deleting a correction draft arrives with the navigation to the statement it corrected and is not kept in the history entry.
   const [notice] = useState<string | null>(() => run.status === 'draft' ? null : (location.state as { notice?: string } | null)?.notice ?? null);
+  const [noticeClosed, setNoticeClosed] = useState(false);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => {
     if (notice && location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [notice, location, navigate]);
-  if (run.status !== 'draft') return notice ? <p role="status">{notice}</p> : null;
+  if (run.status !== 'draft') return notice && !noticeClosed ? <Notice tone="success" sticky onClose={() => setNoticeClosed(true)}>{notice}</Notice> : null;
 
   async function remove() {
     if (!await confirm({
@@ -56,11 +58,11 @@ export function WegDraftDelete({ run, disabled = false }: { run: WegRun; disable
     }
   }
 
-  return <div className="card grid gap-4">
+  return <div className="card grid gap-4 [&>*]:!my-0">
     {run.delete_restriction ? <p>{run.delete_restriction.message}</p>
       : !refused && <button className="btn btn--danger" disabled={disabled || busy} onClick={remove}>
         {busy ? 'Wird gelöscht…' : 'Entwurf löschen'}
       </button>}
-    {error && <p role="alert">{error}</p>}
+    {error && <Notice tone="error">{error}</Notice>}
   </div>;
 }

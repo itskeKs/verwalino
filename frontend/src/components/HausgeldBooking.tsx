@@ -1,4 +1,5 @@
 import { ListState } from "./ui/list-state";
+import { Notice } from "./ui/notice";
 import { useConfirm } from "./ui/useConfirm";
 import { DataTable } from "./ui/table";
 import { DateField } from "./ui/date-field";
@@ -185,12 +186,12 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
   }
 
   return (
-    <div className="card grid gap-4">
+    <div className="card grid gap-4 [&>*]:!my-0">
       <button type="button" className="btn btn--primary" aria-expanded={open} aria-controls="hausgeld-booking" onClick={() => setOpen(value => !value)}>
         {open ? "Hausgeld-Buchung schließen" : "Hausgeld buchen"}
       </button>
       {open && (
-        <div id="hausgeld-booking" className="grid gap-4">
+        <div id="hausgeld-booking" className="grid gap-4 [&>*]:!my-0">
           <h2>Hausgeld buchen</h2>
           <p>
             Je Einheit und Monat des Plans {plan.plan_year}. Wählen Sie die Einheit und den Zahler und haken Sie die Monate an, die bezahlt wurden. Nach der Buchung sind die Zahlungen unveränderbar (GoBD); Korrekturen sind nur als Stornobuchung möglich.
@@ -273,7 +274,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                               {row.draft && <span>Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen</span>}
                               {unknown && !row.draft && <span className="text-sm text-muted-foreground">Eigentümer unbekannt</span>}
                               {!row.booked && !row.draft && !unknown && (
-                                <div className="grid gap-2 sm:grid-cols-2">
+                                <div className="grid gap-2 sm:grid-cols-2 [&>*]:!my-0">
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
                                     aria-invalid={invalidKeys.has(key) ? true : undefined} className="w-full min-w-0"
                                     onChange={e => update(key, { amount: e.target.value })} />
@@ -292,14 +293,14 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
               {invalidKeys.size > 0 && (
                 <p className="error-text">Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.</p>
               )}
-              {error && <p role="alert" className="error-text">{error}</p>}
+              {error && <Notice tone="error">{error}</Notice>}
               {result && (
-                <p role="status">
+                <Notice tone="success" sticky onClose={() => setResult(null)}>
                   {countLabel(result.count)} über {formatMoney(result.total)} gebucht.{" "}
-                  <Link className="link" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
-                </p>
+                  <Link className="link underline" to={`/zahlungen?bank_account_id=${result.bankAccountId}&payment_type=HAUSGELD_VORSCHUSS`}>Zahlungen ansehen</Link>
+                </Notice>
               )}
-              <div className="form-actions">
+              <div className="actions">
                 <button type="button" className="btn btn--primary" disabled={!canBook} onClick={handleBook}>
                   {busy ? "Buchen…" : "Ausgewählte Monate buchen"}
                 </button>

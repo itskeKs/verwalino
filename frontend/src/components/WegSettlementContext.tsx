@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { canWriteWegStatement, type wegSettlementContext } from "../lib/wegSettlementContext";
 
 export function WegSettlementContext({ context, status }: { context: ReturnType<typeof wegSettlementContext>; status: string }) {
-  return <section className="card grid gap-4 settlement-context" aria-label="Abrechnungskontext">
+  return <section className="card grid gap-4 settlement-context [&>*]:!my-0" aria-label="Abrechnungskontext">
     <dl>
       <dt>WEG-Objekt</dt><dd>{context.property}</dd>
       <dt>Abrechnungszeitraum</dt><dd>{context.period}</dd>

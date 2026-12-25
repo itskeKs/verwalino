@@ -181,7 +181,7 @@ it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("names the owner without a postal
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [attempt], blocker: missingAddress })));
   render(inRouter(role));
   const note = await screen.findByRole("note");
-  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von:");
   expect(within(note).getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/p9");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText(/konnte nicht geladen werden|HTTP 422/)).toBeNull();
@@ -199,7 +199,8 @@ it("names every owner without a postal address and links each person", async () 
   vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [], blocker: { code: "owner_address_missing", owners } })));
   render(inRouter());
   const note = await screen.findByRole("note");
-  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg, Karl Weiß, Person ohne Namen");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von:");
+  expect(within(note).getAllByRole("link").map(link => link.textContent)).toEqual(["Anna Berg", "Karl Weiß", "Person ohne Namen"]);
   expect(within(note).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/personen/p9", "/personen/p8", "/personen/p7"]);
 });
 
@@ -211,7 +212,7 @@ it("says that no owner is entered at the meeting date and links the units of the
   expect(within(note).getByRole("link", { name: "Einheiten" })).toHaveAttribute("href", "/objekte/prop1");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByLabelText("E-Mail-Empfänger")).toBeNull();
-  expect(screen.getByText("Noch keine Versandversuche.")).toBeVisible();
+  expect(screen.getByText("Keine Versandversuche vorhanden.")).toBeVisible();
 });
 
 it("offers the recipients again once the history has no open precondition", async () => {

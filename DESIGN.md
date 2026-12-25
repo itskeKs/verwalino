@@ -2161,6 +2161,12 @@ stacks its labels and values. The wide individual statement stacks below 1024 px
 Plan, meeting and asset report overviews use row headings. The owner balance wraps
 its labels above amounts at phone width. The complete snapshot SHA-256 wraps too.
 
+The reserve ledger takes the labels of its cells from the table header: a hand-written
+`data-label` on a cell whose last line is a link lets the link's 44 px target (its
+`::after`) overflow the stacked cell, which the `bounds` check refuses.
+The previous-year proposal's footnote states its rounding in German („kaufmännisch auf
+Cent gerundet“), never as the code `HALF_UP`.
+
 The plan editor shows the category name, including „historische Kategorie“ where
 applicable, and the German distribution key, for example „Miteigentumsanteile“.
 The category ID and code stay out of the caption. Hausgeld choices use written
@@ -2169,8 +2175,14 @@ server's case-insensitive order without German collation.
 
 Forms follow the shared rhythm. Captions sit 6 px above controls, related controls
 8 px apart, fields 16 px apart and sections 24 px apart. The container owns each
-gap, including in the coverage review and mail history. Meeting status and the
-§ 24 Abs. 7 WEG explanation use `Notice`. The app asks before booking Hausgeld,
+gap, including in the coverage review and mail history. Meeting status, the
+§ 24 Abs. 7 WEG explanation and every error line use `Notice`. A save confirmation
+(„Sonderumlage gespeichert.“, „Prüfung gespeichert. …“, „12 Zahlungen über 480,00 € gebucht.“,
+„Der Korrekturentwurf wurde gelöscht.“) is a `Notice` with `sticky` and „Schließen“; a link
+in its sentence is `link underline`, and the owners without a postal address in the
+invitation notice are a list of links, 8 px apart. No raw identifier reaches the screen:
+a unit or owner without a readable name shows „Einheit (Bezeichnung nicht verfügbar)“
+or „—“. The app asks before booking Hausgeld,
 finalizing a plan, statement or report, creating a correction plan, marking a meeting
 as held or deleting a draft, meeting, TOP or resolution. For irreversible actions
 „Abbrechen“ is the primary button and comes first. The previous-year proposal
@@ -2178,9 +2190,16 @@ uses the shared dialog with „Plan aus Vorjahr anlegen“ first. Each of these 
 states its consequence in a sentence; none renders an empty description.
 
 Every container owns the gaps between its children on the 6 / 8 / 16 / 24 px scale; no
-child adds a margin. A page title with its action sits in a plain `flex flex-wrap`
-row with a 16 px gap, because `.actions` is for button rows. The owner balance is a
-16 px grid. A card without rows renders no empty table. At 360 px the plan editor's
+child adds a margin. A page title with its actions sits in the shared header row
+(`headerRow`, "Form rhythm"): the lists with „+ Neu …“, the finalised plan, statement and
+report with „PDF herunterladen“ (the plan also with „Korrektur erstellen“). The owner
+balance is a 16 px grid whose rows keep 8 px between them. A card without rows renders
+no empty table: the hint of an empty list („Keine Wirtschaftspläne vorhanden.“, „Keine
+WEG-Abrechnungen vorhanden.“, „Keine Vermögensberichte vorhanden.“, „Keine Versammlungen
+vorhanden.“, „Keine Sonderumlagen vorhanden.“, „Keine Einträge in der Beschluss-Sammlung
+vorhanden.“, „Keine Tagesordnungspunkte vorhanden.“, „Keine Versandversuche vorhanden.“)
+sits in the same `card` shell as the table would, as flush `ListState`, and the
+statement that is not yet calculated names its next step the same way. At 360 px the plan editor's
 category, amount and „×“ share one width, and so do an asset report item's label,
 amount and „×“. A TOP number and its title are one inline heading that wraps inside
 the card. The Abrechnungsspitze amount is red when the owner owes it and green when
@@ -2245,7 +2264,7 @@ Each owner-advance row shows `Einheit {number} – {location}` below the owner's
 name (location omitted when empty). The existing unit reference is resolved against
 the property's current units in calculated and finalized views; these are current
 labels, not snapshot labels. Missing current numbers or lookup data show
-`Einheit (Bezeichnung nicht verfügbar; ID: …)` with the stored unit ID. A missing
+`Einheit (Bezeichnung nicht verfügbar)`, never the stored unit ID. A missing
 unit reference shows `Einheit nicht zugeordnet`. A failed unit lookup leaves the
 stored plan and amounts visible with the same unavailable-label fallback.
 
@@ -4464,13 +4483,12 @@ keeps the label “Abrechnungskreis” (read scope); the one in the creation for
 `label` for this, every other page keeps “Abrechnungskreis”. “Bitte WEG-Objekt und Abrechnungskreis
 wählen.” below the form is the hint of the filter.
 
-“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then shows
-“Bitte den Abrechnungskreis der Sonderumlage wählen.” as a `role="alert"` paragraph (`error-text`)
+“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then “Bitte den Abrechnungskreis der Sonderumlage wählen.” as an error `Notice`
 directly under that select, sends no request and keeps the inputs. The alert goes away when an
 Abrechnungskreis is chosen or the property changes.
 
-A save that the server confirms shows “Sonderumlage gespeichert.” (`role="status"`, below the
-button), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+A save that the server confirms shows “Sonderumlage gespeichert.” (a success `Notice` with `sticky` and
+„Schließen“ at the top of the page), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
 refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
 changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
 
@@ -5329,8 +5347,8 @@ Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewä
 disabled until an account, a payer and at least one valid month are chosen and shows the count and the
 total next to it. The app dialog names count, total, unit and payer (“12 Zahlungen über
 zusammen 480,00 € für Einheit 2, gezahlt von Carla Brandt, buchen? Nach der Buchung sind die Zahlungen unveränderbar
-(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows the status line
-“12 Zahlungen über 480,00 € gebucht.” with the link “Zahlungen ansehen” (payment list filtered by
+(GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows a sticky `Notice` with „Schließen“,
+“12 Zahlungen über 480,00 € gebucht.” and the underlined link “Zahlungen ansehen” (payment list filtered by
 account and type) and reloads the offer, so the months read “gebucht”. A refusal of the server shows
 its German message as an alert (a payer who does not owe the month: “Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026
 nicht.”); after a conflict (409, for example a month booked meanwhile) the offer

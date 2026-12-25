@@ -10,7 +10,7 @@ export function WegCostPayments({ costs, accounts, choices, onChange }: {
   onChange: (costId: string, choice: CostPaymentChoice) => void;
 }) {
   const empty: CostPaymentChoice = { state: "", date: "", account: "" };
-  return <section className="card grid gap-4" aria-label="Zahlung der Kosten klären">
+  return <section className="card grid gap-4 [&>*]:!my-0" aria-label="Zahlung der Kosten klären">
     <h2>Zahlung der Kosten klären</h2>
     <p>Kosten werden in dem Jahr umgelegt, in dem sie bezahlt wurden. Für diese Positionen liegt kein zugeordneter Bankumsatz vor.
       Ordnen Sie den Umsatz unter „Bankkonten“ der Position zu, oder erklären Sie hier die Zahlung. Die Erklärung gilt für den
