@@ -158,8 +158,10 @@ AUDIT = r"""names => {
     amounts() {
       // An amount stays on one line, and a table cell that holds nothing but amounts sits at the right of its column
       // (`.numeric`), with its heading. A table without a heading row is a list of facts: its values stand at the start.
+      // An amount with a direction reads as the word and the unsigned amount („Guthaben 144,60 €“), never with a minus (#1401).
       const token = /-?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/gu;
-      for (const cell of all('td, th')) {
+      const owedWords = /Guthaben|Nachzahlung|Rückstand/u, directionWords = /Guthaben|Nachzahlung|Rückstand|Zahlung/gu;
+      for (const cell of all('td, th, dd')) {
         const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) for (const match of node.data.matchAll(token)) {
@@ -168,9 +170,12 @@ AUDIT = r"""names => {
           const lines = [...range.getClientRects()].filter(r => r.width);
           if (lines.some(r => r.top > lines[0].top + 1)) fail(cell, 'amount split', match[0]);
         }
+        const row = cell.closest('tr, dl > div') ?? cell;
+        if (/[-−]\d{1,3}(?:\.\d{3})*,\d{2}\s*€/u.test(cell.textContent) && owedWords.test(row.textContent))
+          fail(cell, 'signed amount with a direction word', row.textContent.trim().slice(0, 60));
         const table = cell.closest('table');
         if (!cell.matches('td') || style(cell).display !== 'table-cell' || !table?.tHead) continue;
-        const rest = cell.textContent.replace(token, '');
+        const rest = cell.textContent.replace(token, '').replace(directionWords, '');
         if (rest === cell.textContent || rest.replace(/[\s()\d]/gu, '')) continue;
         const align = style(cell).textAlign;
         if (!/^(right|end)$/.test(align)) fail(cell, 'amount alignment', align);

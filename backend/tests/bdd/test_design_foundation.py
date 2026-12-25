@@ -73,6 +73,9 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("amounts", '<main><table style="width:60px;table-layout:fixed"><tr><td style="overflow-wrap:anywhere">1.234,56 €</td></tr></table></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th>Anteil</th></tr></thead><tbody><tr><td>Müller</td><td>1.234,56 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:left">Anteil</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right">1.234,56 €</td></tr></tbody></table></main>'),
+    # An amount with a direction is the word and the unsigned amount; a minus beside the word, or a direction cell at the start, fails.
+    ("amounts", '<main><dl><div><dt>Zahlbetrag des Eigentümers (Guthaben)</dt><dd>-200,00 €</dd></div></dl></main>'),
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th>Σ Abrechnungsspitze</th></tr></thead><tbody><tr><td>Müller</td><td>Guthaben 144,60 €</td></tr></tbody></table></main>'),
     # A stacked cell of a choice shows no caption: the checkbox names itself.
     ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
 ])
@@ -146,6 +149,9 @@ async def accepts_rhythm(page, markup):
     # A column of amounts: one line each, right-aligned with its heading; a table of facts keeps its values at the start.
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:right">Anteil</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right;white-space:nowrap">1.234,56 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table style="width:400px"><tbody><tr><th scope="row">Betrag</th><td>1.234,56 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><dl><div><dt>Zahlbetrag des Eigentümers</dt><dd>Guthaben 200,00 €</dd></div></dl></main>'),
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:right">Σ Abrechnungsspitze</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right;white-space:nowrap">Nachzahlung 2.730,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><dl><div><dt>Rücklagenkonto</dt><dd>-250,00 €</dd></div></dl></main>'),
     ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
     ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
 ])

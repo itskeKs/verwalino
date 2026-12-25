@@ -31,12 +31,13 @@ Feature: WEG plans, levies, statements, reports and meetings
   Scenario Outline: Review the advance table of a finalized plan whose units have long numbers
     Given an administrator of "Verwaltung Alpha" is signed in
     And a WEG whose annual statement for 2025 is finalized
-    And the units of the WEG carry numbers of 50 characters without a space
+    And the units of the WEG carry numbers of 50 wide characters without a space
     When the foundation is opened at <width> pixels
     Then the finalized plan of the WEG passes the design checks "frame font colour radius loaded height stretch cardbuttons amounts amountfields fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
 
     Examples:
       | width |
       | 900   |
+      | 960   |
       | 1024  |
       | 360   |

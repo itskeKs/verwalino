@@ -39,9 +39,10 @@ def design_records(world, seed_data):
     recipient_asset_report(world, seed_data)
 
 
-def unbroken(stem, length=76):
-    """A value of `length` characters without a space or a hyphen: the browser has no place to break it."""
-    return (stem + "x" * length)[:length]
+def unbroken(stem, length=76, letter="x"):
+    """A value of `length` characters without a space or a hyphen: the browser has no place to break it. A wide `letter`
+    ("W") makes it as wide as a value of its length can be."""
+    return (stem + letter * length)[:length]
 
 
 @given("the WEG records carry names, places and notes of 76 characters without a space")
@@ -92,7 +93,7 @@ def long_values(world):
             cursor.execute("UPDATE person SET last_name=%s WHERE id=%s", (unbroken(f"Eigentuemer{index + 2}"), str(person)))
 
 
-def long_unit_numbers(world):
+def long_unit_numbers(world, letter="x"):
     """The units of the SQL-seeded WEG carry numbers of 50 characters without a space, the longest the API accepts."""
     import psycopg2
     from tests.conftest import MIGRATOR_SYNC_URL
@@ -100,12 +101,12 @@ def long_unit_numbers(world):
     weg = world.data["weg"]
     with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
         for index, unit in enumerate((weg["u1"], weg["u2"])):
-            cursor.execute("UPDATE unit SET number=%s WHERE id=%s", (unbroken(f"W{index + 1}", 50), str(unit)))
+            cursor.execute("UPDATE unit SET number=%s WHERE id=%s", (unbroken(f"W{index + 1}", 50, letter), str(unit)))
 
 
-@given("the units of the WEG carry numbers of 50 characters without a space")
-def long_unit_numbers_only(world):
-    long_unit_numbers(world)
+@given("the units of the WEG carry numbers of 50 wide characters without a space")
+def long_wide_unit_numbers(world):
+    long_unit_numbers(world, "W")
 
 
 @given("an invitation to the meeting of the levy was sent by e-mail to its first owner")
@@ -231,7 +232,7 @@ async def finalized_plan(browser_world, names):
     weg = browser_world.world.data["weg"]
     await browser_world.visit(f"/wirtschaftsplaene/{weg['plan']}")
     await expect(page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer")).to_be_visible()
-    await expect(page.get_by_text(unbroken("W1", 50)).first).to_be_visible()
+    await expect(page.get_by_text(unbroken("W1", 50, "W")).first).to_be_visible()
     await page.wait_for_load_state("networkidle")
     failures = await audit(page, names)
     assert not failures, "\n".join(failures)
