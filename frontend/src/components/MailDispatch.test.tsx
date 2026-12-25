@@ -31,7 +31,26 @@ it("stacks the recipient label and field above the dispatch action", async () =>
   expect(row).toHaveClass("select-caption-stack");
   expect(field.labels?.[0].parentElement).toBe(row);
   expect(row?.parentElement).toHaveClass("grid", "gap-4");
-  expect(send().parentElement).toBe(row?.parentElement);
+  expect(send().parentElement).toHaveClass("actions");
+  expect(send().parentElement?.parentElement).toBe(row?.parentElement);
+});
+
+it("puts both actions in action groups, so that they fill the row of a phone like the buttons of every other card", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [] })));
+  render(view());
+  await screen.findByRole("combobox", { name: "E-Mail-Empfänger" });
+  for (const name of ["Versandhistorie neu laden", "E-Mail-Versand bestätigen"])
+    expect(screen.getByRole("button", { name }).parentElement).toHaveClass("actions");
+});
+
+it.each([
+  ["Der Mailserver ist nicht erreichbar", "HTTP 502: Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar.", "HTTP 502: Der Mailserver ist nicht erreichbar."],
+  ["Der Mailserver ist nicht erreichbar!", "HTTP 502: Der Mailserver ist nicht erreichbar!"],
+])("ends the text of the server with a full stop before the advice: %s", async (detail, shown) => {
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options?: RequestInit) => options?.method === "POST" ? json({ detail }, 502) : json({ recipients, attempts: [] })));
+  render(view()); await screen.findByLabelText("E-Mail-Empfänger"); select(); fireEvent.click(send()); await confirmInApp("E-Mail versenden");
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Versandversuch: ${shown} Vor einem erneuten Versuch die Historie prüfen.`);
 });
 
 it.each(["OWNER_ADMIN", "CLERK"])("requires explicit selection and email, confirms local dispatch for %s", async role => {

@@ -80,6 +80,16 @@ it.each(["2027.5", "1", "9999", ""])("blocks noninteger/out of range year %s", a
   render(app()); await select(); fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value } });
   expect(screen.getByRole("button", { name: "Vorjahres-Ist prüfen" })).toBeDisabled();
 });
+it("names the rule of the Zieljahr only once a year was typed that breaks it", async () => {
+  render(app()); await open();
+  const rule = "Bitte geben Sie das Zieljahr als ganze Zahl von 2 bis 9998 an.";
+  expect(screen.queryByText(rule)).not.toBeInTheDocument();
+  expect(screen.getByText(/Der neue Plan beginnt im Zieljahr/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "9999" } });
+  expect(screen.getByText(rule)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "" } });
+  expect(screen.queryByText(rule)).not.toBeInTheDocument();
+});
 it.each(["year", "property", "read", "prepare", "validity", "props"])("invalidates proposal on %s changes", async change => {
   const view = render(app()); await preview();
   if (change === "year") fireEvent.change(screen.getByLabelText("Zieljahr"), { target: { value: "2028" } });

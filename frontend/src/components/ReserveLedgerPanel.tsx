@@ -5,7 +5,7 @@ import { DataTable } from "./ui/table";
 import { Select } from "./ui/select";
 import { ReserveEvidenceFields } from './ReserveEvidenceFields';
 import { reserveCostOptions, reserveResolutionOptions } from '../lib/reserveEvidence';
-import { useEffect, useId, useState, type FocusEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FocusEvent } from 'react';
 import { addReserveOverride, deleteReserveContribution, reduceReserveContribution, getReserveLedger, listCostEntries, listPayments, listRegisterEntries } from '../api/endpoints';
 import type { CostEntry, Payment, RegisterEntry, ReserveComponent, ReserveLedger, ReserveOverride } from '../api/types';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
@@ -15,6 +15,14 @@ import { amountInputValue, amountReader, parseGermanAmount } from '../lib/german
 // Leave space for the outline when a focused field is partly outside the scrolling fieldset.
 function revealFocusedField(event: FocusEvent<HTMLFieldSetElement>) {
   event.target.scrollIntoView?.({ block: 'nearest' });
+}
+
+// The refusal of a dialog stands at the end of its scrolling form: it scrolls itself into view when it appears and when the same
+// refusal comes again (`attempt` counts the submissions), so „Speichern“ never seems to do nothing.
+function DialogError({ message, attempt }: { message: string; attempt: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest' }); }, [message, attempt]);
+  return <div ref={box}><Notice tone="error">{message}</Notice></div>;
 }
 
 const reasonPrivacyHint = 'Bitte keine personenbezogenen Daten eintragen.';
@@ -48,6 +56,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [reduction, setReduction] = useState<ReserveLedger['entries'][number] | null>(null);
   const [reducedTo, setReducedTo] = useState('');
   const [reductionReason, setReductionReason] = useState('');
@@ -87,7 +96,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }, [open, component, propertyId]);
 
   async function save(event: React.FormEvent) {
-    event.preventDefault(); setFormError('');
+    event.preventDefault(); setFormError(''); setAttempt(count => count + 1);
     const amounts = amountReader();
     const normalized = component === 'FUNDING' ? '0.00' : amounts.required(component === 'OPENING' ? 'Korrigierter Anfangsbestand (gesamt)' : 'Betrag', amount);
     if (amounts.refusal) { setFormError(amounts.refusal.message); return; }
@@ -118,7 +127,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }
 
   async function reduce(remove: boolean) {
-    setReductionError('');
+    setReductionError(''); setAttempt(count => count + 1);
     if (!reductionReason.trim()) {
       setReductionError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
     }
@@ -136,7 +145,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   }
 
   async function takeBackCorrection() {
-    setTakeBackError('');
+    setTakeBackError(''); setAttempt(count => count + 1);
     if (!takeBackReason.trim()) {
       setTakeBackError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
     }
@@ -213,7 +222,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={reductionReasonHintId} value={reductionReason} onChange={event => setReductionReason(event.target.value)} /></label>
               <p id={reductionReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
-            {reductionError && <Notice tone="error">{reductionError}</Notice>}
+            {reductionError && <DialogError message={reductionError} attempt={attempt} />}
           </fieldset>
           <div className="actions">
             <button className="btn btn--primary" disabled={saving || disabled} type="submit">Korrektur speichern</button>
@@ -235,7 +244,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
               <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
               <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
             </div>
-            {takeBackError && <Notice tone="error">{takeBackError}</Notice>}
+            {takeBackError && <DialogError message={takeBackError} attempt={attempt} />}
           </fieldset>
           <div className="actions">
             <button className="btn btn--primary" disabled={saving || disabled} type="submit">Zurücknehmen</button>
@@ -278,7 +287,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <label>Begründung *<textarea required maxLength={2000} aria-describedby={reasonHintId} value={reason} onChange={e => setReason(e.target.value)} /></label>
           <p id={reasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
         </div>
-        {formError && <Notice tone="error">{formError}</Notice>}
+        {formError && <DialogError message={formError} attempt={attempt} />}
       </fieldset>
         <div className="actions"><button className="btn btn--primary" disabled={saving || disabled || (component === 'FUNDING' && !sources)} type="submit">{saving ? 'Speichern…' : 'Speichern'}</button>
           <button className="btn" disabled={saving} type="button" onClick={() => setOpen(false)}>Abbrechen</button></div>

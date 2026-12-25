@@ -1,7 +1,7 @@
 import { dateValue } from "../test/date";
 import { chooseOption, nativeSelect } from "../test/select";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { EconomicPlan, Property, WegRun } from "../api/types";
@@ -45,6 +45,22 @@ it.each(["WEG-Objekt *", "Wirtschaftsplan (Soll) *"])("explicitly labels %s with
     expect(nativeSelect(select)).toHaveTextContent("WEG Haus (WEG)");
     expect(nativeSelect(select)).toHaveValue(property.id);
   }
+});
+
+it("keeps the hint above the fields of the creation form and shows no context before a WEG-Objekt is chosen", async () => {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/properties") return [{ id: "p", name: "Haus Aue", management_type: "WEG" }] as never;
+    return [] as never;
+  });
+  render(<MemoryRouter><WegSettlementsPage /></MemoryRouter>);
+  await screen.findByText("Keine WEG-Abrechnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue WEG-Abrechnung" }));
+  // The hint is no cell of the two-column grid: it would take the first one and push every field one cell on.
+  expect(screen.getByText("Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.")).toHaveClass("form-full-width");
+  // Nothing is chosen: a card of „—“ would only repeat that.
+  expect(screen.queryByRole("region", { name: "Abrechnungskontext" })).not.toBeInTheDocument();
+  chooseOption(screen.getByLabelText("WEG-Objekt *"), "p");
+  expect(within(screen.getByRole("region", { name: "Abrechnungskontext" })).getByText("Haus Aue")).toBeVisible();
 });
 
 it("adopts the selected plan's April period", async () => {

@@ -22,6 +22,11 @@ const labels: Record<MailAttempt["status"], string> = {
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? `HTTP ${error.status}: ${error.message}` : String(error);
 }
+/** The text of the server stands in front of a sentence of our own and ends with a full stop, unless it has its own mark. */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?…]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+}
 function BlockerNote({ blocker }: { blocker: MailBlocker }) {
   if (blocker.code === "no_owner_at_meeting_date") {
     return <Notice tone="warning">Zum Versammlungstermin ist noch kein Eigentümer eingetragen. Eigentümer werden bei den <Link to={`/objekte/${blocker.property_id}`} className="link">Einheiten</Link> eingetragen.</Notice>;
@@ -131,8 +136,8 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     <p>Versandversuche werden lokal protokolliert. SMTP-Annahme ist kein Zustellnachweis. Zugang und Fristen sind gesondert zu prüfen.</p>
     {data && (loading || loadError) && <p>Die angezeigte Versandhistorie ist möglicherweise veraltet. Versand ist bis zur Aktualisierung gesperrt.</p>}
     {data?.blocker && <BlockerNote blocker={data.blocker} />}
-    {sendError && <Notice tone="error">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</Notice>}
-    {!loadError && <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>}
+    {sendError && <Notice tone="error">Versandversuch: {sentence(sendError)} Vor einem erneuten Versuch die Historie prüfen.</Notice>}
+    {!loadError && <div className="actions"><button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button></div>}
     {data && canSend && !data.blocker && <div className="grid gap-4 [&>*]:!my-0">
       <div className="select-caption-stack">
         <label htmlFor={selectId}>E-Mail-Empfänger</label>
@@ -144,9 +149,11 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
       {recipient && <p className="w-full">E-Mail: {recipient.email || "Keine E-Mail-Adresse hinterlegt – Versand nicht möglich."}</p>}
       {!data.recipients.length && <p className="w-full">Keine Empfänger für dieses Dokument vorhanden.</p>}
       {blocked && <p className="w-full">Ausgang unklar – vor erneutem Versand prüfen</p>}
-      <button type="button" className="btn btn--primary" disabled={!!disabled} onClick={() => void send()}>
-        {sending ? "Versand läuft…" : pending ? "Denselben Versandversuch wiederholen" : "E-Mail-Versand bestätigen"}
-      </button>
+      <div className="actions">
+        <button type="button" className="btn btn--primary" disabled={!!disabled} onClick={() => void send()}>
+          {sending ? "Versand läuft…" : pending ? "Denselben Versandversuch wiederholen" : "E-Mail-Versand bestätigen"}
+        </button>
+      </div>
     </div>}
     <h3>Versandhistorie</h3>
     <ListState flush loading={loading} error={loadError && `Versandhistorie konnte nicht geladen werden: ${loadError}`}

@@ -551,7 +551,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               {item.ownerId !== "—" && <div className="min-w-0 break-words">{name}</div>}
               <div className="actions">
                 <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
-                  className="btn" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
+                  className="btn btn--data" aria-label={unit ? `${unit} · ${name}` : name} aria-pressed={key === selectionKey} onClick={() => choose(key)}>
                   {unit ?? (item.ownerId === "—" ? name : "Einzelabrechnung")}
                 </button>
               </div>

@@ -33,7 +33,7 @@ it('shows plain reserve labels and German amounts for every position in a finali
   expect(table).not.toHaveTextContent(/Erhaltungsruecklage|Zufuehrung|RESERVE_/);
   expect(within(table).getByText('Endbestand = Anfangsbestand + Zuführungen - Entnahmen', { exact: true })).toBeInTheDocument();
   expect(within(table).getByText('Summe der Zuführungen im Zeitraum · Nachweis geprüft', { exact: true })).toBeInTheDocument();
-  const bank = within(table).getByRole('row', { name: /Bankkonto.*— Bankkonto Giro \(LAUFEND\)/ });
+  const bank = within(table).getByRole('row', { name: /Bankkonto\s*— Giro \(Laufendes Konto\)/ });
   expect(bank).toHaveTextContent('Stichtagssaldo (Verwalter-Angabe, kein Buchungssaldo)');
   expect(within(bank).getAllByRole('cell')[1]).toHaveTextContent('4.234,56 €');
   for (const [label, amount] of [[/Forderung.*— Hausgeld Müller/, '100,00 €'], [/Verbindlichkeit.*— Rechnung Dachreparatur/, '250,00 €'], [/Begründete Rücklagenkorrekturen/, '-50,00 €']] as const) {
@@ -42,6 +42,29 @@ it('shows plain reserve labels and German amounts for every position in a finali
   expect(within(table).getAllByRole('row').slice(2).map(row => within(row).getAllByRole('cell')[1].textContent?.replace(/\s/g, ' '))).toEqual([
     '3.000,00 €', '1.234,56 €', '0,00 €', '4.184,56 €', '4.234,56 €', '100,00 €', '250,00 €', '-50,00 €',
   ]);
+});
+
+it('names a stored bank line by the account and its kind in German, without the code and the doubled word', async () => {
+  const lines = [
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Girokonto Lindenallee (LAUFEND)', amount: '1.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Rücklagenkonto (RUECKLAGE)', amount: '2.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Mietkaution (KAUTION)', amount: '3.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto Sparkonto (SPAREN)', amount: '4.00' },
+    { line_type: 'BANK_BALANCE', label: 'Bankkonto', amount: '5.00' },
+  ].map((line, index) => ({ ...line, id: String(index) }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
+    url === '/api/properties' || url.includes('/bank-accounts') ? []
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
+    : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines })));
+  render(<ConfirmProvider><MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter></ConfirmProvider>);
+  const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
+  const rows = within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0].textContent);
+  expect(rows).toEqual([
+    'Bankkonto — Girokonto Lindenallee (Laufendes Konto)', 'Bankkonto — Rücklagenkonto (Rücklage)', 'Bankkonto — Mietkaution (Kaution)',
+    // A kind that this version does not know keeps its stored code; it is not guessed.
+    'Bankkonto — Sparkonto (SPAREN)', 'Bankkonto',
+  ]);
+  expect(table).not.toHaveTextContent(/LAUFEND|RUECKLAGE|KAUTION/);
 });
 
 it.each([

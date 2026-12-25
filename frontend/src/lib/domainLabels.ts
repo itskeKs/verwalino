@@ -1,4 +1,4 @@
-import type { ManagementType, UsageType, KnowledgeStatus, DeclarationCandidate } from "../api/types";
+import type { BankAccountType, ManagementType, UsageType, KnowledgeStatus, DeclarationCandidate } from "../api/types";
 import { APPORTIONABILITY_LABELS, DISTRIBUTION_KEY_LABELS, fromDbDistributionKey, fromDbApportionability } from "./costVocabulary";
 
 export function apportionabilityLabel(value: string) {
@@ -10,6 +10,9 @@ export const managementLabels: Record<ManagementType, string> = {
 };
 export const usageLabels: Record<UsageType, string> = {
   WOHNUNG: "Wohnung", GEWERBE: "Gewerbe", STELLPLATZ: "Stellplatz", SONSTIGE: "Sonstige",
+};
+export const bankAccountTypeLabels: Record<BankAccountType, string> = {
+  LAUFEND: "Laufendes Konto", RUECKLAGE: "Rücklage", KAUTION: "Kaution",
 };
 export const documentLabels: Record<string, string> = { active: "Aktiv", superseded: "Ersetzt" };
 export const originLabels: Record<string, string> = { MANUAL: "Manuell", DERIVED: "Aus Zahlungen ermittelt" };

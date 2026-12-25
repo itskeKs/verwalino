@@ -137,6 +137,10 @@ and hyphens. Keep each word intact even inside free text that allows emergency
 wrapping. An unlayered rule sets `overflow-wrap: normal`, `word-break: normal` and
 `hyphens: manual` with `!important` directly on these targets so inherited wrapping and
 ordinary component rules cannot split a word. Stack the group or let its cell grow to fit a long word.
+A button that carries a record's own text (`btn btn--data`, the unit buttons of the WEG statement review) is the one
+exception: it also breaks a token that fits on no line (`overflow-wrap: anywhere !important`, which wins over the rule
+above by specificity), so that the label wraps, the button grows and nothing leaves the button or the screen at 360 px.
+The `words` check accepts a split there only when the token in one piece is wider than the line the button can offer.
 
 Group adjacent actions explicitly in `.actions` or the existing form, property, dialog,
 bank review or select caption groups. The group owns alignment and spacing. Below 900 px,
@@ -2230,6 +2234,21 @@ Anfangsbestand: …“ of the settlement and the asset report names a balance th
 „Wird geladen …“ and goes on without a second full stop. The detail pages of the group (plan, WEG statement, asset
 report) show a failed read with „Erneut laden“.
 
+Words the pages take from stored or wire values: a stored bank line of an asset report („Bankkonto Girokonto (LAUFEND)“,
+written by the engine) shows as „Bankkonto — Girokonto (Laufendes Konto)“ with the kind from `bankAccountTypeLabels`
+(`lib/domainLabels.ts`, also the badge of „Bankkonten“), never the code and never „Bankkonto“ twice; a stored line stays
+as it is and an unknown code stays as stored. The allocations of a special levy name every unit „Einheit {Nummer}“, as
+the statement review does, not „Wohnung“. The text of the server in the refusal of the mail dispatch ends with a full stop
+before „Vor einem erneuten Versuch die Historie prüfen.“, and the two actions of the dispatch card sit in `.actions`, so
+that they fill the row of a phone like the buttons of the other cards. The rule of the „Zieljahr“ of the previous-year
+proposal appears only after a year was typed that breaks it. The hint of the creation form of a WEG statement spans the
+row of its two-column grid, so that „WEG-Objekt“ and „Wirtschaftsplan (Soll)“ share the first row. The refusal of a reserve
+correction dialog (`DialogError` in `ReserveLedgerPanel.tsx`: „Korrektur erfassen“, „Korrektur ändern / löschen“,
+„Korrektur zurücknehmen“) scrolls itself into view in the scrolling form each time „Speichern“ is pressed. The
+fourth scenario of the P5 feature carries a probe for each of these; the scenario of the wide unit numbers also opens a
+calculated correction of the statement (a finalized one keeps the unit numbers of the day it was frozen), so its unit buttons
+are measured at 900, 960, 1024 and 360 px.
+
 A choice label that stands among the text of a card (the confirmations and receipts of „Datengrundlage
 bestätigen“ and the confirmations of „Korrektur“) carries `choice-hang`: its 8 px of padding hang into the
 card's own, so its box starts at the text edge of the heading and paragraphs around it, as the box of a choice
@@ -3906,8 +3925,8 @@ WEG-Jahresabrechnungen uses the Heute shell and Source Sans 3. The list identifi
 „Zeitraum“, „Objekt“, „Σ Abrechnungsspitze“, „Status“ and „Aktion“. The sum
 covers the entire statement. Only opening „Details“ restores the selection. The
 „Abrechnungskontext“ names „WEG-Objekt“, „Abrechnungszeitraum“, „Einheit“,
-„Eigentümer“ and „Status“ before the review, including the creation form. Unknown
-values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
+„Eigentümer“ and „Status“ before the review; the creation form shows it once a „WEG-Objekt“
+is chosen, never as a card of „—“ before. Unknown values appear as „—“. The review status is „Entwurf“, „Finalisiert“ or
 „Beschlossen am TT.MM.JJJJ“ when a resolution is linked. The initial loading and
 failure states read „Lade…“ and „Nicht verfügbar“. A saved selection is scoped to
 user, organization, role and run, reread only after a successful access check and

@@ -29,6 +29,7 @@ import type { WegRun, AssetItemIn, AssetReportComputeRequest, Property, BankAcco
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { bankAccountTypeLabels } from "../lib/domainLabels";
 import type { AmountRefusal } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -52,6 +53,17 @@ const LINE_LABELS: Record<string, string> = {
   RECEIVABLE: "Forderung",
   PAYABLE: "Verbindlichkeit",
 };
+
+/**
+ * A stored bank line reads „Bankkonto {Bezeichnung} ({CODE})“ (engine/vermoegensbericht.py) and stays as stored. The page shows the
+ * account's name and its kind in German: the row already says „Bankkonto“ and the code is a wire value.
+ */
+function bankLineName(label: string) {
+  const match = /^Bankkonto\s+(.*?)\s*\(([A-Z_]+)\)$/.exec(label.trim());
+  if (!match) return label;
+  const kind = Object.hasOwn(bankAccountTypeLabels, match[2]) ? bankAccountTypeLabels[match[2] as keyof typeof bankAccountTypeLabels] : match[2];
+  return match[1] ? `${match[1]} (${kind})` : kind;
+}
 
 export function AssetReportDetailPage() {
   const confirm = useConfirm();
@@ -290,7 +302,7 @@ export function AssetReportDetailPage() {
                       <td>
                         {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]
-                          ? <span className="text-muted-foreground"> — {l.label}</span> : null}
+                          ? <span className="text-muted-foreground"> — {l.line_type === "BANK_BALANCE" ? bankLineName(l.label) : l.label}</span> : null}
                         {note ? <div className="text-sm text-muted-foreground italic">{note}</div> : null}
                       </td>
                       <td className="numeric">{formatMoney(centsFromDecimal(l.amount))}</td>

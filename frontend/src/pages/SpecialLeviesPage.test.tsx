@@ -20,7 +20,7 @@ beforeEach(() => {
   auth.role = "CLERK"; getRows = async () => [];
   vi.spyOn(api, "get").mockImplementation(async url => {
     if (url === "/api/properties") return [{ id: "p1", name: "Sonnenhof", management_type: "WEG" }, { id: "p2", name: "Parkhof", management_type: "WEG" }];
-    if (url.startsWith("/api/units")) return [1, 2, 3].map(n => ({ id: `u${n}`, property_id: "p1", number: String(n) }));
+    if (url.startsWith("/api/units")) return [1, 2, 3].map(n => ({ id: `u${n}`, property_id: "p1", number: String(n), usage_type: n === 3 ? "STELLPLATZ" : "WOHNUNG" }));
     if (url === "/api/owner-profiles") return [1, 2, 3].map(n => ({ id: `o${n}`, person_id: `person${n}` }));
     if (url.startsWith("/api/meetings?")) return [{ id: "meeting", property_id: "p1", meeting_date: "2026-05-15" }];
     if (url === "/api/meetings/meeting/agenda") return [{ id: "top", item_number: 3 }];
@@ -65,7 +65,9 @@ it("creates an exact decimal payload and displays only frozen server shares with
   expect(api.post).toHaveBeenCalledWith("/api/special-levies", { property_id: "p1", accounting_scope_id: "scope-p1", amount: "10000.00", due_date: "2026-06-15", resolution_id: "resolution" });
   expect(screen.getAllByText("3.000,00 €")).toHaveLength(2);
   expect(screen.getByText("4.000,00 €")).toBeVisible();
-  expect(screen.getByText("Wohnung 3")).toBeVisible();
+  // Every unit is „Einheit“ with its own number: a parking space is no „Wohnung“.
+  expect(screen.getByText("Einheit 3")).toBeVisible();
+  expect(screen.queryByText(/Wohnung/)).not.toBeInTheDocument();
   expect(screen.getAllByText("300")).toHaveLength(2);
   expect(screen.getByText("400")).toBeVisible();
 });

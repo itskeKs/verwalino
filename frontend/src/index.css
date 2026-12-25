@@ -254,6 +254,10 @@ kbd, pre, samp { font-size: inherit; }
   word-break: normal !important;
   hyphens: manual !important;
 }
+/* A button that carries a record's own text (a unit number, a name) can hold a token wider than the screen. Its label wraps at spaces
+   as usual; only a token that fits on no line breaks, so that nothing leaves the button or the screen. Every other button keeps
+   each word intact. The selector beats the zero-specificity rule above. */
+.btn.btn--data { overflow-wrap: anywhere !important; }
 
 h1 {
   font-size: 2.3rem;

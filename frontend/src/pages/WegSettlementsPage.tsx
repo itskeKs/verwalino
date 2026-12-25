@@ -98,12 +98,12 @@ function WegList({ session }: { session: LoginResponse | null }) {
       {showForm && (
         <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue WEG-Jahresabrechnung anlegen</h2>
-          <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />
+          {form.property_id && <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />}
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
             <p className="empty-hint empty-hint--flush">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
-            <p>Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
+            <p className="form-full-width">Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
             <label>
               WEG-Objekt *
               <Select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, property_id: e.target.value, economic_plan_id: "", period_start: "", period_end: "" })}>

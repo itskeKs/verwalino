@@ -212,7 +212,7 @@ export default function SpecialLeviesPage() {
   }
   function unitLabel(id: string): string {
     const unit = context?.units.find(item => item.id === id);
-    return unit ? `Wohnung ${unit.number}${unit.location ? ` · ${unit.location}` : ""}` : "Einheit nicht verfügbar";
+    return unit ? `Einheit ${unit.number}${unit.location ? ` · ${unit.location}` : ""}` : "Einheit nicht verfügbar";
   }
   return <div className="weg-page grid gap-6 [&>*]:!my-0">
     <h1>Sonderumlagen</h1>
