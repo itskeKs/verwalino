@@ -31,6 +31,13 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("words", '<main style="overflow-wrap:anywhere"><button style="width:28px;overflow-wrap:inherit">Details</button></main>'),
     ("words", '<span class="badge" style="display:block;width:24px;overflow-wrap:anywhere">Entwurf</span>'),
     ("words", '<table style="width:24px;table-layout:fixed"><th style="overflow-wrap:anywhere">Ergebnis</th></table>'),
+    # A number column of a data table: right-aligned under a right-aligned header, and one line.
+    ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td>850,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td style="text-align:right">850,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right">-1.234.567,89 €</td></tr></tbody></table></main>'),
+    # The line under a heading's title is a line of its own, at a step of the scale from the title.
+    ("headings", '<main><h2 style="font-size:20px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    ("headings", '<main><h2 style="font-size:20px;display:grid;gap:3px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("captions", '<label style="display:grid;gap:4px">Comment<textarea></textarea></label>'),
     ("captions", '<fieldset><label style="display:grid"><input type="checkbox">Interest</label></fieldset>'),
     ("bounds", '<main style="width:100px;overflow:auto"><div style="padding-left:120px"><button>Edit</button></div></main>'),
@@ -90,6 +97,21 @@ async def probe(page, name, markup):
         </div></main>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
     assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "markup"), [
+    # Data tables read their amounts in a number column; a key/value table has no header row and no column.
+    ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Betrag</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">-1.234.567,89 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><tbody><tr><th scope="row">Betrag</th><td>850,00 €</td></tr></tbody></table></main>'),
+    ("headings", '<main><h2 style="font-size:20px;display:grid;gap:8px;margin:0">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    ("headings", '<main><h1 style="font-size:24px">Zahlung <span class="badge" style="font-size:14px">Entwurf</span></h1></main>'),
+])
+def test_data_checks_accept_the_layout(browser_world, name, markup):
+    async def accepts():
+        await browser_world.page.set_content("<!doctype html><style>body {margin:0; font:16px 'Source Sans 3'} h1, h2 {margin:0}</style>" + markup)
+        assert (await browser_world.page.evaluate(AUDIT, [name]))["failures"] == []
+    browser_world.run(accepts())
 
 
 @pytest.mark.browser

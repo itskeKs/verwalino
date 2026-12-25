@@ -212,6 +212,46 @@ AUDIT = r"""names => {
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
       }
     },
+    amounts() {
+      // An amount in a data table (one under a header row) sits in a number column: right-aligned under a right-aligned
+      // header while the table is laid out in columns (stacked cells read from the start, like their labels), and the
+      // number never breaks away from „€“. A key/value table has no header row and no column.
+      const amount = /^[-\u2212\u2013]?\d{1,3}(?:\.\d{3})*,\d{2}\s*€$/;
+      for (const cell of all('table:has(> thead) td')) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          if (!amount.test(node.textContent.trim())) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const tops = [...range.getClientRects()].map(box => box.top);
+          if (Math.max(...tops) - Math.min(...tops) > 4) fail(cell, 'amount wraps', node.textContent.trim());
+          if (style(cell).display === 'block') break;
+          if (!['right', 'end'].includes(style(cell).textAlign)) fail(cell, 'amount alignment', style(cell).textAlign);
+          const head = cell.closest('table').tHead.rows[0]?.cells[cell.cellIndex];
+          if (head && !['right', 'end'].includes(style(head).textAlign)) fail(head, 'amount header alignment', style(head).textAlign);
+          break;
+        }
+      }
+    },
+    headings() {
+      // A line under the title of a heading (a property and unit, a contract date: smaller type in the heading) is a line of its
+      // own at a step of the scale from the title. Inline, it runs into the title's last word.
+      const scale = [6, 8, 16, 24];
+      for (const heading of all('h1,h2,h3,h4,h5,h6')) {
+        const parts = [...heading.children].filter(part => visible(part) && text(part) && !part.matches('.badge,.btn,a,svg') &&
+          parseFloat(style(part).fontSize) < parseFloat(style(heading).fontSize));
+        for (const part of parts) {
+          if (/^inline/.test(style(part).display)) { fail(part, 'inline sub-line', part.innerText.slice(0, 30)); continue; }
+          const title = document.createRange();
+          title.selectNodeContents(heading);
+          title.setEndBefore(part);
+          // The title's line box, not its glyphs: the half-leading of the line height belongs to the title (rounded to a pixel).
+          const glyphs = title.getBoundingClientRect(), line = parseFloat(style(heading).lineHeight) || parseFloat(style(heading).fontSize) * 1.2;
+          const gap = rect(part).top - (glyphs.bottom + (line - glyphs.height) / 2);
+          if (!scale.some(step => Math.abs(step - gap) < 1)) fail(part, 'gap to the title', gap);
+        }
+      }
+    },
     captions() {
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
         const label = field.parentElement, box = rect(field);
