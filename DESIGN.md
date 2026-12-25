@@ -985,7 +985,7 @@ Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
 Free text on the work pages (overview, statements, reports, deadlines, tasks, messages, letters) goes through `BreakableText`
-(`ui/BreakableText.tsx`, the rule of the table section above) wherever it is shown: the property, lease, tenant and unit of a statement,
+(`ui/BreakableText.tsx`, the rule of „Recurring composites“ below) wherever it is shown: the property, lease, tenant and unit of a statement,
 the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the statements of a correction group,
 the Anlage V label and note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a
 letter and the saved template, the title and subject of a message, the title, note and context of a task, and the property, title, unit,
