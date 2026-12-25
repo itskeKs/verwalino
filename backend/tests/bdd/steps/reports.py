@@ -6,7 +6,7 @@ import io
 from pytest_bdd import given, parsers, then, when
 from playwright.async_api import expect
 
-from tests.bdd.steps.browser_common import browser_step, button, field
+from tests.bdd.steps.browser_common import browser_step, button, field, value_cell
 from tests.bdd.steps.browser_setup import bank_account, create, rental
 from tests.bdd.steps.records import PROPERTY, record_of, create_person
 
@@ -280,11 +280,11 @@ async def readable_mapping(browser_world):
     for width in (1280, 360):
         await page.set_viewport_size({'width': width, 'height': 900})
         await expect(panel.get_by_role('heading', name='Anlage V', exact=True)).to_be_visible()
-        await expect(panel.get_by_role('table', name='Anlage V Einnahmen').get_by_role('cell', name='1.234,56 €', exact=True)).to_be_visible()
-        await expect(panel.get_by_role('table', name='Anlage V Werbungskosten').get_by_role('cell', name='100,03 €', exact=True)).to_be_visible()
+        await expect(value_cell(panel.get_by_role('table', name='Anlage V Einnahmen'), '1.234,56 €')).to_be_visible()
+        await expect(value_cell(panel.get_by_role('table', name='Anlage V Werbungskosten'), '100,03 €')).to_be_visible()
         await expect(panel.get_by_text('Keine nicht zugeordneten Beträge vorhanden.', exact=True)).to_be_visible()
         reconciliation = panel.get_by_role('table', name='Abgleich mit der Jahresübersicht')
-        assert await reconciliation.get_by_role('cell', name='0,00 €', exact=True).count() == 4
+        assert await value_cell(reconciliation, '0,00 €').count() == 4
         bounds = await panel.evaluate('(node) => ({left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right})')
         assert bounds['left'] >= 0 and bounds['right'] <= width
 

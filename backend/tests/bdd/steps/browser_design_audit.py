@@ -205,7 +205,8 @@ AUDIT = r"""names => {
       }
     },
     tablefit() {
-      for (const e of all('table')) {
+      // The day grid of an open calendar is a popup of its own that scrolls inside the viewport, no data table.
+      for (const e of all('table:not(.ui-date-calendar table)')) {
         if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
         for (let p=e.parentElement; p && !p.matches('.app-main, body'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
@@ -775,6 +776,7 @@ OTHER_CONTROLS = {
     "/berechtigungen/teamrechte": ["Betriebsstatus neu laden"],
     "/berechtigungen/teamrechte/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
     "/einstellungen": ["Zweiten Faktor einrichten"],
+    "/fristen": ["Erneut laden"],
     "/freigaben-vorbereiten": [
         "Zugriffsmodus erneut laden",
         "Bestand aktualisieren",
