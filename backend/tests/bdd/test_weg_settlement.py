@@ -509,6 +509,7 @@ async def assert_weg_review_layout(page, width):
         .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
+        .filter(el => !el.matches('thead, .sr-only'))
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
         .map(el => [el.tagName, el.className, el.clientWidth, el.scrollWidth])""")
     assert not overflow, overflow
@@ -527,7 +528,7 @@ async def assert_weg_review_layout(page, width):
         """), 'Missing vertical gap after ' + (await block.get_attribute('class') or await block.inner_text())
     # 44 px touch target: a checkbox or radio is measured on its label, the area a press toggles it from.
     for control in await page.locator('main :is(button, input, select, textarea, a):visible').all():
-        assert await control.evaluate(f'el => {pressed_box()}.height >= 43.9'), 'Control below 44 px'
+        assert await control.evaluate(f'el => {pressed_box()}.height >= 43.9'), 'Control below 44 px: ' + await control.evaluate('el => el.outerHTML.slice(0, 200)')
     for cell in await page.locator('main table td:visible').all():
         assert await cell.get_attribute('data-label') or await cell.get_attribute('data-header'), 'Missing mobile cell label'
         if width == 360:
@@ -1218,11 +1219,14 @@ def long_statement_browser(browser_world, world, weg_balance):
                 if not await table.locator('..').evaluate("el => el.scrollWidth <= el.clientWidth + 1"):
                     failures.append(f'{width}: statement overflows its container')
                 amount = value_cell(table, '6.400,00 €').last
-                if await amount.evaluate('''el => new Set(Array.from(el.firstChild.textContent, (_, i) => {
-                    const range = document.createRange();
-                    range.setStart(el.firstChild, i); range.setEnd(el.firstChild, i + 1);
-                    return range.getBoundingClientRect().top;
-                })).size > 1'''):
+                if await amount.evaluate('''el => {
+                    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+                    return new Set(Array.from(text.textContent, (_, i) => {
+                        const range = document.createRange();
+                        range.setStart(text, i); range.setEnd(text, i + 1);
+                        return range.getBoundingClientRect().top;
+                    })).size > 1;
+                }'''):
                     failures.append(f'{width}: amount breaks across lines')
                 assert await amount.evaluate('''el => {
                     const cell = el.getBoundingClientRect(), container = el.closest('table').parentElement.getBoundingClientRect();

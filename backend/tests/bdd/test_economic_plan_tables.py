@@ -94,7 +94,7 @@ def display_plan(browser_world, world, table_plan, state):
         await b.page.get_by_label("Grundlage der Prüfung", exact=True).fill("Synthetic fixture: complete period records checked")
         await b.page.get_by_role("checkbox").check()
         await b.page.get_by_role("button", name="Datengrundlage speichern", exact=True).click()
-        await expect(b.page.get_by_role("status")).to_contain_text("Prüfung gespeichert.")
+        await expect(b.page.get_by_role("region", name="Datengrundlage bestätigen").get_by_role("status")).to_contain_text("Prüfung gespeichert.")
         await b.page.get_by_role("button", name="Berechnen", exact=True).click()
         await expect(b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True)).to_be_visible()
         if state == "finalized":

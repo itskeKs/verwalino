@@ -63,7 +63,7 @@ def calculate_plan(browser_world, plan, width):
         await page.get_by_role("checkbox").check()
         try:
             await button(page, "Datengrundlage speichern").click()
-            await expect(page.get_by_role("status")).to_contain_text("Prüfung gespeichert.")
+            await expect(page.get_by_role("region", name="Datengrundlage bestätigen").get_by_role("status")).to_contain_text("Prüfung gespeichert.")
             await button(page, "Berechnen").click()
             await expect(page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True)).to_be_visible()
         finally:
@@ -81,7 +81,8 @@ def plan_hausgeld(browser_world, world, plan):
         await expect(heading).to_be_visible()
         table = heading.locator("..").locator("table")
         for amount in ("7.800,00 €", "5.200,00 €"):
-            await expect(table.get_by_role("cell", name=amount, exact=True)).to_be_visible()
+            # A stacked cell at phone width starts its accessible name with its column heading.
+            await expect(table.get_by_role("cell", name=re.compile(rf"(?:^|\s){re.escape(amount)}$"))).to_be_visible()
         await expect(field(b.page, "Rücklagenzuführung (Jahr)")).to_have_value("6.000,00")
 
     b.run(check())

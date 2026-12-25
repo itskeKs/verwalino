@@ -185,6 +185,7 @@ async def check_review_layout(page):
         .filter(el => !el.matches('.ui-select-carrier, .ui-date-carrier') || getComputedStyle(el).visibility !== 'hidden')
         .filter(el => !el.matches('.ui-select-value') || getComputedStyle(el).textOverflow !== 'ellipsis'
             || getComputedStyle(el).overflowX !== 'hidden' || el.title !== el.textContent)
+        .filter(el => !el.matches('.sr-only'))
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 ||
             el.matches('button, a, select, textarea, input:not([type=hidden]), summary') &&
             PRESSED.height > 0 && PRESSED.height < 44)
