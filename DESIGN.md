@@ -3265,8 +3265,9 @@ whose first row has no row header, which cannot be told from a table that lost i
 table, where a label is a block over its value. The rows of a list (the history of a case, its duplicate hints, the scope hints
 of a document) are a `record-list` in `IntakeJourney.css`: 16 px between the rows and one rule between neighbours, none after
 the last row, which would float above the edge of its card; the `lastrule` check fails a rule below the last row of a list. The
-cards of a page have one inset (`.card`, 20 px, 16 px under 900 px), also the usage card of a document („Verbrauch der
-KI-Verarbeitung“, `card grid gap-4` without a padding of its own); the `cardinset` check compares them.
+cards of a page that hold a section have one inset (`.card`, 20 px, 16 px under 900 px), also the usage card of a document („Verbrauch der
+KI-Verarbeitung“, `card grid gap-4` without a padding of its own); the `cardinset` check compares the cards that start with a heading
+(the tiles of figures at the top of a batch have none and keep their smaller inset).
 
 A failed action says so where it happened, as a `Notice` with `role="alert"` (never a plain `error-text` line above the first
 card, which at 360 px is far from the button): the refusal of „Integrität prüfen“ stands directly under the buttons of the
