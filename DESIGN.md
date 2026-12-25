@@ -742,8 +742,11 @@ In an organization that requires no accounting scope, the unscoped statement can
 without a selected scope.
 For WEG units the statement for the current finalized plan supplies monthly Hausgeld
 advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
-statement’s `balance` for the period. Positive balances are amounts owed by the unit,
-and negative balances read “Guthaben 500,00 €” (the word carries the sign, as for the result of a statement). Scoped reads require the
+statement’s `balance` for the period. Positive balances are amounts owed by the unit and read “Rückstand 500,00 €”,
+negative balances read “Guthaben 500,00 €” and zero reads “0,00 €” (the word carries the sign, as for the result of a
+statement; `formatBalance` in `lib/format.ts`). In the monthly rows the column “Offen” keeps the plain amount while a month is
+owed (its heading names the direction) and reads “Guthaben 200,00 €” for an overpaid month; “Soll” and “Gezahlt” are plain
+amounts. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
@@ -944,7 +947,12 @@ between the rows and never into a neighbouring row, so a click on „Mieter“ o
 The result row of a statement and of its preview is labelled by its direction,
 „Nachzahlung“, „Guthaben“ or „Saldo“, and shows the amount without a sign
 („Guthaben 144,60 €“). The „Ergebnis“ column of the list reads the same way in one cell, right-aligned and on one line
-(„Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, „—“ without a result). A lease reads
+(„Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, „—“ without a result). The „Zusammenfassung“ of the calculated
+statement applies the rule per row (#1401, 2026-12-25): the result row is labelled by the same word as the „Übersicht“ („Guthaben“ /
+„Nachzahlung“ / „Saldo“) and shows the unsigned amount; a subtotal „… abzüglich Vorauszahlungen“ is a part of the result and shows
+word and unsigned amount in its cell („Nachzahlung 120,00 €“, „Guthaben 30,00 €“, zero „0,00 €“); the advance payments are plain
+amounts and keep their sign, like the costs, the shares and the „Differenz“ and „Saldo“ of the reports (income less expenses),
+which carry no direction. A figure whose label already names its direction gets no second word. A lease reads
 „ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
 use „—“. The selected billing dates can cover only part of the lease.
 „Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
@@ -977,18 +985,26 @@ Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
 Free text wraps wherever it is shown on the work pages (overview, statements, reports, deadlines, tasks, messages, letters). A
-name, label, note or file name goes into `.cell-name` in every table cell, in a row header too: the property, lease, tenant and unit of
+name, label, note or file name goes into `.cell-text` in every table cell, in a row header too: the property, lease, tenant and unit of
 a statement, the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the Anlage V label and
 note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a letter, and the
-statements of a correction group. The token breaks anywhere inside its cell (`overflow-wrap: anywhere`) and, in a `wide` table from
-1024 px up, the column is at most 10 rem wide, so a 90-character value without a space neither widens the table past its card nor
-runs under the row action; amounts and dates are no free text and keep one line (`numeric`, `time`). The key/value lists
+statements of a correction group. The token breaks anywhere inside its cell (`overflow-wrap: anywhere`) and never widens the table past its
+card. In a `wide` table from 1024 px up it is held to 32 characters (`max-width: 32ch`), so a word of up to 32 characters
+(„Schornsteinfegergebühren“, „Wohngebäudeversicherungsprämie“) keeps its column and stays whole however long the text of the other
+columns is, and only a longer string wraps inside the column; the `.cell-name` of main (at most 10 rem, for a name) is not used on these pages,
+because it would cut an ordinary cost label inside the word although its cell has the width. A caption of a stacked table takes the full
+width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line (`numeric`, `time`). The key/value lists
 (`.settlement-context`, `.today-dossier-fields`), the rows of the work overview (`.today-record-fields`) and the cards of the task and
 message lists are no tables and break any token the same way, never a date. `features/design/p4.feature` measures the pages with
 an 80-character tenant, a 95-character property, a 50-character unit number and an 80-character location, a 90-character task title and a 120-character
 note, a 90-character letter template and subject, a 90-character message, an 85-character cost label, category and a 100-character
 note, and a 66-character file name at 1280, 1024 and 360 px; its `tablefit` and `bounds` checks fail when a table is wider than its card or a value
-leaves its cell.
+leaves its cell, its `words` check when a string of up to 32 characters breaks inside the word or a longer one breaks although its cell could hold it,
+its `captions` check when the caption of a table is narrower than the table, its `direction` check when a minus stands beside „Guthaben“,
+„Nachzahlung“ or „Rückstand“ or a direction is written as „(Guthaben)“ behind an amount, and its `sticky` check when a
+sticky bar covers the control that has just been focused (the overview sets `--sticky-clearance`, the height of its „Nächster
+Schritt“ bar plus the padding under it, and `index.css` makes it the `scroll-margin-block-end` of every control, so a key
+press scrolls a row clear of the bar).
 
 An info notice on the draft reads „Eine Berechnung steht
 noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“
@@ -1027,7 +1043,8 @@ its heading and secondary button and close hovers use the green-grey panel tint.
 buttons darken and disabled buttons retain their resting colors inside the dialog only.
 Billable direct amounts are required, including an explicit zero. External charges show their saved dates
 or the overlap of the lease, service period and statement for a new charge. „Gemeinsam prüfen“ shows „Abrechnung“,
-„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens.
+„Bisher: Kosten / Saldo“ and „Neu: Kosten / Saldo“, repeated as labels on narrow screens; the costs keep their form and the balance names
+its direction without a sign („2.015,40 € / Guthaben 144,60 €“, zero „0,00 €“).
 Edits and stale results disable „Gemeinsam finalisieren“ until the next successful preview.
 The group action follows the same consumption and heating readiness as „Finalisieren“.
 During a request the inputs and actions are disabled. A missing-amount refusal marks each
@@ -2787,7 +2804,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | What | Contract | Implemented by |
 |---|---|---|
 | Money | `1.234,56 €`: `.` thousands, `,` decimals, always two, sign first (`-1.234,56 €`), no float arithmetic | Shared `formatMoney(cents)` in `lib/format.ts`, fed by `centsFromDecimal()` for API decimal strings; used by every money call site |
-| Result of a statement, a balance with a direction | The direction is a word and the amount has no sign: „Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, never „-144,60 €“ next to „Guthaben“. In a table cell word and amount share one line, right-aligned; in the key/value row of a statement the word is the label | `directedMoney` and `formatDirectedMoney` in `lib/format.ts`; `settlementResult` in `lib/settlementContext.ts` for the statement detail, its preview and the „Ergebnis“ column of the list; the Hausgeld Saldo of the work overview names only „Guthaben“ |
+| Result of a statement, a balance with a direction | The direction is a word and the amount has no sign: „Guthaben 144,60 €“, „Nachzahlung 144,60 €“, „Saldo 0,00 €“, never „-144,60 €“ next to „Guthaben“. In a table cell word and amount share one line, right-aligned; in the key/value row of a statement the word is the label | `directedMoney` and `formatDirectedMoney` in `lib/format.ts`; `formatBalance` there for a rent or Hausgeld balance („Rückstand 500,00 €“, „Guthaben 500,00 €“, zero „0,00 €“; the Hausgeld Saldo of the work overview); `settlementResult` in `lib/settlementContext.ts` for the statement detail, its preview and the „Ergebnis“ column of the list, `settlementDirected` for a part of the result (a subtotal of the „Zusammenfassung“, the balance of a correction preview). A figure whose label names its direction needs no second word; a neutral figure (an advance payment, a cost, a share, income less expenses) keeps its sign |
 | Date | `TT.MM.JJJJ`, e.g. `05.03.2026`, from the ISO API value | Shared `formatDate(iso)` in `lib/format.ts` |
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |

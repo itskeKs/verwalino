@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, directedMoney, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, directedMoney, formatBalance, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -172,5 +172,14 @@ describe("directedMoney", () => {
     expect(directedMoney(0n, words)).toEqual({ word: "Saldo", amount: "0,00 €" });
     expect(directedMoney(-1n, words)).toEqual({ word: "Guthaben", amount: "0,01 €" });
     expect(directedMoney(-123456789n, words).amount).toBe("1.234.567,89 €");
+  });
+});
+
+describe("formatBalance", () => {
+  it("reads what is owed as Rückstand and a credit as Guthaben, both without a sign, and zero as a plain amount", () => {
+    expect(formatBalance(50000n)).toBe("Rückstand 500,00 €");
+    expect(formatBalance(-50000n)).toBe("Guthaben 500,00 €");
+    expect(formatBalance(0n)).toBe("0,00 €");
+    expect(formatBalance(-123456789n)).toBe("Guthaben 1.234.567,89 €");
   });
 });

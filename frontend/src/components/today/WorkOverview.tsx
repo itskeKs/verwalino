@@ -142,6 +142,8 @@ export function WorkOverview({
   const [pending, setPending] = useState(false);
   const actionLocked = useRef(false);
   const returnTo = useRef<string | null>(null);
+  const workRoot = useRef<HTMLDivElement>(null);
+  const actionBar = useRef<HTMLElement>(null);
   const queueHeading = useRef<HTMLHeadingElement>(null);
   const dossierHeading = useRef<HTMLHeadingElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -298,8 +300,28 @@ export function WorkOverview({
   const DossierHeading = showingDossier ? "h1" : "h2";
   const RecordHeading = showingDossier ? "h2" : "h3";
 
+  // The „Nächster Schritt“ bar sticks to the bottom of the page, above the padding of the scrolling area. The room it takes
+  // from the bottom edge is the room every control keeps clear (`scroll-margin-block-end` in index.css), so a key press
+  // never leaves the focused row under the bar.
+  const actionShown = !!selected && (!mobile || showingDossier);
+  useLayoutEffect(() => {
+    const root = workRoot.current;
+    const bar = actionBar.current;
+    if (!root || !bar) return;
+    const measure = () => {
+      let page = bar.parentElement;
+      while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+      const inset = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+      root.style.setProperty("--sticky-clearance", `${bar.offsetHeight + inset + 8}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    return () => { observer?.disconnect(); root.style.removeProperty("--sticky-clearance"); };
+  }, [actionShown]);
+
   return (
-    <div className="today grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
+    <div ref={workRoot} className="today grid gap-6 [&>*]:!my-0" data-layout={mobile ? "mobile" : "desktop"} data-dossier={showingDossier || undefined}>
       {!showingDossier && <>
         <div className="today-context">
           {organizationName && <span className="today-org">{organizationName}</span>}
@@ -467,8 +489,8 @@ export function WorkOverview({
           </section>
         )}
       </div>
-      {selected && (!mobile || showingDossier) && (
-        <footer className="today-action">
+      {actionShown && (
+        <footer ref={actionBar} className="today-action">
           <div>
             <strong>Nächster Schritt</strong>
             <p>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>

@@ -868,8 +868,10 @@ describe("T31 meter consumption prefill", () => {
         distribution_key: null, total_amount: null, distribution_base_total: null, distribution_base_share: null,
         time_share_days: null, time_share_total_days: null, note: 'Quelle: DERIVED' })) });
     showProposal();
-    expect((await screen.findByText(labels[0])).closest('tr')).toHaveTextContent('100,00 €');
-    expect(screen.getByText(labels[1]).closest('tr')).toHaveTextContent('-80,00 €');
+    // A subtotal is a part of the result: it names its direction and has no sign (#1401, 2026-12-25).
+    expect((await screen.findByText(labels[0])).closest('tr')).toHaveTextContent('Nachzahlung 100,00 €');
+    expect(screen.getByText(labels[1]).closest('tr')).toHaveTextContent('Guthaben 80,00 €');
+    expect(screen.getByText(labels[1]).closest('tr')).not.toHaveTextContent('-');
     expect(screen.getByText('1.080,00 €')).toBeVisible();
     expect(screen.getByText('20,00 €')).toBeVisible();
   });
@@ -1193,6 +1195,30 @@ it.each([
   const previewed = preview.getByRole("rowheader", { name: label }).closest("tr")!;
   expect(previewed).toHaveTextContent(`${label}${shown}`);
   expect(previewed).not.toHaveTextContent("-");
+});
+
+// The „Zusammenfassung“ reads like the „Übersicht“: the result row is labelled by its direction and has no sign, a subtotal names its
+// direction, the advance payments are plain amounts and keep theirs; zero has no direction.
+it.each([
+  ["-144.60", "-600.00", "Guthaben", "144,60 €", "Guthaben 600,00 €"],
+  ["144.60", "120.00", "Nachzahlung", "144,60 €", "Nachzahlung 120,00 €"],
+  ["0.00", "0.00", "Saldo", "0,00 €", "0,00 €"],
+])("shows the summary of a statement with the result %s and the subtotal %s by their direction, without a sign", async (balance, subtotal, word, amount, part) => {
+  const line = (id: string, line_type: string, label: string, value: string, note: string | null = null): SettlementLine => ({
+    id, cost_entry_id: null, line_type, cost_category_code: null, label, distribution_key: null, total_amount: null, distribution_base_total: null,
+    distribution_base_share: null, time_share_days: null, time_share_total_days: null, amount: value, sort_order: 1, note,
+  });
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...consumptionDraft, total_cost: "2015.40", balance, lines: [
+    line("advance", "ADVANCE_PAYMENT", "Geleistete Vorauszahlungen", "1800.00", "Quelle: manual"),
+    line("part", "SUBTOTAL", "Betriebskosten abzüglich Vorauszahlungen", subtotal, "Quelle: manual"),
+    line("balance", "BALANCE", balance.startsWith("-") ? "Guthaben" : "Nachzahlung", balance),
+  ] });
+  vi.mocked(api.listCostEntries).mockResolvedValue([]);
+  showProposal();
+  const summary = within(await screen.findByRole("table", { name: "Zusammenfassung" }));
+  expect(summary.getByRole("row", { name: `Geleistete Vorauszahlungen 1.800,00 €` })).toBeVisible();
+  expect(summary.getByRole("row", { name: `Betriebskosten abzüglich Vorauszahlungen ${part}` })).toBeVisible();
+  expect(summary.getByRole("row", { name: `${word} ${amount}` })).toBeVisible();
 });
 
 it("clears preview and evidence when a different draft opens, including a refused lookup", async () => {

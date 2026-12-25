@@ -2,7 +2,10 @@ import { DataTable } from "../ui/table";
 import { ListState } from "../ui/list-state";
 import { useEffect, useState } from "react";
 import { listEconomicPlans, unitStatement } from "../../api/endpoints";
-import { centsFromDecimal, formatDate, formatDirectedMoney, formatMoney } from "../../lib/format";
+import { centsFromDecimal, formatBalance, formatDate, formatDirectedMoney, formatMoney } from "../../lib/format";
+
+// The heading „Offen“ already says that a positive amount is owed; an overpaid month is a credit and says so.
+const OFFEN = { positive: "", negative: "Guthaben", zero: "" };
 
 interface AmountRow {
   month: string;
@@ -65,11 +68,11 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
         <tbody>
           {account.rows.map((row, index) => (
             <tr key={`${row.month}:${index}`}>
-              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td>{formatMoney(row.open)}</td>
+              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td>{formatDirectedMoney(row.open, OFFEN)}</td>
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatDirectedMoney(account.balance, { positive: "", negative: "Guthaben", zero: "" })}</td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatBalance(account.balance)}</td></tr></tfoot>
       </DataTable>
     </div>
   );

@@ -8,7 +8,7 @@ import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
 import { SettlementCorrectionGroup, CorrectionGroupSuccess } from "../components/SettlementCorrectionGroup";
 import { SettlementContext } from "../components/SettlementContext";
-import { settlementContext, settlementResult, settlementUnitLabel } from "../lib/settlementContext";
+import { settlementContext, settlementDirected, settlementResult, settlementUnitLabel } from "../lib/settlementContext";
 import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
 import { HeatingInputs } from "../components/HeatingInputs";
 import { CommercialPreallocationInputs } from "../components/CommercialPreallocationInputs";
@@ -778,16 +778,16 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   <tr key={ln.id || idx}>
                     <td data-label="Kostenart">
                       <div className="grid gap-2">
-                        <strong className="cell-name">{ln.label}</strong>
+                        <strong className="cell-text">{ln.label}</strong>
                       {ln.cost_entry_id && <div><button type="button" className="btn" aria-expanded={evidence?.line === ln && evidence.source === source} onClick={event => setEvidence({ line: ln, origin: event.currentTarget, source, row: idx })}>Kostenposition und Beleg ansehen</button></div>}
                       {ln.cost_category_code && (
                         <div className="muted">
-                          <span className="cell-name">{getCategoryLabel(ln.cost_category_code)}</span>
+                          <span className="cell-text">{getCategoryLabel(ln.cost_category_code)}</span>
                         </div>
                       )}
                       {ln.note && (
                         <div className="muted italic">
-                          <span className="cell-name">{ln.note}</span>
+                          <span className="cell-text">{ln.note}</span>
                         </div>
                       )}
                       </div>
@@ -827,15 +827,21 @@ function SettlementDetail({ runId }: { runId?: string }) {
         {summaryLines.length > 0 && (
           <DataTable aria-label="Zusammenfassung">
               <tbody>
-                {summaryLines.map((ln, idx) => (
-                  <tr
-                    key={ln.id || `summary-${idx}`}>
-                    <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><span className="cell-name">{ln.label}</span></th>
-                    {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
-                      {formatMoney(centsFromDecimal(ln.amount))}
-                    </td>}
-                  </tr>
-                ))}
+                {summaryLines.map((ln, idx) => {
+                  // The advance payments are plain amounts and keep their sign. The balance is the result and reads like the
+                  // „Übersicht“: its row header is the direction and the amount has no sign. A subtotal „abzüglich
+                  // Vorauszahlungen“ is a part of the result, so it names its direction too.
+                  const result = ln.line_type === "BALANCE" ? settlementResult(ln.amount) : null;
+                  return (
+                    <tr
+                      key={ln.id || `summary-${idx}`}>
+                      <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><span className="cell-text">{result ? result.word : ln.label}</span></th>
+                      {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
+                        {result ? result.amount : ln.line_type === "SUBTOTAL" ? settlementDirected(ln.amount) : formatMoney(centsFromDecimal(ln.amount))}
+                      </td>}
+                    </tr>
+                  );
+                })}
               </tbody>
             </DataTable>
         )}
@@ -1078,7 +1084,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
               <td>{runLabel(run.run_type)}</td>
             </tr>
             <tr>
-              <th scope="row"><span className="cell-name">{advanceSummaryLabel}</span></th>
+              <th scope="row"><span className="cell-text">{advanceSummaryLabel}</span></th>
               <td>
                 <div className="grid gap-2 [&>*]:!my-0">
                   <div><span className="tabular-nums">

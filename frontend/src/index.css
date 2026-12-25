@@ -83,6 +83,9 @@
 }
 .app-workspace { display: contents; }
 .app-main { grid-row: 3; min-width: 0; overflow-y: auto; padding: var(--gutter); scroll-padding-block: 8px; }
+/* A page with a bar that sticks to its bottom edge (the „Nächster Schritt“ of the work overview) sets `--sticky-clearance` to the room
+   the bar takes; a control that the keyboard scrolls into view stops above the bar, not under it. */
+:where(.app-main) :is(a, button, summary, [tabindex], textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier))) { scroll-margin-block-end: var(--sticky-clearance, 0px); }
 .app-page { width: 100%; max-width: 1540px; margin-inline: auto; min-width: 0; }
 .app-page > * { min-width: 0; }
 .app-page .card, .app-page [class*="bg-card"] { box-shadow: none; }

@@ -347,7 +347,7 @@ it("finds a long property name, narrows the queue and shows the selected unit's 
   expect(dossier.getByText("Wohnung 04")).toBeVisible();
   const amounts = await dossier.findByRole("table", { name: /Hausgeld/ });
   expect(within(amounts).getAllByText("1.234,56 €")).toHaveLength(1);
-  expect(within(amounts).getByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) 1.734,56 €" })).toBeVisible();
+  expect(within(amounts).getByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) Rückstand 1.734,56 €" })).toBeVisible();
   expect(within(amounts).queryByText(/Guthaben/)).toBeNull();
   expect(statement).toHaveBeenCalledWith("unit", `${currentYear}-01-01`, expect.any(String), "plan", undefined, expect.any(String));
   fireEvent.click(dossier.getByRole("button", { name: "Zurück zur Arbeitsübersicht" }));
@@ -365,6 +365,27 @@ it("labels a negative unit balance as a credit without a sign, including special
   show();
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
   expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) Guthaben 500,00 €" })).toBeVisible();
+  // The column „Offen“ names an owed month by its heading and an overpaid month by the word.
+  expect(dossierOf().getByRole("row", { name: /^Januar \d{4} 1\.500,00 € 1\.700,00 € Guthaben 200,00 €$/ })).toBeVisible();
+});
+
+it("shows a Hausgeld balance of zero as a plain amount, with no direction", async () => {
+  withHausgeld().mockResolvedValue({
+    open_items: [{ period_year: currentYear, period_month: 1, payment_type: "HAUSGELD_VORSCHUSS", soll: "1500.00", ist: "1500.00", open_amount: "0.00", is_due: true, due_date: `${currentYear}-01-03` }],
+    owners: [], soll_total: "1500.00", ist_total: "1500.00", balance: "0.00", due_balance: "0.00", not_yet_due_balance: "0.00",
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
+  expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) 0,00 €" })).toBeVisible();
+});
+
+// The „Nächster Schritt“ bar sticks to the bottom: its height is the room a control keeps clear when the keyboard scrolls it into view.
+it("keeps the room under the sticky bar as long as the bar is shown", async () => {
+  show();
+  const root = (await screen.findByRole("region", { name: "Fällige Aufgaben und Fristen" })).closest<HTMLElement>(".today")!;
+  await screen.findByRole("button", { name: `Akte öffnen: ${task.title}` });
+  expect(root.querySelector(".today-action")).not.toBeNull();
+  expect(root.style.getPropertyValue("--sticky-clearance")).toMatch(/^\d+px$/);
 });
 
 it("keeps unavailable Hausgeld separate from a real zero and preserves a read-only next step", async () => {

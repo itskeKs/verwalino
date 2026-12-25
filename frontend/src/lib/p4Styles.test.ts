@@ -70,29 +70,68 @@ it("never hyphenates the title of a dialog", () => {
 });
 
 // Free text of the work pages (a tenant, a property, a unit, a task, a message, a template, a label, a note, a file name) may be 70 or
-// more characters without a space (#1517). In a table it goes through `.cell-name`, which breaks it anywhere inside its cell and keeps
-// the table inside its card; amounts and dates are no free text and keep their one line.
-it("breaks a token without a space anywhere in every cell of the shared table", () => {
-  const wrap: Record<string, string> = {};
-  const sized: string[] = [];
+// more characters without a space (#1517). In a table it goes through `.cell-text`, which breaks it anywhere inside its cell and keeps
+// the table inside its card; amounts and dates are no free text and keep their one line. In a wide table side by side it is held
+// to 32 characters, so a word of up to 32 characters (a cost label) stays whole however long the text of the other columns is.
+// `.cell-name`, the 10 rem name of the shared table, stays what it is on main: it would cut „Schornsteinfegergebühren“ in two.
+it("breaks a token without a space anywhere in every free-text cell and holds it to 32 characters in a wide table", () => {
+  const wrap: string[] = [];
+  const held: Record<string, string>[] = [];
+  const names: string[] = [];
   postcss.parse(table).walkRules(rule => {
-    if (rule.selector === ".table-wrap .cell-name") rule.walkDecls("overflow-wrap", declaration => { wrap.value = declaration.value; });
-    if (rule.selector === ".table-wrap--wide .cell-name") rule.walkDecls("max-width", declaration => { sized.push(declaration.value); });
+    if (rule.selector === ".table-wrap .cell-text") rule.walkDecls("overflow-wrap", declaration => { wrap.push(declaration.value); });
+    if (rule.selector === ".table-wrap--wide .cell-text") {
+      const declarations: Record<string, string> = {};
+      rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+      declarations.query = (rule.parent as postcss.AtRule).params;
+      held.push(declarations);
+    }
+    if (/\.cell-name\b/.test(rule.selector)) names.push(`${(rule.parent as postcss.AtRule).params ?? ""}|${rule.selector}|${rule.nodes.map(node => node.toString()).join(";")}`);
   });
-  expect(wrap.value).toBe("anywhere");
-  expect(sized).toEqual(["10rem"]);
+  expect(wrap).toEqual(["anywhere"]);
+  expect(held).toEqual([{ display: "inline-block", "max-width": "32ch", query: "(min-width: 1024px)" }]);
+  expect(names).toEqual([
+    "|.table-wrap--wide .cell-name|overflow-wrap: anywhere",
+    "(min-width: 1024px)|.table-wrap--wide .cell-name|display: inline-block;max-width: 10rem;overflow-wrap: break-word",
+  ]);
+});
+
+// A caption of a stacked table is no table box any more and would shrink to its widest word (one letter per line at 360 px).
+it("gives the caption of a stacked table the full width, in both stacked blocks", () => {
+  const found: Record<string, string>[] = [];
+  postcss.parse(table).walkRules(rule => {
+    if (!/^\.table-wrap(--wide)? > table > caption$/.test(rule.selector)) return;
+    const declarations: Record<string, string> = { selector: rule.selector, query: (rule.parent as postcss.AtRule).params };
+    rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
+    found.push(declarations);
+  });
+  expect(found).toEqual([
+    { selector: ".table-wrap > table > caption", query: "(max-width: 899.98px)", display: "block", width: "100%", "text-align": "start" },
+    { selector: ".table-wrap--wide > table > caption", query: "(min-width: 900px) and (max-width: 1023.98px)", display: "block", width: "100%", "text-align": "start" },
+  ]);
+});
+
+// The „Nächster Schritt“ bar of the overview sticks to the bottom: the room it takes is the scroll margin of every control, so the
+// keyboard never scrolls a focused row under it.
+it("keeps every control clear of the sticky bar when the keyboard scrolls it into view", () => {
+  const margins: string[] = [];
+  postcss.parse(index).walkRules(rule => {
+    if (rule.selector === ":where(.app-main) :is(a, button, summary, [tabindex], textarea, :is(input, :where(.ui-select-trigger, .ui-select-carrier)))")
+      rule.walkDecls("scroll-margin-block-end", declaration => { margins.push(declaration.value); });
+  });
+  expect(margins).toEqual(["var(--sticky-clearance, 0px)"]);
 });
 
 const cells: [string, RegExp[]][] = [
-  ["pages/FristenmonitorPage.tsx", [/cell-name">\{it\.reference\}/, /cell-name">\{prettyDetail\(it\.detail\)\}/]],
-  ["pages/LettersPage.tsx", [/cell-name">\{item\.recipient_name\}/, /cell-name">\{item\.subject\}/]],
-  ["pages/ReportsPage.tsx", [/cell-name[^"]*">\{row\.label\}/, /cell-name[^"]*">\{row\.note\}/, /cell-name">\{row\.category_name\}/]],
-  ["pages/SettlementsPage.tsx", [/cell-name">\{settlementContext\(run, records\)\.property\}/]],
-  ["pages/SettlementDetailPage.tsx", [/cell-name">\{ln\.label\}<\/strong>/, /cell-name">\{getCategoryLabel\(ln\.cost_category_code\)\}/, /cell-name">\{ln\.note\}/, /cell-name">\{ln\.label\}<\/span><\/th>/, /cell-name">\{advanceSummaryLabel\}/]],
-  ["components/HeatingInputs.tsx", [/cell-name">\{label\}/, /cell-name">\{row\.reason \|\| "—"\}/]],
-  ["components/SettlementCorrectionGroup.tsx", [/cell-name">\{label\(draft\)\}/]],
+  ["pages/FristenmonitorPage.tsx", [/cell-text">\{it\.reference\}/, /cell-text">\{prettyDetail\(it\.detail\)\}/]],
+  ["pages/LettersPage.tsx", [/cell-text">\{item\.recipient_name\}/, /cell-text">\{item\.subject\}/]],
+  ["pages/ReportsPage.tsx", [/cell-text[^"]*">\{row\.label\}/, /cell-text[^"]*">\{row\.note\}/, /cell-text">\{row\.category_name\}/]],
+  ["pages/SettlementsPage.tsx", [/cell-text">\{settlementContext\(run, records\)\.property\}/]],
+  ["pages/SettlementDetailPage.tsx", [/cell-text">\{ln\.label\}<\/strong>/, /cell-text">\{getCategoryLabel\(ln\.cost_category_code\)\}/, /cell-text">\{ln\.note\}/, /cell-text">\{result \? result\.word : ln\.label\}<\/span><\/th>/, /cell-text">\{advanceSummaryLabel\}/]],
+  ["components/HeatingInputs.tsx", [/cell-text">\{label\}/, /cell-text">\{row\.reason \|\| "—"\}/]],
+  ["components/SettlementCorrectionGroup.tsx", [/cell-text">\{label\(draft\)\}/]],
 ];
-it.each(cells)("puts the free text of a cell of %s into .cell-name", (file, expected) => {
+it.each(cells)("puts the free text of a cell of %s into .cell-text", (file, expected) => {
   const source = readFileSync(resolve(__dirname, "..", file), "utf8");
   for (const cell of expected) expect(source).toMatch(cell);
 });

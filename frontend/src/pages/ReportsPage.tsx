@@ -83,7 +83,7 @@ function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
             <DataTable aria-label={`Anlage V ${section}`}>
               <thead><tr><th scope="col">Zuordnung</th><th scope="col">Betrag</th></tr></thead>
               <tbody>{summary.lines.filter(row => row.section === section).map(row => <tr key={row.key}>
-                <th scope="row"><span className="cell-name text-sm font-normal normal-case tracking-normal text-foreground">{row.label}</span><p className="cell-name text-sm text-muted-foreground font-normal normal-case tracking-normal whitespace-normal">{row.note}</p></th>
+                <th scope="row"><span className="cell-text text-sm font-normal normal-case tracking-normal text-foreground">{row.label}</span><p className="cell-text text-sm text-muted-foreground font-normal normal-case tracking-normal whitespace-normal">{row.note}</p></th>
                 <td className="numeric">{formatMoney(centsFromDecimal(row.amount))}</td>
               </tr>)}</tbody>
             </DataTable>
@@ -244,7 +244,7 @@ export function ReportsPage() {
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.income.length ? "Keine Einnahmen vorhanden." : null} />
       <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Umlagefähigkeit</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
-          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><span className="cell-name">{row.category_name}</span></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
+          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><span className="cell-text">{row.category_name}</span></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.expenses.length ? "Keine Ausgaben vorhanden." : null} />
       <dl className="grid grid-cols-2 gap-2 [&>*]:!my-0"><dt className={keyTerm}>Einnahmen</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.income_total))}</dd><dt className={keyTerm}>Ausgaben</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.expense_total))}</dd><dt className={keyTerm}>Saldo</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.balance))}</dd></dl>

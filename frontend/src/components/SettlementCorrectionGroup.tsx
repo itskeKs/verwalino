@@ -7,6 +7,7 @@ import { finalizeSettlementCorrectionGroup, listSettlements, previewSettlementCo
 import type { CorrectionGroupPreview, CorrectionGroupRequest, CostEntry, ExternalAmountIn, LeaseRecord, ManualAmountIn, SettlementRun } from "../api/types";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
+import { settlementDirected } from "../lib/settlementContext";
 import { needsExternalInput, needsManualInput } from "../lib/settlementInputNeeds";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./ui/dialog";
 
@@ -97,8 +98,7 @@ function connectedCorrections(run: SettlementRun, runs: SettlementRun[], origina
 }
 
 function totals(item: { total_cost: string | null; balance: string | null }) {
-  const money = (value: string | null) => value === null ? "—" : formatMoney(centsFromDecimal(value));
-  return `${money(item.total_cost)} / ${money(item.balance)}`;
+  return `${item.total_cost === null ? "—" : formatMoney(centsFromDecimal(item.total_cost))} / ${settlementDirected(item.balance)}`;
 }
 
 function groupRefusalMessage(error: unknown): string {
@@ -275,7 +275,7 @@ export function SettlementCorrectionGroup(props: Props) {
         {preview && <DataTable wide>
           <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
           <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
-            <td data-label="Abrechnung"><span className="cell-name">{label(draft)}</span></td>
+            <td data-label="Abrechnung"><span className="cell-text">{label(draft)}</span></td>
             <td data-label="Bisher: Kosten / Saldo">{totals(original)}</td>
             <td data-label="Neu: Kosten / Saldo">{totals(preview.members.find(item => item.run_id === draft.id)!)}</td>
           </tr>)}</tbody>

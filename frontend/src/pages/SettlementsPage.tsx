@@ -496,9 +496,9 @@ export function SettlementsPage() {
                   <td data-label="Zeitraum">
                     {formatDate(run.period_start)} bis {formatDate(run.period_end)}
                   </td>
-                  <td data-label="Objekt"><span className="cell-name">{settlementContext(run, records).property}</span></td>
+                  <td data-label="Objekt"><span className="cell-text">{settlementContext(run, records).property}</span></td>
                   <td data-label="Mietvertrag">
-                    <span className="cell-name">{run.lease_agreement_id
+                    <span className="cell-text">{run.lease_agreement_id
                       ? leaseLabel(settlementContext(run, records))
                       : "—"}</span>
                   </td>

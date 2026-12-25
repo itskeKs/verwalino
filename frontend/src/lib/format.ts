@@ -71,6 +71,14 @@ export function formatDirectedMoney(cents: bigint, words: Parameters<typeof dire
   return word ? `${word} ${amount}` : amount;
 }
 
+/**
+ * A balance of a rent account or of the Hausgeld of a unit: what is owed reads „Rückstand 500,00 €“, a credit „Guthaben 500,00 €“.
+ * Zero has no direction and reads „0,00 €“.
+ */
+export function formatBalance(cents: bigint): string {
+  return formatDirectedMoney(cents, { positive: "Rückstand", negative: "Guthaben", zero: "" });
+}
+
 /** Date contract `TT.MM.JJJJ`: a plain ISO date renders as stored; a timestamp renders its Europe/Berlin calendar date. */
 export function formatDate(iso: string): string {
   const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
