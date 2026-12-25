@@ -1220,7 +1220,7 @@ A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
 control. In payment reconciliation, Hausgeld booking and the dunning batch the label
 (`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
 and starts its box at the 12 px inset of the header and cell text.
-In a stacked row the label lies under the cell's heading „Auswahl“ and keeps the width of the cell, so heading and box never overlap.
+In a stacked row the label lies under the cell's heading „Auswahl“ and keeps the width of the cell, so heading and box never overlap; the `touching` check of the browser audit fails an element inside a cell that reaches into its heading.
 The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
