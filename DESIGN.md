@@ -101,6 +101,7 @@ exceptions in `lib/design-debt/`.
 | `--muted`, `--secondary` | `#eff2ed` | Panels, navigation, headers, disabled fill |
 | `--muted-foreground` | `#4a574d` | Secondary text |
 | `--accent` | `#e5ece5` | Hover and selection |
+| `--row-pressed` | accent darkened by a tenth of the ink | Pressed table row, figure tile, quick action, work row, notice row |
 | `--destructive`, `--danger-tint` | `#912922`, `#f7e6e4` | Error ink and tint |
 | `--warning`, `--warning-foreground` | `#f5ecd2`, `#6b4e00` | Warning fill and ink |
 | `--success`, `--success-foreground` | `#e1efe3`, `#1f5130` | Success fill and ink |
@@ -121,7 +122,8 @@ text sizes again after opening forms and dialogs, including inherited and variab
 Phone fields use 16 px.
 Page titles use 2.3 rem, weight 600, tracking −.025 em and line height 1.15,
 falling to 1.85 rem below 900 px. Second and third levels use 1.35 and 1.1 rem at 600.
-Text uses break-word with automatic German heading hyphenation where supported.
+Text uses break-word with automatic German heading hyphenation where supported. The title of a
+dialog is the exception: it wraps at spaces only (`.dialog-heading`, `hyphens: manual`), so „endgültig“ never breaks as „end-gültig“.
 Table cells and `.amount` use tabular figures. Amounts stay on one line.
 
 ### Spacing, radius, elevation
@@ -248,7 +250,9 @@ text links. Boxed buttons, text fields, textareas and select triggers draw a cur
 use inset focus. Inside `.dialog-body`, `.today-dossier` and `[data-scroll-region]`
 the ring draws inside the boundary. The scrolling dialog body reserves 8 px of scroll padding at both block edges. Select triggers keep the same inset ring for pointer and programmatic focus. Calendar cells have their own inset ring.
 Boxed actions fill with accent on hover and muted with a 1 px inset line when
-pressed. Primary and destructive fills darken. Hovering a text action underlines it.
+pressed. Primary and destructive fills darken. Rows and tiles that are one whole target (table rows, the figure tiles,
+quick actions, filters and work rows of the work overview, the rows of „Meldungen“) fill their whole cell with accent
+on hover and focus and with `--row-pressed` when pressed, so the two are told apart. Hovering a text action underlines it.
 Pressed navigation summaries use muted fill and an inset line. Hover uses accent.
 Selected rows use accent. The active navigation link adds a 2 px forest bar.
 Disabled shared buttons and fields stay opaque, with muted fill and ink, a divider
@@ -670,8 +674,8 @@ and captions 6 px above their fields.
 
 „Mietkennzahlen laden“ needs an accessible property, a valid month and year, a known
 permission context and, where required, a valid Abrechnungskreis. The first request
-starts with the button. Changing „Mietmonat“ after a result or during a request
-clears the old figures and requests the selected month. A late reply cannot replace
+starts with the button. Changing „Mietmonat“ after a result, during a request or after a failed
+request clears the old figures and the error and requests the selected month. A late reply cannot replace
 the newer figures. The task search and deadline counts use their own filters.
 
 The shell and list use the same mobile media query `not all and (min-width: 900px)`,
@@ -934,7 +938,11 @@ of 44 px, including the compact status and property filters at desktop widths
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
-widths, each label aligns with the first line of its value. A lease reads
+widths, each label aligns with the first line of its value. The „Objekt“ link keeps a
+44 px target (a `::after` area) without making its row taller than the others.
+The result row of a statement and of its preview is labelled by its direction,
+„Nachzahlung“, „Guthaben“ or „Saldo“, and shows the amount without a sign
+(„Guthaben 144,60 €“). A lease reads
 „ab 01.01.2020 bis 30.09.2025“ or „ab 01.01.2020 (laufend)“. Missing labels
 use „—“. The selected billing dates can cover only part of the lease.
 „Anlegen“ opens the saved „Entwurf“. „Vorschau (nicht gespeichert)“ is separate
@@ -2447,7 +2455,9 @@ imports and on a design token nothing reads.
   account closure, privacy actions and mandate document deletion use `useConfirm`.
   Tenant statements use the same dialog to derive advances, finalize, discard a draft
   and start a correction. The finalization question names the tenant, unit and period.
-  Deleting a task or draft puts „Abbrechen“ first. The letter confirmation puts
+  Deleting a draft puts „Abbrechen“ first. Deleting a task is a request inside its own `ui/dialog.tsx` dialog, like
+  `MasterDataDelete.tsx`: „Abbrechen“ first, Esc and outside click blocked while the request runs, and a failed delete keeps the
+  dialog open with the refusal inside it (the page shows no second notice). The letter confirmation puts
   „Jetzt erstellen“ first.
   Other mechanisms include inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
@@ -2773,6 +2783,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
+| Quantity input | accept `1234,5`, `1.234,5` and `1234.5` (up to six decimals, no sign), send `1234.5` as typed, without padding; a stored quantity pre-fills as `1.234,5000` | `parseGermanQuantity`, `amountReader().quantity` and `quantityInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms
 
@@ -2817,6 +2828,18 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   card saves the same decimals and refuses while an amount is invalid. A field that cannot be sent while its text is
   invalid (the Mahnlauf's “Mindestrückstand (EUR) *”, the amounts of “Plan aus Vorjahres-Ist”) shows the same message at once and stays `aria-invalid`; the others show it on
   saving. “Mahngebühr Stufe 1–3 (EUR)” keeps what is typed, so `1.2` is not turned into `1,2` on the way to `1.200,00`.
+- **Quantities (one parser, other decimals):** a consumption, a base area and a share of the statement are read by the
+  same parser with their own allowed digits (`parseGermanQuantity`: up to six decimals and eighteen integer digits, no sign,
+  no padding). `1.234,5` and `1234,5` are `1234.5`, `1,5` and `1.5` are `1.5`, `1234.5000` is sent as `1234.5000`. A thousands
+  dot without the decimal comma is ambiguous and refused (`1.234`, `12.345`, `1.000`), as are `1,234.50`, a minus, more than six
+  decimals and any other text. The field keeps the text as typed (no `.` to `,` rewriting while typing) and shows
+  „Verbrauch (Wohnung 1): Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen
+  eingeben.“ beside the field (`aria-invalid`, `role="alert"`, the label of the field in front). „Grundmenge“ and „Heizverbrauch“
+  of the internal heating cost table and „Verbrauchsanteil“ keep „Berechnen“, „Vorschau“ and „Finalisieren“ disabled
+  while a text is invalid, with the explanation line „Interne Heizkosten: gültige Angaben …“; the „Verbrauch (…)“ of a
+  unit refuses on the click, in the action refusal above the buttons. A stored quantity opens in German (`quantityInputValue`:
+  `75,50`, `1.234,5000`; a whole quantity without a thousands dot, `1000`, because the parser refuses `1.000`) and is sent back
+  unchanged.
 - **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
   `replace(",", ".")` of the application: converted (`parsed`) or no amount (`other`, with its reason). A new one fails the
   test until it is listed; a text input without `inputMode` that sends its raw text is not seen by it. The amount fields of the
