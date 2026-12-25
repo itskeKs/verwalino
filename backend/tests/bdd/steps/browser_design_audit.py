@@ -205,12 +205,31 @@ AUDIT = r"""names => {
       }
     },
     tablefit() {
-      // The day grid of an open calendar is no data table: its popover is bounded on purpose (`max-height`) and scrolls itself.
-      for (const e of all('table:not(.ui-date-calendar table)')) {
+      // The popover of an open calendar is bounded on purpose (`max-height`) and scrolls itself: the walk up from its day grid
+      // ends there, so the grid still has to fit its popover.
+      for (const e of all('table')) {
         if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
-        for (let p=e.parentElement; p && !p.matches('.app-main, body'); p=p.parentElement)
+        for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
       }
+    },
+    keyvalue() {
+      // A key/value table (no header row, one row header and one value per row) looks the same wherever it sits: the same
+      // inset and fill of its labels, rows of at least 44 px (side by side), and values that align alike, to the start:
+      // right alignment is for the numbers of a table column, not for one value of a list of different things.
+      const tables = all('table').filter(t => !t.tHead && t.tBodies.length &&
+        [...t.tBodies].every(b => [...b.rows].every(r => r.cells.length === 2 && r.cells[0].matches('th[scope=row]'))));
+      const looks = new Map();
+      for (const t of tables) {
+        const heads = [...t.tBodies].flatMap(b => [...b.rows]).filter(visible).map(r => r.cells[0]);
+        for (const th of heads) {
+          const own = style(th), value = th.parentElement.cells[1];
+          if (!['left','start'].includes(style(value).textAlign)) fail(value,'value alignment',style(value).textAlign);
+          if (!mobile && rect(th.parentElement).height < 43.5) fail(th.parentElement,'row height',rect(th.parentElement).height);
+          looks.set(own.paddingLeft + ' ' + own.backgroundColor, th);
+        }
+      }
+      if (looks.size > 1) fail([...looks.values()][1], 'label look', [...looks.keys()].join(' | '));
     },
     captions() {
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {

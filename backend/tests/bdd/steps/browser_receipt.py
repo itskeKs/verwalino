@@ -71,8 +71,9 @@ def _receipt_with_cost(world, seed_data, amount):
             "name": unique(world, "Belegkorrektur"), "management_type": "MISCH", "street": "Test 1", "zip_code": "12345", "city": "Test",
         })
         world.data["scope"] = create_scope(world, str(seed_data["user_a_admin_id"]), unique(world, "Belegkorrektur Mietkreis"))
+    filename = world.data.get("receipt_filename", "rechnung-v1.pdf")
     answer = world.act("POST", "/api/invoice-documents/upload",
-                       files={"file": ("rechnung-v1.pdf", make_text_pdf(f"Rechnung {amount},00 EUR"), "application/pdf")})
+                       files={"file": (filename, make_text_pdf(f"Rechnung {amount},00 EUR"), "application/pdf")})
     assert answer.status_code == 201, world.describe_response()
     receipt = answer.json()
     category = next(row for row in world.look(world.actor, "/api/cost-categories").json() if row["code"] == "GRUNDSTEUER")
