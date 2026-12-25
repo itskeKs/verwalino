@@ -68,11 +68,12 @@ def _receipt_with_cost(world, seed_data, amount):
     """An uploaded receipt and the draft cost item made from it (the property and the scope are made once per scenario)."""
     if "property" not in world.data:
         world.data["property"] = create(world, "/api/properties", {
-            "name": unique(world, "Belegkorrektur"), "management_type": "MISCH", "street": "Test 1", "zip_code": "12345", "city": "Test",
+            "name": unique(world, world.data.get("property_name", "Belegkorrektur")), "management_type": "MISCH", "street": "Test 1", "zip_code": "12345", "city": "Test",
         })
         world.data["scope"] = create_scope(world, str(seed_data["user_a_admin_id"]), unique(world, "Belegkorrektur Mietkreis"))
+    filename = world.data.get("receipt_filename", "rechnung-v1.pdf")
     answer = world.act("POST", "/api/invoice-documents/upload",
-                       files={"file": ("rechnung-v1.pdf", make_text_pdf(f"Rechnung {amount},00 EUR"), "application/pdf")})
+                       files={"file": (filename, make_text_pdf(f"Rechnung {amount},00 EUR"), "application/pdf")})
     assert answer.status_code == 201, world.describe_response()
     receipt = answer.json()
     category = next(row for row in world.look(world.actor, "/api/cost-categories").json() if row["code"] == "GRUNDSTEUER")
@@ -81,7 +82,7 @@ def _receipt_with_cost(world, seed_data, amount):
         "cost_category_id": category["id"], "cost_category_plan_version": category["plan_version"],
         "invoice_date": "2026-03-01", "service_period_from": "2026-01-01", "service_period_to": "2026-12-31",
         "gross_amount": f"{amount}.00", "tenant_apportionable": "UMLAGEFAEHIG", "source": "PDF_IMPORT",
-        "source_document_id": receipt["id"],
+        "source_document_id": receipt["id"], **({"document_number": world.data["cost_document_number"]} if "cost_document_number" in world.data else {}),
     }, keyed=True)
     world.data.update(receipt=receipt, cost=cost, amount=amount)
     return cost

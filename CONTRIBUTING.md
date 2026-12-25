@@ -73,7 +73,7 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 
 `make help` lists every target.
 
-- **`make test`** — the whole run before a merge: agent-rule, scenario-filing, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
+- **`make test`** — the whole run before a merge: agent-rule, scenario-issue, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
   suite (including the BDD scenarios), frontend vitest and typecheck. Needs the test database.
 - **`make lint`** — ruff over the backend, eslint and `tsc` over the frontend.
 - **`make mail-previews`** — synthetic transactional mail gallery and 600/375 px light/dark PNGs;
@@ -99,8 +99,8 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
   also run standalone with stdlib only. The self-host and install test runners stop their owned
   subprocess groups on Ctrl-C, SIGTERM or command timeout before removing their test directories.
   A SIGKILL delivered to the runner cannot run Python cleanup.
-- **`make test-scenario-issues`** — scenario failure fingerprints, deduplication and regression
-  filing; Python stdlib, fake GitHub, no network or database.
+- **`make test-scenario-issues`** — scenario failure fingerprints, the one collected nightly issue
+  (create, edit, close) and the canary issue; Python stdlib, fake GitHub, no network or database.
 - **`make test-record-finding`** — record-finding line format, duplicate skip, one comment per issue and refusals; Python stdlib, fake GitHub, no network or database.
 - **`make test-review-worktree`** — review-worktree creation and removal and every refusal; Python stdlib,
   fake `gh`, `uv` and `lsof`, real git on sandbox repositories, no network or database.
@@ -333,7 +333,7 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `backend/migrations/versions/` | Alembic migrations; committed ones are never edited |
 | `backend/tests/` | unit and API tests; `bdd/` binds scenarios, `bdd/browser.py` owns browser fixtures, `bdd/report.py` writes reports, `bdd/steps/browser_*.py` shares browser steps |
 | `features/` | API and `@browser` Gherkin scenarios (executable specs) |
-| `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and deduplicated failure issues; [where each mode runs](features/README.md#deployment-modes) |
+| `.github/workflows/nightly-scenarios.yaml` | nightly scenarios in both modes (`selfhost` on the installer's stack, `hosted` API and browser features on the local stack), 90-day report artifacts and the one collected failure issue; [where each mode runs](features/README.md#deployment-modes) |
 | `.github/workflows/build-main-image.yaml` | filtered main pushes: publishes and signs SHA-only staging images without a release |
 | `.github/workflows/deploy-staging.yaml` | successful `Build main image` completion via `workflow_run`: deploys that run's main SHA through the existing forced-command SSH key |
 | `.github/workflows/canary.yaml`, `scripts/canary.py`, `scripts/test-canary.py` | 15-minute production API journey, sanitized reports, e-mail/issue alerts and fake HTTP contracts |
@@ -354,7 +354,7 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `scripts/deploy-server.sh`, `scripts/test-server-deploy.py` | strict production/staging/site forced-command targets and fake server contracts |
 | `.github/workflows/install-matrix.yaml` | nightly, manual and tag-triggered native install checks; reports retained for 90 days |
 | `scripts/` | dev, self-host, deploy, checks; `acceptance/` holds legacy browser scripts (being migrated, #54) |
-| `scripts/scenario_issues.py`, `scripts/test-scenario-issues.py` | stdlib report consumer and fake-GitHub filing contracts; `@known-flaky` failures are excluded |
+| `scripts/scenario_issues.py`, `scripts/test-scenario-issues.py` | stdlib report consumer that keeps the one collected nightly issue and the canary issue, and its fake-GitHub contracts; `@known-flaky` failures are excluded |
 | `scripts/record-finding.py`, `scripts/test-record-finding.py` | posts finding lines once per key on a bundle, inbox or task issue, and its fake-GitHub contracts |
 | `scripts/acceptance/handoff-export-archive.js`, `scripts/test-acceptance-handoff.cjs` | page script that hands an export archive to the import form in a blind browser run ([acceptance](docs/acceptance/README.md#handing-an-export-archive-to-the-import-form)), and its contracts on a fake IndexedDB and DOM, no browser |
 | `scripts/review-worktree.sh`, `scripts/test-review-worktree.py` | prepares and removes the review worktree of a PR (`make review-worktree`, `make review-worktree-remove`), and its contracts with fake `gh`, `uv` and `lsof` |

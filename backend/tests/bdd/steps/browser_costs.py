@@ -1,4 +1,4 @@
-"""Populated cost tables through real filters, scrolling and keyboard navigation."""
+"""Populated cost tables through real filters, stacking and keyboard navigation."""
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -11,7 +11,7 @@ from app.core.security import hash_password
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, sign_in_identity
+from tests.bdd.steps.browser_common import answer_second_factor, browser_step, button, sign_in_identity, value_cell
 from tests.bdd.steps.browser_setup import create, create_scope
 from tests.conftest import _api_test_client
 
@@ -92,8 +92,10 @@ async def assert_table_bounds(page):
                 width: card.clientWidth, scroll: card.scrollWidth};
     }""")
     assert bounds["left"] >= 0 and bounds["right"] <= bounds["viewport"], bounds
+    assert bounds["scroll"] <= bounds["width"], bounds
     if page.viewport_size["width"] == 360:
-        assert bounds["scroll"] > bounds["width"], bounds
+        await expect(page.locator("tbody tr").first).to_have_css("display", "block")
+        await expect(page.locator("tbody td").first).to_have_attribute("data-header", "Datum")
 
 
 async def assert_page_bounds(page):
@@ -113,19 +115,19 @@ async def contained_costs(browser_world, tmp_path):
     await expect(table.get_by_role("columnheader")).to_have_text([
         "Datum", "Kategorie", "Objekt", "Brutto", "Status", "Quelle", "",
     ])
-    april = table.get_by_role("row").filter(has=page.get_by_role("cell", name="Aprilhaus", exact=True))
-    gardening = april.filter(has=page.get_by_role("cell", name="31.12.2026", exact=True))
+    april = table.get_by_role("row").filter(has=value_cell(page, "Aprilhaus"))
+    gardening = april.filter(has=value_cell(page, "31.12.2026"))
     await expect(gardening.get_by_role("cell")).to_have_text([
         "31.12.2026", "Gartenpflege", "Aprilhaus", "1.250,00 €", "Bestätigt", "Manuell", "Details",
     ])
     for amount in ("1.250,00 €", "2.345,67 €", "9.876,54 €"):
-        await expect(table.get_by_role("cell", name=amount, exact=True)).to_have_count(2)
-    state = await table.evaluate("table => getComputedStyle(table.parentElement).overflowX === 'auto' ? 'after' : 'before'")
+        await expect(value_cell(table, amount)).to_have_count(2)
+    state = os.environ.get("VERWALINO_CAPTURE_STATE", "after")
     directory = ROOT / "docs/assets/design" if os.environ.get("VERWALINO_CAPTURE_DESIGN") == "1" else tmp_path
     await page.screenshot(path=str(directory / f"cost-table-{state}-{page.viewport_size['width']}.png"), full_page=True)
     await assert_table_bounds(page)
     await assert_page_bounds(page)
-    await table.evaluate("table => { table.parentElement.scrollLeft = table.parentElement.scrollWidth; }")
+    await gardening.get_by_role("link", name="Details", exact=True).scroll_into_view_if_needed()
     await expect(gardening.get_by_role("link", name="Details", exact=True)).to_be_in_viewport()
     await assert_page_bounds(page)
 
@@ -139,9 +141,9 @@ async def cost_filters_and_form(browser_world):
     await expect(page.locator("tbody tr")).to_have_count(3)
     await b.select("Statusfilter", "confirmed")
     await expect(page.locator("tbody tr")).to_have_count(1)
-    await expect(page.get_by_role("cell", name="Aprilhaus", exact=True)).to_be_visible()
+    await expect(value_cell(page, "Aprilhaus")).to_be_visible()
     await b.select("Objektfilter", may["id"])
-    await expect(page.get_by_role("cell", name="Maihaus", exact=True)).to_be_visible()
+    await expect(value_cell(page, "Maihaus")).to_be_visible()
     await b.select("Objektfilter", "")
     await expect(page.locator("tbody tr")).to_have_count(2)
     await b.select("Statusfilter", "")
@@ -172,4 +174,4 @@ async def cost_keyboard_details(browser_world):
     await assert_page_bounds(page)
     await page.keyboard.press("Enter")
     await expect(page).to_have_url(f"{b.session.base_url}/kosten/{b.world.data['costs'][0]['id']}")
-    await expect(page.get_by_role("cell", name="1.250,00 €", exact=True)).to_be_visible()
+    await expect(value_cell(page, "1.250,00 €")).to_be_visible()

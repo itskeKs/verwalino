@@ -60,7 +60,7 @@ it("shows a failed extraction as stored original and queues a retry without a co
   render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
     <Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} />
   </Routes></MemoryRouter>);
-  expect(await screen.findByRole("status")).toHaveTextContent("Zeitlimit erreicht");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Zeitlimit erreicht"));
   expect(screen.getByText("Dokument ansehen")).toHaveAttribute("href", "/api/invoice-documents/doc-1/content");
   fireEvent.click(screen.getByText("Verarbeitung erneut starten"));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Gespeichert"));
@@ -286,9 +286,60 @@ it("offers to start again after the AI settings were changed during the processi
   expect(await screen.findByRole("button", { name: "Verarbeitung erneut starten" })).toBeVisible();
 });
 
+it("shows the processing status under the title, not above it, below the arrow link back to the list", async () => {
+  openInvoice(failedInvoice("queued", null));
+  const title = await screen.findByRole("heading", { level: 1 });
+  expect(title.compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("link", { name: "← Alle Belege" }).compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+const stored = (over: object = {}) => ({ id: "doc-1", chain_root_id: "doc-1", status: "active", released_at: null, cost_entry_id: null, version: 1,
+  content_byte_size: 100, content_sha256: "a".repeat(64), original_filename: "rechnung.pdf", mime_type: "application/pdf", processing_status: "succeeded",
+  processing_error_code: null, extraction_payload: null, ...over });
+const openStored = () => render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
+  <Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} />
+</Routes></MemoryRouter>);
+
+it("reports a failed integrity check as an alert directly under the buttons, not as a line above the first card", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/verify")) return json({ detail: "Prüfung nicht möglich." }, 409);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    return json(stored());
+  }));
+  openStored();
+  const check = await screen.findByRole("button", { name: "Integrität prüfen" });
+  fireEvent.click(check);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Prüfung nicht möglich.");
+  expect(check.closest(".actions")!.nextElementSibling).toBe(alert);
+});
+
+it("reports a failed retry under the status and the retry button", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return json({ detail: "Nicht möglich." }, 500);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    return json(stored({ processing_status: "failed", processing_error_code: "ocr_timeout" }));
+  }));
+  openStored();
+  const retry = await screen.findByRole("button", { name: "Verarbeitung erneut starten" });
+  fireEvent.click(retry);
+  const alert = await screen.findByRole("alert");
+  expect(retry.nextElementSibling).toBe(alert);
+});
+
+it("keeps the way back and the title around a receipt that cannot be loaded", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Derzeit nicht verfügbar." }, 503)));
+  openStored();
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Belege" })).toHaveAttribute("href", "/belege");
+  expect(screen.getByRole("heading", { level: 1, name: "Beleg" })).toBeVisible();
+});
+
 it("says nothing about a problem while the invoice waits and reports nothing as done", async () => {
   openInvoice(failedInvoice("queued", null));
-  expect(await screen.findByRole("status")).toHaveTextContent("wartet auf Verarbeitung");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("wartet auf Verarbeitung"));
   expect(screen.queryByText(/Original bleibt erhalten/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Verbrauch der KI-Verarbeitung/)).not.toBeInTheDocument();
 });
@@ -323,8 +374,8 @@ it("shows no extracted fields for the empty stub of an upload, and the fields of
 });
 
 /** The row of the card „Extrahierte Felder“ with this label: its term and its value. */
-const fieldRow = async (label: string) => (await screen.findByText(label, { selector: "dt" })).closest("div")!;
-const fieldValue = async (label: string) => (await fieldRow(label)).querySelector("dd")!.textContent;
+const fieldRow = async (label: string) => (await screen.findByText(label, { selector: "th" })).closest("tr")!;
+const fieldValue = async (label: string) => (await fieldRow(label)).querySelector("td")!.textContent;
 
 const proposalFields = { vendor_name: "Musterversicherung AG", invoice_date: "2026-01-15", document_number: "RE-2026-0042", gross_amount: "312.00",
   vat_amount: null, vat_rate: null, service_period_from: "2026-01-01", service_period_to: "2026-12-31", suggested_category_code: null,
@@ -334,7 +385,7 @@ it("shows the issuer's IBAN grouped in blocks of four, with the certainty of the
   openInvoice(failedInvoice("succeeded", null, { extraction_payload: { ...proposalFields, vendor_iban: "DE02120300000000202051", field_confidences: { gross_amount: 0.98, vendor_iban: 0.9 } } }));
   const row = await fieldRow("IBAN des Rechnungsstellers");
   expect(row).toHaveTextContent("DE02 1203 0000 0000 2020 51");
-  expect(row).toHaveTextContent("(90%)");
+  expect(row).toHaveTextContent("(90 %)");
 });
 
 it.each([
@@ -352,7 +403,7 @@ it("shows the IBAN of a structured invoice with the certainty of its parser", as
     vendor_iban: "DE02120300000000202051", field_confidences: { vendor_iban: 0.99 } } }));
   const row = await fieldRow("IBAN des Rechnungsstellers");
   expect(row).toHaveTextContent("DE02 1203 0000 0000 2020 51");
-  expect(row).toHaveTextContent("(99%)");
+  expect(row).toHaveTextContent("(99 %)");
 });
 
 const insurance = { id: "cat-ins", plan_version: 1, code: "GEBAEUDEVERSICHERUNG", label: "Gebaeudeversicherung", cost_group: "UMLAGEFAEHIG", tenant_apportionability_default: "UMLAGEFAEHIG",
@@ -366,7 +417,7 @@ it("shows the proposal in the display formats of the project, not as stored: dat
   expect(await fieldValue("Belegnummer")).toBe("RE-2026-0042");
   expect(await fieldValue("Bruttobetrag")).toBe("312,00 €");
   expect(await fieldValue("USt-Betrag")).toBe("49,82 €");
-  expect(await fieldValue("USt-Satz")).toBe("19 %");
+  expect(await fieldValue("USt-Satz")).toBe("19,00 %");
   expect(await fieldValue("Leistungszeitraum von")).toBe("01.01.2026");
   expect(await fieldValue("Leistungszeitraum bis")).toBe("31.12.2026");
   expect(await fieldValue("Kategorievorschlag")).toBe("Gebaeudeversicherung");
@@ -374,8 +425,8 @@ it("shows the proposal in the display formats of the project, not as stored: dat
 
 it("keeps the certainty of a formatted value beside it", async () => {
   openInvoice(failedInvoice("succeeded", null, { extraction_payload: { ...proposalFields, field_confidences: { gross_amount: 0.98, invoice_date: 0.97 } } }));
-  expect(await fieldValue("Bruttobetrag")).toBe("312,00 €(98%)");
-  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026(97%)");
+  expect(await fieldValue("Bruttobetrag")).toBe("312,00 € (98 %)");
+  expect(await fieldValue("Rechnungsdatum")).toBe("15.01.2026 (97 %)");
 });
 
 it("shows what an older proposal stored as stored, never as an invalid date or NaN", async () => {
@@ -387,7 +438,7 @@ it("shows what an older proposal stored as stored, never as an invalid date or N
   expect(await fieldValue("USt-Satz")).toBe("19 Prozent");
   expect(await fieldValue("Leistungszeitraum von")).toBe("nach Vereinbarung");
   expect(await fieldValue("Leistungszeitraum bis")).toBe("");
-  expect(await fieldValue("Kategorievorschlag")).toBe("UNBEKANNT");
+  expect(await fieldValue("Kategorievorschlag")).toBe("Unbekannte Kostenart");
   expect(document.body).not.toHaveTextContent(/Invalid Date|NaN|undefined/);
 });
 

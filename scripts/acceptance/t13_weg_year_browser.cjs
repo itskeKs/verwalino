@@ -131,7 +131,7 @@ let context;
   }
   for (const [category, label, amount] of [['WEG_VERWALTERKOSTEN', 'WEG-Verwalterkosten', '3000.00'], ['GARTENPFLEGE', 'Gartenpflege', '2000.00'], ['ERHALTUNGSRUECKLAGE', 'Erhaltungsrücklage / Instandhaltungsrücklage', '1000.00']]) {
     await go('/kosten'); await click('+ Neue Kostenposition'); await select('Objekt *', propertyId); await select('Kategorie *', { label: `${category} ${label}` });
-    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschl. Eigentümer', 'MEA'); await click('Speichern');
+    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschlüssel Eigentümer', 'MEA'); await click('Speichern');
     await page.getByRole('row').filter({ hasText: `${category} ` }).filter({ hasText: property }).getByRole('link', { name: 'Details', exact: true }).click(); await click('Bestätigen'); await page.getByText('Bestätigt', { exact: true }).first().waitFor();
   }
   console.log('UI confirmed costs 3000 + 2000 and separate reserve 1000');

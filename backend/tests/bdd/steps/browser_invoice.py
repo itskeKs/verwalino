@@ -137,13 +137,13 @@ async def _open_invoice(browser_world, invoice_id: str):
 
 def _row(page, label: str):
     """The row of the card „Extrahierte Felder“ with this label."""
-    return page.locator(".extraction-fields > div").filter(has=page.get_by_text(label, exact=True))
+    return page.get_by_role("table", name="Extrahierte Felder", exact=True).locator("tr").filter(has=page.get_by_text(label, exact=True))
 
 
 # A value of the card stays whole when it fits a line of its own: no word of it is cut across two lines.
 _CUT_WORDS = r"""() => {
   const cut = [];
-  for (const value of document.querySelectorAll(".extraction-fields dd")) {
+  for (const value of document.querySelectorAll('table[aria-label="Extrahierte Felder"] td')) {
     const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       for (const word of node.textContent.matchAll(/\S+/g)) {

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ContextMappingPage } from './ContextMappingPage';
 import type { ContextMapping } from '../api/contextMappings';
@@ -21,8 +21,12 @@ it('keeps unknown revocation pinned after a newer activation and distinguishes r
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung neu laden' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Denselben Widerruf erneut senden' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Denselben Widerruf erneut senden' }));
-  await screen.findByText(/Widerruf bestätigt, Version 2/); await screen.findByText('Aktueller Zustand: aktiv');
+  const confirmation = (await screen.findByText(/Widerruf bestätigt, Version 2/)).closest('.ui-notice') as HTMLElement; await screen.findByText('Aktueller Zustand: aktiv');
   expect(requests[0].url).toBe(requests[1].url); expect(requests[0].init).toEqual(requests[1].init);
+  // The confirmation is the sticky notice of every save confirmation: it stays in view and has „Schließen“.
+  expect(confirmation).toHaveAttribute('data-sticky', 'true');
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Schließen' }));
+  expect(screen.queryByText(/Widerruf bestätigt/)).not.toBeInTheDocument();
 });
 it('clears private revocation draft and receipt when access is denied', async () => {
   let denied = false;

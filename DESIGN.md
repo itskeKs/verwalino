@@ -2829,9 +2829,9 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `WorkOverview.tsx` |
 | Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
-| Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
-| File size | Documents of an object, unit, person and mandate: `512 B`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on both pages. The number and the unit are joined by a non-breaking space (`\u00a0`), so a narrow screen never wraps between them. The invoice documents show `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`); `formatBytes()` in `InvoiceDocumentsPage.tsx` and `IntakeBatchPage.tsx` stay until their screen groups switch |
-| Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
+| Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx` |
+| File size | Documents of an object, unit, person and mandate, receipts and inbox documents: `512 B`, `12 KB` (whole), `1,5 MB` (one decimal, comma); 1.572.864 bytes read `1,5 MB` on every page. The number and the unit are joined by a non-breaking space (`\u00a0`), so a narrow screen never wraps between them | Shared `formatFileSize(bytes)` in `lib/format.ts` (`AttachmentsPanel.tsx`, `MandateDetailPage.tsx`, `InvoiceDocumentsPage.tsx`, `InvoiceDocumentDetailPage.tsx`, `IntakeBatchPage.tsx`) |
+| Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal. For cost and receipt VAT rates, `formatDecimal` preserves the stored precision (`19,00 %`); the inbox and invoice proposal pages use `formatVatRate`, which shows at least two decimals (`19,00 %` for a stored `19.0`). |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
@@ -2871,7 +2871,7 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   empty and is never filled with `0,00`); saving it unchanged sends the same decimal, and the
   edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
 - **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”) and the edit and correction
-  forms of a cost item (“Bruttobetrag”, “USt-Betrag”, “USt-Satz (%)”, “Umlagef. Betrag (Mieter)”), the economic plan
+  forms of a cost item (“Bruttobetrag”, “USt-Betrag”, “USt-Satz (%)”, “Umlagefähiger Betrag (Mieter)”), the economic plan
   (create form, positions, “Rücklagenzuführung (Jahr)”, the amounts of “Plan aus Vorjahres-Ist” and the monthly
   amounts of “Hausgeld buchen”), the asset report (reserve opening balance, account balances, receivables and
   payables), the WEG settlement (opening balance, paid Hausgeld, the corrections of the Rücklagenbuch: “Betrag”,
@@ -3322,7 +3322,108 @@ The resize pair follows keyboard selection of “Objekte” at 360 px and wideni
 to 1280 px. Before the correction focus fell to the page body; afterward the active “Objekte”
 navigation link receives visible focus without another keyboard or pointer action.
 
-The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
+### Costs, receipts and inbox review (#1516)
+
+The cost list, receipt list and linked receipts use `DataTable`. On phones each record stacks
+its labels, values and actions. Cost and receipt details use row headers for key-value pairs.
+The filter row and CSV download have separate action groups. The shared select exposes full
+option text when open.
+
+Each container of these pages owns the distance between its children through its gap (6, 8, 16
+or 24 px). In `IntakeJourney.css` no direct child of a page root, card, form, fieldset or action
+group inside `.p3-page` or `.intake-journey` carries a block margin, so the `* + .actions` rule
+and the heading and paragraph defaults cannot add to the gap; the page root counts as a
+container. A `legend` is no grid item of its fieldset and keeps its 8 px bottom margin. The
+title of a page, card or panel and its action (`„Fälle aktualisieren“`, `„Liste aktualisieren“`,
+`„Zuordnung aktualisieren“`) are one `headerRow`, as on the master data pages; only the batch
+cards of the inbox list keep an `.actions` group, whose heading grows to the free width. The
+failed item of an inbox batch stacks its inputs at 16 px and puts every button (download, upload,
+retry) in one `.actions` row. A list that is empty (`ListState flush`, „Keine Belege vorhanden.“,
+„Keine Kostenpositionen vorhanden.“, „Keine zugänglichen Eingänge vorhanden.“, „Keine geprüfte
+Aufteilung vorhanden.“) keeps the `card` shell of the filled list on the cost and receipt lists,
+and sits 16 px from its neighbours elsewhere. A container never renders an empty list: the
+case completion shows a heading above a list only when the list has entries (an empty `ol` in
+a `grid gap-4` adds a second 16 px gap). A key/value pair that is no table (the proposed
+„Abrechnungskreis“ of an assignment) is a `dl` of a muted term and a bold value 6 px apart
+(`keyTerm`, `keyValue`). The values of a key/value `DataTable` align to the start like its labels, even an amount („Bruttobetrag“
+in „Details“): right alignment (`numeric`) belongs to the cells of a table column, where the amounts of rows are compared. The
+`keyvalue` check of the browser audit fails, for every table without a header row whose first row has a row header: a row that
+is no row header and one value, a value aligned to the end, a row under 44 px (side by side), labels that differ in inset or fill,
+and label columns that do not start (measured from the table's own edge) and end alike (side by side). It leaves out a table
+whose first row has no row header, which cannot be told from a table that lost its header row, and the label column of a stacked
+table, where a label is a block over its value. The rows of a list (the history of a case, its duplicate hints, the scope hints
+of a document) are a `record-list` in `IntakeJourney.css`: 16 px between the rows and one rule between neighbours, none after
+the last row, which would float above the edge of its card; the `lastrule` check fails a rule below the last row of a list, also a row ruled above and below (a row boxed on every side is a tile). The
+cards of a page that hold a section have one inset (`.card`, 20 px, 16 px under 900 px), also the usage card of a document („Verbrauch der
+KI-Verarbeitung“, `card grid gap-4` without a padding of its own); the `cardinset` check compares the cards that start with a heading or with a header row that holds it
+(the tiles of figures at the top of a batch have none and keep their smaller inset). A link in a sentence („Objekt öffnen · Abrechnungskreis
+öffnen“ of „Gespeicherte Zuordnung“) keeps its 44 px target as a hit area (`::after`, as a link in a table does), not as a 44 px box, which would
+make its line 44 px tall and put the visible text 8 px further from its neighbours than the 16 px gap; the `linkline` check fails a link in
+a paragraph of more than that link whose box is taller than its lines (the back link is a paragraph of its own and keeps its box).
+
+A failed action says so where it happened, as a `Notice` with `role="alert"` (never a plain `error-text` line above the first
+card, which at 360 px is far from the button): the refusal of „Integrität prüfen“ stands directly under the buttons of the
+receipt, the failed retry under the status and its button „Verarbeitung erneut starten“, a refused cost item in its form; the
+refusal of „Bestätigen“ or „Verwerfen“ on a cost stands under the buttons of its card, and a refused edit or correction in its
+form. A failed load of a cost or a receipt keeps the way back and the title around the failure („← Alle Kostenpositionen“ and
+„Kostenposition“, „← Alle Belege“ and „Beleg“, then the message with „Erneut laden“): the page does not turn into a bare message.
+
+The back link of a cost, receipt, inbox, case and review page has one form, the one of the master data detail pages: a `p` with a
+`link` that has the `list-back-link` class and starts with the arrow „← “ (`&larr;`): „← Alle Kostenpositionen“, „← Alle Belege“,
+„← Zum Posteingang“, „← Zum Dokumentenstapel“, „← Alle Klärungsfälle“. A page that has no list to return to has no back link:
+„Gespeicherte Zuordnung“ (`/zuordnungen/:versionId`) is opened from the review of a document, and the browser's Back button returns
+there. The processing status of a receipt („wartet auf
+Verarbeitung“ …), its explanation and the retry button sit under the title, not above it; the status line is 8 px from the `h1`
+like the line under the title of the inbox pages. The link to the documents of a file of an inbox batch („Belege
+und Vorschläge ansehen“), its download, upload and retry are one `.actions` row, not two containers. The confirmation of a
+revoked mapping („Widerruf bestätigt, Version N …“) is the sticky `Notice` with „Schließen“ like „Speicherung bestätigt“.
+
+Free text wraps wherever it is shown. A cell of a `wide` list holds a name in `.cell-name` (a name wider than 10 rem wraps inside
+the cell, so a name without a break point no longer widens the table past its card between 1024 and 1150 px): the file names
+of the receipt list and of the linked receipts, the property of the cost list (a 95-character name made that table 1328 px wide
+in a 1208 px card) and the property of the property list (`/objekte`, a link inside `.cell-name`, which the scenario „The property list
+holds the long name of a property“ measures at 1280, 1024 and 360 px). The other cells of the group's tables are dates, amounts, badges, hashes and the fixed vocabulary of the cost
+plan (category, distribution key), which cannot grow; the key/value tables are not `wide` and break any token
+(`overflow-wrap: anywhere`), as do the headings, labels and cards of the group. `features/design/p3.feature` measures the lists and
+details with a 61-character file name, a 95-character property, an 80-character cost number and a 90-character supplier of an
+extraction proposal at 1280, 1024 and 360 px; its `tablefit` check also holds the day grid of an open calendar to its popover (only
+the walk up to a scrolling ancestor stops at `.ui-date-calendar`).
+
+A file name is shown through `FileName` (`components/ui/file-name.tsx`), in headings, cells and sentences alike: the last three
+characters of its stem and its extension („27X.PDF“) are one `white-space: nowrap` span, so a narrow box breaks the name before that
+end and never inside it („.pd“ and „f“ on two lines). The name is `hyphens: manual` (`.file-name`), also in a heading, which hyphenates
+its words: a hyphen the browser adds („Hausverwaltun-g_2026“) is no part of the name. The scenario „A long file name keeps the end of
+its name in one piece“ measures the end of the name on one line at every width from 320 to 480 px and from 1024 to 1150 px, and the
+hyphens of the name in the list and in the title.
+
+The full value of a shortened SHA-256 chip (`ShortHash`) appears above the chip, 12 px from its edge, so it covers neither the
+3 px focus ring (3 px off the chip) nor the actions that follow the chip in its row („Details“, „Ansehen“), whatever the width.
+It has the surface of the other floating lists (`--popover` with `--popover-foreground`, the 1 px `--ui-input` border and the
+shadow of the select list), so a hovered row (`--accent`) does not swallow it. `features/design/p3.feature` focuses and hovers
+every chip of the receipt list, the cost and the receipt at 1280, 1024 and 360 px and finds the ring and the actions free.
+
+The cost and receipt pages show German category names, distribution keys and apportionability.
+„Miteigentumsanteile (MEA)“ explains the abbreviation. File types read „PDF“ or „XML“.
+File sizes of receipts and inbox documents read `1,5 MB` through `formatFileSize`
+(1.572.864 bytes), never `KiB` or a dot decimal. The VAT rate keeps the stored precision
+(`19,00 %`). A link inside a sentence of a notice or hint („Zur bestätigten Version“, „Korrektur der
+Kostenposition erstellen“, „Zuordnung prüfen oder widerrufen“) is `link underline`.
+A shortened SHA-256 value is a focusable group named by the full value and shows that
+text on hover or focus. A cost without linked receipts reads „Keine Belege vorhanden.“ like the
+receipt list. A failed reload of a cost keeps the loaded cost and shows the error as a `Notice`
+with „Erneut laden“; the receipt page does the same, and its loading and failure states are
+`ListState` (the page itself, no `Lade…` line). Correction history, GoBD warnings and integrity
+results use `Notice`. A save confirmation of the inbox pages („Aufteilung als Version N gespeichert.“,
+„Abschlussnachweis gespeichert.“, „Auszug gespeichert.“, „Freigabebefehl gespeichert.“,
+„Speicherung bestätigt“ and the recorded action of a Klärungsfall) is a `Notice` with `sticky` and
+„Schließen“. Without a loaded extraction result the assignment card does not ask for property
+hints, so a failed extraction shows one explanation and one retry. The usage card of an invoice
+or inbox document (`ModelUsage`) is a `card grid gap-4` like the one of the declaration import.
+No month picker or confirmation is introduced. The existing discard action stays immediate.
+Paged property and person choices keep the server's case-insensitive ordering without German
+collation.
+
+The following historical comparison predates stacking. The cost list uses six synthetic costs for Aprilhaus and Maihaus, including a
 confirmed gardening cost dated `2026-12-31` for `1250.00`. The mobile before image
 shows the table widening the main page; the after image retains all columns in a
 scrollable card. Desktop keeps the same columns and values.
@@ -4894,19 +4995,21 @@ The card „Extrahierte Felder“ of a proposal lists ten rows, each with its va
 in brackets, and „nicht erkannt“ in grey italics where the invoice states nothing (an unchanged wording for every row). The
 values are shown as a person reviews them against the invoice, in the formats of "Number, money, date and size formats":
 „Rechnungsdatum“ and both „Leistungszeitraum“ rows as `15.01.2026`, „Bruttobetrag“ and „USt-Betrag“ as `312,00 €`, „USt-Satz“ as
-`19 %` and „Kategorievorschlag“ as the label of the category from the cost categories the page loads for „Kostenposition
-erstellen“ (the code where the list has no such category). A stored value that a format cannot read, as an older proposal may hold,
+`19,00 %` and „Kategorievorschlag“ as the label of the category from the cost categories the page loads for „Kostenposition
+erstellen“ („Unbekannte Kostenart“ if the list has no matching category). A stored value that a format cannot read, as an older proposal may hold,
 is shown as stored, never as an invalid date or `NaN`. The last row is „IBAN des Rechnungsstellers“: the issuer's account as
 the invoice states it, grouped in blocks of four like every IBAN (`formatIban`), for the person to compare with the invoice
 before paying. Only a valid IBAN reaches the row; one the model misread, or one with a wrong check digit, reads „nicht erkannt“,
 as does a proposal that was stored before the field existed. Nothing else uses the value: it is not copied into the cost
 position and matches no bank line.
 
-The rows are a definition list (`.extraction-fields`), not an `info-table`: label and value share a line where the row is at
-least about 450 px wide, otherwise the value sits below its label and has the whole line, as the labels of „Hausgeld-Abgleich“ wrap
-above their amounts. So a vendor name, a date, a document number or an amount never breaks inside a word at 360 px; only a value
-wider than a line by itself, such as a long code, breaks inside the word (`overflow-wrap: break-word`), and the IBAN breaks only
-between its groups of four. The journey twin checks at both widths that no word of a value is cut across two lines.
+The rows are a key/value `DataTable` named „Extrahierte Felder“ (a row header and one value cell per row), the same table as
+„Dokumenteigenschaften“ above it on the page: the same 12 px inset, 44 px rows, muted label fill and 180 px label column. The
+certainty sits after the value in brackets, one space after it, in the text of the cell. Below 900 px the rows stack like every
+table, so a vendor name, a date, a document number or an amount never breaks inside a word at 360 px; only a value wider than
+a line by itself, such as a long code, breaks inside the word, and the IBAN breaks only between its groups of four. The journey
+twin checks at both widths that no word of a value is cut across two lines, and `features/design/p3.feature` audits the card
+(the receipt answer carries a proposal) at 1280, 1024 and 360 px.
 
 Screenshots come from the real-browser twin of Journey 2 on the test database with synthetic data
 (`features/journeys/invoice_model_processing.feature`; `VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same
@@ -5103,7 +5206,7 @@ from „Zur Sichtung“. A single page and a structured e-invoice are processed 
 „Verbrauch der KI-Verarbeitung“) and is not listed on that card.
 
 Every proposed value is a card with its label, the value in the display formats of the invoice page (a date as TT.MM.JJJJ, an amount
-as `1.234,56 €`, the VAT rate as `19 %`, the category as the name of the cost category; a value a format cannot read as it is
+as `1.234,56 €`, the VAT rate as `19,00 %`, the category as the name of the cost category; a value a format cannot read as it is
 stored), the certainty and where it was found: „Fundstelle auf Seite N · PDF-Text“ for a page with a text layer, „· vom Lesemodell gelesen“ for a page the
 organization's reading model read, „Fundstelle im XML · Strukturiertes Feld“ for a structured e-invoice (with its XML path), and
 „· Texterkennung (frühere Version)“ for a result of an earlier release; below it the passage as a quotation. A model names the page

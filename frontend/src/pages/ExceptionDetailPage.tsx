@@ -1,6 +1,10 @@
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
+import { managementLabel } from "../lib/domainLabels";
+import { ListState } from "../components/ui/list-state";
 import { DateTimeField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
@@ -86,31 +90,30 @@ function ExceptionDetail({ id }: { id: string }) {
       if (denied(failure)) { setDraft(null); pending.current = null; setSubmitted(false); setNotice(null); }
     } finally { if (alive.current) setBusy(false); }
   }
-  return <div className="min-w-0 space-y-5">
-    <Link to="/klaerungsfaelle">Alle Klärungsfälle</Link>
-    <header className="flex flex-wrap justify-between gap-3"><h1>Klärungsfall</h1>
+  return <div className="intake-journey min-w-0 grid gap-6">
+    <p><Link className="list-back-link link" to="/klaerungsfaelle">&larr; Alle Klärungsfälle</Link></p>
+    <header className={headerRow}><h1>Klärungsfall</h1>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Fall aktualisieren</button></header>
-    {busy && <p role="status">Lade Fall und Historie…</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    <ListState flush loading={busy} error={error} retry={() => setGeneration(value => value + 1)} empty={null} />
+    {notice && <Notice tone="success" sticky onClose={() => setNotice(null)}>{notice}</Notice>}
     {view && <>
-      <section className="card min-w-0 space-y-3" aria-label="Fallgrundlage">
+      <section className="card min-w-0 grid gap-4" aria-label="Fallgrundlage">
         <h2>{exceptionCauses[view.item.cause] ?? 'Klärung erforderlich'}</h2>
-        <p className="break-words">{view.item.scope_label} · {view.item.scope_type}</p>
+        <p className="break-words">{view.item.scope_label} · {managementLabel(view.item.scope_type)}</p>
         <p>{view.item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(view.item.snoozed_until!)}` : view.item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'} · Version {view.item.revision_number}</p>
         <p>{ownClaim ? 'Von Ihnen beansprucht' : view.item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'}</p>
-        {view.item.dependency_count > 0 && <p>{view.item.dependency_count} verknüpfte Zuordnungsvorschläge. Frühere Vorschläge bleiben als Belege erhalten.</p>}
+        {view.item.dependency_count > 0 && <p>{countOf(view.item.dependency_count, 'verknüpfter Zuordnungsvorschlag', 'verknüpfte Zuordnungsvorschläge')}. Frühere Vorschläge bleiben als Belege erhalten.</p>}
         {!!view.item.duplicate_dependency_count && <p>{view.item.duplicate_dependency_count} Dublettenhinweise auf konkrete Prüfstände. Frühere Hinweise bleiben erhalten; ein Belegvergleich schließt den Fall nicht ab.</p>}
-        <Link to={`/posteingang/belege/${view.item.document_ref_id}?logical_document_id=${encodeURIComponent(view.item.logical_document_id)}&extraction_revision_id=${encodeURIComponent(view.item.extraction_revision_id)}`}>Original und Zuordnungsvorschläge prüfen</Link>
+        <Link className="link" to={`/posteingang/belege/${view.item.document_ref_id}?logical_document_id=${encodeURIComponent(view.item.logical_document_id)}&extraction_revision_id=${encodeURIComponent(view.item.extraction_revision_id)}`}>Original und Zuordnungsvorschläge prüfen</Link>
       </section>
-      <section className="card min-w-0 space-y-3" aria-label="Bearbeitung dokumentieren">
+      <section className="card min-w-0 grid gap-4" aria-label="Bearbeitung dokumentieren">
         <h2>Bearbeitung dokumentieren</h2>
         <p>Ein Anspruch dient der Abstimmung und sperrt den Fall nicht für andere Berechtigte. Zurückstellen hebt die fachliche Sperre nicht auf. Neue Hinweise öffnen die Bearbeitung erneut.</p>
         {!view.item.can_work && <p>Dieser Fall ist derzeit nur lesbar.</p>}
         {view.item.can_work && draft && <>
-          {stale && !submitted && <div className="space-y-2"><p>Prüfen Sie den aktuellen Fallstand, bevor Sie Ihre Aktion darauf anwenden.</p>
+          {stale && !submitted && <div className="grid gap-2"><p>Prüfen Sie den aktuellen Fallstand, bevor Sie Ihre Aktion darauf anwenden.</p>
             <button className="btn" disabled={blocked} onClick={() => { setDraft({ ...draft, expected: view.item.revision_id }); setConflict(false); setError(null); }}>Aktuellen Fallstand übernehmen</button></div>}
-          <fieldset disabled={blocked || submitted} className="space-y-3 min-w-0">
+          <fieldset disabled={blocked || submitted} className="grid gap-4 min-w-0">
             <div className="select-caption-stack"><label htmlFor="exception-action">Aktion</label>
             <Select id="exception-action" className="w-full select-padded" value={draft.action} onChange={event => setDraft({ ...draft, action: event.target.value as ExceptionAction })}>
               <option value="claim">Für mich beanspruchen</option><option value="release" disabled={!ownClaim}>Meinen Anspruch freigeben</option>
@@ -125,9 +128,9 @@ function ExceptionDetail({ id }: { id: string }) {
             {submitted ? 'Denselben Auftrag wiederholen' : 'Aktion speichern'}</button>
         </>}
       </section>
-      <section className="card min-w-0 space-y-3" aria-label="Bearbeitungshistorie"><h2>Bearbeitungshistorie</h2>
+      <section className="card min-w-0 grid gap-4" aria-label="Bearbeitungshistorie"><h2>Bearbeitungshistorie</h2>
         <p>Die Einträge zeigen den Stand zum jeweiligen Zeitpunkt.</p>
-        <ol className="space-y-3">{view.events.items.map(event => <li key={event.id} className="min-w-0 border-b border-border pb-3 space-y-1">
+        <ol className="record-list">{view.events.items.map(event => <li key={event.id} className="min-w-0 grid gap-2">
           <h3>{exceptionActions[event.action]} · Version {event.revision_number}</h3>
           <p>{formatDateTime(event.created_at)} · {event.actor_id === null ? event.action.startsWith('duplicate_') ? 'Automatisch verknüpft; Zeitpunkt der Erfassung' : 'Automatisch aus Vorschlag' : event.actor_id === session?.user_id ? 'Von Ihnen' : 'Manuelle Bearbeitung'}</p>
           {event.actor_id !== null && <p className="break-words">{event.reason}</p>}
@@ -136,25 +139,25 @@ function ExceptionDetail({ id }: { id: string }) {
         </li>)}</ol>
         {view.events.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('events')}>Ältere Ereignisse</button>}
       </section>
-      {!!view.item.duplicate_dependency_count && <section className="card min-w-0 space-y-3" aria-label="Verknüpfte Dublettenhinweise"><h2>Verknüpfte Dublettenhinweise</h2>
+      {!!view.item.duplicate_dependency_count && <section className="card min-w-0 grid gap-4" aria-label="Verknüpfte Dublettenhinweise"><h2>Verknüpfte Dublettenhinweise</h2>
         <p>Hinweise und Vergleiche beziehen sich auf die damals erfassten Prüfstände. Neue oder nicht mehr übereinstimmende Feldwerte lösen den Fall nicht automatisch.</p>
-        <ul className="space-y-4">{view.duplicates.items.map(dependency => <li key={dependency.id} className="space-y-2 border-b border-border pb-3 min-w-0">
+        <ul className="record-list">{view.duplicates.items.map(dependency => <li key={dependency.id} className="grid gap-2 min-w-0">
           <h3>Dublettenhinweis · Fallversion {dependency.revision_number}</h3>
-          <div className="grid gap-3 md:grid-cols-2"><div className="min-w-0"><p className="break-words">Beleg A: {dependency.anchor_seller_name} · {dependency.anchor_document_number}</p>
+          <div className="grid gap-4 md:grid-cols-2"><div className="min-w-0"><p className="break-words">Beleg A: {dependency.anchor_seller_name} · {dependency.anchor_document_number}</p>
             <Link className="link" to={`/posteingang/belege/${dependency.anchor_document_ref_id}?logical_document_id=${encodeURIComponent(dependency.anchor_logical_id)}&extraction_revision_id=${encodeURIComponent(dependency.anchor_extraction_id)}`}>Beleg A am Original prüfen</Link></div>
             <div className="min-w-0"><p className="break-words">Beleg B: {dependency.reference_seller_name} · {dependency.reference_document_number}</p>
             <Link className="link" to={`/posteingang/belege/${dependency.reference_document_ref_id}?logical_document_id=${encodeURIComponent(dependency.reference_logical_id)}&extraction_revision_id=${encodeURIComponent(dependency.reference_extraction_id)}`}>Beleg B am Original prüfen</Link></div></div>
           <p>{dependency.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale.'}</p>
           {dependency.evidence.kind_conflict && <p>Widersprüchliche Belegart: Rechnung und Gutschrift. Feldprüfungen korrigieren.</p>}
-          {dependency.latest_exact_comparison ? <div className="space-y-1">
+          {dependency.latest_exact_comparison ? <div className="grid gap-2">
             <p>Letzter Vergleich dieser Prüfstände: {dependency.latest_exact_comparison.verdict === 'same_document' ? 'Derselbe Beleg' : dependency.latest_exact_comparison.verdict === 'distinct_documents' ? 'Verschiedene Belege' : dependency.latest_exact_comparison.subject_review_id === dependency.anchor_review_id ? 'Beleg A soll Beleg B ersetzen' : 'Beleg B soll Beleg A ersetzen'}.</p>
             <p className="break-words">{dependency.latest_exact_comparison.reason}</p><p>Historischer Prüfvermerk; keine Kostenfreigabe und kein Abschluss des Falls.</p>
           </div> : <p>Für diese Prüfstände ist noch kein menschlicher Vergleich verknüpft.</p>}
         </li>)}</ul>
         {view.duplicates.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('duplicates')}>Ältere Dublettenhinweise</button>}
       </section>}
-      {view.item.dependency_count > 0 && <section className="card min-w-0 space-y-3" aria-label="Verknüpfte Vorschläge"><h2>Verknüpfte Vorschläge</h2>
-        <ul className="space-y-3">{view.dependencies.items.map(dependency => <li key={dependency.id} className="space-y-1"><h3>Zuordnungsvorschlag {dependency.proposal_revision_number}</h3><p className="break-words">{dependency.proposal_reason}</p><p>Erfasst mit Fallversion {dependency.revision_number} · {formatDateTime(dependency.created_at)}</p></li>)}</ul>
+      {view.item.dependency_count > 0 && <section className="card min-w-0 grid gap-4" aria-label="Verknüpfte Vorschläge"><h2>Verknüpfte Vorschläge</h2>
+        <ul className="grid gap-4">{view.dependencies.items.map(dependency => <li key={dependency.id} className="grid gap-2"><h3>Zuordnungsvorschlag {dependency.proposal_revision_number}</h3><p className="break-words">{dependency.proposal_reason}</p><p>Erfasst mit Fallversion {dependency.revision_number} · {formatDateTime(dependency.created_at)}</p></li>)}</ul>
         {view.dependencies.next_before_revision && <button className="btn" disabled={blocked} onClick={() => void older('dependencies')}>Ältere Verknüpfungen</button>}
       </section>}
     </>}

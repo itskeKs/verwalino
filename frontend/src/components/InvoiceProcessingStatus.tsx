@@ -8,5 +8,5 @@ export function InvoiceProcessingStatus({ document }: { document: InvoiceDocumen
 /** What happened to the invoice and what the user can do, from the one map of reasons; nothing while nothing went wrong. */
 export function InvoiceProcessingExplanation({ document }: { document: InvoiceDocument }) {
   const text = invoiceProcessingMessage(document.processing_status, document.processing_error_code);
-  return text ? <p className="text-sm break-words max-w-prose mt-2 mb-3">{text}</p> : null;
+  return text ? <p className="text-sm break-words max-w-prose">{text}</p> : null;
 }

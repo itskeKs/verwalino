@@ -67,7 +67,7 @@ export function fromDbApportionability(dbValue: string): string {
 
 export const DISTRIBUTION_KEY_LABELS: Record<string, string> = {
   "": "(kein)",
-  MEA: "MEA",
+  MEA: "Miteigentumsanteile (MEA)",
   AREA: "Fläche",
   HEATED_AREA: "Beheizte Fläche",
   UNIT_COUNT: "Einheiten",

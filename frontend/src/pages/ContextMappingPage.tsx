@@ -1,3 +1,6 @@
+import { headerRow } from "../lib/utils";
+import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
 import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '../lib/format';
 import { useParams } from 'react-router-dom';
@@ -41,24 +44,24 @@ function MappingDetail({ versionId }: { versionId: string }) {
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie denselben Widerruf erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <main className="mx-auto max-w-3xl space-y-4 p-4"><div className="flex flex-wrap justify-between gap-3"><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
+  return <div className="intake-journey min-w-0 grid gap-6"><div className={headerRow}><h1>Gespeicherte Zuordnung</h1><button className="btn" disabled={blocked} onClick={() => { setAck(false); setError(null); setGeneration(n => n + 1); }}>Zuordnung neu laden</button></div>
     <p>Diese Zuordnung unterstützt die manuelle Prüfung weiterer Belege. Ein Widerruf beendet die künftige Wiederverwendung auch für frühere Leistungszeiträume.</p>
-    {busy && <p role="status">Lade aktuellen Zustand…</p>}{error && <p role="alert">{error}</p>}
-    {receipt && <p>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</p>}
-    {view && <section className="card min-w-0 space-y-3">
+    <ListState flush loading={busy} error={error} retry={() => setGeneration(n => n + 1)} empty={null} />
+    {receipt && <Notice tone="success" sticky onClose={() => setReceipt(null)}>Widerruf bestätigt, Version {receipt.revision_number}. Maßgeblich für die weitere Verwendung ist der neu geladene aktuelle Zustand.</Notice>}
+    {view && <section className="card min-w-0 grid gap-4">
       <h2>Aktueller Zustand: {view.current.state === 'active' ? 'aktiv' : 'widerrufen'}</h2>
       <p>Version {view.current.revision_number}{view.receipt.id !== view.current.id ? ` · geöffneter Nachweis: Version ${view.receipt.revision_number}` : ''}</p>
       <p className="break-words">{view.current.identifier_kind === 'property_id' ? 'Objekt-ID' : 'Zählernummer'}: {view.current.identifier_value}</p>
       <p>Leistungszeitraum: {formatDate(view.current.valid_from)} bis {formatDate(view.current.valid_to)}</p>
-      <p><a className="underline" href={`/objekte/${view.current.property_id}`}>Objekt öffnen</a> · <a className="underline" href={`/berechtigungen/teamrechte/${view.current.scope_id}`}>Abrechnungskreis öffnen</a></p>
+      <p><a className="link underline" href={`/objekte/${view.current.property_id}`}>Objekt öffnen</a> · <a className="link underline" href={`/berechtigungen/teamrechte/${view.current.scope_id}`}>Abrechnungskreis öffnen</a></p>
       {view.current.state === 'active' && !view.master_current && <p>Die aktuellen Stammdaten unterstützen die Wiederverwendung nicht mehr.</p>}
       {view.can_prepare && (view.current.state === 'active' || submitted) && <>
-        <fieldset className="space-y-3" disabled={blocked || submitted}>
+        <fieldset className="grid gap-4" disabled={blocked || submitted}>
           <label>Begründung des Widerrufs<textarea className="w-full rounded-md border border-input bg-background p-2" maxLength={2000} value={reason} onChange={e => { setReason(e.target.value); setAck(false); }} /></label>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />Wiederverwendung dieser Zuordnung beenden.</label>
         </fieldset>
         <button className="btn" disabled={blocked || (!submitted && (!reason.trim() || !ack))} onClick={() => void revoke()}>{submitted ? 'Denselben Widerruf erneut senden' : 'Zuordnung widerrufen'}</button>
       </>}
     </section>}
-  </main>;
+  </div>;
 }

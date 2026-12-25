@@ -1,3 +1,5 @@
+import { headerRow } from "../../lib/utils";
+import { ListState } from "../ui/list-state";
 import { Select } from "../ui/select";
 import { centsFromDecimal, formatDate, formatDateTime, formatDecimal, formatMoney } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
@@ -16,7 +18,7 @@ function verdictLabel(comparison: DuplicateComparison, referenceLogical: string)
 const inputClass = 'w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60';
 const denied = (failure: unknown) => failure instanceof ApiError && [401, 403, 404].includes(failure.status);
 function Review({ review, title }: { review: InvoiceReview; title: string }) {
-  return <article className="min-w-0 space-y-2 rounded-md border border-border p-3"><h3>{title} · Prüfstand {review.revision_number}</h3>
+  return <article className="min-w-0 grid gap-2 rounded-md border border-border p-3"><h3>{title} · Prüfstand {review.revision_number}</h3>
     <p className="break-words">{review.seller_name} · {review.document_number}</p><p>{review.document_kind === 'credit_note' ? 'Gutschrift' : 'Rechnung'} · {formatMoney(centsFromDecimal(review.gross_amount))}</p>
     <p>Rechnungsdatum: {formatDate(review.invoice_date)}<br />Leistung: {formatDate(review.service_period_from)} bis {formatDate(review.service_period_to)}</p>
     <p>Umsatzsteuer: {review.vat_amount != null ? formatMoney(centsFromDecimal(review.vat_amount)) : 'unbekannt'} · Satz: {review.vat_rate == null ? 'unbekannt' : formatDecimal(review.vat_rate) + ' %'}</p>
@@ -82,37 +84,37 @@ export function DuplicateComparisonPanel({ reviewId, ready, parentBusy, parentGe
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie denselben Vergleich erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="card min-w-0 space-y-4" aria-label="Dubletten vergleichen">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Dubletten vergleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Vergleiche aktualisieren</button></div>
+  return <section className="card min-w-0 grid gap-4" aria-label="Dubletten vergleichen">
+    <div className={headerRow}><h2>Dubletten vergleichen</h2><button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Vergleiche aktualisieren</button></div>
     <p>Vergleichen Sie mögliche Dubletten mit dem Original. Angezeigt werden nur für Sie lesbare Prüfstände im selben Abrechnungskreis. Eine leere Liste bestätigt keine Dublettenfreiheit.</p>
     <p>Ein Vergleich dokumentiert Ihre Prüfung. Er bucht keine Kosten, löscht keine Belege und erteilt keine Kostenfreigabe.</p>
-    {busy && <p role="status">Lade Vergleichsquellen…</p>}{error && <p role="alert" className="error-text">{error}</p>}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={page?.items.length === 0 ? "Keine lesbaren Kandidaten in dieser Suche." : null} />
     {!reviewId && <p>Für die Suche wird ein menschlicher Feldprüfstand benötigt.</p>}
     {page && <>
-      {!page.items.length && <p>Keine lesbaren Kandidaten in dieser Suche.</p>}
-      <ul className="space-y-3">{page.items.map(item => <li key={item.review_id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
+      {page.items.length > 0 && <ul className="grid gap-4">{page.items.map(item => <li key={item.review_id} className="min-w-0 grid gap-2 rounded-md border border-border p-3">
         <p className="break-words">{item.seller_name} · {item.document_number} · {formatMoney(centsFromDecimal(item.gross_amount))}</p>
         <p>{item.evidence.match_reasons.includes('same_bytes_and_range') ? 'Identische Originaldatei und derselbe Seitenbereich.' : 'Übereinstimmende geprüfte Rechnungsmerkmale; möglicher Treffer.'}</p>
         {item.evidence.kind_conflict && <p>Rechnung und Gutschrift widersprechen sich bei identischem Original. Zuerst die Feldprüfung korrigieren.</p>}
         {item.latest_comparison && <p>Letzter Paarvergleich: {verdictLabel(item.latest_comparison, item.logical_document_id)} · Version {item.latest_comparison.revision_number} · {item.latest_comparison.subject_review_id === reviewId && item.latest_comparison.reference_review_id === item.review_id || item.latest_comparison.reference_review_id === reviewId && item.latest_comparison.subject_review_id === item.review_id ? 'gleiche Prüfstände' : 'frühere Prüfstände; erneut prüfen'}</p>}
         <button className="btn" disabled={blocked || !!draft} onClick={() => select(item)}>Belege gegenüberstellen · {item.document_number}</button>
-      </li>)}</ul>
-      <div className="actions">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
-        {page.next_cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(page.next_cursor)}>Weitere Kandidaten</button>}</div>
+      </li>)}</ul>}
+      {(cursor || page.next_cursor) && <div className="actions">{cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(null)}>Erste Kandidatenseite</button>}
+        {page.next_cursor && <button className="btn" disabled={blocked || !!draft} onClick={() => setCursor(page.next_cursor)}>Weitere Kandidaten</button>}</div>}
     </>}
-    {draft && authorized && pair && <div className="space-y-4 min-w-0">
-      <div className="grid min-w-0 gap-3 lg:grid-cols-2"><Review review={pair.subject} title="Ausgangsbeleg" /><Review review={pair.reference} title="Vergleichsbeleg" /></div>
+    {draft && authorized && pair && <div className="grid gap-4 min-w-0">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2"><Review review={pair.subject} title="Ausgangsbeleg" /><Review review={pair.reference} title="Vergleichsbeleg" /></div>
       {draft.candidate.evidence.field_disagreements.length > 0 && <p>Abweichende Felder: {draft.candidate.evidence.field_disagreements.map(key => labels[key] ?? key).join(', ')}. Abweichungen werden durch diesen Vergleich nicht korrigiert.</p>}
-      {pair.history.items.map(item => <details key={item.id}><summary>Paarvergleich · Version {item.revision_number} · {verdictLabel(item, pair.reference.logical_document_id)}</summary><p className="break-words">{item.reason}</p><p>{formatDateTime(item.created_at)} · Historischer Prüfvermerk, keine Kostenfreigabe</p></details>)}
+      {pair.history.items.map(item => <details key={item.id}><summary>Paarvergleich · Version {item.revision_number} · {verdictLabel(item, pair.reference.logical_document_id)}</summary><div className="grid min-w-0 gap-4"><p className="break-words">{item.reason}</p><p>{formatDateTime(item.created_at)} · Historischer Prüfvermerk, keine Kostenfreigabe</p></div></details>)}
       {pair.history.next_before_revision && <p>Die letzten 20 lesbaren Paarvergleiche werden angezeigt.</p>}
       {stale && !submitted && <p>Die Vergleichsgrundlage wurde geändert. Schließen Sie diesen Entwurf und wählen Sie die aktuellen Prüfstände neu aus.</p>}
       {!canCompare && !submitted && <p>Dieser Vergleich kann derzeit nur gelesen werden.</p>}
-      <fieldset disabled={blocked || submitted || !canCompare || stale} className="space-y-3">
+      <fieldset disabled={blocked || submitted || !canCompare || stale} className="grid gap-4">
         <div className="select-caption-stack"><label htmlFor="duplicate-verdict">Ergebnis des Belegvergleichs</label><Select id="duplicate-verdict" className="w-full select-padded" value={draft.verdict} onChange={event => setDraft({ ...draft, verdict: event.target.value as Draft['verdict'], acknowledged: false })}>
           <option value="">Bitte wählen</option><option value="same_document">Derselbe Beleg</option>{!draft.candidate.evidence.match_reasons.includes('same_bytes_and_range') && <><option value="distinct_documents">Verschiedene Belege</option><option value="replacement_requested">Ausgangsbeleg soll Vergleichsbeleg ersetzen</option></>}</Select></div>
         <p>Eine angefragte Ersetzung benötigt später eine gesonderte Korrekturverknüpfung.</p>
         <div className="select-caption-stack"><label htmlFor="duplicate-reason">Begründung des Belegvergleichs</label><textarea id="duplicate-reason" className={inputClass} maxLength={2000} value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value, acknowledged: false })} /></div>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Beide Originale und die dargestellten Prüfstände verglichen.</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={draft.acknowledged} onChange={event => setDraft({ ...draft, acknowledged: event.target.checked })} />Beide Originale und die dargestellten Prüfstände verglichen.</label>
       </fieldset>
       <div className="actions"><button className="btn" disabled={blocked || (!submitted && (!canCompare || stale || !draft.verdict || !draft.reason.trim() || !draft.acknowledged))} onClick={() => void save()}>{submitted ? 'Denselben Vergleich erneut senden' : 'Belegvergleich speichern'}</button>
         {!submitted && <button className="btn" disabled={blocked} onClick={() => { setDraft(null); setPair(null); setConflict(false); setError(null); }}>Vergleichsentwurf schließen</button>}</div>

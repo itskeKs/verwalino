@@ -25,7 +25,7 @@ it('requires exact coverage and sends an explicit visual review with predecessor
     if (init?.method === 'POST') { request = init; return json({ ...revision, logical_document_ids: ['first', 'rest'] }, 201); }
     return respond(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByRole('link', { name: 'Original zur Prüfung öffnen' })).toHaveAttribute('href', '/api/intake-batches/originals/original/content');
   expect(screen.getAllByRole('checkbox').every(box => box.parentElement?.matches('label'))).toBe(true);
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
@@ -44,7 +44,7 @@ it('retains an uncertain command across refresh and replays the same key and bod
     if (init?.method === 'POST') { requests.push(init); return json({}, 503); }
     return respond(url);
   }));
-  const view = page(); await screen.findByText('Noch keine geprüfte Aufteilung.'); complete();
+  const view = page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.'); complete();
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' })); await screen.findByText(/Keine bestätigte Antwort/);
   view.rerender(<SourcePartitionPanel refId="ref" documents={[whole, first, rest]} parentBusy={false} parentGeneration={1} onDenied={vi.fn()} onCreated={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Dieselbe Aufteilung erneut senden' })).not.toBeDisabled());
@@ -60,7 +60,7 @@ it('preserves edits on conflict until the user adopts the newest revision', asyn
     if (init?.method === 'POST') { advanced = true; return json({}, 409); }
     return advanced && url.endsWith('/partition') ? json({ current: revision, can_review: true, can_export: true }) : respond(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.'); complete();
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.'); complete();
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' })); await screen.findByText('Geprüfte Aufteilung · Version 1');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Zwei getrennte Rechnungen gesichtet');
   expect(screen.getByRole('button', { name: 'Aufteilung speichern' })).toBeDisabled();
@@ -72,7 +72,7 @@ it('preserves edits on conflict until the user adopts the newest revision', asyn
 it('clears review evidence on denial and stops acting after unmount', async () => {
   let finish: ((value: Response) => void) | undefined;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'POST' ? await new Promise<Response>(resolve => { finish = resolve; }) : respond(url)));
-  const denied = vi.fn(); const view = page(denied); await screen.findByText('Noch keine geprüfte Aufteilung.'); complete();
+  const denied = vi.fn(); const view = page(denied); await screen.findByText('Keine geprüfte Aufteilung vorhanden.'); complete();
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' })); await waitFor(() => expect(finish).toBeDefined());
   view.unmount(); finish!(json({}, 404)); await Promise.resolve(); await Promise.resolve(); expect(denied).not.toHaveBeenCalled();
 });
@@ -84,7 +84,7 @@ it('creates a bounded page candidate and preserves the exact uncertain range req
     return respond(url);
   }));
   const view = render(<SourcePartitionPanel refId="ref" documents={[whole, first, rest]} parentBusy={false} parentGeneration={0} onDenied={denied} onCreated={created} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.change(screen.getByLabelText('Erste Seite'), { target: { value: '1' } });
   fireEvent.change(screen.getByLabelText('Letzte Seite'), { target: { value: '4' } });
   fireEvent.change(screen.getByLabelText('Grund für den Seitenbereich'), { target: { value: 'Invoice plus annex' } });
@@ -114,7 +114,7 @@ it('hides source evidence and editing after a failed fresh partition read', asyn
 it('notifies the parent and clears data after review permission is revoked', async () => {
   const denied = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'POST' ? json({}, 404) : respond(url)));
-  page(denied); await screen.findByText('Noch keine geprüfte Aufteilung.'); complete();
+  page(denied); await screen.findByText('Keine geprüfte Aufteilung vorhanden.'); complete();
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
   await waitFor(() => expect(denied).toHaveBeenCalledOnce());
   expect(screen.queryByRole('button', { name: 'Aufteilung speichern' })).not.toBeInTheDocument();
@@ -127,7 +127,7 @@ it('retains an uncertain range across a failed partition read and recovery', asy
     if (init?.method === 'POST') { requests.push(init); return json({}, 503); }
     return offline && url.endsWith('/partition') ? json({}, 503) : respond(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.change(screen.getByLabelText('Erste Seite'), { target: { value: '1' } });
   fireEvent.change(screen.getByLabelText('Letzte Seite'), { target: { value: '2' } });
   fireEvent.change(screen.getByLabelText('Grund für den Seitenbereich'), { target: { value: 'Boundary reviewed' } });
@@ -136,7 +136,7 @@ it('retains an uncertain range across a failed partition read and recovery', asy
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung aktualisieren' }));
   await screen.findByText(/Aufteilung ist derzeit nicht verfügbar/); offline = false;
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung aktualisieren' }));
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByRole('button', { name: 'Denselben Seitenbereich erneut senden', hidden: true }));
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[0].body).toBe(requests[1].body);
@@ -208,7 +208,7 @@ it('groups missing and overlapping ranges in a 200-page original and requires ex
   const remainder = { ...full, id: 'remainder', page_start: 101 };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
   render(<SourcePartitionPanel refId="ref" documents={[full, half, remainder]} parentBusy={false} parentGeneration={0} onDenied={vi.fn()} onCreated={vi.fn()} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByText('Seiten 1–200: fehlen')).toBeVisible();
   fireEvent.click(screen.getByLabelText('Seiten 1–200 in Aufteilung aufnehmen'));
   fireEvent.click(screen.getByLabelText('Seiten 1–100 in Aufteilung aufnehmen'));
