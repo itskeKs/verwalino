@@ -82,7 +82,7 @@ async def editors(browser_world, names):
     await visit(f"/wirtschaftsplaene/{data['plan']['id']}")
     await button(page, "+ Position").click()
     await choose(page.get_by_role("combobox", name="Kategorie 1"), "GRUNDSTEUER")
-    await page.get_by_label("Grundsteuer – Jahresbetrag").fill("24.000,00")
+    await page.get_by_label("Grundsteuer / öffentliche Lasten – Jahresbetrag", exact=True).fill("24.000,00")
     await check("Geplante Kosten")
     await cancel(button(page, "Finalisieren"))
 
@@ -102,7 +102,8 @@ async def editors(browser_world, names):
     await cancel(button(page, "Finalisieren"))
 
     await visit(f"/vermoegensberichte/{data['draft_report']['id']}")
-    await cancel(button(page, "Entwurf löschen"))
+    # The fixture's payments are booked, so the draft report cannot be deleted and says why instead of offering the action.
+    await expect(page.get_by_text("Entwürfe mit Buchungen können nicht gelöscht werden.", exact=True)).to_be_visible()
     for field in await page.get_by_role("textbox", name="Kontostand ·").all():
         await field.fill("0,00")
     await cancel(button(page, "Finalisieren"))
@@ -146,6 +147,9 @@ async def editors(browser_world, names):
 async def previous_plan(browser_world, names):
     page = browser_world.page
     weg = browser_world.world.data["weg"]
+    # The finalized statement of the fixture is attested, which classifies the organization's financial data and
+    # makes the Fristen context ask for a scope; the proposal form is reviewed here in the mode without one.
+    await page.route("**/api/fristen/context", lambda route: route.fulfill(json={"requires_accounting_scope": False}))
     await browser_world.visit("/wirtschaftsplaene")
     await button(page, "Plan aus Vorjahres-Ist").click()
     await choose(page.get_by_role("combobox", name="Objekt für Vorjahresplan"), str(weg["property"]))

@@ -534,7 +534,7 @@ async def assert_weg_review_layout(page, width):
             assert (await cell.text_content() or '').strip(), 'Mobile cell label without a value'
             assert await cell.evaluate("el => getComputedStyle(el, '::before').content !== 'none'")
             assert await cell.evaluate("el => getComputedStyle(el, '::before').fontFamily.includes('Source Sans 3')")
-    for amount in await page.locator('.weg-owner-balance dd:visible, td[data-label="Betrag"]:visible, td[data-label="Gesamt"]:visible, td[data-label="Datum"]:visible').all():
+    for amount in await page.locator('.weg-owner-balance dd:visible, td:is([data-label="Betrag"], [data-header="Betrag"]):visible, td[data-label="Gesamt"]:visible, td:is([data-label="Datum"], [data-header="Datum"]):visible').all():
         assert await amount.evaluate('''el => {
             const range = document.createRange(); range.selectNodeContents(el);
             return new Set(Array.from(range.getClientRects(), rect => rect.top)).size <= 1;
