@@ -1,15 +1,34 @@
 """Work overview and settlements design walk."""
+import re
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then
 
-from tests.bdd.steps.browser_common import browser_step, choose, confirm_in_app, fill_date
+from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, field, fill_date
 from tests.bdd.steps.browser_design_audit import audit
 from tests.bdd.steps.browser_setup import create
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p4.feature"))
+
+
+def long_text(kind, length):
+    """Free text without a place to break (no space, no hyphen), as long as a careless entry gets: the kind says where it shows."""
+    text = (kind + "ABCDEFGHIJKLMNOPQRSTUVWXYZ" * 5)[:length]
+    assert len(text) == length and length >= 50
+    return text
+
+
+# One long value for every kind of free text of the group: the tenant (80), property (95), unit (50 and 80), task title (90) and note
+# (120), letter template (90) and its subject (90), message (90), cost label (85) and its note (100), file name (70), report category (85).
+LONG = {
+    "tenant": long_text("MIETER", 80), "property": long_text("OBJEKT", 95), "unit": long_text("WOHNUNG", 50), "location": long_text("LAGE", 80),
+    "task": long_text("AUFGABE", 90), "note": long_text("NOTIZ", 120), "template": long_text("VORLAGE", 90), "subject": long_text("BETREFF", 90),
+    "message": long_text("MELDUNG", 90), "label": long_text("KOSTENART", 85), "line note": long_text("HINWEIS", 100),
+    "file": long_text("BELEG", 66) + ".PDF", "category": long_text("KATEGORIE", 85),
+}
 
 
 @given(parsers.parse("the overview contains {count:d} due tasks and letter templates"))
@@ -22,6 +41,27 @@ def overview_records(world, count):
             "property_id": world.data["property"]["id"], "title": f"Zählerstand prüfen {index + 1}",
             "due_date": date.today().isoformat(),
         })
+
+
+@given("the records of the work pages carry long unbreakable texts")
+def long_records(world):
+    data = world.data
+    property_id = data["property"]["id"]
+
+    def put(path, body):
+        response = world.act("PUT", path, json=body)
+        assert response.status_code == 200, world.describe_response()
+
+    put(f"/api/persons/{data['people'][0].id}", {"last_name": LONG["tenant"]})
+    put(f"/api/units/{data['units'][0]['id']}", {"number": LONG["unit"], "location": LONG["location"]})
+    put(f"/api/properties/{property_id}", {"name": LONG["property"]})
+    create(world, "/api/tasks", {
+        "property_id": property_id, "unit_id": data["units"][0]["id"], "lease_agreement_id": data["leases"][0]["id"], "title": LONG["task"], "note": LONG["note"],
+        "due_date": date.today().isoformat(),
+    })
+    template = create(world, "/api/letters/templates", {"name": LONG["template"], "subject": LONG["subject"], "body": "Guten Tag {{mieter.name}}"})
+    data["long_template"] = template
+    create(world, "/api/letters/issue", {"request_id": str(uuid4()), "as_of": "2026-03-01", "property_id": property_id, "template_id": template["id"]})
 
 
 @then("the P4 confirmations pass the dialog and footer checks")
@@ -99,3 +139,133 @@ async def check_states(browser_world):
     pressed = await tile.evaluate(fill)
     await page.mouse.up()
     assert len({resting, hovered, pressed}) == 3, (resting, hovered, pressed)
+
+
+COST_ENTRY = "00000000-0000-4000-8000-0000000000c1"
+
+
+def statement_lines():
+    """A calculated statement: one cost line with a long label and note, and the summary lines with long labels."""
+    def line(kind, **fields):
+        return {"id": str(uuid4()), "cost_entry_id": None, "line_type": kind, "cost_category_code": None, "label": "", "distribution_key": None,
+                "total_amount": None, "distribution_base_total": None, "distribution_base_share": None, "time_share_days": None,
+                "time_share_total_days": None, "amount": "0.00", "sort_order": 0, "note": None, **fields}
+    return [
+        line("COST", cost_entry_id=COST_ENTRY, cost_category_code="GRUNDSTEUER", label=LONG["label"], note=LONG["line note"],
+             distribution_key="WOHNFLAECHE", total_amount="1200.00", distribution_base_total="70.00", distribution_base_share="70.00",
+             time_share_days=365, time_share_total_days=365, amount="1200.00", sort_order=1),
+        line("ADVANCE_PAYMENT", label=LONG["label"], amount="-1800.00", sort_order=2),
+        line("BALANCE", label=LONG["label"], amount="-600.00", sort_order=3),
+    ]
+
+
+@then(parsers.parse('the long texts of the work pages pass the design checks "{names}"'))
+@browser_step
+async def long_texts_fit(browser_world, names):
+    page = browser_world.page
+    data = browser_world.world.data
+    failures = []
+
+    async def check(where):
+        failures.extend(f"{where}: {item}" for item in await audit(page, names))
+
+    # Letters: the history of the issued letters (recipient and subject) and the saved template of the chosen name.
+    await browser_world.visit("/briefe")
+    await choose(page.get_by_role("combobox", name="Objekt *", exact=True), data["property"]["id"])
+    await expect(page.locator("td").filter(has_text=LONG["tenant"]).first).to_be_visible()
+    await choose(page.get_by_role("combobox", name="Vorlage *", exact=True), data["long_template"]["id"])
+    await expect(page.get_by_role("region", name="Gespeicherte Vorlage", exact=True)).to_be_visible()
+    await check("/briefe")
+
+    # Reports: the year overview with a long property and category, and the Anlage V with a long label.
+    report = {
+        "property_id": data["property"]["id"], "property_name": LONG["property"], "year": 2026, "period_start": "2026-01-01", "period_end": "2026-12-31",
+        "accounting_scope_id": None, "income_date_basis": "value_date", "expense_date_basis": "invoice_date",
+        "income": [{"payment_type": "KALTMIETE", "amount": "8400.00"}],
+        "expenses": [{"category_id": str(uuid4()), "category_code": "GRUNDSTEUER", "category_name": LONG["category"],
+                      "tenant_apportionability": "FULL", "amount": "1200.00"}],
+        "income_total": "8400.00", "expense_total": "1200.00", "balance": "7200.00", "footnote": "Stichtag 31.12.2026.",
+    }
+    anlage_v = {
+        "property_id": data["property"]["id"], "property_name": LONG["property"], "year": 2026, "accounting_scope_id": None,
+        "lines": [{"key": "rent", "label": LONG["label"], "section": "Einnahmen", "amount": "8400.00", "note": LONG["line note"]},
+                  {"key": "tax", "label": LONG["category"], "section": "Werbungskosten", "amount": "1200.00", "note": LONG["line note"]}],
+        "unmapped": [{"code": "X", "label": LONG["category"], "section": "Werbungskosten", "amount": "10.00", "note": LONG["line note"]}],
+        "reconciliation": [{"section": "Einnahmen", "mapped_total": "8400.00", "unmapped_total": "0.00", "report_total": "8400.00", "difference": "0.00"},
+                           {"section": "Werbungskosten", "mapped_total": "1200.00", "unmapped_total": "10.00", "report_total": "1210.00", "difference": "0.00"}],
+        "footnote": "Zuordnungshilfe.",
+    }
+    year_report = re.compile(r"/api/reports/property-year\?")
+    anlage_report = re.compile(r"/api/reports/property-year/anlage-v\?")
+    await page.route(year_report, lambda route: route.fulfill(json=report))
+    await page.route(anlage_report, lambda route: route.fulfill(json=anlage_v))
+    try:
+        await browser_world.visit("/berichte")
+        await browser_world.select("Objekt *", data["property"]["id"])
+        await field(page, "Jahr *").fill("2026")
+        await browser_world.scope()
+        await button(page, "Übersicht anzeigen").click()
+        await expect(page.get_by_role("region", name="Jahresübersicht", exact=True)).to_be_visible()
+        await expect(page.get_by_role("region", name="Anlage V", exact=True)).to_be_visible()
+        await check("/berichte")
+    finally:
+        await page.unroute(year_report)
+        await page.unroute(anlage_report)
+
+    # Deadlines: the reference and the note of a deadline have no place to break either.
+    deadlines = [{"kind": "BK_ABRECHNUNG", "reference": LONG["subject"], "due_date": "2026-03-01", "status": "DUE", "is_statutory": True,
+                  "is_provisional": False, "property_id": data["property"]["id"], "detail": f"section 556 {LONG['line note']}"}]
+    fristen = re.compile(r"/api/fristen\?")
+    await page.route(fristen, lambda route: route.fulfill(json=deadlines))
+    try:
+        await browser_world.visit("/fristen")
+        await expect(page.get_by_text(LONG["subject"], exact=True)).to_be_visible()
+        await check("/fristen")
+    finally:
+        await page.unroute(fristen)
+
+    # Messages: an upload and an import whose title and subject have no place to break.
+    meldungen = [
+        {"kind": "INTAKE_BATCH", "id": str(uuid4()), "title": LONG["message"], "subject": LONG["file"], "state": "REVIEW",
+         "state_label": "Prüfung nötig", "at": "2026-03-01T08:00:00+00:00", "target": "/posteingang", "stage": None},
+        {"kind": "DECLARATION_IMPORT", "id": str(uuid4()), "title": "Teilungserklärung einlesen", "subject": f"Neues Objekt: {LONG['file']}",
+         "state": "WAITING", "state_label": "Wartet auf Verarbeitung", "at": None, "target": "/teilungserklaerung/import", "stage": None},
+    ]
+    notices = re.compile(r"/api/meldungen$")
+    await page.route(notices, lambda route: route.fulfill(json={"items": meldungen}))
+    try:
+        await browser_world.visit("/meldungen")
+        await expect(page.locator(".meldung-row")).to_have_count(2)
+        await check("/meldungen")
+    finally:
+        await page.unroute(notices)
+
+    # The calculated statement: the cost line, its note and the summary lines, then the evidence with a long file name and number.
+    run_id = data["draft"]["id"]
+
+    async def with_lines(route):
+        response = await route.fetch()
+        body = await response.json()
+        await route.fulfill(response=response, json={**body, "lines": statement_lines()})
+
+    async def entry(route):
+        await route.fulfill(json={"id": COST_ENTRY, "gross_amount": "1200.00", "service_period_from": "2026-01-01",
+                                  "service_period_to": "2026-12-31", "document_number": LONG["subject"]})
+
+    async def documents(route):
+        await route.fulfill(json=[{"id": str(uuid4()), "original_filename": LONG["file"], "version": 1}])
+
+    patterns = {re.compile(rf"/api/settlements/{run_id}$"): with_lines, re.compile(rf"/api/cost-entries/{COST_ENTRY}$"): entry,
+                re.compile(r"/api/invoice-documents\?cost_entry_id="): documents}
+    for pattern, handler in patterns.items():
+        await page.route(pattern, handler)
+    try:
+        await browser_world.visit(f"/abrechnungen/{run_id}")
+        await page.get_by_role("button", name="Kostenposition und Beleg ansehen", exact=True).first.click()
+        await expect(page.get_by_role("region", name="Kostenposition und Beleg", exact=True)).to_be_visible()
+        await expect(page.get_by_role("link", name=LONG["file"], exact=True)).to_be_visible()
+        await check("/abrechnungen/:runId")
+    finally:
+        for pattern, handler in patterns.items():
+            await page.unroute(pattern, handler)
+    assert not failures, "\n".join(failures)

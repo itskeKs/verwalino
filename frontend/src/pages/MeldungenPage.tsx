@@ -30,7 +30,7 @@ export function MeldungenPage() {
         <ul aria-label="Meldungen" className="grid gap-4 list-none p-0 [&>*]:!my-0">
           {items.map((item) => (
             <li key={`${item.kind}:${item.id}`}>
-              <Link to={item.target} className="card meldung-row !gap-2">
+              <Link to={item.target} className="card meldung-row !gap-2 [overflow-wrap:anywhere]">
                 <span className="flex flex-wrap items-start justify-between gap-2">
                   <span className="font-semibold break-words min-w-0">{item.title}</span>
                   <Badge tone={TONES[item.state]}>{item.state_label}</Badge>

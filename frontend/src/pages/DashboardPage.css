@@ -138,6 +138,9 @@
 .today-dossier-fields { display: flex; flex-wrap: wrap; gap: 8px; }
 .today-dossier-fields > div { display: grid; gap: 8px; min-width: 0; }
 .today-dossier-fields dt { color: hsl(var(--muted-foreground)); }
+/* Free text (a property, a title, a unit, a name, a note, a deadline) breaks anywhere when it has no space to break at; a date keeps one line. */
+.today-record-fields > :not(:first-child, :last-child), .today-dossier-heading, .today-dossier-fields :is(dt, dd) { overflow-wrap: anywhere; }
+.today-record-fields time, .today-dossier-fields time { white-space: nowrap; }
 .today-dossier-note { flex-basis: 100%; }
 .today-dossier-note dd { white-space: pre-wrap; }
 .today-back {

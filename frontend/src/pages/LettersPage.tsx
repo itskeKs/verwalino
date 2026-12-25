@@ -184,7 +184,7 @@ export function LettersPage() {
         <ListState flush loading={history.loading} error={history.error} empty={!history.documents.length ? "Keine Briefe vorhanden." : null}
           retry={busy ? undefined : () => { setHistory({ propertyId, documents: [], loading: true, error: null }); setHistoryReload(value => value + 1); }} />
         {history.documents.length > 0 && <DataTable wide><thead><tr><th>Empfänger</th><th>Betreff</th><th>Stichtag</th><th>Erstellt</th><th>Dokument</th></tr></thead><tbody>
-          {history.documents.map(item => <tr key={item.id}><td>{item.recipient_name}</td><td>{item.subject}</td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a className="link underline" href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
+          {history.documents.map(item => <tr key={item.id}><td><span className="cell-name">{item.recipient_name}</span></td><td><span className="cell-name">{item.subject}</span></td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a className="link underline" href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
         </tbody></DataTable>}
       </>}
     </section>

@@ -167,7 +167,7 @@ function TasksContent() {
     <ListState flush loading={loading} error={listError && 'Aufgaben konnten nicht geladen werden: ' + listError}
       empty={page?.items.length === 0 ? "Keine Aufgaben vorhanden." : null} />
     {mutationError && !editing && !deleting && <Notice tone="error">{mutationError}</Notice>}
-    {page && page.items.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{page.items.map(task => <li key={task.id} className="card grid gap-4 [&>*]:!my-0">
+    {page && page.items.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{page.items.map(task => <li key={task.id} className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]">
       <h2>{task.title}</h2>{task.note && <p className="whitespace-pre-wrap">{task.note}</p>}
       <p>{task.completed ? "Erledigt" : "Offen"} · {task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · {task.assigned_user_name || "Zuständig zugeordnet"}</p>
       <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>

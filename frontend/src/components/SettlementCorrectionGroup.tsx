@@ -275,7 +275,7 @@ export function SettlementCorrectionGroup(props: Props) {
         {preview && <DataTable wide>
           <thead><tr><th>Abrechnung</th><th>Bisher: Kosten / Saldo</th><th>Neu: Kosten / Saldo</th></tr></thead>
           <tbody>{rows.map(({ draft, original }) => <tr key={draft.id}>
-            <td data-label="Abrechnung">{label(draft)}</td>
+            <td data-label="Abrechnung"><span className="cell-name">{label(draft)}</span></td>
             <td data-label="Bisher: Kosten / Saldo">{totals(original)}</td>
             <td data-label="Neu: Kosten / Saldo">{totals(preview.members.find(item => item.run_id === draft.id)!)}</td>
           </tr>)}</tbody>

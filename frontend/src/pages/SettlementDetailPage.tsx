@@ -778,16 +778,16 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   <tr key={ln.id || idx}>
                     <td data-label="Kostenart">
                       <div className="grid gap-2">
-                        <strong>{ln.label}</strong>
+                        <strong className="cell-name">{ln.label}</strong>
                       {ln.cost_entry_id && <div><button type="button" className="btn" aria-expanded={evidence?.line === ln && evidence.source === source} onClick={event => setEvidence({ line: ln, origin: event.currentTarget, source, row: idx })}>Kostenposition und Beleg ansehen</button></div>}
                       {ln.cost_category_code && (
                         <div className="muted">
-                          {getCategoryLabel(ln.cost_category_code)}
+                          <span className="cell-name">{getCategoryLabel(ln.cost_category_code)}</span>
                         </div>
                       )}
                       {ln.note && (
                         <div className="muted italic">
-                          {ln.note}
+                          <span className="cell-name">{ln.note}</span>
                         </div>
                       )}
                       </div>
@@ -830,7 +830,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 {summaryLines.map((ln, idx) => (
                   <tr
                     key={ln.id || `summary-${idx}`}>
-                    <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}>{ln.label}</th>
+                    <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><span className="cell-name">{ln.label}</span></th>
                     {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
                       {formatMoney(centsFromDecimal(ln.amount))}
                     </td>}

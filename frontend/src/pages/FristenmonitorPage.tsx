@@ -139,12 +139,12 @@ export function FristenmonitorPage() {
                       )}
                     </div></div>
                   </td>
-                  <td>{it.reference}</td>
+                  <td><span className="cell-name">{it.reference}</span></td>
                   <td>
                     {it.due_date ? formatDate(it.due_date) : "—"}
                   </td>
                   <td>
-                    {prettyDetail(it.detail)}
+                    <span className="cell-name">{prettyDetail(it.detail)}</span>
                   </td>
                 </tr>
               ))}
