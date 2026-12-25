@@ -165,3 +165,11 @@ it("keeps the Objekte controls active and shows no reason outside the cooling-of
   expect(screen.getByRole("link", { name: "Teilungserklärung importieren" })).toBeVisible();
   for (const edit of screen.getAllByRole("button", { name: "Bearbeiten" })) expect(edit).toBeEnabled();
 });
+
+it("holds the name of a property in the cell that wraps a name without a break point", async () => {
+  mockLifecycle(null);
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  const name = await screen.findByRole("link", { name: "Sonnenweg 5" });
+  expect(name.parentElement).toHaveClass("cell-name");
+  expect(name.parentElement?.parentElement?.localName).toBe("td");
+});

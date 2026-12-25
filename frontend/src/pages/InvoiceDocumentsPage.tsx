@@ -1,3 +1,11 @@
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ShortHash } from "../components/ShortHash";
+import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
+import { formatFileSize } from "../lib/format";
+import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { documentLabels } from "../lib/domainLabels";
 import { clearFileInput } from "../components/ui/form-control";
 import { FileField } from "../components/ui/file-field";
@@ -18,12 +26,6 @@ import {
 import type { InvoiceDocument } from "../api/types";
 import { ApiError } from "../api/client";
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function InvoiceDocumentsPage() {
   const [documents, setDocuments] = useState<InvoiceDocument[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function InvoiceDocumentsPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setError(err instanceof Error ? err.message : String(err));
         }
       })
       .finally(() => setLoading(false));
@@ -68,37 +70,22 @@ export function InvoiceDocumentsPage() {
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Belege</h1>
+    <div className="p3-page grid gap-6">
+      <div className={headerRow}>
+        <h1>Belege</h1>
         <Link className="btn" to="/seitenauszuege">Freigegebene Seitenauszüge</Link>
       </div>
 
       {/* Upload area */}
-      <div className="card" style={{ marginBottom: "1rem" }}>
+      <div className="card grid gap-4">
         <h2>Beleg hochladen</h2>
-        <p
-          style={{
-            fontSize: "14px",
-            color: "var(--text-muted)",
-            marginBottom: "0.75rem",
-          }}
-        >
+        <p className="muted">
           Laden Sie eine Rechnung als PDF oder XML hoch. Das System extrahiert erkannte
           Felder für einen Entwurf. Sie prüfen und speichern die Kostenposition anschließend.
         </p>
-        <div className="actions">
-          <label htmlFor="invoice-document-file">Belegdatei</label>
+        <div className="actions items-end">
           <FileField
+            caption="Belegdatei"
             id="invoice-document-file"
             ref={fileRef}
             accept="application/pdf,application/xml,text/xml"
@@ -112,21 +99,21 @@ export function InvoiceDocumentsPage() {
           </button>
         </div>
         {uploadError && (
-          <p className="error-text" style={{ marginTop: "0.5rem" }}>
+          <p className="error-text">
             {uploadError}
           </p>
         )}
       </div>
 
-      {error && <p className="error-text">{error}</p>}
-
-      {loading ? (
-        <p>Lade…</p>
-      ) : documents.length === 0 ? (
-        <p className="empty-hint">Keine Belege vorhanden.</p>
-      ) : (
-        <div className="card">
-          <table className="data-table action-table">
+      <ListState flush loading={loading} error={error} retry={reload} empty={null} />
+      {!loading && !error && documents.length === 0 && (
+        <div className="card grid gap-4">
+          <ListState flush loading={false} error={null} empty="Keine Belege vorhanden." />
+        </div>
+      )}
+      {!loading && !error && documents.length > 0 && (
+        <div className="card grid gap-4">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Dateiname</th>
@@ -141,33 +128,27 @@ export function InvoiceDocumentsPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname">{doc.original_filename ?? "—"}</td>
+                  <td data-label="Dateiname"><span className="cell-name"><FileName name={doc.original_filename ?? "—"} /></span></td>
                   <td data-label="Version">v{doc.version}</td>
-                  <td data-label="Größe">{formatBytes(doc.content_byte_size)}</td>
-                  <td data-label="Typ">{doc.mime_type}</td>
+                  <td data-label="Größe">{formatFileSize(doc.content_byte_size)}</td>
+                  <td data-label="Typ">{fileTypeLabel(doc.mime_type)}</td>
                   <td data-label="Status">
-                    <span
-                      className={`badge ${
-                        doc.status === "active"
-                          ? "badge--confirmed"
-                          : "badge--superseded"
-                      }`}
-                    >
-                      {documentLabels[doc.status] ?? "Unbekannt"}<br /><InvoiceProcessingStatus document={doc} />
-                    </span>
-                    {doc.released_at && (
+                    <div className="flex flex-wrap gap-2">
                       <span
-                        className="badge badge--weg"
-                        style={{ marginLeft: "0.25rem" }}
+                        className={`badge ${
+                          doc.status === "active"
+                            ? "badge--confirmed"
+                            : "badge--superseded"
+                        }`}
                       >
-                        freigegeben
+                        {documentLabels[doc.status] ?? "Unbekannt"}
                       </span>
-                    )}
+                      {doc.released_at && <span className="badge badge--weg">freigegeben</span>}
+                      <InvoiceProcessingStatus document={doc} />
+                    </div>
                   </td>
                   <td data-label="SHA-256">
-                    <code title={doc.content_sha256}>
-                      {doc.content_sha256.slice(0, 12)}…
-                    </code>
+                    <ShortHash value={doc.content_sha256} />
                   </td>
                   <td>
                     <Link
@@ -180,7 +161,7 @@ export function InvoiceDocumentsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

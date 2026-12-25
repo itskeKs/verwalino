@@ -136,7 +136,8 @@ def save_cost(browser_world, width):
         await button(b.page, "Speichern").click()
         try:
             await expect(field(b.page, "Bruttobetrag *")).not_to_be_visible(timeout=3000)
-            await expect(b.page.get_by_role("cell", name=b.world.data["property"]["name"], exact=True)).to_be_visible()
+            # At 360 px the cell of a stacked row is named with its label ("Objekt …"), at 1280 px by its value alone.
+            await expect(b.page.get_by_role("cell", name=b.world.data["property"]["name"])).to_be_visible()
         finally:
             await capture(b.page, "cost", width)
     b.run(save())
@@ -150,8 +151,8 @@ def cost_persisted(browser_world):
         await b.page.reload()
         await b.select("Objektfilter", b.world.data["property"]["id"])
         await expect(b.page.get_by_label("Listensumme Brutto", exact=True)).to_have_text("60,00 €")
-        row = b.page.get_by_role("row").filter(has=b.page.get_by_role("cell", name=b.world.data["property"]["name"], exact=True))
-        await expect(row.get_by_role("cell", name="60,00 €", exact=True)).to_be_visible()
+        row = b.page.get_by_role("row").filter(has=b.page.get_by_role("cell", name=b.world.data["property"]["name"]))
+        await expect(row.get_by_role("cell", name="60,00 €")).to_be_visible()
         await b.page.get_by_role("heading", name="Kostenpositionen", exact=True).scroll_into_view_if_needed()
         await capture(b.page, "cost", b.page.viewport_size["width"])
     b.run(check())

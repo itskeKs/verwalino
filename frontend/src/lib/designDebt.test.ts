@@ -37,7 +37,7 @@ function counts(file: string, source: string) {
 
 it("matches every outstanding occurrence to exactly one screen group", () => {
   const expected: Record<string, Counts> = {};
-  expect(Object.keys(groups).length).toBeLessThanOrEqual(6);
+  expect(Object.keys(groups).length).toBeLessThanOrEqual(4);
   for (const group of Object.values(groups)) {
     for (const [file, { reason, ...debt }] of Object.entries(group.sites ?? {})) {
       expect(expected[file], file).toBeUndefined();

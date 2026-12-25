@@ -95,7 +95,7 @@ it('waits for initial extraction evidence without treating normal loading as an 
   const denied = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
   const view = render(<AssignmentPanel logicalId="logical" refId="ref" extractionId={null} evidenceReady={false} parentBusy={false} parentGeneration={0} onDenied={denied} />);
-  await screen.findByText('Noch kein lesbarer Zuordnungsvorschlag.');
+  await screen.findByText('Kein lesbarer Zuordnungsvorschlag vorhanden.');
   view.rerender(<AssignmentPanel logicalId="logical" refId="ref" extractionId="extraction" evidenceReady parentBusy={false} parentGeneration={0} onDenied={denied} />);
   await fill();
   expect(screen.queryByRole('button', { name: 'Aktuelle Grundlage übernehmen' })).not.toBeInTheDocument();
@@ -116,7 +116,7 @@ it('copies a saved candidate explicitly, preserves the reason and submits its vi
   expect(nativeSelect(screen.getByLabelText('Vorgeschlagener Abrechnungskreis'))).toHaveValue('scope');
   expect(screen.getByLabelText('Begründung des Zuordnungsvorschlags')).toHaveValue('My deliberate source comparison');
   expect(requests).toHaveLength(0);
-  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1');
+  expect(screen.getByText(/Dieser Hinweis wird Ihrer Begründung angefügt/)).toHaveTextContent('mapping-v1, gültig 01.01.2026 bis 31.12.2027');
   fireEvent.click(screen.getByRole('button', { name: 'Zuordnung vorschlagen' }));
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(JSON.parse(String(requests[0].body)).reason).toBe('My deliberate source comparison\nGespeicherter Hinweis mapping-v1, gültig 2026-01-01 bis 2027-12-31; erneut manuell prüfen.');

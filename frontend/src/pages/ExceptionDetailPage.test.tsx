@@ -141,6 +141,20 @@ it('replaces queue pages, binds the filter and drops old entries after a failed 
   expect(screen.queryByText('WEG Lindenstraße · WEG')).not.toBeInTheDocument();
 });
 
+it('counts linked proposals in the right number on the queue and on the case', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/exceptions?')
+    ? json({ items: [item, { ...item, id: 'case-2', dependency_count: 2 }], next_cursor: null }) : response(url)));
+  page('/klaerungsfaelle'); await screen.findAllByText('WEG Lindenstraße · WEG');
+  expect(screen.getByText(/1 verknüpfter Vorschlag$/)).toBeInTheDocument();
+  expect(screen.getByText(/2 verknüpfte Vorschläge$/)).toBeInTheDocument();
+  cleanup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url, { ...item, dependency_count: 3 })));
+  page(); await screen.findByText(/^3 verknüpfte Zuordnungsvorschläge\./);
+  cleanup();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
+  page(); await screen.findByText(/^1 verknüpfter Zuordnungsvorschlag\./);
+});
+
 it('shows typed duplicate evidence, exact sources and the stored replacement direction', async () => {
   const duplicate = { id: 'dup-1', case_id: item.id, scope_id: item.scope_id, anchor_review_id: 'review-a', reference_review_id: 'review-b',
     anchor_document_ref_id: 'source-a', anchor_logical_id: 'logical-a', anchor_extraction_id: 'extraction-a', reference_document_ref_id: 'source-b', reference_logical_id: 'logical-b', reference_extraction_id: 'extraction-b',
