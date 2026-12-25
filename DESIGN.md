@@ -662,8 +662,17 @@ a row opens the file in place of the list with “Vorgangsakte” as its page he
 It uses the compact dossier heading style on both layouts. The property or record
 heading is an `h3` on desktop and an `h2` on the phone.
 The browser’s Back button and “Zurück zur Arbeitsübersicht” return to the list
-with the same filters, search text and row focus. Long labels can wrap. The Hausgeld
-table scrolls within the file if its formatted amounts need extra room.
+with the same filters, search text and row focus. Long labels can wrap. Hausgeld uses a stacked
+`DataTable` on phones and spells out the month („März 2027“). Focus, hover and press
+cover a complete metric link or work row. The overview, queue and dossier own their
+spacing. Cards sit 24 px apart, fields 16 px apart, related controls 8 px apart
+and captions 6 px above their fields.
+
+„Mietkennzahlen laden“ needs an accessible property, a valid month and year, a known
+permission context and, where required, a valid Abrechnungskreis. The first request
+starts with the button. Changing „Mietmonat“ after a result or during a request
+clears the old figures and requests the selected month. A late reply cannot replace
+the newer figures. The task search and deadline counts use their own filters.
 
 The shell and list use the same mobile media query `not all and (min-width: 900px)`,
 derived from `TODAY_BAR_MIN_WIDTH` in `components/navigation.ts`, to select the
@@ -694,11 +703,11 @@ reads “N Vorgänge” and the groups “Überfällig · N” and “Fällig ·
 or a later page is shown, both say what they count: “50 Vorgänge auf dieser Seite · weitere
 vorhanden”, “Überfällig · 3 auf dieser Seite”. After a failed task request they say
 “N Vorgänge geladen”. While the first task page loads neither the heading nor the groups
-carry a count (“Aufgaben werden geladen…” shows), so the deadlines alone are never read as the
+carry a count (“Wird geladen …” shows), so the deadlines alone are never read as the
 total. “Weitere Aufgaben” and “Vorherige Aufgaben” move between pages, so
 an overdue task on a later page appears once that page is loaded.
 
-The empty queue says “Keine fälligen Vorgänge.”, “Keine passenden Vorgänge.”
+The empty queue says “Keine fälligen Vorgänge vorhanden.”, “Keine passenden Vorgänge vorhanden.”
 with a search or filter, or “Auf dieser Seite gibt es keine Treffer.” on a
 paged result. In task views, “Alle Aufgaben” links to `/aufgaben` with a gap
 after the message. The link has a 44 px tap target and can wrap to its own line.
@@ -706,8 +715,8 @@ The empty queue before ([360 px](docs/assets/design/work-overview/before-empty-3
 [1280 px](docs/assets/design/work-overview/before-empty-1280.png)) carried a reload
 button; after ([360 px](docs/assets/design/work-overview/after-empty-360.png),
 [1280 px](docs/assets/design/work-overview/after-empty-1280.png)) the message and
-the link share one row with a 12 px column gap.
-Only a failed task load offers “Aufgaben erneut laden”, inside the alert.
+the link share one row. The current gap is 8 px.
+Only a failed task load offers “Erneut laden”, inside the alert.
 Retry moves focus to “Fällig”. Every completion attempt refreshes the list.
 If completion fails, the alert stays visible even if the task disappears.
 
@@ -918,8 +927,7 @@ keyboard return: 1440 px after „Abbrechen“ in the form, 360 px after
 and mobile navigation. The form has two columns from 1024 px and one below.
 At 360 px each table record stacks with its labels. Names and document numbers
 wrap at spaces when possible and within a long unbroken value when necessary,
-including linked property names, filenames and checkbox labels. Amounts, type
-codes and individual button words stay intact. Controls have a minimum height
+including linked property names, filenames and checkbox labels. Amounts and individual button words stay intact. Controls have a minimum height
 of 44 px, including the compact status and property filters at desktop widths
 ([before](docs/assets/design/settlement-draft-review/before-filters-1440.png) and
 [after](docs/assets/design/settlement-draft-review/after-filters-1440.png) at 1440 px).
@@ -934,10 +942,9 @@ from „Gespeicherte Berechnung“. An empty draft reads „Noch keine Berechnun
 „Abrechnungsergebnis“ identifies the final result. Mobile rows reuse the column labels
 „Zeitraum“, „Objekt“, „Mietvertrag“, „Typ“, „Ergebnis“, „Status“, „Kostenart“,
 „Gesamtkosten“, „Umlageschlüssel“, „Anteilsbasis“, „Zeitanteil“ and „Mieteranteil“.
-List rows include „Aktion“. „BK_MIETER“ and „Details“ stay on one line. The internal heating table stacks „Einheit / Zeitraum“,
+List rows include „Aktion“. The type reads „Betriebskostenabrechnung“. The internal heating table stacks „Einheit / Zeitraum“,
 „Grundmenge“, „Verbrauch“ (when recorded) and „Quelle / Hinweis“; an absent
-source hint uses „—“. Mobile labels use Source Sans 3 even when the value
-uses the monospace face. The lease select lists only leases of the chosen
+source hint uses „—“. Mobile labels and values use Source Sans 3. The lease select lists only leases of the chosen
 property and clears its selection on a property change.
 Mail history uses „Person“, „E-Mail“, „Status“, „Vorbereitet am“, „Abgeschlossen am“
 and „Versand-PDF“. A missing recipient name appears as „—“ in the statement.
@@ -959,7 +966,7 @@ its originating button have clearance above and below for the focus outline.
 Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
-The draft status reads „Entwurf gespeichert.“ followed by „Eine Berechnung steht
+An info notice on the draft reads „Eine Berechnung steht
 noch aus.“ or „Die gespeicherte Berechnung steht unten zur Prüfung bereit.“
 Before the actions, the page says „Berechnen speichert die Berechnung im Entwurf.
 Vorschau zeigt eine ungespeicherte Berechnung.“ The consequence appears both
@@ -1032,9 +1039,8 @@ captures filter the list by the property and by „Entwurf“ and so show only t
 property below the form. The „After“ list captures use the same two filters, because the
 capture database also holds finalised copies of the statement; the „Before“ list captures
 are unfiltered. The preview captures show a draft with a confirmed data basis and no saved
-calculation. „Abrechnung für … finalisieren?“
-is a `window.confirm`, which a browser capture does not show: the „finalize“ captures are
-taken right before the click, with the focus on „Finalisieren“. On `main`, „Kostenposition
+calculation. The historical „finalize“ captures predate the in-app confirmation and show
+the focus on „Finalisieren“ before the click. On `main`, „Kostenposition
 und Beleg ansehen“ is a link to the cost entry, which the „evidence“ captures show; its
 „return“ captures follow the browser Back. The „After“ return captures show the focus ring
 on „Kostenposition und Beleg ansehen“ after a keyboard return from „Zurück zur
@@ -1712,12 +1718,12 @@ span at 1280 px and 360 px.
 ### Tenant statement draft: deleting it (#556)
 
 The button group „Abrechnung bearbeiten“ of a draft (`SettlementDetailPage`) ends with „Entwurf löschen“
-(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A `window.confirm` names
+(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A destructive `useConfirm` dialog names
 what goes: „Entwurf der Betriebskostenabrechnung für <Mieter>, <Einheit>, <Zeitraum> endgültig löschen? Der
 Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. Für diesen Zeitraum kann
 danach eine neue Abrechnung angelegt werden.“ While the request runs the button reads „Wird gelöscht…“ and
 is disabled. The result is reported where the user lands, on the statement list, as a
-`<p role="status">` above the table: „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
+sticky success `Notice` above the table. It says „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
 „… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
 router state and is dropped from the history entry at once, so a reload shows none.
 
@@ -1830,15 +1836,11 @@ amounts, status, source and keyboard-reachable `Details` links retain their exis
 content. Filtering and opening the creation form keep this table containment.
 Creation-form selector sizing is tracked separately in #284.
 
-The annual overview on `/berichte` gives the income and expense tables separate
-`overflow-x-auto` containers. At 360 px the expense columns scroll together
-inside the table area. Report headings, filters and totals stay within the page
-width. The populated desktop view shows all columns at once.
-
-| Annual overview | 1280 px | 360 px |
-| --- | --- | --- |
-| Before | [view](docs/assets/design/annual-report-tables/before-1280.png) | [view](docs/assets/design/annual-report-tables/before-360.png) |
-| After | [view](docs/assets/design/annual-report-tables/after-1280.png) | [view](docs/assets/design/annual-report-tables/after-360.png) · [scrolled to amounts](docs/assets/design/annual-report-tables/after-360-amounts.png) |
+The annual overview, Anlage V and DATEV preview on `/berichte` use `DataTable`.
+Narrow rows stack labels and values. The DATEV form groups period and account
+fields in grids, with each caption above its control. Categories and payment types
+use German names. The preview spells out „Soll“ and „Haben“. The CSV retains
+the original export values. A warning explains the risk of duplicate imports.
 
 The dunning notice detail puts `Hauptforderung` and `Zinsen` first in its frozen
 interest table, and `Offen`, `Soll`, `Ist` before period and type in its arrears
@@ -2382,6 +2384,11 @@ imports and on a design token nothing reads.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table
   of a unit and the rent history of a lease use `DataTable`. Legacy `.info-table` rows stack their two cells.
   `DataTable` takes an optional `aria-label` for a table that its heading does not name.
+  Tenant statements use row headers for overview, preview and totals. The statement
+  list, cost lines, heating periods, correction comparison, Hausgeld, deadlines and
+  letter history use the same stacked tables. The calculation engine version stays
+  off the page. Paged property, person and scope choices retain the server order
+  by lowercased name and cursor key without German collation.
   Legacy exceptions live in the remaining `lib/design-debt/p*.json` files until their screen groups switch.
 - **Status badges.** One label-and-tone map per domain next to the page, never the raw enum;
   shared display names come from `lib/domainLabels.ts` and quantities from `formatDecimal`
@@ -2413,6 +2420,9 @@ imports and on a design token nothing reads.
   says why in an info `Notice` (`none`): „Bereich für neuen Upload“ on a mandate names the missing Bereich, the
   page where it is created („Teamrechte“, „Bereich anlegen“) and the right „Vorbereiten“ (#1514).
   Information and warnings use `note`, success uses `status`, errors use `alert`.
+  The deadline monitor marks provisional deadlines „provisorisch“. Tasks, notifications
+  and letter history use `ListState` for loading, empty results and failures.
+  The letter receipt, batch result and saved advance proposal use closable sticky notices.
   Payment account mismatches keep the success receipt and add a separate warning.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
@@ -2435,6 +2445,10 @@ imports and on a design token nothing reads.
   (password). The declaration approval summary
   and the knowledge source viewer use the kit and restore focus on close. Master data changes,
   account closure, privacy actions and mandate document deletion use `useConfirm`.
+  Tenant statements use the same dialog to derive advances, finalize, discard a draft
+  and start a correction. The finalization question names the tenant, unit and period.
+  Deleting a task or draft puts „Abbrechen“ first. The letter confirmation puts
+  „Jetzt erstellen“ first.
   Other mechanisms include inline `role="dialog"` cards (`PreviousPlan.tsx`,
   `DunningBatch.tsx`), the anchored calendar dialog (`ui/date-field.tsx`, with its own grid focus, Tab cycle
   and focus restoration), and legacy browser confirmations recorded by group (the design-debt
@@ -2490,8 +2504,8 @@ Cancellation passes through unchanged.
 The property year overview at `/berichte` appends an "Anlage V" section using
 `Card`, `CardHeader`, `CardTitle`, `CardDescription` and `CardContent`. Its two
 section tables show German mapping labels, judgement notes and money as
-`1.234,56 €` from decimal strings. Tables scroll within their panel on narrow
-screens; notes wrap. "Nicht zugeordnet" lists source labels, codes, amounts and
+`1.234,56 €` from decimal strings. Tables stack on narrow
+screens and notes wrap. "Nicht zugeordnet" lists source labels, amounts and
 reasons, including explicit exclusions. The reconciliation table shows assigned,
 unassigned, original overview totals and differences without client arithmetic.
 The panel always states "Zuordnungshilfe, keine Steuerberatung"; zero mapped rows
