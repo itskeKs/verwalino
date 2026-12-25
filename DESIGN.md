@@ -761,11 +761,25 @@ The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“,
 „Mahnungen“, the import and SEPA previews and the reminder run use `DataTable`.
 At 360 px each value appears under its column heading. A detail table pairs a row
 header with its value. The account list groups its links and editing controls in
-one `.actions` cell. IBANs are grouped in fours and a grouped IBAN stays on one line from 1100 px;
-below that the groups may wrap, so the seven columns still fit between 1024 and 1100 px.
+one `.actions` cell. IBANs are grouped in fours and a grouped IBAN stays on one line from 1280 px;
+below that the groups may wrap, so the seven columns still fit between 1024 and 1280 px.
 Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
-never break between the number and „€“; the audit check `amounts` keeps it. Property
+never break between the number and „€“ (a cell with an amount and a word in brackets, „-600,00 € (Guthaben)“, is an amount cell too); the audit check `amounts` keeps it. Property
 searches keep the server's order by lowercased name and ID, without German collation.
+
+Free text never widens a table, a card or the page, whatever its length. A counterparty,
+purpose, bank, account, scope, tenant, property or unit in a column of a `wide` table
+(accounts, payments, import preview, review list, reminder list, reminder run, SEPA
+preview) sits in `.cell-name`: from 1024 px a name is at most `clamp(6rem, 9.5vw, 10rem)`
+wide and breaks inside a word only when the word alone is wider. Detail tables, key/value
+lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
+reminder pages and the bank review head do too. The „Umsätze“ page is one column as wide
+as the main area (`grid-template-columns: minmax(0, 1fr)`), so the table, its queue and the
+„Umsatzakte“ divide that width and the dossier never lies over a row. The design walk of
+group P2 uses names, labels, a note, a file name and a receipt of 70 characters without a
+space (50 for a unit number, the column's limit) at 1280, 1024 and 360 px; `tablefit` and
+`bounds` fail when one of them widens a table or the page, and `reach` fails when the
+centre of a row action is not hit by the action itself.
 
 The page owns 24 px between sections. Forms and cards own 16 px between fields,
 with 6 px from caption to field and 8 px between related controls. „Listensaldo“
@@ -794,7 +808,7 @@ ignores a blank month, so a month that is set offers no empty choice), and „Mo
 the SEPA export, which starts with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
 „Abrechnungskreis“. An „Abrechnungskreis“ choice that offers nothing says where scopes
 are created and which right it needs (`explainNone` of `AccountingScopeSelector`). The
-payment form keeps its inputs and displays a submission refusal inside the form. Amount
+payment form keeps its inputs and displays a submission refusal inside the form. A year takes a whole number in a range with the step 1, like „Baujahr“ (the shared refusal names the range): „Periode Jahr“ of a payment and the bank split, „Jahr“ of a payment draft and of the SEPA export. The empty text of a list says what is empty: the ledger of „Mietkonto“ lists every item of the period, so it reads „Keine Posten in diesem Zeitraum vorhanden.“, while „Offene Posten“ reads „Keine offenen Posten vorhanden.“. Amount
 feedback sits at „Betrag“: a payment takes a positive amount (the database holds
 `amount > 0`, the direction carries the sign), so „0“, „0,00“ and „-5“ are refused at the
 field before anything is sent with „Betrag: Bitte einen positiven Betrag wie 1.234,56 mit
@@ -2616,8 +2630,8 @@ alternatives lists every alternative as its own block of rows („Fassung 1 · Z
 The row lists of a rule (`.declaration-rule-details`, `.knowledge-rule-details`) wrap: a label
 keeps its 180 px column and never breaks inside a word, and a value that does not fit beside
 it drops below the label. A tenant name in the lease table of a unit (`.cell-name`) stays
-whole from 1024 px up (at most 10 rem wide, wrapping between words) and breaks only a word
-that is wider than its card.
+whole from 1024 px up (at most `clamp(6rem, 9.5vw, 10rem)` wide, wrapping between words) and breaks only a word
+that is wider than that.
 The knowledge page titles each rule topic through `ruleTopicLabel` (an unknown topic reads
 „Weitere Regelungen“), lists rules of topics that read alike under one heading and states
 a rule's scope as a sentence (`lib/ruleDisplay.ts`). Its source viewer footer holds the
