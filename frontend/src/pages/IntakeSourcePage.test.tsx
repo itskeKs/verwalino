@@ -59,6 +59,13 @@ function withFields(fields: ReturnType<typeof stored>[], categories: unknown[] =
 }
 const card = (label: string) => screen.getByRole('heading', { name: label }).closest('article')!;
 
+it('shows a stored rate of one decimal with two and starts every field card at its top so neighbouring cards share their lines', async () => {
+  withFields([stored('vat_rate', '19.0'), stored('vendor_name', 'Mustermann Versicherungen AG')]);
+  await screen.findByRole('heading', { name: 'Umsatzsteuersatz' });
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
+  for (const label of ['Umsatzsteuersatz', 'Aussteller']) expect(card(label)).toHaveClass('grid', 'content-start');
+});
+
 it('shows dates, amounts, the VAT rate and the category in the display formats', async () => {
   withFields([stored('invoice_date', '2026-02-03'), stored('gross_amount', '1234.50'), stored('vat_amount', '197.12'), stored('vat_rate', '19.00'),
     stored('service_period_from', '2026-01-01'), stored('service_period_to', '2026-12-31'), stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG'),
@@ -72,7 +79,7 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
     expect(screen.getByText(amount)).toHaveClass('whitespace-nowrap');
     expect(screen.getByText(amount)).not.toHaveClass('overflow-x-auto');
   }
-  expect(card('Umsatzsteuersatz')).toHaveTextContent('19 %');
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
   expect(card('Leistungszeitraum von')).toHaveTextContent('01.01.2026');
   expect(card('Leistungszeitraum bis')).toHaveTextContent('31.12.2026');
   expect(card('Aussteller')).toHaveTextContent('Mustermann Versicherungen AG');
@@ -80,7 +87,7 @@ it('shows dates, amounts, the VAT rate and the category in the display formats',
   for (const stale of ['2026-02-03', '1234.50', '19.00', 'GEBAEUDEVERSICHERUNG']) expect(document.body).not.toHaveTextContent(stale);
 });
 
-it('shows a value that a format cannot read, and a category the list does not name, as stored', async () => {
+it('keeps unreadable values and labels unknown categories in German', async () => {
   const raw = 'unreadable'.repeat(20);
   withFields([stored('vat_amount', raw), stored('gross_amount', 'ca. 312,00'), stored('invoice_date', 'Anfang Februar'), stored('suggested_category_code', 'UNBEKANNT')], []);
   await screen.findByRole('heading', { name: 'Bruttobetrag' });
@@ -88,15 +95,15 @@ it('shows a value that a format cannot read, and a category the list does not na
   expect(screen.getByText(raw)).toHaveClass('break-words');
   expect(screen.getByText(raw)).not.toHaveClass('whitespace-nowrap');
   expect(card('Rechnungsdatum')).toHaveTextContent('Anfang Februar');
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('UNBEKANNT');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
-it('shows the stored category code while the list of categories is not available', async () => {
+it('uses a German fallback while the list of categories is not available', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/cost-categories' ? json({ detail: 'down' }, 503)
     : url.startsWith('/api/extraction-revisions/') ? json({ ...revision, fields: [stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG')] }) : response(url)));
   page();
   await screen.findByRole('heading', { name: 'Vorgeschlagene Kostenart' });
-  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('GEBAEUDEVERSICHERUNG');
+  expect(card('Vorgeschlagene Kostenart')).toHaveTextContent('Unbekannte Kostenart');
 });
 
 it('clears quotes and source selection after access revocation', async () => {
@@ -187,7 +194,7 @@ it('preserves an uncertain partition through a transient parent read failure', a
     if (url.startsWith('/api/logical-documents?')) return offline ? json({}, 503) : json({ items: [whole] });
     return response(url);
   }));
-  page(); await screen.findByText('Noch keine geprüfte Aufteilung.');
+  page(); await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Whole document reviewed' } });
   fireEvent.click(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/));
@@ -335,6 +342,7 @@ it('says that a document waits for the division, offers no retry and names where
     ? json({ ...status, status: 'awaiting_split', error_code: 'awaiting_split', can_retry: false, attempt_number: 0 }) : url.includes('/extractions?') ? json({ items: [] }) : response(url))); page();
   // Nothing was requested, so none of the three attempts is used and the line names none.
   expect(await screen.findByText('Wartet auf die Aufteilung')).toBeInTheDocument();
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.queryByText(/Versuch \d/)).not.toBeInTheDocument();
   expect(screen.getAllByText(/Das Original hat mehr als eine Seite und wird erst ausgewertet.*Bis dahin wurde nichts an einen KI-Anbieter übermittelt/)).not.toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Auswertung erneut anfordern' })).not.toBeInTheDocument();
@@ -349,7 +357,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   const routes = [{ path: '/posteingang/belege/:documentRefId', element: <IntakeSourcePage /> }];
   const router = createMemoryRouter(routes, { initialEntries: ['/posteingang/belege/ref-1'] });
   const view = render(<RouterProvider router={router} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen'));
   fireEvent.click(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Two invoices' } });
@@ -367,7 +375,7 @@ it('retains the unsaved four-page split and the selected source through inspecti
   view.unmount();
   const reloaded = createMemoryRouter(routes, { initialEntries: [entry] });
   render(<RouterProvider router={reloaded} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(nativeSelect(screen.getByLabelText('Beleg auswählen'))).toHaveValue('second');
   expect(screen.getByLabelText('Seiten 1–2 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Seiten 3–4 in Aufteilung aufnehmen')).toBeChecked();
@@ -392,25 +400,25 @@ it('returns from a source to the same batch file, focuses its link and reopens i
   render(<RouterProvider router={router} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Weitere Dateien' }));
   fireEvent.click(await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' }));
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   fireEvent.click(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen'));
   fireEvent.change(screen.getByLabelText('Begründung der Aufteilung'), { target: { value: 'Draft retained' } });
   await act(async () => { await router.navigate(-1); });
   await waitFor(() => expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveFocus());
   await act(async () => { await router.navigate(1); });
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
-  fireEvent.click(screen.getByRole('link', { name: 'Zum Dokumentenstapel' }));
+  fireEvent.click(screen.getByRole('link', { name: '← Zum Dokumentenstapel' }));
   const link = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
   await waitFor(() => expect(link).toHaveFocus());
   expect(fetch.mock.calls.filter(([url]) => url.startsWith('/api/intake-batches/batch-1')).map(([url]) => url)).toEqual([
     '/api/intake-batches/batch-1?limit=50', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100', '/api/intake-batches/batch-1?limit=100',
   ]);
   fireEvent.click(link);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
-  expect(screen.getByText('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
+  expect(document.querySelector('.intake-filename')).toHaveTextContent('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf');
 });
 
 
@@ -433,9 +441,9 @@ it.each([
 ])('ignores stored draft and batch context of a different source or session (%o)', async mismatch => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url)));
   historySource({ ...historyDraft, ...mismatch });
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('');
-  expect(screen.queryByRole('link', { name: 'Zum Dokumentenstapel' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: '← Zum Dokumentenstapel' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Private.pdf/)).not.toBeInTheDocument();
 });
 
@@ -460,7 +468,7 @@ it('retains the boundaries, reason and uncertain command after reload, requiring
     return url.startsWith('/api/logical-documents?') ? json({ items: [wholeSource] }) : response(url);
   }));
   const { router, view } = historySource();
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   const ack = screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/) as HTMLInputElement;
   if (!ack.checked) fireEvent.click(ack);
   fireEvent.click(screen.getByRole('button', { name: 'Aufteilung speichern' }));
@@ -469,7 +477,7 @@ it('retains the boundaries, reason and uncertain command after reload, requiring
   expect(entry.state.intakeReview.draft).not.toHaveProperty('acknowledged');
   view.unmount();
   render(<RouterProvider router={createMemoryRouter(sourceRoutes, { initialEntries: [entry] })} />);
-  await screen.findByText('Noch keine geprüfte Aufteilung.');
+  await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft from history');
   expect(screen.getByLabelText('Seiten 1–3 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText(/Alle sichtbaren Seiten im Original geprüft/)).not.toBeChecked();

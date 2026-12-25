@@ -84,7 +84,8 @@ async def _open_source(browser_world, first=None, last=None):
     if first is not None:
         option = (await native(page.locator("#logical-source"))).locator("option").filter(has_text=f"Seiten {first}–{last}")
         await choose(page.locator("#logical-source"), await option.get_attribute("value"))
-    await expect(page.get_by_text("Lade Verarbeitungsstand und Fundstellen…")).to_have_count(0)
+    await expect(_proposals(page)).to_be_visible()
+    await expect(_proposals(page).get_by_text("Wird geladen …", exact=True)).to_have_count(0)
     return page.get_by_role("region", name="Extraktionsvorschläge")
 
 
@@ -156,10 +157,12 @@ async def mark_ranges(browser_world, a, b, c, d):
     await page.set_viewport_size(PHONE)
     await browser_world.visit("/posteingang")
     batch = browser_world.world.data["batch"]["id"]
-    await expect(page.get_by_role("link", name="Stapel öffnen", exact=True)).to_have_attribute("href", f"/posteingang/{batch}")
+    # The batches of earlier scenarios of the session stay in the organization: pick the batch of this scenario by its address.
+    opened = page.get_by_role("link", name="Stapel öffnen", exact=True).and_(page.locator(f'[href="/posteingang/{batch}"]'))
+    await expect(opened).to_have_count(1)
     await expect(page.get_by_text(batch)).to_have_count(0)
     await _fits_the_width(page)
-    await page.get_by_role("link", name="Stapel öffnen", exact=True).click()
+    await opened.click()
     await expect(page.get_by_text("Datei 1 von 1")).to_be_visible()
     source = page.get_by_role("link", name="Belege und Vorschläge ansehen")
     await source.click()

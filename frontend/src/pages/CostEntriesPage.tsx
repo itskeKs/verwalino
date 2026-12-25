@@ -1,3 +1,7 @@
+import { headerRow } from "../lib/utils";
+import { DataTable } from "../components/ui/table";
+import "./IntakeJourney.css";
+import { ListState } from "../components/ui/list-state";
 import { categoryLabel } from "../lib/domainLabels";
 import { ApportionabilityOptions } from "../components/ApportionabilityOptions";
 import { DateField } from "../components/ui/date-field";
@@ -98,6 +102,7 @@ export function CostEntriesPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<CostEntryCreate>(makeEmptyForm());
@@ -149,7 +154,7 @@ export function CostEntriesPage() {
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert. Bitte erneut anmelden.");
         } else {
-          setError(String(err));
+          setError(err instanceof Error ? err.message : String(err));
         }
       })
       .finally(() => { if (current()) setLoading(false); });
@@ -239,6 +244,7 @@ export function CostEntriesPage() {
   }
 
   function openCreate() {
+    setSaveError(null);
     setAmountError(null);
     setForm(makeEmptyForm());
     setShowForm(true);
@@ -247,7 +253,7 @@ export function CostEntriesPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAmountError(null);
-    setError(null);
+    setSaveError(null);
     const amounts = {
       gross_amount: rentAmount(form.gross_amount),
       vat_amount: form.vat_amount?.trim() ? rentAmount(form.vat_amount) : null,
@@ -284,9 +290,9 @@ export function CostEntriesPage() {
       reload();
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        setSaveError(err.message);
       } else {
-        setError(String(err));
+        setSaveError(String(err));
       }
     } finally {
       setSaving(false);
@@ -294,32 +300,16 @@ export function CostEntriesPage() {
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Kostenpositionen</h1>
+    <div className="p3-page grid gap-6">
+      <div className={headerRow}>
+        <h1>Kostenpositionen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Kostenposition
         </button>
       </div>
 
       {/* Filters */}
-      <div className="cost-entry-filters"
-        style={{
-          display: "flex",
-          gap: "0.75rem",
-          marginBottom: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+      <div className="cost-entry-filters actions">
         <Select
           aria-label="Statusfilter"
           value={statusFilter}
@@ -347,17 +337,18 @@ export function CostEntriesPage() {
         </Select>
       </div>
 
-      <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      <div className="actions">
+        <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
+      </div>
       {downloading && <p>CSV wird geladen…</p>}
       {downloadError && <p role="alert" className="error-text">{downloadError} Bitte CSV herunterladen erneut versuchen.</p>}
-      {error && <p className="error-text">{error} <button type="button" onClick={reload}>Liste erneut laden</button></p>}
-      {currentDataset && <div>
+      {currentDataset && <div className="grid gap-2">
         <p>Listensumme Brutto: <output aria-label="Listensumme Brutto">{formatMoney(entries.reduce((total, entry) => total + centsFromDecimal(entry.gross_amount), 0n))}</output></p>
         <p>Bruttosumme aller angezeigten Zeilen, einschließlich Entwürfen, verworfenen und ersetzten Kosten sowie negativen Korrekturen je Filter.</p>
       </div>}
 
       {showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4">
           <h2>Neue Kostenposition anlegen</h2>
           {amountError && <p id="cost-amount-error" role="alert" className="error-text">{amountError.message}</p>}
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
@@ -479,7 +470,7 @@ export function CostEntriesPage() {
               <input
                 type="text"
                 inputMode="decimal"
-                placeholder="19.00"
+                placeholder="19,00"
                 aria-invalid={amountError?.field === "vat_rate"}
                 aria-describedby={amountError?.field === "vat_rate" ? "cost-amount-error" : undefined}
                 value={form.vat_rate ?? ""}
@@ -505,7 +496,7 @@ export function CostEntriesPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentümer
+              Verteilerschlüssel Eigentümer
               <Select
                 value={form.owner_distribution_key ?? ""}
                 onChange={(e) =>
@@ -523,7 +514,7 @@ export function CostEntriesPage() {
               </Select>
             </label>
             <label>
-              Verteilerschl. Mieter
+              Verteilerschlüssel Mieter
               <Select
                 value={form.tenant_distribution_key ?? ""}
                 onChange={(e) =>
@@ -569,7 +560,10 @@ export function CostEntriesPage() {
                 }
               />
             </label>
-            <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+            {(form.property_id || saveError) && <div className="grid gap-2">
+              <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+              {saveError && <p role="alert" className="error-text">{saveError}</p>}
+            </div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -590,13 +584,16 @@ export function CostEntriesPage() {
         </div>
       )}
 
-      {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
-      ) : entries.length === 0 ? (
-        <p className="empty-hint">Keine Kostenpositionen vorhanden.</p>
-      ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table pinned-actions">
+      <ListState flush loading={loading} error={error ? `Liste nicht verfügbar. ${error}` : null}
+        retry={reload} empty={null} />
+      {!loading && !error && entries.length === 0 && (
+        <div className="card grid gap-4">
+          <ListState flush loading={false} error={null} empty="Keine Kostenpositionen vorhanden." />
+        </div>
+      )}
+      {currentDataset && entries.length > 0 && (
+        <div className="card">
+          <DataTable wide>
             <thead>
               <tr>
                 <th>Datum</th>
@@ -613,15 +610,15 @@ export function CostEntriesPage() {
                 <tr key={entry.id}>
                   <td>{formatDate(entry.invoice_date)}</td>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
-                  <td>{getPropertyName(entry.property_id)}</td>
-                  <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
+                  <td><span className="cell-name">{getPropertyName(entry.property_id)}</span></td>
+                  <td className="numeric">
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>
                   <td>
                     <span
                       className={`badge ${STATUS_CSS[entry.status] ?? ""}`}
                     >
-                      {STATUS_LABELS[entry.status] ?? entry.status}
+                      {STATUS_LABELS[entry.status] ?? "Unbekannt"}
                     </span>
                   </td>
                   <td><SourceBadge source={entry.source} /></td>
@@ -636,7 +633,7 @@ export function CostEntriesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
     </div>

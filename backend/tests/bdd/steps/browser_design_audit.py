@@ -205,10 +205,69 @@ AUDIT = r"""names => {
       }
     },
     tablefit() {
+      // The popover of an open calendar is bounded on purpose (`max-height`) and scrolls itself: the walk up from its day grid
+      // ends there, so the grid still has to fit its popover.
       for (const e of all('table')) {
         if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
-        for (let p=e.parentElement; p && !p.matches('.app-main, body'); p=p.parentElement)
+        for (let p=e.parentElement; p && !p.matches('.app-main, body, .ui-date-calendar'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
+      }
+    },
+    keyvalue() {
+      // A key/value table has no header row and starts with a row header; then every row of it is one row header and one value, and it
+      // looks the same wherever it sits: the same inset and fill of its labels, rows of at least 44 px (side by side), values that
+      // align alike, to the start (right alignment is for the numbers of a table column, not for one value of a list of different
+      // things), and on a page with several of them the label columns start and end alike, measured from the table's own edge.
+      // Not covered: a table whose first row is no row header (it cannot be told from a table that lost its header row), and the
+      // label column of a stacked table (below 900 px a label is a block over its value).
+      const tables = all('table').filter(t => !t.tHead && t.tBodies.length && t.tBodies[0].rows[0]?.cells[0]?.matches('th[scope=row]'));
+      const looks = new Map(), columns = new Map();
+      for (const t of tables) {
+        for (const row of [...t.tBodies].flatMap(b => [...b.rows]).filter(visible)) {
+          if (row.cells.length !== 2 || !row.cells[0].matches('th[scope=row]')) {
+            fail(row, 'key/value row', [...row.cells].map(c => c.localName + (c.getAttribute('scope') ? '[scope=' + c.getAttribute('scope') + ']' : '')).join(' '));
+            continue;
+          }
+          const th = row.cells[0], own = style(th), value = row.cells[1];
+          if (!['left','start'].includes(style(value).textAlign)) fail(value,'value alignment',style(value).textAlign);
+          if (!mobile && rect(row).height < 43.5) fail(row,'row height',rect(row).height);
+          looks.set(own.paddingLeft + ' ' + own.backgroundColor, th);
+          columns.set(Math.round(rect(th).left - rect(t).left) + ' ' + Math.round(rect(th).width), th);
+        }
+      }
+      if (looks.size > 1) fail([...looks.values()][1], 'label look', [...looks.keys()].join(' | '));
+      if (!mobile && columns.size > 1) fail([...columns.values()][1], 'label column (start, width)', [...columns.keys()].join(' | '));
+    },
+    lastrule() {
+      // The rows of a list have a rule between neighbours, none after the last row: it would float above the edge of the card.
+      // A row with a rule above and below counts too; only a row that is boxed on every side (a tile) is not a ruled row.
+      for (const list of all('ul, ol')) {
+        const last = [...list.children].filter(visible).at(-1);
+        if (!last) continue;
+        const s = style(last);
+        if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderLeftWidth))
+          fail(last, 'rule after the last row', s.borderBottomWidth);
+      }
+    },
+    cardinset() {
+      // The cards of one page that hold a section (they start with a heading, or with a header row that holds it) have one inset,
+      // whatever they hold. A tile of figures (the counts of a batch) has no heading and is smaller on purpose.
+      const insets = new Map();
+      for (const card of all('.card').filter(c => c.querySelector(':scope > :is(h2, h3), :scope > .header-row > :is(h2, h3)')))
+        insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
+      if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
+    },
+    linkline() {
+      // A link in a sentence keeps its 44 px target with a hit area (`::after`, as in ui/table.css), not with a box taller than its
+      // lines: that box would push the line, and the visible text with it, further from its neighbours than their gap.
+      // A paragraph that holds nothing but the link (the back link, which is a target of its own) is no sentence.
+      for (const link of all('p a[href]:not(.btn)').filter(a => a.closest('p').innerText.trim() !== a.innerText.trim())) {
+        const s = style(link.closest('p')), line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.5;
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        const lines = new Set([...range.getClientRects()].map(box => Math.round(box.top / 4))).size || 1;
+        const tall = [...link.getClientRects()].find(box => box.height > lines * line + 1);
+        if (tall) fail(link, 'box taller than its lines ' + link.innerText.slice(0, 24), tall.height);
       }
     },
     captions() {
@@ -625,8 +684,8 @@ FAMILIES = {
         "/objekte/:propertyId/wissen": "property", "/objekte/:propertyId/teilungserklaerung/import": "property",
         "/objekte/:propertyId/einheiten/:unitId": "unit", "/personen/:personId": "person",
         "/bankkonten/:id/umsaetze": "account", "/berechtigungen/:scopeId": "scope",
-        "/berechtigungen/teamrechte/:scopeId": "scope", "/kosten/:entryId": "cost",
-        "/belege/:docId": "receipt", "/versammlungen/:meetingId": "register_meeting",
+        "/berechtigungen/teamrechte/:scopeId": "scope",
+        "/versammlungen/:meetingId": "register_meeting",
         "/kontaktdaten-rechte/:domainId": "domain", "/zahlungen/:paymentId": "payment",
         "/wirtschaftsplaene/:planId": "plan",
     },
@@ -638,13 +697,17 @@ FAMILIES = {
         "/teilungserklaerung/import/:importId": "source_draft", "/gebaeudedaten-rechte/:domainId": "source_domain",
         "/berechtigungen/pruefungen/quellen/:reviewId": "source_review", "/quellenfreigaben/:reviewId": "source_review",
     },
+    "costs": {"/kosten/:entryId": "cost", "/belege/:docId": "receipt"},
+    "review": {
+        "/klaerungsfaelle/:caseId": "case", "/zuordnungen/:versionId": "mapping",
+        "/posteingang/belege/:documentRefId": "ref",
+    },
     "inbox": {"/posteingang/:batchId": "batch"},
 }
 EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
-    "/klaerungsfaelle/:caseId": "P3",
-    "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
+    "/mahnungen/:dunningId": "P2",
 }
 
 
@@ -703,8 +766,10 @@ OPENERS = {
     "/berechtigungen/teamrechte/:scopeId": ["Altzahlungen prüfen"],
     "/berichte": ["DATEV-Export öffnen"],
     "/briefe": ["Neue Vorlage"],
+    "/belege/:docId": ["Integrität prüfen", "Kostenposition erstellen"],
+    "/posteingang/belege/:documentRefId": ["Originalseiten ansehen"],
     "/kosten": ["+ Neue Kostenposition"],
-    "/kosten/:entryId": ["Korrektur erstellen"],
+    "/kosten/:entryId": ["Bearbeiten", "Korrektur erstellen", "Neue Korrektur erstellen"],
     "/mahnungen": ["+ Neue Mahnung"],
     "/mandate": ["Neues Mandat"],
     "/mandate/:mandateId": ["Mandat bearbeiten"],
@@ -758,7 +823,7 @@ OTHER_CONTROLS = {
     "/bankkonten": ["Umsätze", "Kontoauszug importieren", "Bankkonto beenden", "Abrechnungskreis zuordnen"],
     "/bankkonten/:id/umsaetze": ["Zugeordnete Umsätze anzeigen", "Alle Umsätze anzeigen"],
     "/belege": ["Details", "Freigegebene Seitenauszüge", "Hochladen"],
-    "/belege/:docId": ["Dokument ansehen", "Integrität prüfen"],
+    "/belege/:docId": ["Dokument ansehen", "Version erstellen"],
     "/berechtigungen": ["Status und Bestand neu laden"],
     "/berechtigungen/:scopeId": ["Betriebsstatus neu laden", "Widerrufen"],
     "/berechtigungen/bestand": [
@@ -788,7 +853,7 @@ OTHER_CONTROLS = {
     "/klaerungsfaelle/:caseId": ["Fall aktualisieren", "Abschlussprüfung aktualisieren"],
     "/kontaktdaten-rechte/:domainId": ["Widerrufen"],
     "/kosten": ["Details", "CSV herunterladen"],
-    "/kosten/:entryId": ["Ansehen"],
+    "/kosten/:entryId": ["Ansehen", "Bestätigen", "Verwerfen"],
     "/mahnquarantaene": ["Quarantäne neu laden"],
     "/mahnungen": ["Details"],
     "/mahnungen/:dunningId": ["Erneut laden"],
@@ -817,7 +882,13 @@ OTHER_CONTROLS = {
     ],
     "/posteingang": ["Klärungsfälle öffnen", "Stapel öffnen", "Liste aktualisieren"],
     "/posteingang/:batchId": ["Original herunterladen", "Belege und Vorschläge ansehen", "Stand aktualisieren"],
-    "/posteingang/belege/:documentRefId": ["Belege aktualisieren"],
+    "/posteingang/belege/:documentRefId": [
+        "Belege aktualisieren", "Aufteilung aktualisieren", "Original zur Prüfung öffnen",
+        "Aufteilung abbrechen", "Vorschläge aktualisieren", "Zuordnung aktualisieren",
+        "Zuordnungshinweise aktualisieren", "Feldprüfungen aktualisieren", "Vergleiche aktualisieren",
+        "Kontextprüfungen aktualisieren", "Aufteilungen aktualisieren", "Behandlung aktualisieren",
+        "Übernahme aktualisieren", "Auszüge neu laden",
+    ],
     "/quellenfreigaben": ["Liste neu laden"],
     "/teilungserklaerung/import/:importId": ["Import starten"],
     "/teilungserklaerung/import/:importId/review": [
@@ -853,7 +924,7 @@ DISCLOSURES = {
     "Abrechnungskreis wählen", "Gewählter Abrechnungskreis", "Prüfkennung", "Prüfkennung anzeigen",
     "Zuordnungen und Freigabekennungen", "Weitere Bereiche", "Übersicht", "Stammdaten",
     "Kosten & Belege", "Abrechnungen", "WEG", "Versammlungen", "Zahlungen", "Verwaltung",
-    "Persönlich", "Erweitert",
+    "Persönlich", "Erweitert", "Weiteren Seitenbereich anlegen",
 }
 
 
@@ -986,7 +1057,13 @@ async def route_checks(browser_world, family, names):
         if family == "weg":
             paths["/weg-abrechnungen"] = None
             paths["/weg-abrechnungen/:draft"] = "correction"
+    if family == "costs":
+        paths.update(dict.fromkeys(["/kosten", "/belege"]))
+    if family == "review":
+        paths.update(FAMILIES["inbox"])
+        paths.update(dict.fromkeys(["/posteingang", "/klaerungsfaelle"]))
     if family == "work":
+        paths.update(FAMILIES["costs"])
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
         paths.update(dict.fromkeys(EXEMPT))
     for pattern, key in paths.items():

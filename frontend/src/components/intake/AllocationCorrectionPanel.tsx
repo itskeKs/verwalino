@@ -26,11 +26,11 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
   const overCapacity = proposed.some(line => inherited.has(line.id) && inherited.get(line.id)! > (exactCents(line.amount) ?? 0n));
   const hasMappings = covered.every(cost => proposed.some(line => successors[cost.id] === line.id));
   const visual = preview.source_variant === 'visual';
-  return <div className="space-y-3">
+  return <div className="grid gap-4">
     <p>Die Bestätigung ersetzt alle bisherigen Teilkosten gemeinsam. Frühere Kosten und Belegversionen bleiben erhalten. Betroffene Finanzvorgänge müssen anschließend gesondert bearbeitet werden.</p>
     {visual && <p>Der bereits aufbewahrte Auszug bleibt der Beleg für diese Korrektur, auch nach Widerruf seiner vorübergehenden Freigabe.</p>}
-    <fieldset className="min-w-0 space-y-3" disabled={disabled}>
-      {covered.length > 0 && <div className="space-y-2">
+    <fieldset className="min-w-0 grid gap-4" disabled={disabled}>
+      {covered.length > 0 && <div className="grid gap-2">
         <h4>Bankumsätze übernehmen</h4>
         <p>Wählen Sie für jede bereits zugeordnete Position den passenden neuen Teil. Der Bankumsatz bleibt mit der bisherigen Position verknüpft.</p>
         {covered.map(cost => <label key={cost.id} className="select-caption-stack">
@@ -47,9 +47,9 @@ export function Confirmation({ preview, reviewId, disabled, submit, replacement 
         {overCapacity && <p role="alert" className="error-text">Die übernommenen Bankumsätze übersteigen den Betrag eines neuen Teils.</p>}
       </div>}
       <label className="block">{replacement ? 'Begründung der Belegersetzung' : 'Begründung der Korrektur'}<textarea className="block w-full min-w-0 rounded-md border border-input bg-background px-3 py-2" maxLength={2000} value={reason} onChange={event => { setReason(event.target.value); setCosts(false); setDisclosure(false); setFollowups(false); }} /></label>
-      <label className="flex items-start gap-2"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} />Alle neuen Teilkosten, Beträge und Verteilungen geprüft; gemeinsam ersetzen.</label>
-      <label className="flex items-start gap-2"><input type="checkbox" checked={disclosure} onChange={event => setDisclosure(event.target.checked)} />{visual ? 'Aufbewahrten Auszug geprüft; dieselben Seiten als dauerhaften Beleg der Korrektur bestätigen.' : replacement ? 'Bisheriges und neues Original verglichen; der neue Beleg ersetzt den bisherigen und wird im Abrechnungskreis dauerhaft aufbewahrt.' : 'Vollständiges Original geprüft; neue Belegversion im Abrechnungskreis freigeben.'}</label>
-      <label className="flex items-start gap-2"><input type="checkbox" checked={followups} onChange={event => setFollowups(event.target.checked)} />Alle angezeigten Folgen geprüft; erforderliche Folgearbeiten bleiben offen.</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={costs} onChange={event => setCosts(event.target.checked)} />Alle neuen Teilkosten, Beträge und Verteilungen geprüft; gemeinsam ersetzen.</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={disclosure} onChange={event => setDisclosure(event.target.checked)} />{visual ? 'Aufbewahrten Auszug geprüft; dieselben Seiten als dauerhaften Beleg der Korrektur bestätigen.' : replacement ? 'Bisheriges und neues Original verglichen; der neue Beleg ersetzt den bisherigen und wird im Abrechnungskreis dauerhaft aufbewahrt.' : 'Vollständiges Original geprüft; neue Belegversion im Abrechnungskreis freigeben.'}</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={followups} onChange={event => setFollowups(event.target.checked)} />Alle angezeigten Folgen geprüft; erforderliche Folgearbeiten bleiben offen.</label>
     </fieldset>
     <button className="btn" disabled={disabled || !reason.trim() || !costs || !disclosure || !followups || !hasMappings || overCapacity || !preview.preview_digest || (visual && !preview.visual_content_sha256)} onClick={() => submit({ treatment_review_id: reviewId, preview_digest: preview.preview_digest!, reason: reason.trim(), costs_confirmed: true, ...(visual ? { visual_content_sha256: preview.visual_content_sha256!, retained_visual_source_reviewed: true as const } : { whole_original_disclosure_reviewed: true as const }), downstream_followups_reviewed: true, ...(covered.length ? { bank_coverage_successors: successors } : {}) })}>{replacement ? 'Beleg und alle Teilkosten verbindlich ersetzen' : 'Gesamte Aufteilung verbindlich korrigieren'}</button>
   </div>;
@@ -87,11 +87,11 @@ export function AllocationCorrectionPanel({ allocationId, reviewId, parentBusy, 
       }
     } finally { if (alive.current) { setSending(false); setGeneration(value => value + 1); } }
   }
-  return <div className="min-w-0 space-y-4">
-    {!parentBusy && receipt && <section className="space-y-3" aria-label="Bestätigte Korrektur">
+  return <div className="min-w-0 grid gap-4">
+    {!parentBusy && receipt && <section className="grid gap-4" aria-label="Bestätigte Korrektur">
       <h3>Aufteilung korrigiert</h3><p>{formatDateTime(receipt.receipt.confirmed_at)} · {receipt.allocation.cost_count} neue Teilkosten</p>
       <p className="break-words">{receipt.receipt.reason}</p>
-      <a className="block underline" href={`/belege/${receipt.allocation.source_document_id}`}>Freigegebene Belegversion der Korrektur öffnen</a>
+      <a className="link" href={`/belege/${receipt.allocation.source_document_id}`}>Freigegebene Belegversion der Korrektur öffnen</a>
       {receipt.receipt.impacts.length ? <p>Prüfen Sie den aktuellen Bearbeitungsstand der betroffenen Finanzvorgänge.</p> : <p>Für diese Korrektur wurden keine betroffenen Finanzvorgänge festgestellt.</p>}
     </section>}
     <CorrectionFollowups items={receipt?.receipt.impacts ?? []} parentBusy={parentBusy} generation={parentGeneration} />
