@@ -213,6 +213,12 @@ AUDIT = r"""names => {
       }
     },
     captions() {
+      // The caption of a table spans the table, stacked or not: a caption that shrinks to its widest word is one letter per line.
+      for (const caption of all('caption')) {
+        const table = caption.closest('table');
+        if (table && rect(caption).width < rect(table).width - 1)
+          fail(caption, 'table caption ' + caption.innerText.slice(0,40), [rect(caption).width, rect(table).width]);
+      }
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {
         const label = field.parentElement, box = rect(field);
         const range = document.createRange();
@@ -255,17 +261,30 @@ AUDIT = r"""names => {
       }
     },
     words() {
-      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link')) {
+      const canvas = document.createElement('canvas').getContext('2d');
+      const seen = new Set();
+      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link,.cell-name,.cell-text')) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
-          // Free text in a cell (`.cell-name`, also in a row header) breaks anywhere when it has no space to break at.
-          if (node.parentElement.closest('.cell-name')) continue;
+          if (seen.has(node)) continue;
+          seen.add(node);
+          const free = node.parentElement.closest('.cell-name, .cell-text');
           for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
-            if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
+            if (!lines.some(r => r.top > lines[0].top + 1)) continue;
+            if (!free) { fail(e,'split',token[0]); continue; }
+            // Free text of a cell breaks only where it cannot fit its column: a word of up to 32 characters stays whole, a longer
+            // string breaks only when it is wider than the content box of its cell (or of the 32 characters it is held to).
+            const cell = free.closest('td,th') || free;
+            const s = style(cell), f = style(free);
+            canvas.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
+            const width = canvas.measureText(token[0]).width;
+            const held = parseFloat(f.maxWidth);
+            const column = Math.min(cell.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), isNaN(held) ? Infinity : held);
+            if ([...token[0]].length <= 32 || width <= column + .5) fail(e,'split in a cell that holds it ' + token[0].slice(0,40),[Math.round(width),Math.round(column)]);
           }
         }
       }
@@ -482,6 +501,38 @@ AUDIT = r"""names => {
           }
         }
       });
+    },
+    direction() {
+      // A direction is a word and the amount has no sign: no minus beside „Guthaben“, no „(Guthaben)“ behind an amount.
+      const word = /\b(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\b/;
+      const signed = /(?:^|[^\d.,])[-\u2212\u2013]\s?\d[\d.]*,\d{2}\s*€/;
+      const bracket = /\(\s*(?:Guthaben|Nachzahlung|Rückstand|Nachschuss)\s*\)/;
+      const both = e => word.test(e.innerText) && signed.test(e.innerText);
+      for (const e of all('tr,li,td,th,dt,dd,p,span,a,strong,small,label,h1,h2,h3,h4,dl > div,.badge')) {
+        if (bracket.test(e.innerText) && ![...e.children].some(child => bracket.test(child.innerText)))
+          fail(e,'direction in brackets',e.innerText.slice(0,60));
+        if (both(e) && ![...e.children].some(both)) fail(e,'minus beside a direction word',e.innerText.slice(0,60));
+      }
+    },
+    sticky() {
+      // A bar that sticks to the bottom of its page never covers the control the keyboard has just focused: the focus
+      // scrolls it clear (scroll-margin on the control, scroll-padding on the page).
+      const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
+      for (const bar of bars) {
+        let pane = bar.parentElement;
+        while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
+        pane ??= document.scrollingElement;
+        const top = pane.scrollTop;
+        for (const e of interactive) {
+          if (bar.contains(e) || !pane.contains(e) || e.matches(':disabled')) continue;
+          e.focus();
+          const a = rect(e), b = rect(bar);
+          if (a.bottom > b.top + .5 && a.top < b.bottom - .5 && a.right > b.left && a.left < b.right)
+            fail(e,'under the sticky bar ' + (e.getAttribute('aria-label') || e.innerText).slice(0,40),[a.top,a.bottom,b.top]);
+        }
+        pane.scrollTop = top;
+        document.activeElement?.blur();
+      }
     },
     textsize() {
       for (const e of elements) if ((text(e) || e.matches('input,textarea,select')) && parseFloat(style(e).fontSize)<14)

@@ -31,6 +31,9 @@ LONG = {
 }
 
 
+# Ordinary German words of 24 and 30 characters: they never break inside the word while their cell has the width for them.
+WORDS = ("Schornsteinfegergebühren", "Wohngebäudeversicherungsprämie")
+
 @given(parsers.parse("the overview contains {count:d} due tasks and letter templates"))
 def overview_records(world, count):
     for index in range(count):
@@ -145,17 +148,23 @@ COST_ENTRY = "00000000-0000-4000-8000-0000000000c1"
 
 
 def statement_lines():
-    """A calculated statement: one cost line with a long label and note, and the summary lines with long labels."""
+    """A calculated statement: cost lines with a long label and note, ordinary long German words and the summary lines as the engine writes them."""
     def line(kind, **fields):
         return {"id": str(uuid4()), "cost_entry_id": None, "line_type": kind, "cost_category_code": None, "label": "", "distribution_key": None,
                 "total_amount": None, "distribution_base_total": None, "distribution_base_share": None, "time_share_days": None,
                 "time_share_total_days": None, "amount": "0.00", "sort_order": 0, "note": None, **fields}
+    def cost(order, label, note):
+        return line("COST", cost_entry_id=COST_ENTRY, cost_category_code="GRUNDSTEUER", label=label, note=note, distribution_key="WOHNFLAECHE",
+                    total_amount="1200.00", distribution_base_total="70.00", distribution_base_share="70.00", time_share_days=365,
+                    time_share_total_days=365, amount="1200.00", sort_order=order)
     return [
-        line("COST", cost_entry_id=COST_ENTRY, cost_category_code="GRUNDSTEUER", label=LONG["label"], note=LONG["line note"],
-             distribution_key="WOHNFLAECHE", total_amount="1200.00", distribution_base_total="70.00", distribution_base_share="70.00",
-             time_share_days=365, time_share_total_days=365, amount="1200.00", sort_order=1),
-        line("ADVANCE_PAYMENT", label=LONG["label"], amount="-1800.00", sort_order=2),
-        line("BALANCE", label=LONG["label"], amount="-600.00", sort_order=3),
+        cost(1, LONG["label"], LONG["line note"]),
+        # Words of up to 32 characters stay whole beside a long note, as long as their cell has the room.
+        cost(2, WORDS[0], LONG["line note"]),
+        cost(3, WORDS[1], LONG["line note"]),
+        line("ADVANCE_PAYMENT", label=LONG["label"], amount="1800.00", sort_order=4, note="Quelle: manual"),
+        line("SUBTOTAL", label="Betriebskosten abzüglich Vorauszahlungen", amount="-600.00", sort_order=5, note="Quelle: manual"),
+        line("BALANCE", label="Guthaben", amount="-144.60", sort_order=6, note="Guthaben (Mieter erhält zurück)"),
     ]
 
 
@@ -269,3 +278,65 @@ async def long_texts_fit(browser_world, names):
         for pattern, handler in patterns.items():
             await page.unroute(pattern, handler)
     assert not failures, "\n".join(failures)
+
+
+@then(parsers.parse('the statement list shows the result "{result}" and passes the design checks "{names}"'))
+@browser_step
+async def list_with_result(browser_world, result, names):
+    page = browser_world.page
+
+    async def with_result(route):
+        response = await route.fetch()
+        runs = await response.json()
+        await route.fulfill(response=response, json=[{**run, "total_cost": "4000.00", "balance": "2730.00"} for run in runs])
+
+    listing = re.compile(r"/api/settlements(\?[^/]*)?$")
+    await page.route(listing, with_result)
+    try:
+        await browser_world.visit("/abrechnungen")
+        await expect(page.get_by_text(result, exact=True).first).to_be_visible()
+        failures = await audit(page, names)
+    finally:
+        await page.unroute(listing, with_result)
+    # The long property and lease text of the row and the result with its word fit one table at every width.
+    assert not failures, failures
+
+
+@then(parsers.parse('the Hausgeld of a unit in the work overview passes the design checks "{names}"'))
+@browser_step
+async def hausgeld_of_a_unit(browser_world, names):
+    page = browser_world.page
+    data = browser_world.world.data
+    year = date.today().year
+    statement = {
+        "open_items": [{"period_year": year, "period_month": month, "payment_type": "HAUSGELD_VORSCHUSS", "soll": "1500.00", "ist": "1000.00",
+                        "open_amount": "500.00", "is_due": True, "due_date": f"{year}-{month:02d}-03"} for month in (1, 2)],
+        "owners": [], "soll_total": "3000.00", "ist_total": "2000.00", "balance": "1000.00", "due_balance": "1000.00", "not_yet_due_balance": "0.00",
+    }
+    plans = [{"id": str(uuid4()), "property_id": data["property"]["id"], "status": "finalized", "superseded_by_id": None,
+              "period_start": f"{year}-01-01", "period_end": f"{year}-12-31"}]
+
+    async def weg_property(route):
+        response = await route.fetch()
+        await route.fulfill(response=response, json=[{**item, "management_type": "WEG"} for item in await response.json()])
+
+    routes = {re.compile(r"/api/properties$"): weg_property,
+              re.compile(r"/api/fristen/context$"): lambda route: route.fulfill(json={"requires_accounting_scope": False}),
+              re.compile(r"/api/economic-plans\?"): lambda route: route.fulfill(json=plans),
+              re.compile(r"/api/payments/mietkonto/unit/"): lambda route: route.fulfill(json=statement)}
+    for pattern, handler in routes.items():
+        await page.route(pattern, handler)
+    try:
+        await browser_world.visit("/")
+        await page.get_by_role("button", name=re.compile(f"Akte öffnen: {LONG['task']}")).click()
+        amounts = page.get_by_role("region", name="Hausgeldbeträge", exact=True)
+        await expect(amounts).to_be_visible()
+        failures = await audit(page, names)
+        # A balance that is owed reads „Rückstand“, not a bare amount.
+        owed = amounts.get_by_role("row", name="Saldo der Einheit (inkl. Sonderzahlungen) Rückstand 1.000,00 €", exact=True)
+        if not await owed.count():
+            failures.append("the owed balance does not read „Rückstand 1.000,00 €“: " + await amounts.locator("tfoot").inner_text())
+    finally:
+        for pattern, handler in routes.items():
+            await page.unroute(pattern, handler)
+    assert not failures, failures

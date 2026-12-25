@@ -6,11 +6,13 @@ Feature: Work overview, statements, reports and correspondence
     And the overview contains <count> due tasks and letter templates
     And the records of the work pages carry long unbreakable texts
     When the foundation is opened at <width> pixels
-    Then the router paths of the "settlement" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
-    And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
-    And the long texts of the work pages pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
+    Then the router paths of the "settlement" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction"
+    And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction sticky"
+    And the long texts of the work pages pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm direction"
     And the P4 confirmations pass the dialog and footer checks
     And the P4 context rows and overview tiles keep their states apart
+    And the statement list shows the result "Nachzahlung 2.730,00 €" and passes the design checks "tablefit captions words bounds touching textsize rhythm direction"
+    And the Hausgeld of a unit in the work overview passes the design checks "tablefit captions words bounds touching textsize rhythm direction sticky"
 
     Examples:
       | width | count |
@@ -20,3 +22,6 @@ Feature: Work overview, statements, reports and correspondence
       | 1280  | 2     |
       | 1024  | 2     |
       | 360   | 2     |
+      | 1280  | 12    |
+      | 1024  | 12    |
+      | 360   | 12    |
