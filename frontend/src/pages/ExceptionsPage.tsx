@@ -2,7 +2,7 @@ import { headerRow } from "../lib/utils";
 import { managementLabel } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { Select } from "../components/ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { exceptionApi, exceptionCauses, type ExceptionCase, type ExceptionWorkflow } from '../api/exceptions';
@@ -35,7 +35,7 @@ export function ExceptionsPage() {
         <h2><Link className="link" to={`/klaerungsfaelle/${item.id}`}>{exceptionCauses[item.cause] ?? 'Klärung erforderlich'}</Link></h2>
         <p className="break-words">{item.scope_label} · {managementLabel(item.scope_type)}</p>
         <p>{item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(item.snoozed_until!)}` : item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'}</p>
-        <p>{item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'} · {item.dependency_count} verknüpfte Vorschläge</p>
+        <p>{item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'} · {countOf(item.dependency_count, 'verknüpfter Vorschlag', 'verknüpfte Vorschläge')}</p>
       </article>)}
       {(cursor || page.next_cursor) && <div className="actions">{cursor && <button className="btn" onClick={() => setCursor(undefined)}>Zur ersten Seite</button>}
         {page.next_cursor && <button className="btn" onClick={() => setCursor(page.next_cursor!)}>Nächste Fälle</button>}</div>}

@@ -4,7 +4,7 @@ import { managementLabel } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { DateTimeField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
-import { formatDateTime } from "../lib/format";
+import { countOf, formatDateTime } from "../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
@@ -102,7 +102,7 @@ function ExceptionDetail({ id }: { id: string }) {
         <p className="break-words">{view.item.scope_label} · {managementLabel(view.item.scope_type)}</p>
         <p>{view.item.workflow_state === 'snoozed' ? `Zurückgestellt bis ${formatDateTime(view.item.snoozed_until!)}` : view.item.workflow_state === 'completed' ? 'Abgeschlossen · Fachlich geklärt' : 'Offen · Fachlich ungeklärt'} · Version {view.item.revision_number}</p>
         <p>{ownClaim ? 'Von Ihnen beansprucht' : view.item.claimant_id ? 'Bearbeitung beansprucht' : 'Noch nicht beansprucht'}</p>
-        {view.item.dependency_count > 0 && <p>{view.item.dependency_count} verknüpfte Zuordnungsvorschläge. Frühere Vorschläge bleiben als Belege erhalten.</p>}
+        {view.item.dependency_count > 0 && <p>{countOf(view.item.dependency_count, 'verknüpfter Zuordnungsvorschlag', 'verknüpfte Zuordnungsvorschläge')}. Frühere Vorschläge bleiben als Belege erhalten.</p>}
         {!!view.item.duplicate_dependency_count && <p>{view.item.duplicate_dependency_count} Dublettenhinweise auf konkrete Prüfstände. Frühere Hinweise bleiben erhalten; ein Belegvergleich schließt den Fall nicht ab.</p>}
         <Link className="link" to={`/posteingang/belege/${view.item.document_ref_id}?logical_document_id=${encodeURIComponent(view.item.logical_document_id)}&extraction_revision_id=${encodeURIComponent(view.item.extraction_revision_id)}`}>Original und Zuordnungsvorschläge prüfen</Link>
       </section>

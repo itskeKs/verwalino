@@ -59,6 +59,13 @@ function withFields(fields: ReturnType<typeof stored>[], categories: unknown[] =
 }
 const card = (label: string) => screen.getByRole('heading', { name: label }).closest('article')!;
 
+it('shows a stored rate of one decimal with two and starts every field card at its top so neighbouring cards share their lines', async () => {
+  withFields([stored('vat_rate', '19.0'), stored('vendor_name', 'Mustermann Versicherungen AG')]);
+  await screen.findByRole('heading', { name: 'Umsatzsteuersatz' });
+  expect(card('Umsatzsteuersatz')).toHaveTextContent('19,00 %');
+  for (const label of ['Umsatzsteuersatz', 'Aussteller']) expect(card(label)).toHaveClass('grid', 'content-start');
+});
+
 it('shows dates, amounts, the VAT rate and the category in the display formats', async () => {
   withFields([stored('invoice_date', '2026-02-03'), stored('gross_amount', '1234.50'), stored('vat_amount', '197.12'), stored('vat_rate', '19.00'),
     stored('service_period_from', '2026-01-01'), stored('service_period_to', '2026-12-31'), stored('suggested_category_code', 'GEBAEUDEVERSICHERUNG'),

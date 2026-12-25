@@ -147,7 +147,7 @@ function Proposals({ document, onDenied, parentBusy, parentGeneration, focusExtr
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">{revision.fields.map(field => {
           const value = displayed(field);
           const money = valueFormats[field.field_name] === formatDecimalMoney && value !== field.value;
-          return <article key={field.field_name} className="min-w-0 rounded-md border border-border p-3 grid gap-2">
+          return <article key={field.field_name} className="min-w-0 rounded-md border border-border p-3 grid gap-2 content-start">
             <h3>{fieldLabels[field.field_name] ?? 'Weiteres Feld'}</h3>
             <p className={money ? 'font-semibold whitespace-nowrap' : 'break-words font-semibold'}>{value}</p>
             {field.confidence !== null && <p className="text-sm">Extraktionssicherheit: {Math.round(Number(field.confidence) * 100)} % · ungeprüft</p>}
