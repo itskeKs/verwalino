@@ -113,7 +113,9 @@ async def payment_actions(browser_world, names):
     await button(page, f"Mandat widerrufen {reference}").wait_for()
     await expect(button(page, f"Historie speichern {reference}")).to_have_text("Historie speichern")
     await check(page, names, "sepa")
-    await choose(field(page, "Monat *"), label="Januar")
+    # A collection date before the rent month is refused by the server. The refusal sits above the long panel, the button below
+    # it: the click has to bring the refusal into view, or it seems to do nothing.
+    await choose(field(page, "Monat *"), label="Dezember")
     await field(page, "Jahr *").fill("2026")
     await fill_date(field(page, "Einzugsdatum *"), "2026-01-30")
     await field(page, "Nachrichten-ID *").fill("MSG-DESIGN-P2")
@@ -121,6 +123,11 @@ async def payment_actions(browser_world, names):
     await field(page, "Ankündigungsfrist in Tagen *").fill("14")
     await page.get_by_role("checkbox", name=re.compile("^Die tatsächliche Vorabankündigung")).check()
     await page.get_by_role("checkbox", name=re.compile("^Bankprofil pain")).check()
+    await button(page, "SEPA-Vorschau erstellen").click()
+    refusal = page.get_by_role("alert").filter(has_text="Collection cannot precede the selected rent month")
+    await expect(refusal).to_be_in_viewport()
+    await choose(field(page, "Monat *"), label="Januar")
+    await page.get_by_role("checkbox", name=re.compile("^Die tatsächliche Vorabankündigung")).check()
     await button(page, "SEPA-Vorschau erstellen").click()
     await page.get_by_role("heading", name="SEPA-Vorschau", exact=True).wait_for()
     await expect(page.get_by_role("table", name="SEPA-Vorschau").get_by_text(reference, exact=True)).to_be_visible()

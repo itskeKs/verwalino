@@ -29,6 +29,17 @@ it("keeps the stacked rules of an xl table equal to those of every table", () =>
   expect(xl).toEqual(narrow);
 });
 
+// The heading of a stacked cell is its ::before. A choice cell fills its cell by `position: absolute; inset: 0` (index.css), which
+// would lie over that heading: every stacked block puts the cell back into the flow, under the heading.
+it("lays the choice cell of a stacked row under the heading of its cell", () => {
+  const stacked = [
+    stackedDeclarations(/^\(max-width: 899\.98px\)$/, ".choice-cell"),
+    stackedDeclarations(/^\(min-width: 900px\) and \(max-width: 1023\.98px\)$/, ".choice-cell"),
+    stackedDeclarations(/^\(min-width: 1024px\) and \(max-width: 1279\.98px\)$/, ".choice-cell", xlCss),
+  ];
+  for (const found of stacked) expect(found).toEqual(["position: static;margin-inline: -12px"]);
+});
+
 // A row that only hosts a nested table is a frame: the rows of the nested table must show their own hover, focus and
 // press against the frame's resting background, so the frame rule has to win over every tint a row can get.
 const stylesheets = import.meta.glob<string>("../../**/*.css", { query: "?raw", import: "default", eager: true });

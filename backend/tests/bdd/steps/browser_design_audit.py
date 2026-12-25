@@ -638,6 +638,21 @@ AUDIT = r"""names => {
           }
         }
       });
+      // The heading of a stacked cell is its ::before (ui/table.css): no element holds its box, so the pair test above never
+      // sees a control that lies over it. Nothing inside the cell may reach into the heading's box.
+      for (const cell of all('td')) {
+        const heading = getComputedStyle(cell, '::before');
+        if (heading.content === 'none' || heading.display !== 'block') continue;
+        const box = rect(cell), own = style(cell);
+        const left = box.left + parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft);
+        const top = box.top + parseFloat(own.borderTopWidth) + parseFloat(own.paddingTop);
+        const right = left + parseFloat(heading.width), bottom = top + parseFloat(heading.height);
+        for (const inner of cell.querySelectorAll('*')) {
+          const r = rect(inner);
+          if (visible(inner) && r.left < right - 1 && r.right > left + 1 && r.top < bottom - 1 && r.bottom > top + 1)
+            fail(inner, 'covers the heading', heading.content);
+        }
+      }
     },
     textsize() {
       for (const e of elements) if ((text(e) || e.matches('input,textarea,select')) && parseFloat(style(e).fontSize)<14)

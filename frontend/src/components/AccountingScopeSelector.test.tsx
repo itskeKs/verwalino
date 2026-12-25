@@ -39,6 +39,12 @@ it("requests exact preparable choices, preserves searched selection and clears i
   expect(screen.getByText("No scope selected")).toBeInTheDocument();
 });
 
+it.each([["MIET", "Mietobjekt"], ["WEG", "WEG"], ["SEV", "SEV"], ["MISCH", "Mischobjekt"]])("shows the type %s of a scope as „%s“, never as the code", async (code, label) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [{ ...scope("scope-a"), scope_type: code }], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} />);
+  expect((await screen.findByRole("option", { hidden: true, name: /scope-a/ })).textContent).toBe(`scope-a · ${label} · 01.01.2025 – offen`);
+});
+
 it("names the choice by the label of its form when one is given", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [scope("scope-a")], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(<AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} kind="WEG" label="Abrechnungskreis der Sonderumlage" />);

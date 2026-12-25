@@ -140,6 +140,24 @@ it("fails closed with the server's missing-mandate error, not a partial download
   fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("vollständiger Monatsexport blockiert"); expect(screen.queryByRole("table")).toBeNull(); expect(sepa.downloadSepaXml).not.toHaveBeenCalled();
 });
+it("brings a refusal of the preview into view, since the button that caused it sits far below", async () => {
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  try {
+    vi.mocked(sepa.previewSepa).mockRejectedValue(new ApiError(422, "Collection cannot precede the selected rent month"));
+    show(); await load();
+    change("Jahr *", "2026"); change("Monat *", "12"); change("Einzugsdatum *", "2026-01-30"); change("Nachrichten-ID *", "MONTH"); change("Vorabankündigung erfolgt am *", "2026-01-15"); change("Ankündigungsfrist in Tagen *", "14");
+    fireEvent.click(screen.getByLabelText(/Die tatsächliche Vorabankündigung/)); fireEvent.click(screen.getByLabelText(/Bankprofil pain/));
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Collection cannot precede the selected rent month");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts).toEqual([alert.parentElement]);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(alert.parentElement).toHaveClass("scroll-mt-2");
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
 it.each(["Jahr *", "Monat *", "Einzugsdatum *", "Nachrichten-ID *", "Vorabankündigung erfolgt am *", "Ankündigungsfrist in Tagen *"])("invalidates the reviewed digest when %s changes", async label => {
   show(); await ready(); change(label, label === "Jahr *" ? "2027" : label === "Monat *" ? "11" : label === "Nachrichten-ID *" ? "NEW-ID" : label === "Ankündigungsfrist in Tagen *" ? "13" : "2026-10-21");
   expect(screen.queryByRole("table")).toBeNull(); expect(screen.queryByRole("button", { name: "SEPA-XML herunterladen" })).toBeNull();
