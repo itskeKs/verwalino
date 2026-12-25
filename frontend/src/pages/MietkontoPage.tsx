@@ -305,7 +305,7 @@ export function MietkontoPage() {
                   ))}
                 </Select>
               </label>
-              <label>
+              <label className="form-full-width">
                 Wirtschaftsplan (für Soll)
                 <Select
                   value={selectedPlanId}
@@ -327,13 +327,13 @@ export function MietkontoPage() {
             </>
           )}
 
-          <div className="grid gap-2 min-w-0">
+          <div className="form-full-width grid gap-2 min-w-0">
             <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedUnitId}:${selectedPlanId}`}
               propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
               capability="read" explainNone value={scopeId} onChange={setScopeId} />
             {queryError && <Notice tone="error">{queryError}</Notice>}
           </div>
-          {viewMode === "unit" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
+          {viewMode === "unit" && selectedPlanId && <p className="muted col-span-full">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
           {selectedPlan && <p className="muted col-span-full">{hausgeldDueDayLabel(selectedPlan.monthly_due_day)}. {HAUSGELD_DUE_DATE_RULE}</p>}
           {!result && noPlanNote}
           <label>
@@ -358,7 +358,7 @@ export function MietkontoPage() {
             <DateField required value={asOf} onChange={(e) => setAsOf(e.target.value)} />
           </label>
 
-          <div className="form-actions [&>*]:!my-0">
+          <div className="actions self-end [&>*]:!my-0">
             <button
               className="btn btn--primary"
               onClick={handleQuery}

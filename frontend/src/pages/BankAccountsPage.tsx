@@ -253,7 +253,7 @@ function BankAccounts() {
                 placeholder="Commerzbank"
               />
             </label>
-            <AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} explainNone value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+            <div className="form-full-width"><AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} explainNone value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} /></div>
             <div className="form-actions [&>*]:!my-0">
               <button
                 type="submit"
@@ -305,8 +305,8 @@ function BankAccounts() {
                     </span>
                   </td>
                   <td data-label="Abrechnungskreis">{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
-                  <td data-label="IBAN" >
-                    {a.iban ? formatIban(a.iban) : "—"}
+                  <td data-label="IBAN">
+                    {a.iban ? <span className="min-[1100px]:whitespace-nowrap">{formatIban(a.iban)}</span> : "—"}
                   </td>
                   <td data-label="Bank">{a.bank_name ?? "—"}</td>
                   <td>

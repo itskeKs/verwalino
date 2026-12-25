@@ -413,7 +413,7 @@ export function DunningNoticesPage() {
         </Select>
       </div>}
 
-      {source && creationFormOpen && listError && <ListState loading={false} error={`Auswahl nicht verfügbar: ${listError}`} retry={reload} empty={null} />}
+      {source && creationFormOpen && listError && <ListState loading={false} error={listError} retry={reload} empty={null} />}
       {error && (
         <div ref={creationFormOpen ? creationErrorRef : undefined} className="scroll-mt-2"><Notice tone="error">{error}</Notice></div>
       )}
@@ -685,11 +685,11 @@ export function DunningNoticesPage() {
               </>
             )}
 
-            <AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.unit_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
+            <div className="form-full-width"><AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.unit_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
               onValidityChange={setScopeValid} propertyId={creationProperty} kind={recipientType === "tenant" ? "MIET" : "WEG"} explainNone
               value={recipientType === "tenant" ? tenantForm.accounting_scope_id : ownerForm.accounting_scope_id}
               onChange={accounting_scope_id => recipientType === "tenant"
-                ? setTenantForm({ ...tenantForm, accounting_scope_id }) : setOwnerForm({ ...ownerForm, accounting_scope_id })} />
+                ? setTenantForm({ ...tenantForm, accounting_scope_id }) : setOwnerForm({ ...ownerForm, accounting_scope_id })} /></div>
             <p className="muted">Für bereits zugeordnete Zahlungen einen Abrechnungskreis wählen. Fällige Sonderumlagen können im WEG-Abrechnungskreis auch ohne Wirtschaftsplan gemahnt werden.</p>
             <div className="form-actions [&>*]:!my-0">
               <button
@@ -714,7 +714,7 @@ export function DunningNoticesPage() {
 
       {(!source || !creationFormOpen) && <div className="card grid gap-4 [&>*]:!my-0">
         {loading || listError || !notices.length ? (
-          <ListState loading={loading} error={listError ? `Mahnungen nicht verfügbar: ${listError}` : null}
+          <ListState loading={loading} error={listError}
             retry={reload} empty="Keine Mahnungen vorhanden." flush />
         ) : (
           <DataTable wide>

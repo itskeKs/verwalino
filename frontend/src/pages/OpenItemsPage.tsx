@@ -214,7 +214,9 @@ export function OpenItemsPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Zeitraum wählen</h2>
         <fieldset disabled={querying} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0"  onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
-          <AccountingScopeSelector kind="MIET" capability="read" explainNone value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
+          <div className="form-full-width">
+            <AccountingScopeSelector kind="MIET" capability="read" explainNone value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
+          </div>
           <label>
             Zeitraum von *
             <DateField
@@ -257,7 +259,7 @@ export function OpenItemsPage() {
           className="card grid gap-4 [&>*]:!my-0"
         >
           <div className={headerRow}>
-            <h2>
+            <h2 className="grid gap-2 [&>*]:!my-0">
               {getTenantName(r.lease.tenant_profile_id)}
               <span className="text-sm font-normal text-muted-foreground">
                 {getPropertyName(r.lease.unit_id)} / Einheit{" "}
