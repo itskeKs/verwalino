@@ -132,8 +132,10 @@ AUDIT = r"""names => {
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
         if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
-        // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
-        if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
+        // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css): a table is stacked
+        // below 900 px, a `wide` one below 1024 px and a `wide="xl"` one below 1280 px.
+        const cell = e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))');
+        if (cell && style(cell).display === 'block') continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
       }
       // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
@@ -339,7 +341,9 @@ AUDIT = r"""names => {
       }
     },
     words() {
-      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link')) {
+      // A label never breaks inside a word, whatever its length.
+      const labels = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
+      for (const e of all(labels)) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
@@ -349,6 +353,22 @@ AUDIT = r"""names => {
             const lines = [...range.getClientRects()].filter(r => r.width);
             if (lines.some(r => r.top > lines[0].top + 1)) fail(e,'split',token[0]);
           }
+        }
+      }
+      // Free text of a table cell, a list row or a value (td, li, dd) keeps a word of up to 30 characters whole, with no exemption
+      // for a column or a class: only an unbreakable string of more than 30 characters may break inside (`BreakableText`).
+      // No cap, no `overflow-wrap: anywhere` and no table layout takes an ordinary word apart. Headings and paragraphs are not read.
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node; (node = walker.nextNode());) {
+        const parent = node.parentElement;
+        if (!parent || !visible(parent) || parent.closest(labels) || !parent.closest('td,li,dd')) continue;
+        for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+          if ([...token[0]].length > 30) continue;
+          range.setStart(node, token.index);
+          range.setEnd(node, token.index + token[0].length);
+          const lines = [...range.getClientRects()].filter(r => r.width);
+          if (lines.some(r => r.top > lines[0].top + 1)) fail(parent,'split in free text',token[0]);
         }
       }
     },

@@ -3,6 +3,7 @@ Feature: Payments, bank accounts and reminders
   Scenario Outline: Review rent, payments and bank accounts
     Given an administrator of "Verwaltung Alpha" is signed in
     And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
     And a rental bank account ready for a statement
     And a receipt whose counterparty and purpose are 70 characters long without a space
     And bank accounts labelled "Hausgeldkonto" and "Mietkautionskonto"
@@ -25,6 +26,7 @@ Feature: Payments, bank accounts and reminders
   Scenario Outline: Review a draft and its issued notice
     Given an administrator of "Verwaltung Alpha" is signed in
     And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
     And an unpaid rental agreement for 1234.56 EUR rent and no advance payment
     When the foundation is opened at <width> pixels
     And the manager creates a January notice as of 2 March 2026 with automatic interest
@@ -42,6 +44,7 @@ Feature: Payments, bank accounts and reminders
   Scenario Outline: Review the reminder run and its confirmation
     Given an administrator of "Verwaltung Alpha" is signed in
     And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
     And three unpaid rental agreements in one accounting scope
     And the organization enables automatic dunning interest
     When the foundation is opened at <width> pixels
@@ -56,6 +59,7 @@ Feature: Payments, bank accounts and reminders
   Scenario Outline: Review, split, assign and ignore bank transactions
     Given an administrator of "Verwaltung Alpha" is signed in
     And the names, labels and texts of the records are 70 characters long without a space
+    And each of those names ends in an ordinary long word
     And a rental bank account with a full rent receipt, a partial receipt and an unrelated receipt
     And a receipt whose counterparty and purpose are 70 characters long without a space
     When the foundation is opened at <width> pixels

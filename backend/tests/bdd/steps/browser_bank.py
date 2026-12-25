@@ -8,7 +8,7 @@ from pytest_bdd import given, then, when, parsers
 from playwright.async_api import expect
 
 from tests.bdd.steps.browser_common import browser_step, button, choose, field, ledger, ledger_row, native, value_cell
-from tests.bdd.steps.browser_setup import bank_account, rental, unbroken
+from tests.bdd.steps.browser_setup import bank_account, ordinary_word, rental, unbroken
 from tests.bdd.steps.browser_setup import create
 
 STATEMENT = (
@@ -125,14 +125,18 @@ def imported_receipts(world, seed_data):
 def unbroken_receipt_texts(world):
     """Counterparty and purpose of the receipt below: a SEPA reference reads like this, letters and digits with no space to break at."""
     suffix = hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8]
-    return unbroken("Gegenpartei", suffix), unbroken("RF18", suffix + "5390")
+    return (unbroken("Gegenpartei", suffix, word=ordinary_word(world, "Gegenpartei")),
+            unbroken("RF18", suffix + "5390", word=ordinary_word(world, "RF18")))
 
 
 @given("a receipt whose counterparty and purpose are 70 characters long without a space")
 def unbroken_receipt(world):
     name, purpose = unbroken_receipt_texts(world)
-    row = f"05.02.2026;05.02.2026;125,00;{name};{purpose}\n"
-    content = ("Buchungstag;Wertstellung;Betrag;Name;Verwendungszweck\n" + row).encode()
+    rows = f"05.02.2026;05.02.2026;125,00;{name};{purpose}\n"
+    if world.data.get("ordinary"):
+        # A second receipt of ordinary long words only: a row of the list that holds no string to break.
+        rows += "06.02.2026;06.02.2026;75,00;Schwarzenberger Hausverwaltung;Betriebskostennachzahlung Instandhaltungsrücklage\n"
+    content = ("Buchungstag;Wertstellung;Betrag;Name;Verwendungszweck\n" + rows).encode()
     response = world.act("POST", f"/api/bank-accounts/{world.data['account']['id']}/imports",
                          params={"dry_run": "false"}, files={"file": ("unbroken.csv", content, "text/csv")})
     assert response.status_code == 200, world.describe_response()

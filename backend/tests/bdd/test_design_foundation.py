@@ -31,6 +31,11 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("words", '<main style="overflow-wrap:anywhere"><button style="width:28px;overflow-wrap:inherit">Details</button></main>'),
     ("words", '<span class="badge" style="display:block;width:24px;overflow-wrap:anywhere">Entwurf</span>'),
     ("words", '<table style="width:24px;table-layout:fixed"><th style="overflow-wrap:anywhere">Ergebnis</th></table>'),
+    # Free text keeps a word of up to 30 characters whole, in a cell, a list row, a value: no exemption for a class or a column.
+    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>Mietkautionskonto</td></tr></table></main>'),
+    ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">Instandhaltungsrücklage</li></ul></main>'),
+    ("words", '<main style="width:90px"><dl><dd style="overflow-wrap:anywhere">Wohngebäudeversicherungsprämie</dd></dl></main>'),
+    ("words", '<main><style>.cell-name {display:inline-block; max-width:5rem; overflow-wrap:anywhere}</style><table><tr><td><span class="cell-name">Schwarzenberger</span></td></tr></table></main>'),
     # A number column of a data table: right-aligned under a right-aligned header, and one line.
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td>850,00 €</td></tr></tbody></table></main>'),
     ("amounts", '<main><table><thead><tr><th>Betrag</th></tr></thead><tbody><tr><td style="text-align:right">850,00 €</td></tr></tbody></table></main>'),
@@ -126,6 +131,11 @@ async def probe(page, name, markup):
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
     ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
+    # A string of more than 30 characters may break inside (one `<wbr>` after every character, as `BreakableText` writes it); a word of
+    # 30 characters and a line of ordinary words wrap between the words.
+    ("words", '<main style="width:90px"><table style="width:100%;overflow-wrap:anywhere"><tr><td>' + "<wbr>".join("W" * 40) + '</td></tr></table></main>'),
+    ("words", '<main style="width:90px"><ul><li style="overflow-wrap:anywhere">' + "W" * 40 + '</li></ul></main>'),
+    ("words", '<main style="width:400px"><table style="width:100%"><tr><td>Wohngebäudeversicherungsprämie Mietkautionskonto Schwarzenberger</td></tr></table></main>'),
 ])
 def test_data_checks_accept_the_layout(browser_world, name, markup):
     async def accepts():

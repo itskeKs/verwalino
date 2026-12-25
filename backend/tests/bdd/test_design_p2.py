@@ -73,14 +73,15 @@ def ordinary_accounts(world):
 @then('the account list keeps the ordinary labels "Hausgeldkonto" and "Mietkautionskonto" whole')
 @browser_step
 async def ordinary_labels_whole(browser_world):
-    """Four name columns share the card at 1024 px; a word of an ordinary label never breaks inside the word beside 72-character names."""
+    """The columns of the account list share the card at 1280 px (the list is stacked below that); a word of an ordinary label
+    never breaks inside the word beside names of 72 characters."""
     page = browser_world.page
     await browser_world.visit("/bankkonten")
     for label in ("Hausgeldkonto", "Mietkautionskonto"):
         # Every scenario of a run leaves its two accounts in the list.
-        names = page.locator("td .cell-name", has_text=label).filter(has_text=re.compile(f"^{label}$"))
-        await names.first.wait_for()
-        lines = await names.evaluate_all("""elements => elements.map(element => {
+        cells = page.get_by_role("cell").filter(has_text=re.compile(f"^{label}$"))
+        await cells.first.wait_for()
+        lines = await cells.evaluate_all("""elements => elements.map(element => {
             const range = document.createRange();
             range.selectNodeContents(element);
             return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
