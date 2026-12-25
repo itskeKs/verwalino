@@ -1,6 +1,7 @@
 import { DataTable } from "../components/ui/table";
 import "./IntakeJourney.css";
 import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { Notice } from "../components/ui/notice";
 import { ShortHash } from "../components/ShortHash";
 import { documentLabels, categoryLabel, distributionLabel, apportionabilityLabel } from "../lib/domainLabels";
@@ -112,7 +113,8 @@ export function CostEntryDetailPage() {
   const [counted, setCounted] = useState<CostEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [actionError, setActionError] = useState<string | null>(null);
+  // A failed action says so next to the action that failed: under the buttons of the card, or in the form it came from.
+  const [actionError, setActionError] = useState<{ place: "actions" | "form"; message: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Edit mode
@@ -218,7 +220,7 @@ export function CostEntryDetailPage() {
       setEntry(updated);
       setEditing(false);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "form", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
@@ -233,7 +235,7 @@ export function CostEntryDetailPage() {
       setEntry(confirmed);
       loadCounted(confirmed);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "actions", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
@@ -248,7 +250,7 @@ export function CostEntryDetailPage() {
       setEntry(rejected);
       loadCounted(rejected);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "actions", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
@@ -288,16 +290,23 @@ export function CostEntryDetailPage() {
       // Navigate to the new correction version
       navigate(`/kosten/${newVersion.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "form", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
   }
 
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (error && !entry) return <ListState loading={false} error={error} retry={reload} empty={null} />;
-  if (!entry) return <p className="error-text">Kostenposition nicht gefunden.</p>;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!entry) return (
+    <div className="p3-page grid gap-6">
+      <p><ListBackLink to="/kosten" className="link">&larr; Alle Kostenpositionen</ListBackLink></p>
+      <h1>Kostenposition</h1>
+      <ListState flush loading={false} error={error ?? "Kostenposition nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
+  const failed = (place: "actions" | "form") => actionError?.place === place && <Notice tone="error">{actionError.message}</Notice>;
   const editable = isEditable(entry.status);
   const confirmable = isConfirmable(entry.status);
   const correctable = isCorrectable(entry, counted);
@@ -323,7 +332,6 @@ export function CostEntryDetailPage() {
 
       {/* A failed reload keeps the loaded entry and says so above it. */}
       {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
-      {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for confirmed entries */}
       {entry.status === "confirmed" && (
@@ -505,6 +513,7 @@ export function CostEntryDetailPage() {
               </button>
             )}
           </div>}
+          {failed("actions")}
         </>
       )}
 
@@ -695,6 +704,7 @@ export function CostEntryDetailPage() {
               />
             </label>
             {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
+            {actionError?.place === "form" && <div className="form-full-width">{failed("form")}</div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -908,6 +918,7 @@ export function CostEntryDetailPage() {
               />
             </label>
             {amountError && <p id="cost-amount-error" role="alert" className="error-text form-full-width">{amountError.message}</p>}
+            {actionError?.place === "form" && <div className="form-full-width">{failed("form")}</div>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -946,7 +957,7 @@ export function CostEntryDetailPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname"><span className="cell-name">{doc.original_filename ?? "—"}</span></td>
+                  <td data-label="Dateiname"><span className="cell-name"><FileName name={doc.original_filename ?? "—"} /></span></td>
                   <td data-label="Version">v{doc.version}</td>
                   <td data-label="Status">
                     <span

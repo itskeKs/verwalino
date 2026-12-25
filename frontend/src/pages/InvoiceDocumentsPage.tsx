@@ -5,6 +5,7 @@ import { ShortHash } from "../components/ShortHash";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { formatFileSize } from "../lib/format";
 import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { documentLabels } from "../lib/domainLabels";
 import { clearFileInput } from "../components/ui/form-control";
 import { FileField } from "../components/ui/file-field";
@@ -127,7 +128,7 @@ export function InvoiceDocumentsPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td data-label="Dateiname"><span className="cell-name">{doc.original_filename ?? "—"}</span></td>
+                  <td data-label="Dateiname"><span className="cell-name"><FileName name={doc.original_filename ?? "—"} /></span></td>
                   <td data-label="Version">v{doc.version}</td>
                   <td data-label="Größe">{formatFileSize(doc.content_byte_size)}</td>
                   <td data-label="Typ">{fileTypeLabel(doc.mime_type)}</td>

@@ -293,6 +293,50 @@ it("shows the processing status under the title, not above it, below the arrow l
   expect(screen.getByRole("link", { name: "← Alle Belege" }).compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+const stored = (over: object = {}) => ({ id: "doc-1", chain_root_id: "doc-1", status: "active", released_at: null, cost_entry_id: null, version: 1,
+  content_byte_size: 100, content_sha256: "a".repeat(64), original_filename: "rechnung.pdf", mime_type: "application/pdf", processing_status: "succeeded",
+  processing_error_code: null, extraction_payload: null, ...over });
+const openStored = () => render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
+  <Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} />
+</Routes></MemoryRouter>);
+
+it("reports a failed integrity check as an alert directly under the buttons, not as a line above the first card", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/verify")) return json({ detail: "Prüfung nicht möglich." }, 409);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    return json(stored());
+  }));
+  openStored();
+  const check = await screen.findByRole("button", { name: "Integrität prüfen" });
+  fireEvent.click(check);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Prüfung nicht möglich.");
+  expect(check.closest(".actions")!.nextElementSibling).toBe(alert);
+});
+
+it("reports a failed retry under the status and the retry button", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return json({ detail: "Nicht möglich." }, 500);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    return json(stored({ processing_status: "failed", processing_error_code: "ocr_timeout" }));
+  }));
+  openStored();
+  const retry = await screen.findByRole("button", { name: "Verarbeitung erneut starten" });
+  fireEvent.click(retry);
+  const alert = await screen.findByRole("alert");
+  expect(retry.nextElementSibling).toBe(alert);
+});
+
+it("keeps the way back and the title around a receipt that cannot be loaded", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Derzeit nicht verfügbar." }, 503)));
+  openStored();
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Belege" })).toHaveAttribute("href", "/belege");
+  expect(screen.getByRole("heading", { level: 1, name: "Beleg" })).toBeVisible();
+});
+
 it("says nothing about a problem while the invoice waits and reports nothing as done", async () => {
   openInvoice(failedInvoice("queued", null));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("wartet auf Verarbeitung"));

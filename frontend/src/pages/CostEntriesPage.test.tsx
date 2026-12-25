@@ -216,6 +216,11 @@ describe("T40 filtered list CSV", () => {
   const exportCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(route + "/export.csv"));
   async function loaded() { await screen.findByRole("status", { name: outputName }); }
 
+  it("holds the property name in a box that wraps a long name, so no name can widen the table past its card", async () => {
+    open(); await loaded();
+    expect((await screen.findAllByRole("cell", { name: "Haus" }))[0].firstElementChild).toHaveClass("cell-name");
+  });
+
   it.each(["list", "change event"])("keeps the loaded list and CSV usable when reselecting the same status with %s", async method => {
     function CurrentUrl() {
       const location = useLocation();

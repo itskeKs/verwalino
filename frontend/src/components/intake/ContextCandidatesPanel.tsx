@@ -32,7 +32,7 @@ export function ContextCandidatesPanel({ logicalId, partitionId, extractionId, d
       {view.status !== 'manual_review' && <p>{statuses[view.status] ?? 'Bitte die Zuordnung manuell prüfen.'}</p>}
       {(view.conflicting_properties || view.ambiguous_scopes) && <p>Mehrere Objekte oder Abrechnungskreise kommen infrage. Vergleichen Sie alle Angaben und wählen Sie den Kreis ausdrücklich.</p>}
       {view.unmatched_evidence.length > 0 && <div className="grid gap-2"><p>Weitere Belegangaben ohne passende zugängliche Zuordnung; mögliche Widersprüche prüfen:</p>{view.unmatched_evidence.map((item, index) => <Evidence key={index} item={item} />)}</div>}
-      {view.items.length > 0 && <ul className="grid gap-4">{view.items.map(item => <li key={item.scope_id} className="min-w-0 grid gap-2 border-b border-border pb-3">
+      {view.items.length > 0 && <ul className="record-list">{view.items.map(item => <li key={item.scope_id} className="min-w-0 grid gap-2">
         <h4 className="break-words">{item.property_name} · {item.scope_label} · {managementLabel(item.scope_type)}</h4>
         {item.evidence.map((evidence, index) => <Evidence key={index} item={evidence} />)}
         {item.mappings?.map(mapping => <p className="break-words" key={mapping.id}>Gespeicherter Hinweis · Version {mapping.revision_number} · Leistungszeitraum {formatDate(mapping.valid_from)} bis {mapping.valid_to ? formatDate(mapping.valid_to) : 'unbefristet'}. <a className="link underline" href={`/zuordnungen/${mapping.id}`}>Zuordnung prüfen oder widerrufen</a></p>)}

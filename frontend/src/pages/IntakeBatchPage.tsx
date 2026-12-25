@@ -1,5 +1,6 @@
 import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { Notice } from "../components/ui/notice";
 import { fileTypeLabel } from "../lib/invoiceDocumentFormat";
 import { FileField } from "../components/ui/file-field";
@@ -148,7 +149,7 @@ function BatchDetail({ batchId }: { batchId: string }) {
       <p>Nach der Dateiprüfung werden die Belege vorbereitet und ausgelesen; ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist. „Zur Sichtung“ zeigt ungeprüfte Vorschläge und bestätigt keine Kosten, Zuordnung oder Abrechnung.</p>
       <p className="intake-context">Eingang vom {formatDateTime(batch.created_at)} · {batch.item_count} Datei(en)</p>
       <div className="grid gap-4">{batch.items.map(item => <article className="card min-w-0 grid gap-4" key={item.id}>
-        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 max-w-full grid gap-2"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename">{item.filename}</h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 max-w-full grid gap-2"><p>Datei {item.position} von {batch.item_count}</p><h2 className="intake-filename"><FileName name={item.filename} /></h2></div><span className="badge">{labels[groupOf(item)]}</span></div>
         <p className="text-sm">{formatFileSize(item.content_byte_size)} · {fileTypeLabel(item.mime_type)}</p>
         {item.stage && <p>{stageLabels[item.stage]}{item.logical_counts?.total > 0 && ` · ${item.logical_counts.total} Beleg(e), ${item.logical_counts.review} zur Sichtung`}</p>}
         {explain(item) && <Notice tone={groupOf(item) === 'failed' ? 'error' : 'info'}>{explain(item)}</Notice>}

@@ -118,7 +118,7 @@ it('suppresses cached download links when fresh status is unavailable', async ()
   await screen.findByRole('link', { name: 'Original herunterladen' }); offline = true;
   fireEvent.click(screen.getByRole('button', { name: 'Stand aktualisieren' }));
   await screen.findByRole('alert');
-  expect(screen.getByText('invoice.pdf')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'invoice.pdf' })).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Original herunterladen' })).not.toBeInTheDocument();
 });
 

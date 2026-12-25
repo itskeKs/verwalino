@@ -411,7 +411,7 @@ it('returns from a source to the same batch file, focuses its link and reopens i
   await screen.findByText('Keine geprüfte Aufteilung vorhanden.');
   expect(screen.getByLabelText('Seiten 1–4 in Aufteilung aufnehmen')).toBeChecked();
   expect(screen.getByLabelText('Begründung der Aufteilung')).toHaveValue('Draft retained');
-  expect(screen.getByText('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf')).toBeVisible();
+  expect(document.querySelector('.intake-filename')).toHaveTextContent('Dokumentenstapel · Datei 51 · Versicherungsrechnung.pdf');
 });
 
 

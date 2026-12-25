@@ -3,6 +3,7 @@ import "./IntakeJourney.css";
 import { ShortHash } from "../components/ShortHash";
 import { fileTypeLabel, formatVatRate } from "../lib/invoiceDocumentFormat";
 import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { Notice } from "../components/ui/notice";
 import { documentLabels, categoryLabel } from "../lib/domainLabels";
 import { FileField } from "../components/ui/file-field";
@@ -196,7 +197,9 @@ export function InvoiceDocumentDetailPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [actionError, setActionError] = useState<string | null>(null);
+  // A failed action says so next to the action that failed: under the status for the retry, under the buttons for the integrity
+  // check, in the form for the cost item.
+  const [actionError, setActionError] = useState<{ place: "status" | "verify" | "cost"; message: string } | null>(null);
   const [amountError, setAmountError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -286,7 +289,7 @@ export function InvoiceDocumentDetailPage() {
     let active = true;
     const timer = setTimeout(() => {
       getInvoiceDocument(docId).then((next) => { if (active) setDoc(next); })
-        .catch(() => { if (active) setActionError("Status konnte nicht aktualisiert werden. Bitte neu laden."); });
+        .catch(() => { if (active) setActionError({ place: "status", message: "Status konnte nicht aktualisiert werden. Bitte neu laden." }); });
     }, 2000);
     return () => { active = false; clearTimeout(timer); };
   }, [docId, doc]);
@@ -296,7 +299,7 @@ export function InvoiceDocumentDetailPage() {
     setActionLoading(true);
     setActionError(null);
     try { setDoc(await retryInvoiceExtraction(docId)); }
-    catch (err) { setActionError(err instanceof ApiError && err.status === 409 ? INVOICE_RETRY_REFUSED : INVOICE_RETRY_FAILED); }
+    catch (err) { setActionError({ place: "status", message: err instanceof ApiError && err.status === 409 ? INVOICE_RETRY_REFUSED : INVOICE_RETRY_FAILED }); }
     finally { setActionLoading(false); }
   }
 
@@ -308,7 +311,7 @@ export function InvoiceDocumentDetailPage() {
       const result = await verifyInvoiceDocument(docId);
       setVerifyResult(result);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "verify", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
@@ -395,31 +398,35 @@ export function InvoiceDocumentDetailPage() {
       // Navigate to the new cost entry
       navigate(`/kosten/${entry.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setActionError({ place: "cost", message: err instanceof ApiError ? err.message : String(err) });
     } finally {
       setActionLoading(false);
     }
   }
 
+  const backLink = <p><Link to="/belege" className="list-back-link link">&larr; Alle Belege</Link></p>;
   if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
-  if (error && !doc) return <ListState loading={false} error={error} retry={reload} empty={null} />;
-  if (!doc) return <ListState loading={false} error="Beleg nicht gefunden." retry={reload} empty={null} />;
+  // A failed load keeps the way back and the title of the page around the failure.
+  if (!doc) return (
+    <div className="p3-page grid gap-6">
+      {backLink}
+      <h1>Beleg</h1>
+      <ListState flush loading={false} error={error ?? "Beleg nicht gefunden."} retry={reload} empty={null} />
+    </div>
+  );
 
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
   // A confirmed cost item and its receipt are frozen: the card says where a new version can go (the API enforces the same rule).
   const card = versionCard(doc, chainRead, receiptsRead);
+  const failed = (place: "status" | "verify" | "cost") => actionError?.place === place && <Notice tone="error">{actionError.message}</Notice>;
 
   return (
     <div className="p3-page grid gap-6">
-      <p>
-        <Link to="/belege" className="list-back-link link">
-          &larr; Alle Belege
-        </Link>
-      </p>
+      {backLink}
       <div className="grid gap-2">
         <h1 className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 break-words">Beleg: {doc.original_filename ?? "Ohne Name"}</span>
+          <span className="min-w-0 break-words">Beleg: <FileName name={doc.original_filename ?? "Ohne Name"} /></span>
           <span
             className={`badge ${doc.status === "active" ? "badge--confirmed" : "badge--superseded"}`}
           >
@@ -439,9 +446,9 @@ export function InvoiceDocumentDetailPage() {
       {["legacy", "needs_review", "unsupported", "unavailable", "timeout", "failed", "canceled"].includes(doc.processing_status) && !doc.released_at && doc.status === "active" && (
         <button className="btn" onClick={handleRetry} disabled={actionLoading}>Verarbeitung erneut starten</button>
       )}
+      {failed("status")}
 
       {error && <ListState flush loading={false} error={error} retry={reload} empty={null} />}
-      {actionError && <p className="error-text">{actionError}</p>}
 
       {/* GoBD notice for released documents */}
       {isReleased && (
@@ -458,7 +465,7 @@ export function InvoiceDocumentDetailPage() {
           <tbody>
             <tr>
               <th scope="row">Dateiname</th>
-              <td>{doc.original_filename ?? "—"}</td>
+              <td><FileName name={doc.original_filename ?? "—"} /></td>
             </tr>
             <tr>
               <th scope="row">Dateityp</th>
@@ -550,6 +557,8 @@ export function InvoiceDocumentDetailPage() {
           </button>
         )}
       </div>
+
+      {failed("verify")}
 
       {/* Verify result */}
       {verifyResult && (
@@ -847,6 +856,7 @@ export function InvoiceDocumentDetailPage() {
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />
             {amountError && <p role="alert" className="error-text form-full-width">{amountError}</p>}
+            {actionError?.place === "cost" && <div className="form-full-width">{failed("cost")}</div>}
             <div className="form-actions">
               <button
                 type="submit"

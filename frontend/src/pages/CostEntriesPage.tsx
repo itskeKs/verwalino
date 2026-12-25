@@ -610,7 +610,7 @@ export function CostEntriesPage() {
                 <tr key={entry.id}>
                   <td>{formatDate(entry.invoice_date)}</td>
                   <td>{getCategoryLabel(entry.cost_category_id)}</td>
-                  <td>{getPropertyName(entry.property_id)}</td>
+                  <td><span className="cell-name">{getPropertyName(entry.property_id)}</span></td>
                   <td className="numeric">
                     {formatMoney(centsFromDecimal(entry.gross_amount))}
                   </td>

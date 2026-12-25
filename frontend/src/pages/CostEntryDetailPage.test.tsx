@@ -273,6 +273,22 @@ it("shows what counts as soon as a correction is rejected on its page (#991)", a
   expect(await screen.findByRole("button", { name: "Neue Korrektur erstellen" })).toBeInTheDocument();
 });
 
+it("keeps the way back and the title around a cost that cannot be loaded", async () => {
+  vi.mocked(api.getCostEntry).mockRejectedValue(new ApiError(503, "Kostenposition derzeit nicht verfügbar."));
+  show();
+  expect(await screen.findByRole("button", { name: "Erneut laden" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "← Alle Kostenpositionen" })).toHaveAttribute("href", "/kosten");
+  expect(screen.getByRole("heading", { level: 1, name: "Kostenposition" })).toBeVisible();
+});
+it("reports a refused confirmation as an alert directly under the buttons of the card", async () => {
+  vi.mocked(api.confirmCostEntry).mockRejectedValue(new ApiError(409, "Bestätigung nicht möglich."));
+  show();
+  const confirm = await screen.findByRole("button", { name: "Bestätigen" });
+  fireEvent.click(confirm);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Bestätigung nicht möglich.");
+  expect(confirm.closest(".actions")!.nextElementSibling).toBe(alert);
+});
 it("offers a retry when the linked receipts cannot be loaded", async () => {
   vi.mocked(api.listInvoiceDocuments).mockRejectedValueOnce(new Error("Belege nicht verfügbar."));
   show();

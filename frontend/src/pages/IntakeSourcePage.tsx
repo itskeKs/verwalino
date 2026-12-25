@@ -1,5 +1,6 @@
 import { headerRow } from "../lib/utils";
 import { ListState } from "../components/ui/list-state";
+import { FileName } from "../components/ui/file-name";
 import { Notice } from "../components/ui/notice";
 import { formatVatRate } from "../lib/invoiceDocumentFormat";
 import { categoryLabel } from "../lib/domainLabels";
@@ -215,7 +216,7 @@ function Source({ refId, initialLogical, focusExtraction }: { refId: string; ini
       : <Link className="list-back-link link" to="/posteingang">&larr; Zum Posteingang</Link>}</p>
     <header className={headerRow}><div className="grid gap-2"><h1>Belege und Vorschläge</h1>
       <p>Aus dem Original erkannte Werte und ihre Fundstellen.</p></div><button className="btn" disabled={busy} onClick={() => setGeneration(value => value + 1)}>Belege aktualisieren</button></header>
-    {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel · Datei {review.batch.position} · {review.batch.filename}</p>}
+    {review?.batch && !busy && !error && documents && <p className="intake-context intake-filename">Dokumentenstapel · Datei {review.batch.position} · <FileName name={review.batch.filename} /></p>}
     <p>Alle Vorschläge sind ungeprüft. Fundstellen helfen bei der Sichtung; sie bestätigen keine Kosten, Zuordnung oder Vollständigkeit.</p>
     <ListState flush loading={busy} error={error} retry={refresh}
       empty={documents?.length === 0 ? "Die Dokumentvorbereitung ist noch nicht abgeschlossen. Bitte den Stand erneut laden." : null} />

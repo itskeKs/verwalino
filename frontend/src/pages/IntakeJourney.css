@@ -80,6 +80,10 @@
 :is(.p3-page, .intake-journey) :is(.grid, .actions, .flex) > * { min-width: 0; }
 :is(.p3-page, .intake-journey) .short-hash { position: relative; }
 .p3-page .actions.items-end { align-items: end; }
+/* The rows of a record list (the history of a case, its duplicate hints, the scope hints of a document) have one rule between
+   neighbours and none after the last row, which would float above the edge of the card. */
+:is(.p3-page, .intake-journey) .record-list { display: grid; gap: 16px; }
+:is(.p3-page, .intake-journey) .record-list > li + li { border-top: 1px solid hsl(var(--ui-border)); padding-top: 16px; }
 /* The full value sits above its chip, 6 px clear of the 3 px focus ring that sits 3 px off the chip, so it covers neither the ring
    nor the actions that follow the chip in its row. It has the surface of the other floating lists (`--popover`, border and
    shadow of the select list), which a hovered row (`--accent`) does not swallow. The box is styled on the pseudo-element itself;

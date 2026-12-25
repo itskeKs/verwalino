@@ -1,0 +1,3 @@
+/* The end of a file name (the last three characters of its stem and the extension) never breaks, so a narrow heading or cell
+   cannot leave „.pd“ and „f“ on two lines; the rest of the name breaks wherever its box lets a long token wrap. */
+.file-name-tail { white-space: nowrap; }
