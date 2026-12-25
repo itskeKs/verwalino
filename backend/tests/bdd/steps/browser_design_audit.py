@@ -962,6 +962,8 @@ async def route_checks(browser_world, family, names):
     elif family == "declaration draft":
         draft = "/teilungserklaerung/import/:importId"
         paths = {draft: FAMILIES["sources"][draft]}
+    elif family == "overview":
+        paths = dict.fromkeys(("/", "/berichte", "/fristen", "/aufgaben", "/meldungen", "/briefe"))
     elif family == "ownership":
         paths = {}
     else:
