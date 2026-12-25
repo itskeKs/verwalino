@@ -755,6 +755,29 @@ so the target is named although the first row is selected on a desktop without a
 | Before | [Overview](docs/assets/design/work-overview/before-1440.png) | [Overview](docs/assets/design/work-overview/before-360.png) |
 | After | [Overview](docs/assets/design/work-overview/after-1440.png) | [Overview](docs/assets/design/work-overview/after-360.png) · [Dossier](docs/assets/design/work-overview/akte-360.png) |
 
+### Payments, bank accounts and reminders (#1515)
+
+The lists on „Zahlungen“, „Bankkonten“, „Umsätze“, „Mietkonto“, „Offene Posten“ and
+„Mahnungen“, the import and SEPA previews and the reminder run use `DataTable`.
+At 360 px each value appears under its column heading. A detail table pairs a row
+header with its value. The account list groups its links and editing controls in
+one `.actions` cell. IBANs are grouped in fours. Property searches keep the
+server's order by lowercased name and ID, without German collation.
+
+The page owns 24 px between sections. Forms and cards own 16 px between fields,
+with 6 px from caption to field and 8 px between related controls. „Listensaldo“
+and its explanation form one group. The reminder run separates the preview,
+selection controls and table. Its confirmation puts „Mahnentwürfe anlegen“ first.
+Booking, reversing, releasing or discarding a payment and issuing or discarding a
+reminder use the app confirmation dialog. A booked payment explains the GoBD
+restriction in a warning notice. Save notices with „Schließen“ clear on the next edit.
+
+A period reads „März 2027“, or just the year when no month is assigned. Bank splits
+use the shared month choice. Optional payment months can be left blank. SEPA starts
+with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
+„Abrechnungskreis“. The payment form keeps its inputs and displays a submission
+refusal inside the form. Amount feedback sits at „Betrag“.
+
 ### Bank transaction review (#1402)
 
 The account-specific Umsatzliste uses the Heute shell, Source Sans 3, colors,
