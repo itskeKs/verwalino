@@ -1104,8 +1104,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
             {run.total_cost != null && (
               <tr>
                 <th scope="row">Gesamtkosten</th>
-                <td className="tabular-nums">
-                  {formatMoney(centsFromDecimal(run.total_cost))}
+                <td>
+                  <span className="tabular-nums">{formatMoney(centsFromDecimal(run.total_cost))}</span>
                 </td>
               </tr>
             )}
@@ -1294,8 +1294,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
             <tbody>
               <tr>
                 <th scope="row">Gesamtkosten</th>
-                <td className="tabular-nums">
-                  {previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "—"}
+                <td>
+                  <span className="tabular-nums">{previewRun.total_cost != null ? formatMoney(centsFromDecimal(previewRun.total_cost)) : "—"}</span>
                 </td>
               </tr>
               <tr>
@@ -1307,8 +1307,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
                       ? "Guthaben"
                       : "Saldo"}
                 </th>
-                <td className="tabular-nums">
-                  {previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "—"}
+                <td>
+                  <span className="tabular-nums">{previewRun.balance != null ? formatMoney(centsFromDecimal(previewRun.balance)) : "—"}</span>
                 </td>
               </tr>
             </tbody>
