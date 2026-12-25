@@ -112,14 +112,33 @@ describe("typed payment amount", () => {
     submit();
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/payments", expect.objectContaining({ amount: sent })));
   });
-  it.each(["abc", "3.000", "3,000.00", ""])("keeps the typed amount %j, names the field in German and sends nothing", async typed => {
+  // The database holds `amount > 0` (ck_payment_amount_positive; the direction carries the sign), so a zero or negative
+  // amount is refused at the field before it is sent.
+  it.each(["abc", "3.000", "3,000.00", "", "0", "0,00", "-5", "-5,00"])("keeps the typed amount %j, names the field in German and sends nothing", async typed => {
     const post = vi.spyOn(api, "post").mockResolvedValue({ id: "payment-1" });
     await openCreate();
     fireEvent.change(screen.getByLabelText("Betrag *", { exact: true }), { target: { value: typed } });
     submit();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Betrag: Bitte einen positiven Betrag wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
     expect(screen.getByLabelText("Betrag *", { exact: true })).toHaveValue(typed);
     expect(post).not.toHaveBeenCalled();
+  });
+  it("chooses the optional period month by name before the year, and sends its number", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({ id: "payment-1" });
+    await openCreate();
+    const month = screen.getByRole("combobox", { name: "Periode Monat" });
+    expect(month.compareDocumentPosition(screen.getByLabelText("Periode Jahr"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(nativeSelect(month)).getAllByRole("option", { hidden: true }).map(option => option.textContent).slice(0, 3)).toEqual(["Ohne Monat", "Januar", "Februar"]);
+    expect(nativeSelect(month)).toHaveValue("");
+    chooseOption(month, "3");
+    fireEvent.change(screen.getByLabelText("Betrag *", { exact: true }), { target: { value: "700,00" } });
+    submit();
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/payments", expect.objectContaining({ period_month: 3 })));
+  });
+  it("keeps the SEPA panel in a card of its own", async () => {
+    await openCreate();
+    fireEvent.click(screen.getByRole("button", { name: "SEPA-Lastschrift öffnen" }));
+    expect(document.getElementById("payments-sepa")).toHaveClass("card");
   });
 });
 
@@ -311,7 +330,7 @@ describe("T40 filtered list CSV", () => {
     fetchMock.mockRejectedValue(new Error("Liste fehlgeschlagen")); open();
     await screen.findByText(/Liste fehlgeschlagen/); expect(csv()).toBeDisabled();
     expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Liste erneut laden" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
     expect(exportCalls()).toHaveLength(0);
   });
 
@@ -372,7 +391,7 @@ describe("T40 filtered list CSV", () => {
     await screen.findByText(/Aktuelle Liste fehlgeschlagen/);
     expect(csv()).toBeDisabled(); expect(screen.queryByRole("status", { name: outputName })).not.toBeInTheDocument();
     fetchMock.mockImplementation(defaultFetch);
-    fireEvent.click(screen.getByRole("button", { name: "Liste erneut laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
     await loaded(); expect(csv()).toBeEnabled();
   });
 

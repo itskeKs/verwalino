@@ -8,7 +8,7 @@ import { ListState } from "./list-state";
 import { Notice } from "./notice";
 import { MonthSelect } from "./month-select";
 import { DataTable } from "./table";
-import { chooseOption } from "../../test/select";
+import { chooseOption, nativeSelect } from "../../test/select";
 import tableCss from "./table.css?raw";
 import indexCss from "../../index.css?raw";
 
@@ -185,4 +185,18 @@ it("displays names while submitting month numbers", () => {
   expect(screen.getByRole("combobox")).toHaveTextContent("Januar");
   chooseOption(screen.getByRole("combobox"), "12");
   expect(change).toHaveBeenCalledWith("12");
+});
+
+it("offers a leading empty choice only when the month may be left out or must be chosen on purpose", () => {
+  const labels = () => Array.from(nativeSelect(screen.getByRole("combobox")).options, option => option.textContent);
+  const { unmount } = render(<MonthSelect label="Monat" value="" onChange={() => undefined} />);
+  expect(labels()[0]).toBe("Januar");
+  unmount();
+  const change = vi.fn();
+  render(<MonthSelect label="Monat" emptyLabel="Bitte ausdrücklich wählen" value="" onChange={event => change(event.target.value)} />);
+  expect(labels()).toEqual(["Bitte ausdrücklich wählen", "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]);
+  expect(nativeSelect(screen.getByRole("combobox"))).toHaveValue("");
+  expect(screen.getByRole("combobox")).toHaveTextContent("Bitte ausdrücklich wählen");
+  chooseOption(screen.getByRole("combobox"), "3");
+  expect(change).toHaveBeenCalledWith("3");
 });

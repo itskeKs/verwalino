@@ -2,6 +2,7 @@ import { ListState } from "./ui/list-state";
 import { Notice } from "./ui/notice";
 import { DataTable } from "./ui/table";
 import { DateField } from "./ui/date-field";
+import { MonthSelect } from "./ui/month-select";
 import { Select } from "./ui/select";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
@@ -19,7 +20,6 @@ function validDate(value: string): boolean {
 const normalizedIban = (value: string) => value.replace(/\s/g, "").toUpperCase();
 const countryValid = (value: string) => /^[A-Z]{2}$/.test(value);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "SEPA fehlgeschlagen. Bitte erneut versuchen.";
-const months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
 export function SepaExport({ bankAccounts, properties }: { bankAccounts: BankAccount[]; properties: Property[] }) {
   const auth = useContext(AuthCtx);
@@ -122,7 +122,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
     </>}
     {result && <section aria-label="Geprüfte SEPA-Datei" className="grid gap-4 [&>*]:!my-0">
       <h3>SEPA-Vorschau</h3><p>Gesamt: {formatMoney(centsFromDecimal(result.preview.total))}</p>
-      <DataTable wide aria-label="SEPA-Vorschau"><thead><tr><th>Mieter</th><th>Mandatsreferenz</th><th>Sequenz</th><th>Betrag (EUR)</th><th>Mietverträge</th></tr></thead><tbody>{result.preview.rows.map(row => <tr key={`${row.tenant_profile_id}:${row.mandate_id}`}><td>{row.name}</td><td>{row.reference}</td><td>{row.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"}</td><td><span className="amount">{formatMoney(centsFromDecimal(row.amount))}</span></td><td>{row.lease_ids.length}</td></tr>)}</tbody></DataTable>
+      <DataTable wide aria-label="SEPA-Vorschau"><thead><tr><th>Mieter</th><th>Mandatsreferenz</th><th>Sequenz</th><th className="numeric">Betrag (EUR)</th><th>Mietverträge</th></tr></thead><tbody>{result.preview.rows.map(row => <tr key={`${row.tenant_profile_id}:${row.mandate_id}`}><td>{row.name}</td><td>{row.reference}</td><td>{row.sequence_type === "FRST" ? "Erster Einzug" : "Wiederkehrender Einzug"}</td><td className="numeric"><span className="amount">{formatMoney(centsFromDecimal(row.amount))}</span></td><td>{row.lease_ids.length}</td></tr>)}</tbody></DataTable>
       <button type="button" className="btn" disabled={!!busy || !account} onClick={() => void download()}>{busy === "download" ? "SEPA-XML wird geladen…" : "SEPA-XML herunterladen"}</button>
       <p>Nachrichten- und daraus abgeleitete End-to-End-IDs müssen eindeutig sein. Erneuter Download oder Upload mit wiederverwendeten IDs kann doppelte Einzüge verursachen. Datei und Bankfreigabe außerhalb der App prüfen; keine automatische Übertragung.</p>
     </section>}
@@ -204,8 +204,8 @@ function ExportForm({ bankId, scopeId, configured, busy, onChange, onPreview }: 
   }}>
     <h3>Monatsdatei vorbereiten</h3>
     {!configured && <p>Gläubiger mit bestätigter Bankvereinbarung und bestehende Bank-IBAN sind zuerst erforderlich.</p>}
+    <MonthSelect label="Monat *" emptyLabel="Bitte ausdrücklich wählen" value={month} onChange={event => { setMonth(event.target.value); setNoticeConfirmed(false); }} />
     <div className="select-caption-stack"><label htmlFor="sepa-year">Jahr *</label><input id="sepa-year" type="number" min="1000" max="9999" step="1" value={year} onChange={event => { setYear(event.target.value); setNoticeConfirmed(false); }} /></div>
-    <div className="select-caption-stack"><label htmlFor="sepa-month">Monat *</label><Select id="sepa-month" value={month} onChange={event => { setMonth(event.target.value); setNoticeConfirmed(false); }}><option value="">Bitte ausdrücklich wählen</option>{months.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}</Select></div>
     <div className="select-caption-stack"><label htmlFor="sepa-collection">Einzugsdatum *</label><DateField id="sepa-collection" value={collection} onChange={event => { setCollection(event.target.value); setNoticeConfirmed(false); }} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-message">Nachrichten-ID *</label><input id="sepa-message" maxLength={35} value={messageId} onChange={event => setMessageId(event.target.value)} /></div>
     <div className="select-caption-stack"><label htmlFor="sepa-notice">Vorabankündigung erfolgt am *</label><DateField id="sepa-notice" value={noticeOn} onChange={event => { setNoticeOn(event.target.value); setNoticeConfirmed(false); }} /></div>

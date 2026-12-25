@@ -1,10 +1,10 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
-import { chooseOption } from "../test/select";
+import { chooseOption, nativeSelect } from "../test/select";
 import { AuthCtx } from "../auth/useAuth";
 import { api, ApiError } from "../api/client";
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { PaymentDetailPage } from './PaymentDetailPage';
 
@@ -41,7 +41,10 @@ it('links both references on an imported payout draft before booking', async () 
   });
   vi.stubGlobal('fetch', fetchMock);
   render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/payout']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
-  expect(await screen.findByRole('alert')).toHaveTextContent('bleibt ein Entwurf');
+  const missing = await screen.findByRole('alert');
+  expect(missing).toHaveTextContent('bleibt ein Entwurf');
+  // The notice stands above the action row, not inside it.
+  expect(missing.closest('.actions')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Entwurf verwerfen' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
   const cost = await screen.findByLabelText('Bestätigter Kostenbeleg *');
@@ -112,6 +115,7 @@ it.each([
     render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={["/zahlungen/missing"]}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
     const rendered = await screen.findByText(expected, { exact: true });
     expect(rendered.firstChild?.textContent?.trim()).toBe(expected);
+    expect(screen.getByRole("button", { name: "Erneut laden" })).toBeEnabled();
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
   } finally { get.mockRestore(); }
 });
@@ -166,4 +170,23 @@ it('shows the returned account warning after booking a directly opened draft', a
   await confirmInApp("Buchen");
   expect(await screen.findByRole('heading', { name: 'Zahlung Gebucht' })).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent('Kautionszahlungen gehören auf ein Kautionskonto.');
+});
+
+it('edits the period month of a draft by name before the year and patches its number', async () => {
+  let payment = { id: 'draft', property_id: 'property', bank_account_id: 'bank', payment_type: 'KALTMIETE', amount: '700.00', direction: 'IN',
+    value_date: '2026-03-01', status: 'draft', period_year: 2026 as number | null, period_month: null as number | null };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') { payment = { ...payment, ...JSON.parse(init.body as string) }; return json(payment); }
+    return json(url === '/api/payments/draft' ? payment : []);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter initialEntries={['/zahlungen/draft']}><Routes><Route path="/zahlungen/:paymentId" element={<ConfirmProvider><PaymentDetailPage /></ConfirmProvider>} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
+  const month = screen.getByRole('combobox', { name: 'Monat' });
+  expect(month.compareDocumentPosition(screen.getByLabelText('Jahr'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(nativeSelect(month)).toHaveValue('');
+  expect(within(nativeSelect(month)).getAllByRole('option', { hidden: true }).map(option => option.textContent).slice(0, 2)).toEqual(['Ohne Monat', 'Januar']);
+  chooseOption(month, '3');
+  fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(payment.period_month).toBe(3));
 });

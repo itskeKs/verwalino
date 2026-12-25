@@ -3,6 +3,7 @@ import { centsFromDecimal, formatDate, formatDateTime, formatMoney, formatMonthY
 import { paymentStatusLabels, paymentDirectionLabels } from "../lib/domainLabels";
 import { ListState } from "../components/ui/list-state";
 import { useConfirm } from "../components/ui/useConfirm";
+import { MonthSelect } from "../components/ui/month-select";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 /**
@@ -309,8 +310,7 @@ export function PaymentDetailPage() {
   // --- Render ---
 
   if (loading) return <ListState loading error={null} empty={null} />;
-  if (error && !payment) return <Notice tone="error">{error}</Notice>;
-  if (!payment) return <Notice tone="error">Zahlung nicht gefunden.</Notice>;
+  if (!payment) return <ListState loading={false} error={error ?? "Zahlung nicht gefunden."} retry={reload} empty={null} />;
   const accountTypeWarning = "account_type_warning" in payment ? payment.account_type_warning : null;
 
   return (
@@ -493,26 +493,24 @@ export function PaymentDetailPage() {
         {reserveEvidenceError && <Notice tone="error">{reserveEvidenceError}</Notice>}
       </div>
 
+      {isDraft && payment.payment_type === 'RUECKLAGENENTNAHME' && !isEditing && (!payment.reserve_cost_entry_id || !payment.reserve_register_entry_id) &&
+        <Notice tone="error">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</Notice>}
+
       {/* Action buttons */}
       <div className="actions [&>*]:!my-0">
         {isDraft && (
           <>
-            {payment.payment_type === 'RUECKLAGENENTNAHME' && !isEditing && (!payment.reserve_cost_entry_id || !payment.reserve_register_entry_id) &&
-              <Notice tone="error">Diese Rücklagenentnahme bleibt ein Entwurf. Bitte ergänzen Sie über „Bearbeiten“ den bestätigten Kostenbeleg und den Beschluss vor dem Buchen.</Notice>}
             {isEditing ? (
               <div className="form-grid select-caption-grid w-full [&>*]:!my-0">
+                {/* The update ignores a blank month, so a month that is set cannot be cleared here: it offers no empty choice. */}
+                <MonthSelect
+                  label="Monat"
+                  emptyLabel={payment.period_month == null ? "Ohne Monat" : undefined}
+                  value={editPeriodMonth ?? ""}
+                  onChange={(e) => setEditPeriodMonth(e.target.value ? parseInt(e.target.value, 10) : null)}
+                />
                 <label>
-                  Monat:
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={editPeriodMonth ?? ""}
-                    onChange={(e) => setEditPeriodMonth(e.target.value ? parseInt(e.target.value, 10) : null)}
-                  />
-                </label>
-                <label>
-                  Jahr:
+                  Jahr
                   <input
                     type="number"
                     value={editPeriodYear ?? ""}
@@ -520,7 +518,7 @@ export function PaymentDetailPage() {
                   />
                 </label>
                 <label>
-                  Notiz:
+                  Notiz
                   <input
                     type="text"
                     value={editNote ?? ""}

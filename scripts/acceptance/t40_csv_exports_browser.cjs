@@ -407,7 +407,7 @@ let browser;
     await selectId(page, 'Mietvertrag', lease.id);
     await field(page, 'Notiz').fill(formulaNote);
     await field(page, 'Periode Jahr').fill('2026');
-    await field(page, 'Periode Monat').fill('1');
+    await selectLabel(page, 'Periode Monat', 'Januar');
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {
       assert.equal(value.bank_account_id, account.id);

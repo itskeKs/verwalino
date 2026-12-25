@@ -61,6 +61,19 @@ it("refuses a negative amount only where the field says so", () => {
   expect(amounts.refusal?.message).toBe("Rücklagenzuführung (Jahr): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
 });
 
+it("refuses zero and negative amounts where the field says positive", () => {
+  const amounts = amountReader();
+  expect(amounts.required("Betrag", "0,01", { positive: true })).toBe("0.01");
+  expect(amounts.refusal).toBeNull();
+  for (const typed of ["0", "0,00", "-0,00", "-5"]) {
+    expect(amountReader().required("Betrag", typed, { positive: true })).toBe(typed);
+  }
+  const zero = amountReader();
+  zero.required("Betrag", "0,00", { positive: true });
+  expect(zero.refusal?.message).toBe("Betrag: Bitte einen positiven Betrag wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(amountMessage("Betrag", false, true)).toBe(zero.refusal?.message);
+});
+
 it("keeps invalid text unchanged and reports the first invalid field by its label", () => {
   const amounts = amountReader();
   expect(amounts.optional("Anfangsbestand", "7x", null)).toBe("7x");

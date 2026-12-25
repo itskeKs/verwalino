@@ -6,6 +6,7 @@ import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
+import { MonthSelect } from "../components/ui/month-select";
 import { Select } from "../components/ui/select";
 /**
  * Payments list page -- Zahlungen with filters, creation form, and navigation
@@ -280,7 +281,7 @@ export function PaymentsPage() {
       setFormError('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.'); return;
     }
     const amounts = amountReader();
-    const amount = amounts.required("Betrag", form.amount);
+    const amount = amounts.required("Betrag", form.amount, { positive: true });
     setAmountError(amounts.refusal?.message ?? null);
     if (amounts.refusal) return;
     setSaving(true);
@@ -322,7 +323,7 @@ export function PaymentsPage() {
         </button>
         <button type="button" className="btn" disabled={!currentDataset || downloading} onClick={() => void downloadCsv()}>CSV herunterladen</button>
       </div>
-      {showSepa && <div id="payments-sepa"><SepaExport bankAccounts={bankAccounts} properties={properties} /></div>}
+      {showSepa && <div id="payments-sepa" className="card"><SepaExport bankAccounts={bankAccounts} properties={properties} /></div>}
 
       {/* Filters */}
       <div className="flex flex-wrap items-end gap-2 [&>*]:!my-0">
@@ -570,6 +571,12 @@ export function PaymentsPage() {
                 </Select>
               </label>
             )}
+            <MonthSelect
+              label="Periode Monat"
+              emptyLabel="Ohne Monat"
+              value={form.period_month ?? ""}
+              onChange={(e) => setForm({ ...form, period_month: e.target.value ? parseInt(e.target.value, 10) : null })}
+            />
             <label>
               Periode Jahr
               <input
@@ -584,22 +591,6 @@ export function PaymentsPage() {
                   })
                 }
                 placeholder="z. B. 2025"
-              />
-            </label>
-            <label>
-              Periode Monat
-              <input
-                type="number"
-                min="1"
-                max="12"
-                value={form.period_month ?? ""}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    period_month: e.target.value ? parseInt(e.target.value, 10) : null,
-                  })
-                }
-                placeholder="1-12"
               />
             </label>
             {form.payment_type === 'RUECKLAGENENTNAHME' && <ReserveEvidenceFields propertyId={reserveProperty}
@@ -638,10 +629,7 @@ export function PaymentsPage() {
 
       <div className="card grid gap-4 [&>*]:!my-0">
         {error ? (
-          <>
-            <ListState loading={false} error={error} empty={null} />
-            <button type="button" className="btn" onClick={reload}>Liste erneut laden</button>
-          </>
+          <ListState loading={false} error={error} retry={reload} empty={null} />
         ) : loading || loaded?.key !== queryKey ? (
           <ListState loading error={null} empty={null} />
         ) : payments.length === 0 ? (

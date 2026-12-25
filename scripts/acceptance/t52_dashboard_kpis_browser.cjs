@@ -291,7 +291,7 @@ let browser;
     await selectLabel(page, 'Richtung *', direction === 'IN' ? 'Eingang (Einzahlung)' : 'Ausgang (Auszahlung)');
     await field(page, 'Betrag *').fill(amount); await field(page, 'Wertstellungsdatum *').fill(date);
     await selectId(page, 'Mieter', tenant.id); await selectId(page, 'Mietvertrag', lease.id);
-    await field(page, 'Periode Jahr').fill('2026'); await field(page, 'Periode Monat').fill('10');
+    await field(page, 'Periode Jahr').fill('2026'); await selectLabel(page, 'Periode Monat', 'Oktober');
     const { json: draft, payload } = await uiWrite('POST', '/api/payments', () => button(page, 'Anlegen').click());
     function checkPayment(value, status) {
       for (const [key, expected] of Object.entries({ bank_account_id: bank.id, property_id: property.id,

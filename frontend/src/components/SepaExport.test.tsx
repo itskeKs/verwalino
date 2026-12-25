@@ -45,6 +45,9 @@ it("loads nothing automatically and starts all new fields blank", async () => {
   expect(await screen.findByLabelText("Gläubiger-Land (ISO) *")).toHaveValue("");
   for (const label of ["Gläubiger-ID *", "Gläubigername *", "Gläubigerort *", "Schuldner-Land (ISO) *", "Mandatsreferenz *", "Original-Aufbewahrungsreferenz *", "IBAN ausdrücklich bestätigen *"]) expect(screen.getByLabelText(label)).toHaveValue("");
   expect(screen.getByLabelText("Jahr *")).toHaveValue(null); expect(nativeSelect(screen.getByLabelText("Monat *"))).toHaveValue("");
+  // The month is chosen from the shared month list, before the year, and starts at the explicit empty choice.
+  expect(within(nativeSelect(screen.getByLabelText("Monat *"))).getAllByRole("option", { hidden: true }).slice(0, 2).map(option => option.textContent)).toEqual(["Bitte ausdrücklich wählen", "Januar"]);
+  expect(screen.getByRole("combobox", { name: "Monat *" }).compareDocumentPosition(screen.getByLabelText("Jahr *"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByRole("button", { name: "SEPA-Vorschau erstellen" })).toBeDisabled();
 });
 it("uses October, exact amounts and reviewed digest; download never mutates mandate history", async () => {
