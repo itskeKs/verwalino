@@ -5,9 +5,12 @@ Feature: Payments, bank accounts and reminders
     And the names, labels and texts of the records are 70 characters long without a space
     And a rental bank account ready for a statement
     And a receipt whose counterparty and purpose are 70 characters long without a space
+    And bank accounts labelled "Hausgeldkonto" and "Mietkautionskonto"
+    And a direct-debit mandate whose reference is 35 wide capitals
     And the payment design walk has <count> payments and transactions
     When the foundation is opened at <width> pixels
     Then the router paths of the "payments" data pass the design checks "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit amounts direction reach headings captions words bounds touching textsize codes decimals rhythm"
+    And the account list keeps the ordinary labels "Hausgeldkonto" and "Mietkautionskonto" whole
     And the payment actions and results pass "frame font colour radius loaded height stretch fits equal groups apierror native overflow tablefit amounts direction reach headings captions words bounds touching textsize codes decimals rhythm"
 
     Examples:

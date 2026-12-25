@@ -14,6 +14,35 @@ from tests.bdd.steps.browser_setup import create, unbroken
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p2.feature"))
 
+# Public synthetic test vectors of the SEPA export tests, no credentials.
+TENANT_IBAN = "DE89370400440532013000"
+CREDITOR_ID = "DE98ZZZ09999999999"
+
+
+def wide_reference(world):
+    """The longest mandate reference (35 characters) in the widest capitals, with the scenario's four characters at the end:
+    a reference is unique in the organization, and every scenario of a run registers one."""
+    return "W" * 31 + hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:4].upper()
+
+
+@given("a direct-debit mandate whose reference is 35 wide capitals")
+def wide_mandate(world):
+    data = world.data
+    person = data["people"][0]
+    # A debtor name holds 70 characters at most in the file (`Nm`): the long name keeps its start.
+    response = world.act("PUT", f"/api/persons/{person.id}", json={
+        "last_name": person.name[:70], "street": "Sonnenweg 5", "zip_code": "12345", "city": "Teststadt", "iban": TENANT_IBAN})
+    assert response.status_code == 200, world.describe_response()
+    account = f"/api/payments/sepa/accounts/{data['account']['id']}"
+    response = world.act("PUT", account + "/creditor", json={
+        "creditor_id": CREDITOR_ID, "name": "Synthetic Vermietung", "country": "DE", "town": "Teststadt", "bank_authorized": True})
+    assert response.status_code == 200, world.describe_response()
+    response = world.act("POST", account + "/mandates", json={
+        "tenant_profile_id": data["tenants"][0]["id"], "reference": wide_reference(world), "signed_on": "2025-12-01",
+        "sequence_type": "FRST", "last_used_on": None, "debtor_country": "DE", "confirmed_iban": TENANT_IBAN,
+        "original_reference": "Synthetic paper original", "mandate_confirmed": True})
+    assert response.status_code == 201, world.describe_response()
+
 
 @given(parsers.parse("the payment design walk has {count:d} payments and transactions"))
 def payment_records(world, count):
@@ -30,6 +59,33 @@ def payment_records(world, count):
     response = world.act("POST", f"/api/bank-accounts/{data['account']['id']}/imports",
                          params={"dry_run": "false"}, files={"file": ("receipts.csv", csv, "text/csv")})
     assert response.status_code == 200, world.describe_response()
+
+
+@given('bank accounts labelled "Hausgeldkonto" and "Mietkautionskonto"')
+def ordinary_accounts(world):
+    data = world.data
+    for label, kind, iban in (("Hausgeldkonto", "LAUFEND", "DE75512108001245126199"), ("Mietkautionskonto", "KAUTION", None)):
+        create(world, "/api/bank-accounts", {
+            "property_id": data["property"]["id"], "accounting_scope_id": data["scope"]["id"],
+            "account_type": kind, "label": label, "iban": iban, "bank_name": "Commerzbank"})
+
+
+@then('the account list keeps the ordinary labels "Hausgeldkonto" and "Mietkautionskonto" whole')
+@browser_step
+async def ordinary_labels_whole(browser_world):
+    """Four name columns share the card at 1024 px; a word of an ordinary label never breaks inside the word beside 72-character names."""
+    page = browser_world.page
+    await browser_world.visit("/bankkonten")
+    for label in ("Hausgeldkonto", "Mietkautionskonto"):
+        # Every scenario of a run leaves its two accounts in the list.
+        names = page.locator("td .cell-name", has_text=label).filter(has_text=re.compile(f"^{label}$"))
+        await names.first.wait_for()
+        lines = await names.evaluate_all("""elements => elements.map(element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
+        })""")
+        assert lines and set(lines) == {1}, f"{label} breaks inside the word at {page.viewport_size['width']} px: lines per account {lines}"
 
 
 async def check(page, names, state):
@@ -51,7 +107,23 @@ async def payment_actions(browser_world, names):
     await browser_world.scope()
     await button(page, "SEPA-Konfiguration laden").click()
     await expect(field(page, "Monat *")).to_contain_text("Bitte ausdrücklich wählen")
+    # The mandate list holds the mandate, whose reference is part of its buttons' names.
+    reference = wide_reference(browser_world.world)
+    await button(page, f"Mandat widerrufen {reference}").wait_for()
+    await expect(button(page, f"Historie speichern {reference}")).to_have_text("Historie speichern")
     await check(page, names, "sepa")
+    await choose(field(page, "Monat *"), label="Januar")
+    await field(page, "Jahr *").fill("2026")
+    await fill_date(field(page, "Einzugsdatum *"), "2026-01-30")
+    await field(page, "Nachrichten-ID *").fill("MSG-DESIGN-P2")
+    await fill_date(field(page, "Vorabankündigung erfolgt am *"), "2026-01-15")
+    await field(page, "Ankündigungsfrist in Tagen *").fill("14")
+    await page.get_by_role("checkbox", name=re.compile("^Die tatsächliche Vorabankündigung")).check()
+    await page.get_by_role("checkbox", name=re.compile("^Bankprofil pain")).check()
+    await button(page, "SEPA-Vorschau erstellen").click()
+    await page.get_by_role("heading", name="SEPA-Vorschau", exact=True).wait_for()
+    await expect(page.get_by_role("table", name="SEPA-Vorschau").get_by_text(reference, exact=True)).to_be_visible()
+    await check(page, names, "sepa-preview")
     await browser_world.visit("/zahlungen/" + data["payment"]["id"])
     for action in ("Entwurf verwerfen", "Buchen", "Stornieren"):
         await button(page, "Stornieren (Gegenbuchung)" if action == "Stornieren" else action).click()
