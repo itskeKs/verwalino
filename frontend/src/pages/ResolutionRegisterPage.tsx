@@ -1,6 +1,7 @@
 import { ListState } from "../components/ui/list-state";
 import { DataTable } from "../components/ui/table";
 import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { Select } from "../components/ui/select";
 /**
  * Resolution register page -- Beschluss-Sammlung (read-only per GoBD/§24 VII).
@@ -149,8 +150,8 @@ export function ResolutionRegisterPage() {
   }
 
   return (
-    <div className="weg-page grid gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
         <h1>Beschluss-Sammlung</h1>
         {propertyFilter && entries.length > 0 && (
           <button className="btn btn--primary" onClick={handleDownloadPdf}>
@@ -190,15 +191,15 @@ export function ResolutionRegisterPage() {
         </Notice>
       )}
 
-      <ListState loading={loading} error={error} retry={reload}
-        empty={!propertyFilter ? "Bitte wählen Sie ein WEG-Objekt, um dessen Beschluss-Sammlung anzuzeigen."
-          : entries.length === 0 ? `Keine Einträge in der Beschluss-Sammlung für ${getPropertyName(propertyFilter)}.` : null} />
-      {propertyFilter && !loading && !error && entries.length > 0 && (
-        <div className="card grid gap-4">
+      <ListState flush loading={loading} error={error} retry={reload}
+        empty={!propertyFilter ? "Bitte wählen Sie ein WEG-Objekt, um dessen Beschluss-Sammlung anzuzeigen." : null} />
+      {propertyFilter && !loading && !error && (
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>
             Beschluss-Sammlung: {getPropertyName(propertyFilter)}
           </h2>
-          <DataTable wide>
+          <ListState flush loading={false} error={null} empty={entries.length === 0 ? "Keine Einträge in der Beschluss-Sammlung vorhanden." : null} />
+          {entries.length > 0 && <DataTable wide>
               <thead>
                 <tr>
                   <th>Nr.</th>
@@ -226,7 +227,7 @@ export function ResolutionRegisterPage() {
                     </td>
                     <td>
                       {editingEntryId === entry.id ? (
-                        <div className="grid gap-2">
+                        <div className="grid gap-2 [&>*]:!my-0">
                           <textarea
                             rows={3}
                             value={annotationDraft}
@@ -254,7 +255,7 @@ export function ResolutionRegisterPage() {
                           </div>
                         </div>
                       ) : (
-                        <div className="grid gap-2">
+                        <div className="grid gap-2 [&>*]:!my-0">
                           {entry.challenge_annotation ? (
                             <span className="text-sm font-medium text-destructive">
                               {entry.challenge_annotation}
@@ -278,7 +279,7 @@ export function ResolutionRegisterPage() {
                   </tr>
                 ))}
               </tbody>
-            </DataTable>
+            </DataTable>}
         </div>
       )}
     </div>

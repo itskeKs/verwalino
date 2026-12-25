@@ -1,4 +1,6 @@
 import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
@@ -102,7 +104,7 @@ export function EconomicPlansPage() {
   useEffect(() => reload(), [reload]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -125,8 +127,8 @@ export function EconomicPlansPage() {
   }
 
   return (
-    <div className="weg-page grid gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
         <h1>Wirtschaftspläne</h1>
         <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>
           + Neuer Wirtschaftsplan
@@ -135,10 +137,10 @@ export function EconomicPlansPage() {
 
       <PreviousPlan properties={wegProps} />
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {showForm && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neuen Wirtschaftsplan anlegen</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <label>
@@ -178,7 +180,7 @@ export function EconomicPlansPage() {
                 onChange={(e) => setForm({ ...form, monthly_due_day: e.target.value ? Number(e.target.value) : null })} />
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
@@ -186,11 +188,11 @@ export function EconomicPlansPage() {
         </div>
       )}
 
-      <ListState loading={loading} error={loadError} retry={reload}
-        empty={plans.length === 0 ? "Keine Wirtschaftspläne vorhanden." : null} />
-      {!loading && !loadError && plans.length > 0 && (
-        <div className="card grid gap-4">
-          <DataTable wide>
+      <ListState flush loading={loading} error={loadError} retry={reload} empty={null} />
+      {!loading && !loadError && (
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <ListState flush loading={false} error={null} empty={plans.length === 0 ? "Keine Wirtschaftspläne vorhanden." : null} />
+          {plans.length > 0 && <DataTable wide>
             <thead>
               <tr><th>Jahr</th><th>Objekt</th><th>Zeitraum</th><th>Rücklage</th><th>Status</th><th></th></tr>
             </thead>
@@ -206,7 +208,7 @@ export function EconomicPlansPage() {
                 </tr>
               ))}
             </tbody>
-          </DataTable>
+          </DataTable>}
         </div>
       )}
     </div>

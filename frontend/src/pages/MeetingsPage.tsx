@@ -1,4 +1,6 @@
 import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -148,8 +150,8 @@ export function MeetingsPage() {
   }
 
   return (
-    <div className="weg-page grid gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
+      <div className={headerRow}>
         <h1>Eigentümerversammlungen</h1>
         <button className="btn btn--primary" onClick={openCreate}>
           + Neue Versammlung
@@ -185,10 +187,10 @@ export function MeetingsPage() {
         </Select>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {showForm && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue Versammlung anlegen</h2>
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid">
             <label>
@@ -256,7 +258,7 @@ export function MeetingsPage() {
                 placeholder="Optionaler Einladungstext"
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -276,11 +278,11 @@ export function MeetingsPage() {
         </div>
       )}
 
-      <ListState loading={loading} error={loadError} retry={reload}
-        empty={meetings.length === 0 ? "Keine Versammlungen vorhanden." : null} />
-      {!loading && !loadError && meetings.length > 0 && (
-        <div className="card grid gap-4">
-          <DataTable wide>
+      <ListState flush loading={loading} error={loadError} retry={reload} empty={null} />
+      {!loading && !loadError && (
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <ListState flush loading={false} error={null} empty={meetings.length === 0 ? "Keine Versammlungen vorhanden." : null} />
+          {meetings.length > 0 && <DataTable wide>
               <thead>
                 <tr>
                   <th>Datum</th>
@@ -316,7 +318,7 @@ export function MeetingsPage() {
                   </tr>
                 ))}
               </tbody>
-            </DataTable>
+            </DataTable>}
         </div>
       )}
     </div>

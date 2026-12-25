@@ -1,4 +1,6 @@
 import { ListState } from "../components/ui/list-state";
+import { Notice } from "../components/ui/notice";
+import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
 import { managementLabel } from "../lib/domainLabels";
 import { DateField } from "../components/ui/date-field";
@@ -85,20 +87,20 @@ function WegList({ session }: { session: LoginResponse | null }) {
   }
 
   return (
-    <div className="weg-page grid gap-6 weg-settlement-journey">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
+      <div className={headerRow}>
         <h1>WEG-Jahresabrechnungen</h1>
         {canWrite && <button className="btn btn--primary" onClick={() => { setForm(emptyForm()); setShowForm(true); }}>+ Neue WEG-Abrechnung</button>}
       </div>
 
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {showForm && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neue WEG-Jahresabrechnung anlegen</h2>
           <WegSettlementContext context={wegSettlementContext(form, properties)} status="Entwurf" />
           {wegProps.length > 0 && plansForProperty.length === 0 && form.property_id && (
-            <p className="empty-hint">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
+            <p className="empty-hint empty-hint--flush">Für dieses Objekt gibt es noch keinen Wirtschaftsplan. Bitte zuerst einen Wirtschaftsplan anlegen (Soll-Quelle für die Abrechnungsspitze). <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link></p>
           )}
           <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full">
             <p>Der Abrechnungskreis wird aus dem gewählten Wirtschaftsplan übernommen.</p>
@@ -127,7 +129,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
               Zeitraum bis *
               <DateField required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
@@ -135,11 +137,11 @@ function WegList({ session }: { session: LoginResponse | null }) {
         </div>
       )}
 
-      <ListState loading={loading} error={loadError} retry={reload}
-        empty={runs.length === 0 ? "Keine WEG-Abrechnungen vorhanden." : null} />
-      {!loading && !loadError && runs.length > 0 && (
-        <div className="card grid gap-4">
-          <DataTable wide>
+      <ListState flush loading={loading} error={loadError} retry={reload} empty={null} />
+      {!loading && !loadError && (
+        <div className="card grid gap-4 [&>*]:!my-0">
+          <ListState flush loading={false} error={null} empty={runs.length === 0 ? "Keine WEG-Abrechnungen vorhanden." : null} />
+          {runs.length > 0 && <DataTable wide>
             <thead><tr><th>Zeitraum</th><th>Objekt</th><th className="numeric">Σ Abrechnungsspitze</th><th>Status</th><th>Aktion</th></tr></thead>
             <tbody>
               {runs.map((r) => {
@@ -154,7 +156,7 @@ function WegList({ session }: { session: LoginResponse | null }) {
                 </tr>
               ); })}
             </tbody>
-          </DataTable>
+          </DataTable>}
         </div>
       )}
     </div>
