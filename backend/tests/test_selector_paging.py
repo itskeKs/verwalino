@@ -1,9 +1,84 @@
 """Bounded keyset selectors retain duplicate names and reject cursor misuse."""
 import uuid
+
 import pytest
+from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import text
 
+from app.core.config import settings
+from app.core.tenant import AuthContext
+from app.models.person import Person
+from app.repositories.pagination import PageQuery, page_rows
+
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize("collection, field, names, fillers", [
+    ("persons", "last_name", ["Adler", "Ärmel", "Oswald", "Özdemir", "Zimmermann"], ["Bauer"] * 47),
+    ("properties", "name", ["Adlerhof", "Ärmelweg", "Oswaldstraße", "Özdemirplatz", "Zimmermannhaus"],
+     [f"Baumhaus {i:02}" for i in range(1, 48)]),
+])
+async def test_default_page_ends_at_oswald_and_appends_the_last_two(client_a_admin, collection, field, names, fillers):
+    search = uuid.uuid4().hex
+    path = f"/api/{collection}"
+    ids = set()
+    for index, name in enumerate(fillers + names):
+        body = {field: name, "city": search}
+        if collection == "persons":
+            body["first_name"] = f"Anna {index + 1:02}" if index < 47 else "Anna"
+            body["company_name"] = search
+        else:
+            body["management_type"] = "MIET"
+        response = await client_a_admin.post(path, json=body)
+        assert response.status_code == 201, response.text
+        ids.add(response.json()["id"])
+    response = await client_a_admin.get(f"{path}/page", params={"q": search})
+    assert response.status_code == 200, response.text
+    first = response.json()
+    assert first["next_cursor"]
+    response = await client_a_admin.get(f"{path}/page", params={"q": search, "cursor": first["next_cursor"]})
+    assert response.status_code == 200, response.text
+    second = response.json()
+    assert second["next_cursor"] is None
+    assert [row[field] for row in first["items"]] == names[:2] + fillers + names[2:3]
+    assert [row[field] for row in second["items"]] == names[3:]
+    assert {row["id"] for row in first["items"] + second["items"]} == ids
+
+
+@pytest.mark.parametrize("names, expected", [
+    (["Zimmermann", "Özdemir", "Oswald", "Ärmel", "Adler"],
+     [["Adler", "Ärmel"], ["Oswald", "Özdemir"], ["Zimmermann"]]),
+    (["Müller"] * 5, [["Müller", "Müller"], ["Müller", "Müller"], ["Müller"]]),
+])
+async def test_person_pages_follow_german_order_and_break_ties_by_id(migrator_session, seed_data, names, expected):
+    auth = AuthContext(seed_data["user_a_admin_id"], seed_data["org_a_id"], "OWNER_ADMIN")
+    search = uuid.uuid4().hex
+    people = [Person(organization_id=auth.organization_id, first_name=search, last_name=name) for name in names]
+    migrator_session.add_all(people)
+    await migrator_session.flush()
+    cursor = None
+    ids = []
+    for index, expected_names in enumerate(expected):
+        rows, cursor = await page_rows(
+            migrator_session, auth, Person, Person.last_name, [Person.first_name], PageQuery(2, search, cursor)
+        )
+        assert [row.last_name for row in rows] == expected_names
+        assert bool(cursor) == (index < len(expected) - 1)
+        ids.extend(row.id for row in rows)
+    if len(set(names)) == 1:
+        assert ids == sorted(person.id for person in people)
+
+
+async def test_person_page_rejects_a_cursor_signed_for_the_previous_order(client_a_admin, seed_data):
+    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v1")
+    cursor = signer.dumps({
+        "scope": [str(seed_data["org_a_id"]), str(seed_data["user_a_admin_id"]), "person", "", ""],
+        "order": "oswald",
+        "id": str(uuid.uuid4()),
+    })
+    response = await client_a_admin.get("/api/persons/page", params={"cursor": cursor})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid or expired page cursor"
 
 
 async def test_property_pages_preserve_equal_names_and_scope(client_a_admin, client_a_clerk, client_b_admin, migrator_session, seed_data):

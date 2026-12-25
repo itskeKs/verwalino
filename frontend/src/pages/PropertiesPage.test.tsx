@@ -64,7 +64,7 @@ it("names the settlement start and shows the inclusive month pattern", async () 
   fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
   const month = screen.getByRole("combobox", { name: "Beginn des Abrechnungszeitraums" });
   chooseOption(month, "4");
-  expect(screen.getByText("01.04. bis 31.03.")).toBeVisible();
+  expect(screen.getByText("1. April bis 31. März")).toBeVisible();
 });
 
 it("saves the property state and allows the nationwide fallback", async () => {
@@ -120,7 +120,7 @@ it("keeps another refusal of the save above the form, not at the PLZ", async () 
   fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Sonnenweg 5" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByText("Ein Eintrag mit diesen Angaben existiert bereits.")).toBeInTheDocument();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Ein Eintrag mit diesen Angaben existiert bereits.");
   expect(screen.getByLabelText("PLZ")).toHaveAttribute("aria-invalid", "false");
 });
 

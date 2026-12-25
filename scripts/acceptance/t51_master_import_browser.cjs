@@ -51,6 +51,11 @@ const records = [
     number: unit.number, area: unit.input, heated_area: unit.heated, usage_type: 'WOHNUNG' })),
   ...people.map(person => ({ kind: 'person', ...person })),
 ];
+// The result list names a row by its kind, its key and what the file said for it, never by the stored id.
+const KIND_LABELS = { property: 'Objekt', unit: 'Einheit', person: 'Person' };
+const byKey = new Map(records.map(record => [record.key, record]));
+const recordName = record => record.kind === 'property' ? record.name
+  : record.kind === 'unit' ? `Nummer ${record.number}` : `${record.first_name} ${record.last_name}`;
 const identities = records.map((record, index) => ({ line: index + 2, kind: record.kind, key: record.key }));
 const quote = value => /[;"\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 const csvText = rows => HEADERS.join(';') + '\r\n'
@@ -328,7 +333,7 @@ let browser;
   for (const row of result.rows) {
     const href = row.kind === 'property' ? `/objekte/${row.id}` : row.kind === 'unit'
       ? `/objekte/${ids.get('P1')}/einheiten/${row.id}` : `/personen/${row.id}`;
-    const link = imported.getByRole('link', { name: `${row.kind} ${row.key}: ${row.id}`, exact: true });
+    const link = imported.getByRole('link', { name: `${KIND_LABELS[row.kind]} ${row.key} · ${recordName(byKey.get(row.key))}`, exact: true });
     assert.equal(await link.getAttribute('href'), href);
   }
   assert.equal(await applyButton.count(), 0, 'Success cannot be submitted again');

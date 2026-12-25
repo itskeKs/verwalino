@@ -1,3 +1,6 @@
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { DataTable } from "../components/ui/table";
 /**
  * Person detail page -- shows contact info, bank data, and role profiles.
  * A person can be designated as owner, tenant, or vendor (Dienstleister).
@@ -27,6 +30,7 @@ import { DsgvoPanel } from "../components/DsgvoPanel";
 import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 export function PersonDetailPage() {
   const { personId } = useParams<{ personId: string }>();
@@ -74,6 +78,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       })
       .catch((err) => {
         if (version !== requestVersion.current) return;
+        setSuccess(null);
         if (err instanceof ApiError && [401, 403, 404].includes(err.status)) setPerson(null);
         if (err instanceof ApiError && err.status === 401) {
           setError("Nicht authentifiziert.");
@@ -146,9 +151,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     }
   }
 
-  if (loading && !person) return <p>Lade…</p>;
-  if (error && !person) return <p className="error-text">{error}</p>;
-  if (!person) return <p className="error-text">Person nicht gefunden.</p>;
+  if (loading && !person) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!person) return <ListState loading={false} error={error ?? "Person nicht gefunden."} retry={reload} empty={null} />;
 
   const hasOwner = ownerProfiles.length > 0;
   const hasTenant = tenantProfiles.length > 0;
@@ -156,46 +160,48 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
   const isAdmin = session?.role === "OWNER_ADMIN";
 
   return (
-    <div style={{ overflowAnchor: "none" }}>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+      <p>
         <ListBackLink to="/personen" className="link">&larr; Alle Personen</ListBackLink>
       </p>
-      <h1>{person.first_name} {person.last_name}</h1>
-      {isWrite && person.can_prepare && <MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} />}
+      <div className={headerRow}>
+        <h1>{person.first_name} {person.last_name}</h1>
+        {isWrite && person.can_prepare && <div className="actions"><MasterDataDelete entityId={person.id} title="Person löschen" entityName={`${person.first_name} ${person.last_name}`} remove={deletePerson} onDeleted={() => navigate("/personen", { replace: true })} /></div>}
+      </div>
 
-      {error && <p className="error-text">{error}</p>}
-      {actionError && <p className="error-text">{actionError}</p>}
-      {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {actionError && <Notice tone="error">{actionError}</Notice>}
+      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Kontaktdaten</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
-            <tr><td>Vorname</td><td>{person.first_name || "—"}</td></tr>
-            <tr><td>Nachname</td><td>{person.last_name}</td></tr>
-            {person.company_name && <tr><td>Firma</td><td>{person.company_name}</td></tr>}
-            <tr><td>E-Mail</td><td>{person.email ?? "—"}</td></tr>
-            <tr><td>Telefon</td><td>{person.phone ?? "—"}</td></tr>
-            <tr><td>Straße</td><td>{person.street || "—"}</td></tr>
-            <tr><td>PLZ / Stadt</td><td>{[person.zip_code, person.city].filter(Boolean).join(" ") || "—"}</td></tr>
+            <tr><th scope="row">Vorname</th><td>{person.first_name || "—"}</td></tr>
+            <tr><th scope="row">Nachname</th><td>{person.last_name}</td></tr>
+            {person.company_name && <tr><th scope="row">Firma</th><td>{person.company_name}</td></tr>}
+            <tr><th scope="row">E-Mail</th><td>{person.email ?? "—"}</td></tr>
+            <tr><th scope="row">Telefon</th><td>{person.phone ?? "—"}</td></tr>
+            <tr><th scope="row">Straße</th><td>{person.street || "—"}</td></tr>
+            <tr><th scope="row">PLZ / Stadt</th><td>{[person.zip_code, person.city].filter(Boolean).join(" ") || "—"}</td></tr>
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {(person.iban || person.bic || person.bank_name) && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Bankdaten</h2>
-          <table className="info-table">
+          <DataTable>
             <tbody>
-              <tr><td>IBAN</td><td>{person.iban ? formatIban(person.iban) : "—"}</td></tr>
-              <tr><td>BIC</td><td>{person.bic ?? "—"}</td></tr>
-              <tr><td>Bankname</td><td>{person.bank_name ?? "—"}</td></tr>
+              <tr><th scope="row">IBAN</th><td>{person.iban ? formatIban(person.iban) : "—"}</td></tr>
+              <tr><th scope="row">BIC</th><td>{person.bic ?? "—"}</td></tr>
+              <tr><th scope="row">Bankname</th><td>{person.bank_name ?? "—"}</td></tr>
             </tbody>
-          </table>
+          </DataTable>
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Rollen / Profile</h2>
         <div className="profile-badges">
           {hasOwner && <span className="badge badge--weg">Eigentümer</span>}
@@ -206,7 +212,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
           )}
         </div>
 
-        <div className="actions" style={{ marginTop: "1rem" }}>
+        <div className="actions empty:hidden">
           {person.can_prepare && !hasOwner && (
             <button className="btn btn--small" onClick={addOwnerProfile} disabled={actionLoading}>
               Als Eigentümer kennzeichnen
@@ -225,7 +231,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         </div>
 
         {isWrite && person.can_prepare && showVendorForm && (
-          <form onSubmit={handleVendorSubmit} style={{ marginTop: "1rem" }} className="form-grid">
+          <form onSubmit={handleVendorSubmit} className="form-grid">
             <label>
               Steuer-Nr.
               <input
@@ -242,7 +248,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
                 onChange={(e) => setVendorVatId(e.target.value)}
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={actionLoading}>
                 Dienstleister anlegen
               </button>
@@ -263,23 +269,23 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       )}
 
       {hasVendor && (
-        <div className="card">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Dienstleister-Details</h2>
           {vendors.map((v) => (
-            <section key={v.id}>
+            <section key={v.id} className="grid gap-4 [&>*]:!my-0">
             {v.is_active === false && <p>Beendet</p>}
-            {isWrite && person.can_prepare && <MasterDataEditor title="Dienstleister bearbeiten"
+            {isWrite && person.can_prepare && <div className="actions"><MasterDataEditor title="Dienstleister bearbeiten"
               initial={{ tax_id: v.tax_id, vat_id: v.vat_id, notes: v.notes }}
               fields={[{ key: "tax_id", label: "Steuer-Nr.", maxLength: 20, nullable: true }, { key: "vat_id", label: "USt-IdNr.", maxLength: 20, nullable: true }, { key: "notes", label: "Notizen", maxLength: 1000 }]}
               save={changes => { setSuccess(null); return updateVendor(v.id, changes); }} onSaved={() => { setSuccess("Dienstleister gespeichert."); reload(); }}
-              active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} />}
-            <table className="info-table">
+              active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} /></div>}
+            <DataTable>
               <tbody>
-                <tr><td>Steuer-Nr.</td><td>{v.tax_id ?? "—"}</td></tr>
-                <tr><td>USt-IdNr.</td><td>{v.vat_id ?? "—"}</td></tr>
-                {v.notes && <tr><td>Notizen</td><td>{v.notes}</td></tr>}
+                <tr><th scope="row">Steuer-Nr.</th><td>{v.tax_id ?? "—"}</td></tr>
+                <tr><th scope="row">USt-IdNr.</th><td>{v.vat_id ?? "—"}</td></tr>
+                {v.notes && <tr><th scope="row">Notizen</th><td>{v.notes}</td></tr>}
               </tbody>
-            </table>
+            </DataTable>
             </section>
           ))}
         </div>

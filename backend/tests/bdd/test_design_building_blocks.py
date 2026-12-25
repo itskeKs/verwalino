@@ -112,9 +112,13 @@ async def blocks(browser_world):
     await page.get_by_role("link", name=data["property"]["name"]).first.wait_for()
     if phone:
         # The billing period must not touch the buttons below it.
-        card = page.locator(".property-card").first
-        gap = await card.evaluate("card => card.querySelector('.property-card-actions').getBoundingClientRect().top - "
-                                  "card.querySelector('dl').getBoundingClientRect().bottom")
+        row = page.get_by_role("row").filter(has=page.get_by_role("link", name=data["property"]["name"])).first
+        gap = await row.evaluate("""row => {
+            const period = row.querySelector('td[data-header="Abrechnungszeitraum"]');
+            const value = document.createRange();
+            value.selectNodeContents(period);
+            return row.querySelector('button').getBoundingClientRect().top - value.getBoundingClientRect().bottom;
+        }""")
         assert gap >= 8, gap
     await browser_world.visit("/objekte/" + data["property"]["id"])
     await page.get_by_role("link", name="Wohnung 1").first.wait_for()

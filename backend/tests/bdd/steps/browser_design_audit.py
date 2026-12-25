@@ -131,10 +131,15 @@ AUDIT = r"""names => {
         const height = c.height + sum('paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
         const width = c.width + sum('paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
         if (r.height > Math.max(44,height)+.5) fail(e,'height',r.height);
-        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.property-card-actions')) continue;
+        if (mobile && e.parentElement.matches('.actions,.form-actions,.property-actions,.header-row')) continue;
         // A stacked row's unlabelled cell holds its actions, and each fills the row on purpose (ui/table.css).
         if (mobile && e.closest('.table-wrap td:not([data-header], [data-label]:not([data-label=""]))')) continue;
         if (r.width > Math.max(width,sum('minWidth'))+1) fail(e,'width',r.width);
+      }
+      // The actions of a header row, a group or its one button, fill the row below 900 px, as the cards do (index.css `.header-row`).
+      if (mobile) for (const e of all('.header-row > :is(.actions, .btn, button:not([class]))')) {
+        const row = e.parentElement, inner = rect(row).width - parseFloat(style(row).paddingLeft) - parseFloat(style(row).paddingRight);
+        if (rect(e).width < inner - 1) fail(e,'width',rect(e).width);
       }
     },
     fits() {
@@ -151,7 +156,7 @@ AUDIT = r"""names => {
     },
     groups() {
       for (const [parent, children] of groups) if (children.length >= 2 &&
-          !parent.matches('.actions,.form-actions,.property-actions,.property-card-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
+          !parent.matches('.actions,.form-actions,.property-actions,.dialog-footer,.bank-review-actions,.select-caption-row,.select-caption-column'))
         fail(parent,'buttons',children.length);
     },
     dialog() {
@@ -288,6 +293,144 @@ AUDIT = r"""names => {
           fail(e,'label '+e.innerText.slice(0,32),[label.left,label.right,left,right]);
       }
     },
+    rhythm() {
+      // Measure the rendered distance between neighbours (boxes, so margins count) in every layout container of
+      // the page: root, sections, cards, forms, header rows, dialogs. It must lie on the scale, agree within its
+      // axis, and a container that owns a gap (grid or flex) must not get a child margin on top of it.
+      // Exceptions, all named: table internals (their rows draw the separators); control internals (icon and label
+      // of a button or link, select and date composites, the top bar and navigation: the frame); bullet lists in
+      // block flow (text lines); free space that `justify-content: space-*` or `align-content: space-*` hands out;
+      // the one gap an auto margin sits on (the other gaps of its row stay measured); inline-level children (text
+      // flow); out-of-flow children (absolute, fixed); items that span several rows of a grid; the alignment
+      // slack of an item that is narrower than its grid track (max-width, justify-self: its track distance counts
+      // instead of its box); and the rendered legend of a fieldset (it sits outside the fieldset's grid; its
+      // margin is the caption-to-field gap that the captions check owns). A `display: contents` wrapper passes its
+      // children to the nearest box. A sticky child is measured where the flow puts it, a `visibility: hidden`
+      // placeholder takes its place like any other box.
+      // Not measured: margin before the first or after the last child of a wrapper, padding used as spacing, the
+      // inside of links and buttons, and the margin of a single child.
+      const scale = [6, 8, 16, 24];
+      const on = gap => scale.some(step => Math.abs(step - gap) < .5);
+      const sides = {top:['margin-top'], bottom:['margin-bottom'], left:['margin-left','margin-inline-start','margin-inline'], right:['margin-right','margin-inline-end','margin-inline']};
+      const flatten = rules => [...rules].flatMap(rule => rule.cssRules
+        ? (rule.media && !matchMedia(rule.media.mediaText).matches ? [] : flatten(rule.cssRules)) : [rule]);
+      const rules = [...document.styleSheets].flatMap(sheet => { try { return flatten(sheet.cssRules); } catch { return []; } })
+        .filter(rule => rule.selectorText && rule.style);
+      // Chromium reports the used length of `margin: auto`, so ask the declarations whether a side is auto.
+      const auto = (e, side) => sides[side].some(prop => e.style.getPropertyValue(prop) === 'auto' ||
+        rules.some(rule => rule.style.getPropertyValue(prop) === 'auto' && (() => { try { return e.matches(rule.selectorText); } catch { return false; } })()));
+      const own = 'table,thead,tbody,tfoot,tr,td,th,button,a,summary,select,textarea,input,.btn,.badge,.sr-only';
+      const frame = 'header.app-topbar,nav,svg,.ui-select,.ui-date';
+      // The children as the layout sees them: a `display: contents` child is replaced by its own children.
+      const laidOut = parent => [...parent.children].flatMap(e => style(e).display === 'contents' ? laidOut(e) : [e]);
+      // A box takes its place whatever its paint: `visibility: hidden` and `opacity: 0` placeholders count.
+      const occupies = e => e.checkVisibility() && !e.closest('.sr-only, [hidden], script, style, option');
+      // A sticky box is measured where the flow puts it, not where scrolling has pinned it.
+      const placed = e => {
+        if (style(e).position !== 'sticky') return rect(e);
+        const before = e.style.position;
+        e.style.position = 'static';
+        const box = rect(e);
+        e.style.position = before;
+        return box;
+      };
+      // The resolved tracks of a grid container as [start, end] pairs in viewport pixels, or null.
+      const tracks = parent => {
+        const s = style(parent);
+        if (!/grid/.test(s.display)) return null;
+        const axis = (list, gap, start) => {
+          const sizes = list.split(/\s+/).map(parseFloat);
+          if (!sizes.length || sizes.some(Number.isNaN)) return null;
+          return sizes.map(size => { const track = [start, start + size]; start += size + gap; return track; });
+        };
+        const box = rect(parent);
+        const columns = axis(s.gridTemplateColumns, parseFloat(s.columnGap) || 0, box.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft));
+        const rows = axis(s.gridTemplateRows, parseFloat(s.rowGap) || 0, box.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop));
+        return columns && rows ? {columns, rows} : null;
+      };
+      const overlapping = (list, low, high) => list.filter(([a, b]) => Math.min(b, high) - Math.max(a, low) > 1).length;
+      // An item that is placed over several row tracks (`grid-row: 1 / span 2`) is a neighbour of none of them, however
+      // short its own box is (`align-self: start`).
+      const spansRows = e => {
+        const s = style(e), start = parseInt(s.gridRowStart), end = parseInt(s.gridRowEnd);
+        const span = /span\s+(\d+)/.exec(s.gridRowEnd + ' ' + s.gridRowStart);
+        return (span && Number(span[1]) > 1) || (Number.isInteger(start) && Number.isInteger(end) && end - start > 1);
+      };
+      const trackAt = (list, point) => list.findIndex(([a, b]) => point >= a - .5 && point <= b + .5);
+      // The app shell is the frame's. A fragment without main or dialog is measured whole.
+      const roots = document.querySelector('main, dialog, [role=dialog]') ? 'main, dialog, [role=dialog]' : 'body';
+      for (const parent of all(roots.split(', ').flatMap(root => [root, root + ' *']).join(', '))) {
+        if (parent.matches(own) || parent.closest(frame)) continue;
+        const s = style(parent), flex = /flex/.test(s.display), grid = /grid/.test(s.display);
+        if (/^(inline|contents|none)$/.test(s.display) || (!flex && !grid && parent.matches('ul') && s.listStyleType !== 'none')) continue;
+        const owner = (flex || grid) && (parseFloat(s.rowGap) > 0 || parseFloat(s.columnGap) > 0);
+        const freeColumn = /^space-/.test(s.justifyContent) && !(flex && s.flexDirection.startsWith('column'));
+        const freeRow = /^space-/.test(flex && s.flexDirection.startsWith('column') ? s.justifyContent : s.alignContent);
+        const grids = tracks(parent);
+        const boxes = laidOut(parent).filter(e => occupies(e) && rect(e).height && rect(e).width &&
+          !e.matches('.ui-select-carrier,.ui-date-carrier,.sr-only,legend') &&
+          !['absolute','fixed'].includes(style(e).position) && !/^(inline|contents)/.test(style(e).display))
+          .map(e => { const box = placed(e); return {e, top:box.top, bottom:box.bottom, left:box.left, right:box.right,
+            caption:e.matches('label,legend') && !e.querySelector('input,textarea,.ui-select,.ui-date')}; })
+          .filter(box => !grids || (overlapping(grids.rows, box.top, box.bottom) < 2 && !spansRows(box.e)))
+          .sort((a,b) => a.top-b.top || a.left-b.left);
+        const rows = [];
+        for (const box of boxes) {
+          const last = rows.at(-1);
+          if (!last || box.top >= last.bottom - .5) rows.push({top:box.top, bottom:box.bottom, cells:[box]});
+          else {
+            last.cells.push(box);
+            last.bottom = Math.max(last.bottom,box.bottom);
+          }
+        }
+        const seen = new Set();
+        function report(e, property, value) {
+          if (seen.has(property)) return;
+          seen.add(property);
+          fail(e, property, value);
+        }
+        const gaps = new Map();
+        const name = e => e.localName + [...e.classList].slice(0,2).map(c => '.'+c).join('') + ' "' + (e.innerText || '').trim().slice(0,20).replace(/\s+/g,' ') + '"';
+        function measure(axis, gap, before, after) {
+          if (!on(gap) || (gaps.has(axis) && Math.abs(gaps.get(axis)-gap) >= .5))
+            report(parent, axis+' gap', gap + ' between ' + name(before.e) + ' and ' + name(after.e));
+          gaps.set(axis,gap);
+        }
+        // The distance between two neighbours of a row: their boxes, or their tracks when one of them is narrower
+        // than its track and the box edge would add alignment slack to the gap.
+        function between(before, after) {
+          const columns = grids?.columns;
+          if (columns) {
+            const from = trackAt(columns, (before.left + before.right) / 2), to = trackAt(columns, (after.left + after.right) / 2);
+            if (from >= 0 && to >= 0 && (before.right < columns[from][1] - .5 || after.left > columns[to][0] + .5))
+              return to === from + 1 ? columns[to][0] - columns[from][1] : null;
+          }
+          return after.left - before.right;
+        }
+        rows.forEach((row,i) => {
+          row.cells.sort((a,b) => a.left-b.left);
+          const previous = rows[i-1];
+          // The gap between two rows is free space when one side hands it out with an auto margin.
+          const handedOut = i && (freeRow || previous.cells.some(box => auto(box.e,'bottom')) || row.cells.some(box => auto(box.e,'top')));
+          // A separate caption and its field are one group, distinct from the gap to the next field.
+          if (i && !handedOut) measure(previous.cells.every(box => box.caption) ? 'caption' : 'row',row.top-previous.bottom,previous.cells.at(-1),row.cells[0]);
+          row.cells.forEach((box,j) => {
+            const before = row.cells[j-1];
+            const free = j && (freeColumn || auto(before.e,'right') || auto(box.e,'left'));
+            if (j && !free) {
+              const gap = between(before, box);
+              if (gap !== null) measure('column',gap,before,box);
+            }
+            if (!owner) return;
+            const margin = side => Math.abs(parseFloat(style(box.e)[sides[side][0].replace(/-(\w)/g, (_,c) => c.toUpperCase())])) > .5 && !auto(box.e, side);
+            const faces = j < row.cells.length-1 && !(freeColumn || auto(box.e,'right') || auto(row.cells[j+1].e,'left'));
+            if ((i && !handedOut && margin('top')) || (i < rows.length-1 && !(freeRow || auto(box.e,'bottom') || rows[i+1].cells.some(next => auto(next.e,'top'))) && margin('bottom')) ||
+                (j && !free && margin('left')) || (faces && margin('right')))
+              report(box.e, 'child margin adds to the gap', style(box.e).margin);
+          });
+        });
+      }
+    },
     touching() {
       const containers = 'form,fieldset,dialog,[role=dialog]';
       const fields = 'label,fieldset,.form-grid,.select-caption-stack,input,textarea,.ui-date,.ui-select';
@@ -418,7 +561,7 @@ async def foundation_screen(browser_world, screen):
     if screen == "list-error":
         await page.route("**/api/properties/page*", lambda route: route.fulfill(status=500, json={"detail": "Interner Serverfehler"}))
         await browser_world.visit("/objekte")
-        await page.locator(".error-text").first.wait_for()
+        await page.get_by_role("alert").filter(has_text="Interner Serverfehler").wait_for()
     elif screen in ("Passwort ändern", "Benutzer bearbeiten", "Aufgabe anlegen"):
         await page.get_by_role("button", name=screen, exact=True).first.click()
         dialog = page.get_by_role("dialog", name=screen, exact=True)
@@ -489,6 +632,7 @@ FAMILIES = {
     "p5": {
         "/versammlungen/:meetingId": "register_meeting", "/wirtschaftsplaene/:planId": "plan",
     },
+    "declaration": {"/teilungserklaerung/import/:importId/review": "declaration_import"},
     "settlement": {"/abrechnungen/:runId": "draft"},
     "weg": {"/weg-abrechnungen/:runId": "original"},
     "asset report": {"/vermoegensberichte/:runId": "recipient_report"},
@@ -501,7 +645,7 @@ FAMILIES = {
 EXEMPT = {
     # Legacy classification receipts have their own IDs, distinct from admission reviews.
     "/altquellen/:reviewId": "P1",
-    "/teilungserklaerung/import/:importId/review": "P1", "/klaerungsfaelle/:caseId": "P3",
+    "/klaerungsfaelle/:caseId": "P3",
     "/zuordnungen/:versionId": "P3", "/posteingang/belege/:documentRefId": "P3", "/mahnungen/:dunningId": "P2",
 }
 
@@ -567,8 +711,9 @@ OPENERS = {
     "/mandate": ["Neues Mandat"],
     "/mandate/:mandateId": ["Mandat bearbeiten"],
     "/objekte": ["CSV-Stammdaten importieren", "+ Neues Objekt", "Bearbeiten"],
-    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten"],
+    "/objekte/:propertyId": ["Zähler anlegen", "+ Neue Einheit", "Bearbeiten", "Archivieren"],
     "/objekte/:propertyId/einheiten/:unitId": [
+        "Archivieren",
         "Haushalt bearbeiten",
         "Zähler anlegen",
         "+ Eigentum",
@@ -584,7 +729,7 @@ OPENERS = {
     ],
     "/offene-posten": ["Mahnlauf öffnen"],
     "/personen": ["+ Neue Person", "Bearbeiten"],
-    "/personen/:personId": ["Als Dienstleister kennzeichnen"],
+    "/personen/:personId": ["Als Dienstleister kennzeichnen", "Archivieren"],
     "/teilungserklaerung/import/:importId/review": ["Übernahme vorbereiten"],
     "/users": ["Problem melden", "Benutzer bearbeiten", "Passwort zurücksetzen", "Zweiten Faktor zurücksetzen"],
     "/vermoegensberichte": ["+ Neuer Vermögensbericht"],
@@ -654,8 +799,9 @@ OTHER_CONTROLS = {
     "/mandatsquarantaene": ["Quarantäne neu laden"],
     "/mietkonto": ["Abrufen"],
     "/objekte": ["Teilungserklärung importieren", "Objekt öffnen"],
-    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen"],
+    "/objekte/:propertyId": ["Zu den Einheiten", "Aufgabe anlegen", "Dokumente & Wissen öffnen", "Nachtrag oder Teilungserklärung einlesen", "Objekt löschen", "Öffnen"],
     "/objekte/:propertyId/einheiten/:unitId": [
+        "Öffnen",
         "Aufgabe anlegen",
         "Einheit löschen",
         "Mietvertrag löschen",
@@ -664,6 +810,7 @@ OTHER_CONTROLS = {
     "/objekte/:propertyId/wissen": ["Verlauf anzeigen"],
     "/offene-posten": ["Zum Mietkonto", "Offene Posten laden"],
     "/personen/:personId": [
+        "Öffnen",
         "Person löschen",
         "Als Eigentümer kennzeichnen",
         "Löschung beantragen (Art. 17)",
@@ -676,7 +823,6 @@ OTHER_CONTROLS = {
     "/quellenfreigaben": ["Liste neu laden"],
     "/teilungserklaerung/import/:importId": ["Import starten"],
     "/teilungserklaerung/import/:importId/review": [
-        "Sichere Vorschläge akzeptieren (1)",
         "Akzeptieren",
         "Korrektur speichern",
         "Klärung anfordern",
@@ -758,6 +904,8 @@ async def opened_checks(page, pattern, checks):
             continue
         elif pattern == "/" and name.startswith(("Akte öffnen: ", "Erledigen: ")):
             continue
+        elif pattern == "/teilungserklaerung/import/:importId/review" and re.fullmatch(r"Sichere Vorschläge akzeptieren \(\d+\)", name):
+            continue  # Writes decisions for the selected proposals.
         elif pattern == "/teilungserklaerung/import/:importId/review" and re.match(r"Quelle auf Seite [0-9]+: ", name):
             continue  # Opens the original PDF in a frame.
         elif pattern == "/weg-abrechnungen/:runId" and re.match(r"Einheit [0-9]+ · ", name):
@@ -772,7 +920,10 @@ async def opened_checks(page, pattern, checks):
         assert not await button.evaluate("b => !!b.form && b.type === 'submit'")
         await button.click()
         await page.wait_for_load_state("networkidle")
-        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, checks))
+        opened = checks
+        if "rhythm" in checks and await page.locator(".dialog-content").count():
+            opened += " dialog footer"
+        failures.extend(f"{name} #{occurrence+1}: {item}" for item in await audit(page, opened))
         failures.extend(await disclosure_checks(page, checks, "details > summary:not(.app-navigation summary)"))
         if name == "CSV-Stammdaten importieren":
             csv = (
@@ -785,7 +936,7 @@ async def opened_checks(page, pattern, checks):
             )
             await page.get_by_role("button", name="Vorschau prüfen").click()
             await page.get_by_role("checkbox", name="Ich bestätige, dass die geprüften CSV-Zeilen").wait_for()
-            failures.extend(f"Importvorschau: {item}" for item in await audit(page, "overflow"))
+            failures.extend(f"Importvorschau: {item}" for item in await audit(page, checks if "rhythm" in checks else "overflow"))
         if name in {"Passwort ändern", "Kalender öffnen"}:
             await page.keyboard.press("Escape")
             await page.get_by_role("dialog").wait_for(state="hidden")
@@ -806,7 +957,17 @@ async def route_checks(browser_world, family, names):
         "/signup": ("meta", {"deployment_mode": "hosted"}),
         "/signup/confirm": ("meta", {"deployment_mode": "hosted"}),
     }
-    paths = dict(FAMILIES[family])
+    if family == "master data":
+        paths = {path: key for path, key in FAMILIES["work"].items()
+                 if path.startswith(("/mandate/", "/personen/", "/objekte/"))}
+        paths.update(dict.fromkeys(("/mandate", "/personen", "/objekte", "/kautionen", "/teilungserklaerung/import")))
+    elif family == "declaration draft":
+        draft = "/teilungserklaerung/import/:importId"
+        paths = {draft: FAMILIES["sources"][draft]}
+    elif family == "ownership":
+        paths = {}
+    else:
+        paths = dict(FAMILIES[family])
     if family == "p5":
         paths.update(dict.fromkeys((
             "/wirtschaftsplaene", "/sonderumlagen", "/weg-abrechnungen",
@@ -827,13 +988,14 @@ async def route_checks(browser_world, family, names):
         paths["/vermoegensberichte"] = None
         required["/vermoegensberichte"] = "td .btn"
     unit = None
-    if family == "weg":
+    if family in {"weg", "ownership"}:
         weg = data["weg"]
         unit = f"/objekte/{weg['property']}/einheiten/{weg['u1']}"
-        paths["/weg-abrechnungen"] = None
         paths[unit] = None
         required[unit] = 'td button:has-text("Eigentum beenden")'
-        paths["/weg-abrechnungen/:draft"] = "correction"
+        if family == "weg":
+            paths["/weg-abrechnungen"] = None
+            paths["/weg-abrechnungen/:draft"] = "correction"
     if family == "work":
         paths.update(FAMILIES["p5"])
         paths.update(dict.fromkeys(path for path in foundation_routes() if ":" not in path))
@@ -872,7 +1034,7 @@ async def route_checks(browser_world, family, names):
                 checks += " loaded"
             if pattern in required:
                 await expect(page.locator(required[pattern]).first).to_be_visible()
-            if family == "weg" and pattern == unit:
+            if pattern == unit:
                 await expect(page.get_by_role("button", name="Korrigieren", exact=True)).to_have_count(2)
             failures.extend(f"{pattern}: {item}" for item in await audit(page, checks))
             route = "/objekte/:propertyId/einheiten/:unitId" if pattern == unit else pattern

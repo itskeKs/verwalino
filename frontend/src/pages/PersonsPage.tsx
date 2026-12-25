@@ -1,3 +1,4 @@
+import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
 /**
  * Persons list page -- shows all Personen with inline creation/editing.
@@ -13,6 +14,7 @@ import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
+import { headerRow } from "../lib/utils";
 
 interface PersonFormData {
   first_name: string;
@@ -63,7 +65,14 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const [lastQuery, setLastQuery] = useState(page.query);
+  if (page.query !== lastQuery || (success && page.error)) {
+    setLastQuery(page.query);
+    setSuccess(null);
+  }
+
   function openCreate() {
+    setSuccess(null);
     if (!canWrite) return;
     setEditId(null);
     setForm(EMPTY_FORM);
@@ -71,6 +80,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   }
 
   function openEdit(p: Person) {
+    setSuccess(null);
     if (!canWrite || !p.can_prepare) return;
     setEditId(p.id);
     setForm({
@@ -132,9 +142,9 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
   }
 
   return (
-    <div className="paged-list" style={{ overflowAnchor: "none" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h1 style={{ margin: 0 }}>Personen</h1>
+    <div className="paged-list grid gap-6 [&>*]:!my-0 [&>.list-search]:!gap-2" style={{ overflowAnchor: "none" }}>
+      <div className={headerRow}>
+        <h1>Personen</h1>
         {canWrite && <button className="btn btn--primary" onClick={openCreate}>
           + Neue Person
         </button>}
@@ -147,10 +157,10 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
           retry: page.retry,
           empty: persons.length || error ? null : page.query ? "Keine Personen für diese Suche gefunden." : "Keine Personen vorhanden.",
         }} />
-      {error && <p className="error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {canWrite && showForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editId ? "Person bearbeiten" : "Neue Person anlegen"}</h2>
           <form onSubmit={handleSubmit} className="form-grid">
             <label>
@@ -219,8 +229,8 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
               />
             </label>
 
-            <div className="form-full-width" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.75rem", marginTop: "0.25rem" }}>
-              <strong style={{ fontSize: "14px", color: "var(--text-muted)" }}>Bankdaten (optional)</strong>
+            <div className="form-full-width border-t pt-4">
+              <strong className="text-sm text-muted-foreground">Bankdaten (optional)</strong>
             </div>
             <label>
               IBAN
@@ -247,7 +257,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
               />
             </label>
 
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>
                 {saving ? "Speichern…" : "Speichern"}
               </button>
@@ -259,9 +269,9 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
         </div>
       )}
 
-      {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
+      {success && !page.error && !error && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
       {persons.length > 0 && (
-        <div className="card paged-table">
+        <div className="card grid gap-4 [&>*]:!my-0 paged-table">
           <DataTable>
             <thead>
               <tr>

@@ -147,13 +147,13 @@ it("reserves icon space and leaves structural links to their components", () => 
 it("distinguishes pressed summaries and protects legacy badges and action gaps", () => {
   expect.soft(declarationsFor(":where(.app-navigation summary):active").get("background")).toBeTruthy();
   expect.soft(declarationsFor(".badge").get("font-size")).toBe("14px");
-  for (const selector of [".actions", ".knowledge-viewer-actions", ".declaration-decision-actions"]) {
+  for (const selector of [".actions", ".declaration-decision-actions"]) {
     expect.soft(declarationsFor(selector).get("gap"), selector).toBe("8px");
   }
 });
 
 
-const group = /(?<![\w-])(?:actions|form-actions|property-actions|property-card-actions|dialog-footer|bank-review-actions|select-caption-row|select-caption-column)(?![\w-])/;
+const group = /(?<![\w-])(?:actions|form-actions|property-actions|dialog-footer|bank-review-actions|select-caption-row|select-caption-column)(?![\w-])/;
 function attribute(node: ts.JsxOpeningLikeElement, name: string) {
   return node.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name)?.getText() ?? "";
 }

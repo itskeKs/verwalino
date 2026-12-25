@@ -8,11 +8,12 @@ from typing import Generic, TypeVar
 from fastapi import HTTPException, Query
 from itsdangerous import BadData, URLSafeTimedSerializer
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import collate, func, or_, select, tuple_
 
 from app.core.config import settings
 
 T = TypeVar("T")
+GERMAN_COLLATION = "de-DE-x-icu"
 
 
 class Page(BaseModel, Generic[T]):
@@ -34,9 +35,9 @@ def page_query(limit: int = Query(50, ge=1, le=200), q: str = Query("", max_leng
 
 async def page_rows(session, auth, model, sort_column, search_columns, query: PageQuery,
                     *, filters=(), context: str = "", joins=()):
-    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v1")
+    signer = URLSafeTimedSerializer(settings.session_secret, salt="hv-selector-page-v2")
     scope = [str(auth.organization_id), str(auth.user_id), model.__tablename__, query.q, context]
-    order = func.lower(func.coalesce(sort_column, ""))
+    order = collate(func.coalesce(sort_column, ""), GERMAN_COLLATION)
     statement = select(model, order.label("page_order")).where(
         model.organization_id == auth.organization_id, *filters)
     for target, condition in joins:

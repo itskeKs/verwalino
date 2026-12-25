@@ -116,6 +116,12 @@ it("opens a credentialed same-origin API URL, not fetched HTML, and escapes orig
   expect(screen.queryByLabelText("Dokumentdatei")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Archivieren" })).not.toBeInTheDocument();
 });
+it("shows a document size as the mandate page does", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [{ ...document, content_byte_size: 1572864 }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite={false} />);
+  expect(await screen.findByText(/1,5 MB/)).toBeVisible();
+  expect(screen.queryByText(/Bytes/)).not.toBeInTheDocument();
+});
 it("archives with a required reason, synchronous lock and blocked pending dismissal, preserving originals", async () => {
   vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document], next_offset: null });
   const pending = deferred<Attachment>(); vi.mocked(endpoints.archiveAttachment).mockReturnValue(pending.promise);
@@ -158,7 +164,7 @@ it("lists person documents across properties but requires a real human-readable 
 it("retries failed list/property requests and paginates without losing earlier documents", async () => {
   vi.mocked(endpoints.listAttachments).mockRejectedValueOnce(new ApiError(403, "denied")).mockResolvedValueOnce({ items: [document], next_offset: 50 }).mockResolvedValue({ items: [{ ...document, id: "next", title: "Weiterer Vertrag" }], next_offset: null });
   render(<AttachmentsPanel propertyId="property" canWrite={false} />); await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" })); await screen.findByText("Vertrag");
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" })); await screen.findByText("Vertrag");
   fireEvent.click(screen.getByRole("button", { name: "Weitere Dokumente laden" })); await screen.findByText("Weiterer Vertrag"); expect(screen.getByText("Vertrag")).toBeVisible();
   expect(endpoints.listAttachments).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
 });
@@ -233,4 +239,15 @@ it("clears old file errors and success when another file is selected", async () 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument(); expect(screen.getByLabelText("Dokumenttitel")).toHaveValue("Mein Vertrag");
   fireEvent.click(screen.getByRole("button", { name: "Dokument hochladen" })); await screen.findByText("Dokument hochgeladen.");
   await userEvent.upload(screen.getByLabelText("Dokumentdatei"), file); expect(screen.queryByText("Dokument hochgeladen.")).not.toBeInTheDocument();
+});
+
+it("lists two documents as separate entries on the 16 px scale, each with its own actions", async () => {
+  vi.mocked(endpoints.listAttachments).mockResolvedValue({ items: [document, { ...document, id: "doc/two", title: "Mietvertrag" }], next_offset: null });
+  render(<AttachmentsPanel propertyId="property" canWrite />);
+  const list = await screen.findByRole("list", { name: "Dokumentenliste" });
+  // The gap is part of the list: the actions of one entry never touch the title of the next.
+  expect(list).toHaveClass("grid", "gap-4");
+  const entries = within(list).getAllByRole("listitem");
+  expect(entries).toHaveLength(2);
+  for (const entry of entries) expect(within(entry).getByRole("button", { name: /Archivieren/ })).toBeVisible();
 });

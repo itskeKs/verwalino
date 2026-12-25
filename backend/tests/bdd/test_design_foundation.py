@@ -44,6 +44,28 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("textsize", '<style>p {font-size:12px}</style><p>Text</p>'),
     ("codes", '<span class="badge">MIET</span>'),
     ("decimals", '<p>5.00 €</p>'),
+    ("rhythm", '<form style="display:grid"><input><input></form>'),
+    ("rhythm", '<div class="actions" style="display:flex;gap:12px"><button>A</button><button>B</button></div>'),
+    ("rhythm", '<form style="display:grid;gap:8px"><input><input><input style="margin-top:8px"></form>'),
+    # A child margin that adds to the container's gap lands on the scale (16 + 8 = 24) and agrees, so only the margin gives it away.
+    ("rhythm", '<main style="display:grid;gap:16px"><p style="margin-top:8px">A</p><p style="margin-top:8px">B</p><p style="margin-top:8px">C</p></main>'),
+    ("rhythm", '<main style="display:flex;gap:8px"><button>A</button><button style="margin-left:8px">B</button></main>'),
+    # Page roots, sections and header rows are layout containers too, not only forms, cards and action groups.
+    ("rhythm", '<main><div style="display:grid;gap:24px"><p>Text</p><div class="actions" style="display:flex;gap:8px;margin-top:16px"><button>A</button></div></div></main>'),
+    ("rhythm", '<main><section style="display:grid;gap:16px"><h2 style="margin:0 0 12px">Titel</h2><p>Text</p></section></main>'),
+    ("rhythm", '<main><div style="display:grid;gap:24px"><h1 style="margin:0 0 20px">Titel</h1><p>Text</p></div></main>'),
+    ("rhythm", '<main><div style="display:flex;gap:40px"><h2>Titel</h2><button>Aktion</button></div></main>'),
+    ("rhythm", '<main><section><h2 style="margin:0 0 20px">Titel</h2><div style="height:20px">Text</div></section></main>'),
+    ("rhythm", '<main><section><div style="height:20px">A</div><div style="height:20px">B</div></section></main>'),
+    ("rhythm", '<div role="dialog" style="display:grid;gap:12px"><p>A</p><p>B</p></div>'),
+    # A `display: contents` wrapper hands its children to the nearest box, where their distances and margins count.
+    ("rhythm", '<main><div style="display:contents"><div style="height:20px">A</div><div style="height:20px">B</div></div></main>'),
+    ("rhythm", '<main style="display:grid;gap:16px"><p>A</p><div style="display:contents"><p>B</p><p style="margin-top:8px">C</p></div></main>'),
+    # An auto margin exempts the gap it sits on, not the other gaps of its row.
+    ("rhythm", '<main><div style="display:flex"><button>A</button><button style="margin-left:auto">B</button><button style="margin-left:12px">C</button></div></main>'),
+    # Only bullet lists in block flow are text lines; a list without bullets is a stack of rows.
+    ("rhythm", '<main><ul style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ul></main>'),
+    ("rhythm", '<main><ol style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ol></main>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
@@ -68,6 +90,44 @@ async def probe(page, name, markup):
         </div></main>
         <dialog open><footer><button class="btn--primary dialog-close">OK</button></footer></dialog>""")
     assert await page.evaluate(AUDIT, [name]) == {"failures": [], "debt": []}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("markup", [
+    '<main><label style="display:grid;gap:6px">Name<input></label></main>',
+    '<main style="display:grid;gap:8px"><p>A</p><p>B</p></main>',
+    '<main style="display:grid;gap:24px"><p>A</p><section style="display:grid;gap:16px"><h2>Titel</h2><p>B</p></section></main>',
+    '<main><div class="actions" style="display:flex;gap:8px"><button>A</button><button>B</button></div></main>',
+    # Free space handed out by justify-content or an auto margin is not a gap.
+    '<main><div style="display:flex;justify-content:space-between;gap:8px"><h2>Titel</h2><button>Aktion</button></div></main>',
+    '<main><div style="display:flex;gap:8px"><h2>Titel</h2><button style="margin-left:auto">Aktion</button></div></main>',
+    '<main><form style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><label style="display:grid;gap:6px">A<input></label><label style="display:grid;gap:6px">B<input></label><label style="display:grid;gap:6px">C<input></label></form></main>',
+    '<main><div style="display:flex;flex-wrap:wrap;gap:8px;width:200px"><button>One</button><button>Two</button><button>Three</button></div></main>',
+    # The rendered legend of a fieldset sits outside its grid: its margin is the caption-to-field gap.
+    '<main><fieldset style="display:grid;gap:16px;border:0;padding:0;margin:0"><legend style="margin-bottom:6px">Wahl</legend><input><input></fieldset></main>',
+    # A grid item that spans rows is a neighbour of none of them.
+    '<main><div style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><p>A</p><p style="grid-column:2;grid-row:1 / span 2;height:140px">Tall</p><p>B</p></div></main>',
+    '<main><div style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><p>A</p><p style="grid-column:2;grid-row:1 / span 2;align-self:start">Short</p><p style="height:60px">B</p></div></main>',
+    # A field that is narrower than its track (max-width, justify-self) leaves alignment slack, not a gap.
+    '<main><form style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><label style="display:grid;gap:6px;max-width:200px">A<input></label><label style="display:grid;gap:6px">B<input></label></form></main>',
+    '<main><form style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><label style="display:grid;gap:6px;justify-self:start">A<input style="width:120px"></label><label style="display:grid;gap:6px">B<input></label></form></main>',
+    # An auto margin that pushes an item to the end of a column hands out free space.
+    '<main><div style="display:flex;flex-direction:column;gap:8px;height:300px"><p>A</p><button style="margin-top:auto">B</button></div></main>',
+    # A sticky bar keeps its place in the flow however far the page is scrolled.
+    '<main><div style="display:grid;gap:16px"><p style="height:2000px">A</p><div style="position:sticky;bottom:0;height:44px">Bar</div></div></main><script>scrollTo(0, 600)</script>',
+    # A placeholder with `visibility: hidden` still takes its place; `display: contents` wrappers pass their children on.
+    '<main><div style="display:grid;gap:16px"><p>A</p><p style="visibility:hidden">Platzhalter</p><p>B</p></div></main>',
+    '<main style="display:grid;gap:16px"><p>A</p><div style="display:contents"><p>B</p><p>C</p></div></main>',
+    # Named exceptions: table internals, bullet lists in block flow and inline text flow.
+    '<main><table><tr><td>A</td></tr><tr><td>B</td></tr></table><ul><li>A</li><li>B</li></ul><p><strong>A</strong> <em>B</em></p></main>',
+])
+def test_rhythm_accepts_the_scale(browser_world, markup):
+    browser_world.run(accepts_rhythm(browser_world.page, markup))
+
+
+async def accepts_rhythm(page, markup):
+    await page.set_content("<!doctype html><style>body {margin:0} button, input {height:44px} p, h1, h2 {margin:0}</style>" + markup)
+    assert (await page.evaluate(AUDIT, ["rhythm"]))["failures"] == []
 
 
 @pytest.mark.browser

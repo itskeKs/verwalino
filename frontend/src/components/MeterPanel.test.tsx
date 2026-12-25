@@ -60,6 +60,19 @@ it("creates only within the fixed unit using full known payload fields", async (
   }
   fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
   await waitFor(() => expect(endpoints.createMeter).toHaveBeenCalledWith({ property_id: "property", unit_id: "unit", meter_number: "NEW", meter_type: "KALTWASSER", location: "Bad" }));
+  expect(await screen.findByText("Zähler angelegt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  expect(screen.queryByText("Zähler angelegt.")).not.toBeInTheDocument();
+});
+it("puts the card header, the button of the card in it, and the confirmation of a reading into the card", async () => {
+  show(); await readingForm();
+  const card = screen.getByRole("region", { name: "Zähler" });
+  expect(card).toHaveClass("card");
+  expect(within(card.querySelector(".header-row")!).getByRole("button", { name: "Zähler anlegen" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zählerstand *", { exact: true }), { target: { value: "250,1250" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stand speichern" }));
+  expect(await within(card).findByText("Stand gespeichert.")).toBeVisible();
+  expect(within(card).getByRole("table", { name: "Zählerliste" }).closest(".table-wrap")).toHaveAttribute("data-static-rows");
 });
 it("posts a German reading as an exact decimal string", async () => {
   show(); await readingForm();
@@ -121,7 +134,7 @@ it.each(["decreasing", "duplicate-start"])("does not invent consumption for %s r
 it("makes list errors visible and retries the same context", async () => {
   vi.mocked(endpoints.listMeters).mockRejectedValueOnce(new ApiError(403, "Kein Zugriff"));
   show(); expect(await screen.findByRole("alert")).toHaveTextContent("Kein Zugriff");
-  fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   expect(await screen.findByText("W-1")).toBeVisible();
   expect(endpoints.listMeters).toHaveBeenLastCalledWith("property", undefined);
 });
@@ -161,6 +174,41 @@ it("ignores the previous meter's late history", async () => {
   await act(async () => finish(readings));
   expect(screen.getByRole("status", { name: "Verbrauch" })).toHaveTextContent("Verbrauch: 1,0000");
   expect(screen.queryByText(/150,1250/)).not.toBeInTheDocument();
+});
+it("shows a stored meter type code in German and keeps any other text as it was typed", async () => {
+  vi.mocked(endpoints.listMeters).mockResolvedValue([{ ...meter }, { ...meter, id: "other", meter_number: "W-2", meter_type: "Zwischenzähler" }]);
+  show();
+  const table = within(await screen.findByRole("table", { name: "Zählerliste" }));
+  expect(table.getByRole("row", { name: /W-1/ })).toHaveTextContent("Kaltwasser");
+  expect(table.queryByText("KALTWASSER")).toBeNull();
+  expect(table.getByRole("row", { name: /W-2/ })).toHaveTextContent("Zwischenzähler");
+});
+it("opens the new meter without a prefilled type and offers a German example", async () => {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  const type = screen.getByLabelText("Zählertyp *", { exact: true });
+  expect(type).toHaveValue("");
+  expect(type).toHaveAttribute("placeholder", "z. B. Kaltwasser");
+});
+it("sends the stored type text of an edited meter until the type itself is edited", async () => {
+  show(); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler bearbeiten" }));
+  const type = screen.getByLabelText("Zählertyp *", { exact: true });
+  expect(type).toHaveValue("Kaltwasser");
+  fireEvent.change(type, { target: { value: "Warmwasser" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
+  await waitFor(() => expect(endpoints.updateMeter).toHaveBeenCalledWith("meter", { meter_number: "W-1", meter_type: "Warmwasser", location: "Keller" }));
+});
+it("closes a save confirmation with its button", async () => {
+  show(true, "unit"); await screen.findByText("W-1");
+  fireEvent.click(screen.getByRole("button", { name: "Zähler anlegen" }));
+  for (const [label, value] of [["Zählernummer *", "NEW"], ["Zählertyp *", "Kaltwasser"]]) {
+    fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Zähler speichern" }));
+  expect(await screen.findByText("Zähler angelegt.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+  expect(screen.queryByText("Zähler angelegt.")).not.toBeInTheDocument();
 });
 it("patches descriptors without reparenting or changing loaded readings", async () => {
   show(); await history();

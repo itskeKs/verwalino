@@ -196,12 +196,12 @@ it.each(['OWNER_ADMIN', 'CLERK'])("guides %s from empty tenant and owner lists t
   ] as never);
   show(role);
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
-  const tenantHint = screen.getByText(/Noch keine Person als Mieter gekennzeichnet/);
+  const tenantHint = screen.getByText(/Keine Person als Mieter gekennzeichnet/);
   expect(tenantHint).toHaveTextContent('Rollen / Profile → „Als Mieter kennzeichnen“');
   expect(within(tenantHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getAllByRole('option', { hidden: true })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  const ownerHint = screen.getByText(/Noch keine Person als Eigentümer gekennzeichnet/);
+  const ownerHint = screen.getByText(/Keine Person als Eigentümer gekennzeichnet/);
   expect(ownerHint).toHaveTextContent('Rollen / Profile → „Als Eigentümer kennzeichnen“');
   expect(within(ownerHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
 });
@@ -213,7 +213,7 @@ it('omits each hint when its profile list is populated', async () => {
   show();
   fireEvent.click(await screen.findByRole('button', { name: '+ Mietvertrag' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Mieter *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
   expect(within(nativeSelect(screen.getByRole('combobox', { name: 'Eigentümer *' }))).getByRole('option', { hidden: true, name: 'Anna Beispiel' })).toBeInTheDocument();
 });
@@ -223,7 +223,7 @@ it.each(['READ_ONLY', 'UNKNOWN'])("keeps profile guidance inside write forms for
   await screen.findByRole('region', { name: 'Zähler' });
   expect(screen.queryByRole('button', { name: '+ Mietvertrag' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '+ Eigentum' })).not.toBeInTheDocument();
-  expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Keine Person als/)).not.toBeInTheDocument();
 });
 
 it("creates a lease contract only after confirming its legal caveat", async () => {
@@ -485,11 +485,12 @@ it("couples the selected contract and its history exactly", async () => {
 it("shows history loading/error, disables changes and retries GET", async () => {
   let finish!: (response: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })); show();
-  expect(await screen.findByText("Lade Mietänderungen…")).toBeVisible();
-  expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
+  // The page's own loading line goes first; wait for the lease table, whose history is still loading.
+  expect(await screen.findByRole("button", { name: /^Miete ändern ab/ })).toBeDisabled();
+  expect(screen.getByText("Wird geladen …")).toBeVisible();
   finish(new Response(JSON.stringify({ detail: "Verlauf nicht erreichbar" }), { status: 500 }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Verlauf nicht erreichbar");
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /^Miete ändern ab/ })).toBeEnabled());
 });
 
@@ -806,7 +807,7 @@ it("T43 disables staffel when history failed to load and enables it after retry"
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Historie nicht verfügbar" }), { status: 500 }));
   show(); await screen.findByRole("alert");
   expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeEnabled());
 });
 
@@ -833,7 +834,7 @@ it("T43 switches back to EUR without sending the hidden percentage and accepts u
 it("T43 disables staffel until history has loaded and cancels without a mutation", async () => {
   let finish!: (response: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Lade Mietänderungen…");
+  show(); await screen.findByText("Wird geladen …");
   expect(screen.getByRole("button", { name: "Staffelmiete anlegen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openStaffel(); fillStaffel(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
@@ -947,7 +948,7 @@ it("T44 locks preview and adoption against duplicate submits and closing", async
 it("T44 disables index action until history loads, supports cancellation and resets reopening", async () => {
   let finish!: (response: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  show(); await screen.findByText("Lade Mietänderungen…"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
+  show(); await screen.findByText("Wird geladen …"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
   await act(async () => finish(new Response(JSON.stringify([]), { status: 200 })));
   await openIndex(); fillIndex(); await previewIndex(); fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   expect(history).toEqual([]); await openIndex(); expect(screen.getByLabelText("VPI alt")).toHaveValue("");
@@ -957,7 +958,7 @@ it("T44 disables index action until history loads, supports cancellation and res
 it("T44 disables index action on history load errors until retry", async () => {
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Historie nicht verfügbar" }), { status: 500 }));
   show(); await screen.findByRole("alert"); expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Mietänderungen erneut laden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Indexmiete berechnen" })).toBeEnabled());
 });
 
@@ -1273,7 +1274,7 @@ it("opens the form without an owner when the address names none, or one that is 
 
 it("explains the missing owner profile in the form that the address opens", async () => {
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
-  expect(await screen.findByText(/Noch keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
+  expect(await screen.findByText(/Keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
 });
 
 it("opens nothing for another request, for a reader, or after the form was closed", async () => {

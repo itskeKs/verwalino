@@ -1,5 +1,7 @@
+import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
 import { managementLabel, usageLabel, usageLabels } from "../lib/domainLabels";
-import { formatDecimal } from "../lib/format";
+import { areaDecimal, formatDecimal } from "../lib/format";
 import { DataTable } from "../components/ui/table";
 import { Select } from "../components/ui/select";
 /**
@@ -23,6 +25,7 @@ import { WegDunningFees } from "../components/WegDunningFees";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
+import { headerRow } from "../lib/utils";
 
 const USAGE_TYPES = Object.entries(usageLabels).map(([value, label]) => ({ value, label }));
 
@@ -157,8 +160,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     setUnitForm({
       number: u.number,
       location: u.location,
-      area: u.area ?? "",
-      heated_area: u.heated_area ?? "",
+      area: u.area ? formatDecimal(u.area).replaceAll(".", "") : "",
+      heated_area: u.heated_area ? formatDecimal(u.heated_area).replaceAll(".", "") : "",
       usage_type: u.usage_type,
       mea: meaPrefill(u.mea),
       building_part: u.building_part ?? "",
@@ -182,8 +185,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           location: unitForm.location,
           usage_type: unitForm.usage_type,
         };
-        if (unitForm.area && unitForm.area !== editingUnit.area) body.area = unitForm.area;
-        if (unitForm.heated_area && unitForm.heated_area !== editingUnit.heated_area) body.heated_area = unitForm.heated_area;
+        if (unitForm.area && areaDecimal(unitForm.area) !== editingUnit.area) body.area = areaDecimal(unitForm.area);
+        if (unitForm.heated_area && areaDecimal(unitForm.heated_area) !== editingUnit.heated_area) body.heated_area = areaDecimal(unitForm.heated_area);
         if (unitForm.mea) body.mea = unitForm.mea;
         body.building_part = unitForm.building_part;
         await updateUnit(editingUnit.id, body);
@@ -194,8 +197,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           location: unitForm.location,
           usage_type: unitForm.usage_type,
         };
-        if (unitForm.area) body.area = unitForm.area;
-        if (unitForm.heated_area) body.heated_area = unitForm.heated_area;
+        if (unitForm.area) body.area = areaDecimal(unitForm.area);
+        if (unitForm.heated_area) body.heated_area = areaDecimal(unitForm.heated_area);
         if (unitForm.mea) body.mea = unitForm.mea;
         if (unitForm.building_part) body.building_part = unitForm.building_part;
         await createUnit(body);
@@ -214,7 +217,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         err.code === "invalid_unit_area" || err.code === "invalid_unit_heated_area"
       )) {
         setUnitAreaError({ field: err.code === "invalid_unit_area" ? "area" : "heated_area", message: err.message });
-      } else if (err instanceof ApiError && err.status === 422 && err.code === "unit_mea_thousands_dot") {
+      } else if (err instanceof ApiError && err.status === 422 && (err.code === "unit_mea_thousands_dot" || err.code === "MEA_MUST_BE_INTEGER")) {
         setUnitMeaError(err.message);
       } else if (err instanceof ApiError) {
         setError(err.message);
@@ -233,41 +236,42 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     unitsHeading.current?.focus({ preventScroll: true });
   };
 
-  if (loading && !property) return <p>Lade…</p>;
-  if (error && !property) return <p className="error-text">{error}</p>;
-  if (!property) return <p className="error-text">Objekt nicht gefunden.</p>;
+  if (loading && !property) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!property) return <ListState loading={false} error={error ?? "Objekt nicht gefunden."} retry={reload} empty={null} />;
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
   const documentCount = knowledge?.documents.length ?? 0;
   const ruleCount = Object.values(knowledge?.rules_by_topic ?? {}).flat().length;
 
   return (
-    <div style={{ overflowAnchor: "none" }}>
-      <p style={{ marginBottom: "0.5rem" }}>
+    <div className="grid gap-6 [&>*]:!my-0" style={{ overflowAnchor: "none" }}>
+      <p>
         <ListBackLink to="/objekte" className="link">&larr; Alle Objekte</ListBackLink>
       </p>
-      <h1>{property.name}</h1>
-      <div className="actions mb-2">
-        <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
-        {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
-        {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      <div className={headerRow}>
+        <h1>{property.name}</h1>
+        <div className="actions">
+          <a className="btn" href="#einheiten" onClick={jumpToUnits}>Zu den Einheiten</a>
+          {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
+          {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+        </div>
       </div>
 
-      {error && <p className="error-text">{error}</p>}
-      {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Objektdaten</h2>
-        <table className="info-table">
+        <DataTable>
           <tbody>
-            <tr><td>Verwaltungsart</td><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></td></tr>
-            <tr><td>Straße</td><td>{property.street || "—"}</td></tr>
-            <tr><td>PLZ / Stadt</td><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
-            <tr><td>Baujahr</td><td>{property.construction_year ?? "—"}</td></tr>
-            <tr><td>Gesamtfläche (m²)</td><td>{formatDecimal(property.total_area)}</td></tr>
-            <tr><td>Beginn des Abrechnungszeitraums</td><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
+            <tr><th scope="row">Verwaltungsart</th><td><span className={`badge badge--${property.management_type.toLowerCase()}`}>{managementLabel(property.management_type)}</span></td></tr>
+            <tr><th scope="row">Straße</th><td>{property.street || "—"}</td></tr>
+            <tr><th scope="row">PLZ / Stadt</th><td>{[property.zip_code, property.city].filter(Boolean).join(" ") || "—"}</td></tr>
+            <tr><th scope="row">Baujahr</th><td>{property.construction_year ?? "—"}</td></tr>
+            <tr><th scope="row">Gesamtfläche (m²)</th><td>{formatDecimal(property.total_area)}</td></tr>
+            <tr><th scope="row">Beginn des Abrechnungszeitraums</th><td>{settlementPeriodPattern(property.fiscal_year_start_month)}</td></tr>
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {(property.management_type === "WEG" || property.management_type === "MISCH") && (
@@ -275,13 +279,13 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       )}
 
       {isWrite && showMea && property.mea_scale_status === "LEGACY_UNCONFIRMED" && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>MEA-Skala bestätigen</h2>
           <p>
             Bisheriger Status: <span className="badge badge--warning">Skala noch nicht bestätigt</span>.
             Bitte geben Sie den Nenner der MEA-Skala ein (z. B. 1000 für 1000 Gesamteinheiten).
           </p>
-          <form onSubmit={handleConfirmMeaScale} className="form-grid" style={{ gap: "0.5rem" }}>
+          <form onSubmit={handleConfirmMeaScale} className="form-grid">
             <label>
               Nenner *
               <input
@@ -304,7 +308,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         </div>
       )}
 
-      <section className="card" aria-labelledby="property-knowledge-heading" style={{ marginBottom: "1.5rem" }}>
+      <section className="card grid gap-4 [&>*]:!my-0" aria-labelledby="property-knowledge-heading">
         <h2 id="property-knowledge-heading">Dokumente &amp; Wissen</h2>
         <p>{documentCount} {documentCount === 1 ? "Quelldokument" : "Quelldokumente"} · {ruleCount} {ruleCount === 1 ? "Regel" : "Regeln"}</p>
         <p className="muted">Die Quelldokumente finden Sie unter „Dokumente &amp; Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.</p>
@@ -317,8 +321,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
 
       <MeterPanel key={property.id} propertyId={property.id} canWrite={isWrite} />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h2 id="einheiten" ref={unitsHeading} tabIndex={-1} style={{ margin: 0 }}>Einheiten</h2>
+      <div className={headerRow}>
+        <h2 id="einheiten" ref={unitsHeading} tabIndex={-1}>Einheiten</h2>
         {isWrite && <div className="actions">
           <Link className="btn max-w-full" to={`/objekte/${propertyId}/teilungserklaerung/import`}>
             Nachtrag oder Teilungserklärung einlesen
@@ -330,7 +334,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </div>
 
       {isWrite && showUnitForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>{editingUnit ? "Einheit bearbeiten" : "Neue Einheit anlegen"}</h2>
           <form onSubmit={handleUnitSubmit} className="select-caption-grid form-grid">
             <div>
@@ -348,7 +352,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   }}
                 />
               </label>
-              {unitNumberError && <p id="unit-number-error" role="alert" className="error-text mt-1">{unitNumberError}</p>}
+              {unitNumberError && <p id="unit-number-error" role="alert" className="error-text">{unitNumberError}</p>}
             </div>
             <label>
               Lage
@@ -388,7 +392,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                       }}
                     />
                   </label>
-                  {message && <p id={errorId} role="alert" className="error-text mt-1">{message}</p>}
+                  {message && <p id={errorId} role="alert" className="error-text">{message}</p>}
                 </div>
               );
             })}
@@ -407,7 +411,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   }}
                 />
               </label>
-              {unitMeaError && <p id="unit-mea-error" role="alert" className="error-text mt-1">{unitMeaError}</p>}
+              {unitMeaError && <p id="unit-mea-error" role="alert" className="error-text">{unitMeaError}</p>}
             </div>}
             <label>
               Gebäudeteil
@@ -417,7 +421,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 onChange={(e) => setUnitForm({ ...unitForm, building_part: e.target.value })}
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary" disabled={saving}>
                 {saving ? "Speichern…" : "Speichern"}
               </button>
@@ -430,9 +434,9 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       )}
 
       {units.length === 0 ? (
-        <p className="empty-hint">Keine Einheiten vorhanden.</p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} retry={reload} empty="Keine Einheiten vorhanden." /></div>
       ) : (
-        <div className="card">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <DataTable wide>
             <thead>
               <tr>
@@ -440,7 +444,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 <th>Lage</th>
                 <th>Typ</th>
                 <th className="numeric">Fläche</th>
-                <th className="numeric">Beh. Fl.</th>
+                <th className="numeric">Beheizte Fläche</th>
                 <th>Gebäudeteil</th>
                 <th className="numeric">MEA</th>
                 <th></th>
