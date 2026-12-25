@@ -24,8 +24,9 @@ COLLECTED_TITLE = "Nightly scenarios: failing scenarios"
 COLLECTED_TOKEN = "collected"
 # GitHub rejects issue bodies and comments over 65,536 characters; stay below with room for the header.
 BODY_LIMIT = 60_000
-# A listed failure: its fingerprint token, a description, the modes it fails in and its first-seen date.
-LISTED = re.compile(r"- `([0-9a-f]+)` (.+); modes: ([^;]+); first seen (\d{4}-\d{2}-\d{2})")
+# A listed failure: its fingerprint token, a description, the modes it fails in, its first-seen date and the
+# identity `<feature>:<scenario>` of its scenario, which is what a run's evidence is matched against.
+LISTED = re.compile(r"- `([0-9a-f]+)` (.+); modes: ([^;]+); first seen (\d{4}-\d{2}-\d{2}); `([0-9a-f]{4}:[0-9a-f]{8})`")
 # The description of a line that lost it to fit the body; the line still carries token, modes and date.
 SHORTENED = "…"
 # The one fixed hint for reproducing any listed failure.
@@ -219,27 +220,68 @@ def describe(failure):
     return f"{short(failure['row']['scenario'], 150)} — {short(failure['step'], 100)} ({short(failure['kind'], 100)})"
 
 
+def scenario_identity(row):
+    """`<feature>:<scenario>`: short hashes, so that a line stays parseable and short when it loses its description."""
+    return f"{digest(row['feature'])[:4]}:{digest(row['feature'] + '::' + row['scenario'])[:8]}"
+
+
 def listed_failures(body):
-    """The failures a collected body lists: token -> (description, modes, first-seen date)."""
+    """The failures a collected body lists: token -> (description, modes, first-seen date, scenario identity)."""
     listed = {}
     for line in body.splitlines():
         if match := LISTED.fullmatch(line):
-            token, text, modes, first_seen = match.groups()
-            listed[token] = (text, set(modes.split(", ")), first_seen)
+            token, text, modes, first_seen, identity = match.groups()
+            listed[token] = (text, set(modes.split(", ")), first_seen, identity)
     return listed
 
 
-def update_listed(previous, failures, mode, date):
-    """Failures of other modes stay; this mode's are rebuilt from the run. A failure keeps its first-seen date."""
-    listed = {token: (text, modes - {mode}, first_seen) for token, (text, modes, first_seen) in previous.items()}
+def ran(row):
+    """Whether the row is evidence: it failed, or it passed with every step run.
+
+    A row that neither passed nor failed was collected and not run: a mode or target skip, or a run that stopped
+    early. The report cannot tell these apart, so a skipped row is never evidence. A scenario that a stop cut off
+    is still marked passed, but its steps that were not reached are skipped.
+    """
+    return row["outcome"] == "failed" or (
+        row["outcome"] == "passed" and all(step["outcome"] != "skipped" for step in row.get("steps", [])))
+
+
+def evidence(rows):
+    """What a run shows: which scenarios ran whole, which features have a row it did not run, whether any row ran."""
+    whole, skipped_features = {}, set()
+    for row in rows:
+        identity = scenario_identity(row)
+        whole[identity] = whole.get(identity, True) and ran(row)
+        if not ran(row):
+            skipped_features.add(identity.split(":")[0])
+    return whole, skipped_features, any(ran(row) for row in rows)
+
+
+def update_listed(previous, failures, rows, mode, date):
+    """Failures of other modes stay. This mode leaves a line only on evidence of this run; a failure keeps its date.
+
+    - The scenario of the line ran whole (no row skipped) and the line's fingerprint is not among its failures now:
+      it passed or failed differently, so the mode leaves the line.
+    - The scenario has a skipped row: the line stays; the skipped row may be the one that failed.
+    - The scenario is not in the report: it was removed or renamed only if some row ran and no row of its feature
+      was skipped; otherwise the line stays. A line that stays too long is harmless, one that leaves wrongly is not.
+    """
+    whole, skipped_features, any_ran = evidence(rows)
+    listed = {}
+    for token, (text, modes, first_seen, identity) in previous.items():
+        if identity in whole:
+            over = whole[identity]
+        else:
+            over = any_ran and identity.split(":")[0] not in skipped_features
+        listed[token] = (text, modes - {mode} if over and token not in failures else modes, first_seen, identity)
     for token, failure in failures.items():
-        _, modes, first_seen = listed.get(token, ("", set(), date))
-        listed[token] = (describe(failure), modes | {mode}, first_seen)
+        _, modes, first_seen, _ = listed.get(token, ("", set(), date, ""))
+        listed[token] = (describe(failure), modes | {mode}, first_seen, scenario_identity(failure["row"]))
     return {token: entry for token, entry in listed.items() if entry[1]}
 
 
-def listed_line(token, text, modes, first_seen):
-    return f"- `{token}` {text}; modes: {', '.join(sorted(modes))}; first seen {first_seen}"
+def listed_line(token, text, modes, first_seen, identity):
+    return f"- `{token}` {text}; modes: {', '.join(sorted(modes))}; first seen {first_seen}; `{identity}`"
 
 
 def listed_lines(listed):
@@ -250,16 +292,16 @@ def listed_lines(listed):
     short lines do not fit. Returns the lines and whether any is shortened.
     """
     entries = sorted(listed.items(), key=lambda item: item[1][0])
-    budget = BODY_LIMIT - sum(len(listed_line(token, SHORTENED, modes, first_seen)) + 1
-                              for token, (_, modes, first_seen) in entries)
+    budget = BODY_LIMIT - sum(len(listed_line(token, SHORTENED, modes, first_seen, identity)) + 1
+                              for token, (_, modes, first_seen, identity) in entries)
     lines, full, shortened = [], True, False
-    for token, (text, modes, first_seen) in entries:
+    for token, (text, modes, first_seen, identity) in entries:
         extra = len(text) - len(SHORTENED)
         full = full and extra <= budget
         if full:
             budget -= extra
         shortened = shortened or not full or text == SHORTENED
-        lines.append(listed_line(token, text if full else SHORTENED, modes, first_seen))
+        lines.append(listed_line(token, text if full else SHORTENED, modes, first_seen, identity))
     return lines, shortened
 
 
@@ -269,7 +311,7 @@ def collected_body(listed, run_url, date, mode):
             if shortened else "")
     return (f"{marker(COLLECTED_TOKEN)}\n"
             f"Failing nightly scenarios, rewritten by every run. Last run: {run_url} ({date}, mode {mode}).\n"
-            "The issue closes when a run has no failures; a later failure opens a new one. "
+            "The issue closes when no mode lists a failure any more; a later failure opens a new one. "
             f"A failure that is new in a run has its full error text in that run's comment.{note}\n"
             f"{REPRODUCE}\n\n"
             + fit(lines, BODY_LIMIT, "… {} further failing scenarios not listed; see the run artifact") + "\n")
@@ -284,18 +326,15 @@ def new_failures_comment(new, run_url, date, mode):
             + fit(sections, BODY_LIMIT, "… {} further new failures not shown; see the run artifact"))
 
 
-def plan_collected(failures, client, *, ran, run, run_url, date):
-    # A run in which no scenario passed or failed (a collection error skips them all) says nothing about the list.
-    if not ran:
-        return []
+def plan_collected(failures, rows, client, *, run, run_url, date):
     issue = open_issue(client, COLLECTED_TOKEN)
     if issue is None and not failures:
         return []
     previous = listed_failures(issue["body"]) if issue else {}
-    listed = update_listed(previous, failures, run["mode"], date)
+    listed = update_listed(previous, failures, rows, run["mode"], date)
     if not listed:
         return [{"action": "close", "number": issue["number"],
-                 "comment": f"No scenario failed in run {run_url} ({date}, mode {run['mode']})."}]
+                 "comment": f"No mode lists a failure any more after run {run_url} ({date}, mode {run['mode']})."}]
     new = {token: failure for token, failure in failures.items() if token not in previous}
     action = {"body": collected_body(listed, run_url, date, run["mode"]),
               "comment": new_failures_comment(new, run_url, date, run["mode"]) if new else None}
@@ -328,8 +367,7 @@ def file_failures(report, client, *, run_url, root=ROOT, dry_run=False, output=N
     rows = [row for row in report["scenarios"] if row["feature"] != "canary"]
     if rows:
         scenarios = {token: failure for token, failure in failures.items() if failure["row"]["feature"] != "canary"}
-        ran = any(row["outcome"] in ("passed", "failed") for row in rows)
-        plan += plan_collected(scenarios, client, ran=ran, run=run, run_url=run_url, date=date)
+        plan += plan_collected(scenarios, rows, client, run=run, run_url=run_url, date=date)
     if canary:
         template = (root / ".github/ISSUE_TEMPLATE/scenario-failure.md").read_text()
         for failure in canary:

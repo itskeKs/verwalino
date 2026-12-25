@@ -48,6 +48,20 @@ def token(row):
     return reporter.fingerprint(row, row["steps"][0])[1]
 
 
+def ran_as(outcome, row):
+    """The row as the run left it: the scenario passed, or it was collected and never reached."""
+    step = {"error": None, "outcome": outcome}
+    return {**row, "outcome": outcome, "error": None, "steps": [{**one, **step} for one in row["steps"]]}
+
+
+def passed(row):
+    return ran_as("passed", row)
+
+
+def skipped(row):
+    return ran_as("skipped", row)
+
+
 def report(*rows, mode="selfhost", day="2026-10-30"):
     return {"run": {"started": f"{day}T03:00:00+00:00", "finished": f"{day}T03:01:00+00:00",
                     "mode": mode, "git_sha": "a" * 40}, "scenarios": list(rows)}
@@ -331,34 +345,57 @@ class ScenarioIssueTests(unittest.TestCase):
 
     def test_lines_beyond_the_body_limit_stay_known_across_runs_and_modes(self):
         rows = [failing(f"Failure {number} " + "with a long name " * 10, step="the long step " * 30,
-                        kind="builtins." + "LongError" * 30) for number in range(700)]
-        shortened = re.compile(r"- `[0-9a-f]+` …; modes: [^;]+; first seen \d{4}-\d{2}-\d{2}")
+                        kind="builtins." + "LongError" * 30) for number in range(600)]
+        shortened = re.compile(r"- `[0-9a-f]+` …; modes: [^;]+; first seen \d{4}-\d{2}-\d{2}; `[0-9a-f:]+`")
 
         def check(issue, modes):
-            lines = self.listed(issue)
+            """Every line is known with the modes of the tokens in `modes` (token -> modes) and its first-seen date."""
+            lines = {line.split("`")[1]: line for line in self.listed(issue)}
             self.assertLessEqual(len(issue["body"]), 65_536)
-            self.assertEqual({line.split("`")[1] for line in lines}, {token(row) for row in rows})
+            self.assertEqual(set(lines), {token(row) for row in rows})
             self.assertEqual(len(self.client.comments[1]), 1)
-            for line in lines:
-                self.assertIn(f"modes: {modes}; first seen 2026-10-30", line)
-            return len([line for line in lines if shortened.fullmatch(line)])
+            for row in rows:
+                self.assertIn(f"modes: {modes[token(row)]}; first seen 2026-10-30", lines[token(row)])
+            return len([line for line in lines.values() if shortened.fullmatch(line)])
 
         self.file(report(*rows))
         issue, = self.client.issues
         # Some lines are in full and some are shortened, and the issue says so.
-        self.assertTrue(0 < check(issue, "selfhost") < 700)
+        self.assertTrue(0 < check(issue, {token(row): "selfhost" for row in rows}) < 600)
         self.assertIn("lost its description", issue["body"])
         # The next run of the same mode neither forgets a shortened line nor reports it as new.
         self.file(report(*rows, day="2026-10-31"), run_url(102))
-        self.assertLessEqual(check(issue, "selfhost"), 700)
+        check(issue, {token(row): "selfhost" for row in rows})
         # The other mode's leg keeps them too, and adds its own mode to each.
         self.file(report(*rows, mode="hosted", day="2026-11-01"), run_url(103))
-        check(issue, "hosted, selfhost")
+        check(issue, {token(row): "hosted, selfhost" for row in rows})
         self.assertEqual(len(self.client.issues), 1)
-        # A leg without failures drops its mode and leaves the other mode's lines, shortened or not.
-        self.file(report(passing(), mode="selfhost", day="2026-11-02"), run_url(104))
-        check(issue, "hosted")
+        # A selfhost run that passed the first hundred and did not reach the rest drops its mode from the hundred
+        # only, shortened or not.
+        self.file(report(*[passed(row) for row in rows[:100]], *[skipped(row) for row in rows[100:]],
+                         mode="selfhost", day="2026-11-02"), run_url(104))
+        check(issue, {token(row): "hosted" if number < 100 else "hosted, selfhost" for number, row in enumerate(rows)})
         self.assertEqual(issue["state"], "open")
+        # A hosted leg that passed everything drops its mode; the rest still lists selfhost.
+        self.file(report(*[passed(row) for row in rows], mode="hosted", day="2026-11-03"), run_url(105))
+        self.assertEqual(len(self.listed(issue)), 500)
+        self.assertEqual(issue["state"], "open")
+
+    def test_every_line_ends_with_the_identity_of_its_scenario_and_the_body_says_when_it_closes(self):
+        a, b = failing("Failure A"), failing("Failure A", kind="builtins.KeyError")
+        self.file(report(a, b, failing("Failure B")))
+        issue, = self.client.issues
+        identity = re.compile(r".*; `[0-9a-f]{4}:[0-9a-f]{8}`")
+        lines = self.listed(issue)
+        self.assertEqual(len(lines), 3)
+        for line in lines:
+            self.assertRegex(line, identity)
+        # The fingerprints of one scenario share its identity, another scenario has another one.
+        identities = {line.split("`")[1]: line.rsplit("`", 2)[1] for line in lines}
+        self.assertEqual(identities[token(a)], identities[token(b)])
+        self.assertNotEqual(identities[token(a)], identities[token(failing("Failure B"))])
+        self.assertIn("closes when no mode lists a failure any more", issue["body"])
+        self.assertNotIn("when a run has no failures", issue["body"])
 
     def test_a_run_without_failures_closes_the_issue_and_the_next_failing_run_opens_a_new_one(self):
         self.file(report(failing("Failure A")))
@@ -393,28 +430,120 @@ class ScenarioIssueTests(unittest.TestCase):
         self.file(report())
         self.assertEqual(self.client.calls, [])
 
-    def test_a_run_in_which_nothing_ran_leaves_the_collected_issue_as_it_is(self):
-        # A collection error writes every collected scenario as skipped; that is no run without failures.
+    def test_a_run_that_did_not_reach_the_scenarios_changes_no_line_and_the_next_one_is_no_new_failure(self):
         a, b = failing("Failure A"), failing("Failure B")
         self.file(report(a, b))
-        before = deepcopy(self.client.issues)
-        comments = deepcopy(self.client.comments)
-        self.client.calls.clear()
+        # Night 2 was interrupted: one scenario passed, the others were collected and never reached.
+        self.file(report(passed(scenario(scenario="Other")), skipped(a), skipped(b), day="2026-10-31"), run_url(102))
+        issue, = self.client.issues
+        self.assertEqual(issue["state"], "open")
+        self.assertEqual(self.kinds("create"), self.kinds("create")[:1])
+        self.assertEqual(len(self.listed(issue)), 2)
+        for line in self.listed(issue):
+            self.assertIn("modes: selfhost; first seen 2026-10-30", line)
+        self.assertIn(run_url(102), issue["body"])
+        self.assertEqual(len(self.client.comments[1]), 1)
+        # The scenario that a stop cut off is still marked passed, with its steps not reached: no evidence.
+        cut_off = {**skipped(a), "outcome": "passed"}
+        self.file(report(passed(scenario(scenario="Other")), cut_off, skipped(b), day="2026-10-31"), run_url(102))
+        self.assertEqual(issue["state"], "open")
+        self.assertEqual(len(self.listed(issue)), 2)
+        # A collection error skips everything in both modes; nothing leaves and nothing closes.
         for mode in ("selfhost", "hosted"):
-            self.file(report(scenario(outcome="skipped"), scenario(scenario="Other", outcome="skipped"),
-                             mode=mode, day="2026-11-02"), run_url(102))
-        self.assertEqual(self.kinds("edit") + self.kinds("create") + self.kinds("comment"), [])
-        self.assertEqual(self.client.issues, before)
-        self.assertEqual(self.client.comments, comments)
+            self.file(report(skipped(a), skipped(b), skipped(scenario(scenario="Other")), mode=mode,
+                             day="2026-11-01"), run_url(103))
+        self.assertEqual(issue["state"], "open")
+        self.assertEqual(len(self.listed(issue)), 2)
+        # Night 3 fails again: the same issue, the first-seen dates of night 1 and no comment about new failures.
+        self.file(report(a, b, day="2026-11-02"), run_url(104))
+        self.assertEqual(len(self.client.issues), 1)
+        self.assertEqual(issue["state"], "open")
+        self.assertEqual(len(self.client.comments[1]), 1)
+        self.assertEqual(len(self.listed(issue)), 2)
+        for line in self.listed(issue):
+            self.assertIn("modes: selfhost; first seen 2026-10-30", line)
+
+    def test_a_scenario_that_passed_leaves_all_its_lines_and_a_skipped_one_keeps_them(self):
+        a, b = failing("Failure A"), failing("Failure B")
+        self.file(report(a, b))
+        self.file(report(passed(a), skipped(b), day="2026-10-31"), run_url(102))
+        issue, = self.client.issues
+        line, = self.listed(issue)
+        self.assertIn(f"`{token(b)}`", line)
+        self.assertIn("first seen 2026-10-30", line)
+        self.assertEqual(issue["state"], "open")
+        self.file(report(passed(b), day="2026-11-01"), run_url(103))
+        self.assertEqual(issue["state"], "closed")
+        self.assertEqual(len(self.client.issues), 1)
+
+    def test_a_scenario_that_fails_differently_replaces_its_line_and_keeps_the_others(self):
+        a, b = failing("Failure A"), failing("Failure B")
+        a2 = failing("Failure A", kind="builtins.KeyError")
+        self.file(report(a, b))
+        # Another variant of the scenario was not reached: the old line may still belong to it.
+        self.file(report(a2, skipped(a), skipped(b), day="2026-10-31"), run_url(102))
+        lines = {line.split("`")[1]: line for line in self.listed(self.client.issues[0])}
+        self.assertEqual(set(lines), {token(a), token(a2), token(b)})
+        # Every variant ran: the failure of the old fingerprint is over, the new one starts today.
+        self.file(report(a2, passed(b), day="2026-11-01"), run_url(103))
+        lines = {line.split("`")[1]: line for line in self.listed(self.client.issues[0])}
+        self.assertEqual(set(lines), {token(a2)})
+        self.assertIn("first seen 2026-10-31", lines[token(a2)])
+        self.assertIn("builtins.KeyError", lines[token(a2)])
+        self.assertEqual(len(self.client.issues), 1)
+        self.assertEqual(len(self.client.comments[1]), 2)
+
+    def test_a_removed_scenario_leaves_on_a_run_that_ran_its_feature_without_skipping_a_row(self):
+        a, c = failing("Failure A"), failing("Failure C", feature="Other feature")
+        self.file(report(a, c))
+        other, there = scenario(scenario="Still there"), scenario(scenario="There", feature="Other feature")
+        listed = lambda: {line.split("`")[1] for line in self.listed(self.client.issues[0])}
+        # An interrupted run: both features have a row that was not reached, and A or C may be one of them.
+        self.file(report(passed(other), skipped(scenario(scenario="Not reached")), passed(there),
+                         skipped(scenario(scenario="Not reached", feature="Other feature")), day="2026-10-31"), run_url(102))
+        self.assertEqual(listed(), {token(a), token(c)})
+        # Every row of A's feature ran and A is not in the report any more: it was removed or renamed. The other
+        # feature still has a row that was not reached, so C stays.
+        self.file(report(passed(other), passed(scenario(scenario="Another")), passed(there),
+                         skipped(scenario(scenario="Not reached", feature="Other feature")), day="2026-11-01"), run_url(103))
+        self.assertEqual(listed(), {token(c)})
+        # A report in which nothing passed or failed shows nothing about what is absent.
+        self.file(report(skipped(other), skipped(there), day="2026-11-02"), run_url(104))
+        self.assertEqual(listed(), {token(c)})
         self.assertEqual(self.client.issues[0]["state"], "open")
-        self.assertEqual(len(self.listed(self.client.issues[0])), 2)
-        self.assertIn("first seen 2026-10-30", self.listed(self.client.issues[0])[0])
-        # The next run that does run the scenarios settles the issue as before, and a closed issue stays closed.
-        self.file(report(passing(), day="2026-11-03"), run_url(103))
+        self.file(report(passed(other), passed(there), day="2026-11-03"), run_url(105))
         self.assertEqual(self.client.issues[0]["state"], "closed")
-        self.client.calls.clear()
-        self.file(report(scenario(outcome="skipped")), run_url(104))
-        self.assertEqual(self.kinds("edit") + self.kinds("create") + self.kinds("comment"), [])
+
+    def test_a_known_flaky_scenario_that_ran_leaves_the_list_and_a_skipped_one_does_not(self):
+        a = failing("Failure A")
+        self.file(report(a))
+        flaky = {**a, "tags": ["known-flaky"]}
+        self.file(report(skipped(flaky), passed(scenario(scenario="Other")), day="2026-10-31"), run_url(102))
+        self.assertEqual(self.client.issues[0]["state"], "open")
+        self.assertEqual(len(self.listed(self.client.issues[0])), 1)
+        self.file(report(flaky, passed(scenario(scenario="Other")), day="2026-11-01"), run_url(103))
+        self.assertEqual(self.client.issues[0]["state"], "closed")
+
+    def test_a_mode_leaves_a_line_only_on_evidence_from_its_own_run(self):
+        a, b = failing("Failure A"), failing("Failure B")
+        self.file(report(a, b, mode="selfhost"))
+        self.file(report(a, b, mode="hosted"), run_url(102))
+        issue, = self.client.issues
+        modes = lambda: {line.split("`")[1]: line.split("modes: ")[1].split(";")[0] for line in self.listed(issue)}
+        self.assertEqual(modes(), {token(a): "hosted, selfhost", token(b): "hosted, selfhost"})
+        # A hosted run that passed A and skipped B changes only A, and only the hosted mode of A.
+        self.file(report(passed(a), skipped(b), mode="hosted", day="2026-10-31"), run_url(103))
+        self.assertEqual(modes(), {token(a): "selfhost", token(b): "hosted, selfhost"})
+        # A selfhost run that did not reach anything changes nothing.
+        self.file(report(skipped(a), skipped(b), mode="selfhost", day="2026-10-31"), run_url(104))
+        self.assertEqual(modes(), {token(a): "selfhost", token(b): "hosted, selfhost"})
+        # The selfhost run that passes A and B leaves only the hosted mode of B, and the issue stays open.
+        self.file(report(passed(a), passed(b), mode="selfhost", day="2026-11-01"), run_url(105))
+        self.assertEqual(modes(), {token(b): "hosted"})
+        self.assertEqual(issue["state"], "open")
+        self.file(report(passed(b), mode="hosted", day="2026-11-02"), run_url(106))
+        self.assertEqual(issue["state"], "closed")
+        self.assertEqual(len(self.client.issues), 1)
 
     def test_each_mode_updates_only_its_own_failures_and_the_issue_closes_when_no_mode_fails(self):
         a = failing("Failure A")
