@@ -355,7 +355,7 @@ it("finds a long property name, narrows the queue and shows the selected unit's 
   expect(screen.getByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ })).toHaveFocus();
 });
 
-it("labels a negative unit balance as a credit, including special payments", async () => {
+it("labels a negative unit balance as a credit without a sign, including special payments", async () => {
   withHausgeld().mockResolvedValue({
     open_items: [
       { period_year: currentYear, period_month: 1, payment_type: "HAUSGELD_VORSCHUSS", soll: "1500.00", ist: "1700.00", open_amount: "-200.00", is_due: true, due_date: `${currentYear}-01-03` },
@@ -364,7 +364,7 @@ it("labels a negative unit balance as a credit, including special payments", asy
   });
   show();
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
-  expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) -500,00 € (Guthaben)" })).toBeVisible();
+  expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) Guthaben 500,00 €" })).toBeVisible();
 });
 
 it("keeps unavailable Hausgeld separate from a real zero and preserves a read-only next step", async () => {

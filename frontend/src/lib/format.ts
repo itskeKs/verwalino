@@ -57,6 +57,20 @@ export function formatMoney(cents: bigint | number): string {
   return `${value < 0n ? "-" : ""}${whole},${(absolute % 100n).toString().padStart(2, "0")} €`;
 }
 
+/**
+ * A balance named by its direction instead of a sign (DESIGN.md "Money contract"): the word carries what the sign meant, so the
+ * amount has none (`{ word: "Guthaben", amount: "144,60 €" }`). A direction with no word (`""`) leaves the amount alone.
+ */
+export function directedMoney(cents: bigint, words: { positive: string; negative: string; zero: string }): { word: string; amount: string } {
+  return { word: cents > 0n ? words.positive : cents < 0n ? words.negative : words.zero, amount: formatMoney(cents < 0n ? -cents : cents) };
+}
+
+/** `directedMoney` in one text, word and amount on one line: `Guthaben 144,60 €`. */
+export function formatDirectedMoney(cents: bigint, words: Parameters<typeof directedMoney>[1]): string {
+  const { word, amount } = directedMoney(cents, words);
+  return word ? `${word} ${amount}` : amount;
+}
+
 /** Date contract `TT.MM.JJJJ`: a plain ISO date renders as stored; a timestamp renders its Europe/Berlin calendar date. */
 export function formatDate(iso: string): string {
   const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);

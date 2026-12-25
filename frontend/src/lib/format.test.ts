@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatFileSize, directedMoney, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -161,5 +161,16 @@ describe("formatFileSize", () => {
     [1048064, "1,0 MB"], [1572864, "1,5 MB"], [26214400, "25,0 MB"], [1572864000, "1.500,0 MB"],
   ])("writes %i bytes as %s, number and unit joined by a non-breaking space", (bytes, text) => {
     expect(formatFileSize(bytes)).toBe(text.replace(" ", "\u00a0"));
+  });
+});
+
+describe("directedMoney", () => {
+  const words = { positive: "Nachzahlung", negative: "Guthaben", zero: "Saldo" };
+  it("names the direction of a balance by a word and shows the amount without a sign", () => {
+    expect(directedMoney(-14460n, words)).toEqual({ word: "Guthaben", amount: "144,60 €" });
+    expect(directedMoney(14460n, words)).toEqual({ word: "Nachzahlung", amount: "144,60 €" });
+    expect(directedMoney(0n, words)).toEqual({ word: "Saldo", amount: "0,00 €" });
+    expect(directedMoney(-1n, words)).toEqual({ word: "Guthaben", amount: "0,01 €" });
+    expect(directedMoney(-123456789n, words).amount).toBe("1.234.567,89 €");
   });
 });

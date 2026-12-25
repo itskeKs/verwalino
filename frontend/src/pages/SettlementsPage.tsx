@@ -15,7 +15,7 @@ import { Select } from "../components/ui/select";
 import { useListReturnState } from "../lib/listNavigation";
 import "./SettlementJourney.css";
 import { SettlementContext } from "../components/SettlementContext";
-import { settlementContext } from "../lib/settlementContext";
+import { settlementContext, settlementResult } from "../lib/settlementContext";
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useLocation, useSearchParams, useNavigate } from "react-router-dom";
@@ -41,7 +41,7 @@ import type {
   Person,
 } from "../api/types";
 import { ApiError, errorMessage } from "../api/client";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { formatDate } from "../lib/format";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { parseGermanAmount } from "../lib/germanAmount";
@@ -504,7 +504,7 @@ export function SettlementsPage() {
                   </td>
                   <td data-label="Typ">{runLabel(run.run_type)}</td>
                   <td data-label="Ergebnis" className="numeric">
-                    {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
+                    {settlementResult(run.balance ?? null).text}
                   </td>
                   <td data-label="Status">
                     <span

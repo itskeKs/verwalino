@@ -8,7 +8,7 @@ import { ListBackLink } from "../components/ListBackLink";
 import "./SettlementJourney.css";
 import { SettlementCorrectionGroup, CorrectionGroupSuccess } from "../components/SettlementCorrectionGroup";
 import { SettlementContext } from "../components/SettlementContext";
-import { settlementContext, settlementUnitLabel } from "../lib/settlementContext";
+import { settlementContext, settlementResult, settlementUnitLabel } from "../lib/settlementContext";
 import { SettlementCostEvidence } from "../components/SettlementCostEvidence";
 import { HeatingInputs } from "../components/HeatingInputs";
 import { CommercialPreallocationInputs } from "../components/CommercialPreallocationInputs";
@@ -99,17 +99,6 @@ const STATUS_LABELS: Record<string, string> = {
 const STATUS_CSS: Record<string, string> = {
   draft: "badge--draft",
   finalized: "badge--confirmed",
-};
-
-/** The label of a statement's result carries its direction, so the amount beside it has no sign (`Guthaben 144,60 €`). */
-const resultLabel = (balance: string | null) => {
-  const cents = balance == null ? 0n : centsFromDecimal(balance);
-  return cents > 0n ? "Nachzahlung" : cents < 0n ? "Guthaben" : "Saldo";
-};
-const resultAmount = (balance: string | null) => {
-  if (balance == null) return "—";
-  const cents = centsFromDecimal(balance);
-  return formatMoney(cents < 0n ? -cents : cents);
 };
 
 function formatProposalMoney(value: string): string {
@@ -1131,8 +1120,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
             )}
             {run.balance != null && (
               <tr>
-                <th scope="row">{resultLabel(run.balance)}</th>
-                <td>{resultAmount(run.balance)}</td>
+                <th scope="row">{settlementResult(run.balance).word}</th>
+                <td>{settlementResult(run.balance).amount}</td>
               </tr>
             )}
             {run.finalized_at && (
@@ -1311,9 +1300,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
                 </td>
               </tr>
               <tr>
-                <th scope="row">{resultLabel(previewRun.balance)}</th>
+                <th scope="row">{settlementResult(previewRun.balance).word}</th>
                 <td>
-                  <span className="tabular-nums">{resultAmount(previewRun.balance)}</span>
+                  <span className="tabular-nums">{settlementResult(previewRun.balance).amount}</span>
                 </td>
               </tr>
             </tbody>

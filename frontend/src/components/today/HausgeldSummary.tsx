@@ -2,7 +2,7 @@ import { DataTable } from "../ui/table";
 import { ListState } from "../ui/list-state";
 import { useEffect, useState } from "react";
 import { listEconomicPlans, unitStatement } from "../../api/endpoints";
-import { centsFromDecimal, formatDate, formatMoney } from "../../lib/format";
+import { centsFromDecimal, formatDate, formatDirectedMoney, formatMoney } from "../../lib/format";
 
 interface AmountRow {
   month: string;
@@ -69,7 +69,7 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatMoney(account.balance)}{account.balance < 0n && " (Guthaben)"}</td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatDirectedMoney(account.balance, { positive: "", negative: "Guthaben", zero: "" })}</td></tr></tfoot>
       </DataTable>
     </div>
   );
