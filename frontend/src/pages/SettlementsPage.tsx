@@ -361,7 +361,7 @@ export function SettlementsPage() {
         <div className="card">
           <h2>Neue Abrechnung anlegen</h2>
           {createError && <Notice tone="error">{createError}</Notice>}
-          <form noValidate onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full [&>*]:!my-0">
+          <form onSubmit={handleSubmit} className="select-caption-grid form-grid [&>*]:min-w-0 [&_.ui-select]:w-full [&>*]:!my-0">
             <label>
               Objekt *
               <Select

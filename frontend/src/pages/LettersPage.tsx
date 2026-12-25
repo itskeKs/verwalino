@@ -158,7 +158,7 @@ export function LettersPage() {
 
     {canWrite && editor && <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]">
       <h2>{editor.id ? "Gespeicherte Vorlage bearbeiten" : "Vorlage anlegen"}</h2>
-      <form className="grid gap-4 [&>*]:!my-0" noValidate onSubmit={saveTemplate}>
+      <form className="grid gap-4 [&>*]:!my-0" onSubmit={saveTemplate}>
         <fieldset disabled={!!busy} style={{ border: 0, padding: 0 }} className="form-grid">
           <label>Vorlagenname *<input required value={editor.form.name} onChange={event => setEditor({ ...editor, form: { ...editor.form, name: event.target.value } })} /></label>
           <label>Betreff *<input required value={editor.form.subject} onChange={event => setEditor({ ...editor, form: { ...editor.form, subject: event.target.value } })} /></label>
