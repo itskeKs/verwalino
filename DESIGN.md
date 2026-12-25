@@ -730,7 +730,7 @@ without a selected scope.
 For WEG units the statement for the current finalized plan supplies monthly Hausgeld
 advances (“Soll”, “Gezahlt”, “Offen”). “Saldo der Einheit (inkl. Sonderzahlungen)” shows the
 statement’s `balance` for the period. Positive balances are amounts owed by the unit,
-and negative balances carry “(Guthaben)” as on the unit account page. Scoped reads require the
+and a negative balance reads “Guthaben 500,00 €” as on the unit account page. Scoped reads require the
 selected WEG accounting scope for that property. Missing or ambiguous plans, failed
 reads and unavailable inputs use explicit messages. While the deadline context loads,
 after a scope change and after a retry, the section says “Hausgeld wird geladen…”. A
@@ -764,7 +764,7 @@ header with its value. The account list groups its links and editing controls in
 one `.actions` cell. IBANs are grouped in fours and a grouped IBAN stays on one line from 1280 px;
 below that the groups may wrap, so the seven columns still fit between 1024 and 1280 px.
 Amounts in a table column are right-aligned under a right-aligned heading (`numeric`) and
-never break between the number and „€“ (a cell with an amount and a word in brackets, „-600,00 € (Guthaben)“, is an amount cell too); the audit check `amounts` keeps it. Property
+never break between the number and „€“ (a cell with an amount and a direction word, „Guthaben 600,00 €“, is an amount cell too); the audit check `amounts` keeps it. Property
 searches keep the server's order by lowercased name and ID, without German collation.
 
 Free text never widens a table, a card or the page, whatever its length. A counterparty,
@@ -774,7 +774,7 @@ preview) sits in `.cell-name`: from 1024 px a name is at most `clamp(6rem, 9.5vw
 wide and breaks inside a word only when the word alone is wider. Detail tables, key/value
 lists and the dossier of a transaction wrap anywhere; headings and paragraphs of the
 reminder pages and the bank review head do too, and so does the SEPA panel, whose grids
-have one `minmax(0, 1fr)` column and whose bank and tenant choices may shrink. The „Umsätze“ page is one column as wide
+have one `grid-cols-1` column and whose bank and tenant choices may shrink. The „Umsätze“ page is one column as wide
 as the main area (`grid-template-columns: minmax(0, 1fr)`), so the table, its queue and the
 „Umsatzakte“ divide that width and the dossier never lies over a row. The design walk of
 group P2 uses names, labels, a note, a file name and a receipt of 70 characters without a
@@ -2820,6 +2820,10 @@ Inputs show and accept what the user types: they are not display call sites; see
 | Date input | Display `TT.MM.JJJJ`, send `YYYY-MM-DD`. Append `THH:MM` for local time. | `parseGermanDate`, `parseGermanTime` and `formatDate` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
+An amount with a direction shows the word and the unsigned amount, lists included: `Guthaben 144,60 €`, `Nachzahlung 2.730,00 €`;
+never `-144,60 €` and never a minus beside the word (`formatBalance`). A neutral figure keeps its sign: a running balance, a bank
+transaction (the sign is the direction of the booking) and a column that sums both directions.
+
 ### German amounts in the money forms
 
 Every money input reads what the user typed with the one parser `parseGermanAmount` (`lib/germanAmount.ts`) and
@@ -3013,13 +3017,14 @@ Saldo has no arrears suffix or warning colour. A tenant account whose lease was 
 paid into accounts of other accounting scopes adds the row “davon Zahlungen aus anderen
 Abrechnungskreisen” directly below “Ist gesamt”, one signed amount through `formatMoney`
 and without any payment, account or date; it is absent when no such payment counts. Two rows follow:
-“davon fällig” (positive: “Rückstand”, destructive token; negative: “Guthaben”,
-emerald) and “noch nicht fällig” (neutral). Signed amounts render through `formatMoney`
-(`-600,00 €`). The detail rows keep the same amounts
+“davon fällig” (positive: “Rückstand 100,00 €”; negative: “Guthaben 100,00 €”) and “noch nicht fällig”
+(a credit reads “Guthaben”; a positive amount is plain). “Saldo” and the “Offen” column of the detail rows
+name a credit the same way (`formatBalance`); “Soll”, “Ist” and the other-scope line keep their sign
+through `formatMoney`. The detail rows keep the same amounts
 and show the backend due classification
 below the period: “fällig” or “noch nicht fällig” for nonzero signed amounts,
 “ausgeglichen” for zero. Positive open amounts remain neutral; credits
-never carry an arrears label.
+never carry an arrears label. “Offene Posten” names a credit the same way in its period balance and its “Offen” column.
 Unit rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 
