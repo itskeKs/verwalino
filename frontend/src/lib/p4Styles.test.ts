@@ -70,26 +70,19 @@ it("never hyphenates the title of a dialog", () => {
 });
 
 // Free text of the work pages (a tenant, a property, a unit, a task, a message, a template, a label, a note, a file name) may be 70 or
-// more characters without a space (#1517). In a table it goes through `.cell-text`, which breaks it anywhere inside its cell and keeps
-// the table inside its card; amounts and dates are no free text and keep their one line. In a wide table side by side it is held
-// to 32 characters, so a word of up to 32 characters (a cost label) stays whole however long the text of the other columns is.
-// `.cell-name`, the 10 rem name of the shared table, stays what it is on main: it would cut „Schornsteinfegergebühren“ in two.
-it("breaks a token without a space anywhere in every free-text cell and holds it to 32 characters in a wide table", () => {
-  const wrap: string[] = [];
-  const held: Record<string, string>[] = [];
+// more characters without a space (#1517). It goes through `BreakableText`: a word of up to 30 characters never breaks inside the
+// word, a longer string gets a break opportunity after every character. No class and no column carries a width cap for it, and
+// `.cell-name`, the 10 rem name of the shared table, stays what it is on main.
+it("keeps the shared table free of a width cap or a wrap rule for free text", () => {
+  const rules: string[] = [];
+  postcss.parse(table).walkRules(rule => {
+    if (/\.cell-text\b/.test(rule.selector)) rules.push(rule.selector);
+  });
+  expect(rules).toEqual([]);
   const names: string[] = [];
   postcss.parse(table).walkRules(rule => {
-    if (rule.selector === ".table-wrap .cell-text") rule.walkDecls("overflow-wrap", declaration => { wrap.push(declaration.value); });
-    if (rule.selector === ".table-wrap--wide .cell-text") {
-      const declarations: Record<string, string> = {};
-      rule.walkDecls(declaration => { declarations[declaration.prop] = declaration.value; });
-      declarations.query = (rule.parent as postcss.AtRule).params;
-      held.push(declarations);
-    }
     if (/\.cell-name\b/.test(rule.selector)) names.push(`${(rule.parent as postcss.AtRule).params ?? ""}|${rule.selector}|${rule.nodes.map(node => node.toString()).join(";")}`);
   });
-  expect(wrap).toEqual(["anywhere"]);
-  expect(held).toEqual([{ display: "inline-block", "max-width": "32ch", query: "(min-width: 1024px)" }]);
   expect(names).toEqual([
     "|.table-wrap--wide .cell-name|overflow-wrap: anywhere",
     "(min-width: 1024px)|.table-wrap--wide .cell-name|display: inline-block;max-width: 10rem;overflow-wrap: break-word",
@@ -123,31 +116,33 @@ it("keeps every control clear of the sticky bar when the keyboard scrolls it int
 });
 
 const cells: [string, RegExp[]][] = [
-  ["pages/FristenmonitorPage.tsx", [/cell-text">\{it\.reference\}/, /cell-text">\{prettyDetail\(it\.detail\)\}/]],
-  ["pages/LettersPage.tsx", [/cell-text">\{item\.recipient_name\}/, /cell-text">\{item\.subject\}/]],
-  ["pages/ReportsPage.tsx", [/cell-text[^"]*">\{row\.label\}/, /cell-text[^"]*">\{row\.note\}/, /cell-text">\{row\.category_name\}/]],
-  ["pages/SettlementsPage.tsx", [/cell-text">\{settlementContext\(run, records\)\.property\}/]],
-  ["pages/SettlementDetailPage.tsx", [/cell-text">\{ln\.label\}<\/strong>/, /cell-text">\{getCategoryLabel\(ln\.cost_category_code\)\}/, /cell-text">\{ln\.note\}/, /cell-text">\{result \? result\.word : ln\.label\}<\/span><\/th>/, /cell-text">\{advanceSummaryLabel\}/]],
-  ["components/HeatingInputs.tsx", [/cell-text">\{label\}/, /cell-text">\{row\.reason \|\| "—"\}/]],
-  ["components/SettlementCorrectionGroup.tsx", [/cell-text">\{label\(draft\)\}/]],
+  ["pages/FristenmonitorPage.tsx", [/<BreakableText>\{it\.reference\}/, /<BreakableText>\{prettyDetail\(it\.detail\)\}/]],
+  ["pages/LettersPage.tsx", [/<BreakableText>\{item\.recipient_name\}/, /<BreakableText>\{item\.subject\}/, /<BreakableText>\{template\.body\}/]],
+  ["pages/ReportsPage.tsx", [/<BreakableText>\{row\.label\}/, /<BreakableText>\{row\.note\}/, /<BreakableText>\{row\.category_name\}/]],
+  ["pages/SettlementsPage.tsx", [/<BreakableText>\{settlementContext\(run, records\)\.property\}/, /<BreakableText>\{run\.lease_agreement_id/]],
+  ["pages/SettlementDetailPage.tsx", [/<BreakableText>\{ln\.label\}/, /<BreakableText>\{getCategoryLabel\(ln\.cost_category_code\)\}/, /<BreakableText>\{ln\.note\}/, /<BreakableText>\{result \? result\.word : ln\.label\}/, /<BreakableText>\{advanceSummaryLabel\}/]],
+  ["components/HeatingInputs.tsx", [/<BreakableText>\{label\}/, /<BreakableText>\{row\.reason \|\| "—"\}/]],
+  ["components/SettlementCorrectionGroup.tsx", [/<BreakableText>\{label\(draft\)\}/]],
+  ["pages/TasksPage.tsx", [/<h2><BreakableText>\{task\.title\}/, /<BreakableText>\{task\.note\}/]],
+  ["pages/MeldungenPage.tsx", [/<BreakableText>\{item\.title\}/, /<BreakableText>\{item\.subject\}/]],
+  ["components/today/WorkOverview.tsx", [/<BreakableText>\{row\.propertyName \?\? "—"\}/, /<BreakableText>\{row\.title\}/, /<BreakableText>\{selected\.task\.note\}/, /<BreakableText>\{selected\.deadline\.detail\}/]],
 ];
-it.each(cells)("puts the free text of a cell of %s into .cell-text", (file, expected) => {
+it.each(cells)("puts the free text of %s through BreakableText", (file, expected) => {
   const source = readFileSync(resolve(__dirname, "..", file), "utf8");
+  expect(source).toContain('/BreakableText"');
   for (const cell of expected) expect(source).toMatch(cell);
 });
 
-it("breaks free text of the work overview and a card of the work pages anywhere, and keeps a date on one line", () => {
+it("holds no wrap rule of its own for the free text of the overview, the tasks and the messages, and keeps a date on one line", () => {
   const wrapped: string[] = [];
   const nowrap: string[] = [];
   postcss.parse(dashboard).walkRules(rule => {
     rule.walkDecls("overflow-wrap", declaration => { if (declaration.value === "anywhere") wrapped.push(rule.selector); });
     rule.walkDecls("white-space", declaration => { if (declaration.value === "nowrap") nowrap.push(rule.selector); });
   });
-  expect(wrapped.join(" ")).toContain(".today-record-fields > :not(:first-child, :last-child)");
-  expect(wrapped.join(" ")).toContain(".today-dossier-fields :is(dt, dd)");
-  expect(wrapped.join(" ")).toContain(".today-dossier-heading");
+  expect(wrapped).toEqual([".today-pagination p.empty-hint"]);
   expect(nowrap).toContain(".today-record-fields time, .today-dossier-fields time");
-  for (const file of ["pages/TasksPage.tsx", "pages/MeldungenPage.tsx"]) {
-    expect(readFileSync(resolve(__dirname, "..", file), "utf8")).toMatch(/className="card [^"]*\[overflow-wrap:anywhere\]"/);
+  for (const file of ["pages/TasksPage.tsx", "pages/MeldungenPage.tsx", "pages/LettersPage.tsx", "pages/ReportsPage.tsx"]) {
+    expect(readFileSync(resolve(__dirname, "..", file), "utf8")).not.toMatch(/\[overflow-wrap:anywhere\]/);
   }
 });

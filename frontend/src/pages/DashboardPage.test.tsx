@@ -366,7 +366,10 @@ it("labels a negative unit balance as a credit without a sign, including special
   fireEvent.click(await screen.findByRole("button", { name: /Akte öffnen: Hausgeld prüfen/ }));
   expect(await dossierOf().findByRole("row", { name: "Saldo der Einheit (inkl. Sonderzahlungen) Guthaben 500,00 €" })).toBeVisible();
   // The column „Offen“ names an owed month by its heading and an overpaid month by the word.
-  expect(dossierOf().getByRole("row", { name: /^Januar \d{4} 1\.500,00 € 1\.700,00 € Guthaben 200,00 €$/ })).toBeVisible();
+  const month = dossierOf().getByRole("row", { name: /^Januar \d{4} 1\.500,00 € 1\.700,00 € Guthaben 200,00 €$/ });
+  expect(month).toBeVisible();
+  // An amount keeps its line: a „Rückstand“ or „Guthaben“ word never breaks inside the word in a narrow column.
+  for (const cell of within(month).getAllByRole("cell")) expect(cell).toHaveClass("numeric");
 });
 
 it("shows a Hausgeld balance of zero as a plain amount, with no direction", async () => {

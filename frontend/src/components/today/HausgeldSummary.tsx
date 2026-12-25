@@ -68,11 +68,11 @@ export function HausgeldSummary({ unitId, propertyId, today, scopeId }: {
         <tbody>
           {account.rows.map((row, index) => (
             <tr key={`${row.month}:${index}`}>
-              <th scope="row">{row.month}</th><td>{formatMoney(row.expected)}</td><td>{formatMoney(row.paid)}</td><td>{formatDirectedMoney(row.open, OFFEN)}</td>
+              <th scope="row">{row.month}</th><td className="numeric">{formatMoney(row.expected)}</td><td className="numeric">{formatMoney(row.paid)}</td><td className="numeric">{formatDirectedMoney(row.open, OFFEN)}</td>
             </tr>
           ))}
         </tbody>
-        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td>{formatBalance(account.balance)}</td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={3}>Saldo der Einheit (inkl. Sonderzahlungen)</th><td className="numeric">{formatBalance(account.balance)}</td></tr></tfoot>
       </DataTable>
     </div>
   );

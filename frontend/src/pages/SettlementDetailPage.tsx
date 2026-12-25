@@ -1,4 +1,5 @@
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Notice } from "../components/ui/notice";
 import { ListState } from "../components/ui/list-state";
 import { useConfirm } from "../components/ui/useConfirm";
@@ -778,16 +779,16 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   <tr key={ln.id || idx}>
                     <td data-label="Kostenart">
                       <div className="grid gap-2">
-                        <strong className="cell-text">{ln.label}</strong>
+                        <strong><BreakableText>{ln.label}</BreakableText></strong>
                       {ln.cost_entry_id && <div><button type="button" className="btn" aria-expanded={evidence?.line === ln && evidence.source === source} onClick={event => setEvidence({ line: ln, origin: event.currentTarget, source, row: idx })}>Kostenposition und Beleg ansehen</button></div>}
                       {ln.cost_category_code && (
                         <div className="muted">
-                          <span className="cell-text">{getCategoryLabel(ln.cost_category_code)}</span>
+                          <BreakableText>{getCategoryLabel(ln.cost_category_code)}</BreakableText>
                         </div>
                       )}
                       {ln.note && (
                         <div className="muted italic">
-                          <span className="cell-text">{ln.note}</span>
+                          <BreakableText>{ln.note}</BreakableText>
                         </div>
                       )}
                       </div>
@@ -835,7 +836,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                   return (
                     <tr
                       key={ln.id || `summary-${idx}`}>
-                      <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><span className="cell-text">{result ? result.word : ln.label}</span></th>
+                      <th scope="row" colSpan={ln.line_type === "SUBTOTAL" && !ln.note ? 2 : 1}><BreakableText>{result ? result.word : ln.label}</BreakableText></th>
                       {(ln.line_type !== "SUBTOTAL" || ln.note) && <td className="numeric">
                         {result ? result.amount : ln.line_type === "SUBTOTAL" ? settlementDirected(ln.amount) : formatMoney(centsFromDecimal(ln.amount))}
                       </td>}
@@ -1084,7 +1085,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
               <td>{runLabel(run.run_type)}</td>
             </tr>
             <tr>
-              <th scope="row"><span className="cell-text">{advanceSummaryLabel}</span></th>
+              <th scope="row"><BreakableText>{advanceSummaryLabel}</BreakableText></th>
               <td>
                 <div className="grid gap-2 [&>*]:!my-0">
                   <div><span className="tabular-nums">

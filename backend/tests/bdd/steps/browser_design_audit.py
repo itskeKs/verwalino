@@ -261,30 +261,33 @@ AUDIT = r"""names => {
       }
     },
     words() {
+      // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
+      // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
+      // is a word that is wider than the whole card it stands in (a 30-character word in a heading at 360 px): nothing
+      // could hold it. A heading, a button label or a badge never breaks inside any word. `.cell-name` text of pages
+      // that have not moved to `BreakableText` yet keeps its cap and is skipped.
       const canvas = document.createElement('canvas').getContext('2d');
+      const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
-      for (const e of all('button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link,.cell-name,.cell-text')) {
+      for (const e of all(controls + ',td,dt,dd,li,p,h1,h2,h3,h4')) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
           if (seen.has(node)) continue;
           seen.add(node);
-          const free = node.parentElement.closest('.cell-name, .cell-text');
+          const parent = node.parentElement;
+          if (parent.closest('.cell-name')) continue;
+          const control = parent.closest(controls);
+          const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
+          const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
+          const f = style(parent);
+          canvas.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
           for (const token of node.data.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
             range.setStart(node, token.index);
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
             if (!lines.some(r => r.top > lines[0].top + 1)) continue;
-            if (!free) { fail(e,'split',token[0]); continue; }
-            // Free text of a cell breaks only where it cannot fit its column: a word of up to 32 characters stays whole, a longer
-            // string breaks only when it is wider than the content box of its cell (or of the 32 characters it is held to).
-            const cell = free.closest('td,th') || free;
-            const s = style(cell), f = style(free);
-            canvas.font = `${f.fontStyle} ${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
-            const width = canvas.measureText(token[0]).width;
-            const held = parseFloat(f.maxWidth);
-            const column = Math.min(cell.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), isNaN(held) ? Infinity : held);
-            if ([...token[0]].length <= 32 || width <= column + .5) fail(e,'split in a cell that holds it ' + token[0].slice(0,40),[Math.round(width),Math.round(column)]);
+            if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
           }
         }
       }
@@ -519,6 +522,8 @@ AUDIT = r"""names => {
       // scrolls it clear (scroll-margin on the control, scroll-padding on the page).
       const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
       for (const bar of bars) {
+        // The footer of a dialog sticks inside the dialog; the page behind a modal cannot be focused.
+        if (bar.closest('dialog,[role=dialog]')) continue;
         let pane = bar.parentElement;
         while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
         pane ??= document.scrollingElement;

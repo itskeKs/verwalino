@@ -31,12 +31,6 @@
    word that alone is longer wraps inside the column instead of widening the table past its card. */
 .table-wrap--wide .cell-name { overflow-wrap: anywhere; }
 @media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
-/* Free text of a record (a label, a note, a file name, a tenant or property as typed), in a row header too. It wraps anywhere
-   and never widens the table past its card. In a column of a wide table it is held to 32 characters (`32ch`) side by side, so
-   a word of up to 32 characters keeps its place in its column and stays whole however long the text of the other columns is;
-   only a longer string wraps inside the column. Stacked rows and tables of few columns give it the full width. */
-.table-wrap .cell-text { overflow-wrap: anywhere; }
-@media (min-width: 1024px) { .table-wrap--wide .cell-text { display: inline-block; max-width: 32ch; } }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */

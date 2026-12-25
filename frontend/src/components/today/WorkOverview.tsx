@@ -9,6 +9,7 @@ import { listTasks, updateTask } from "../../api/endpoints";
 import type { DeadlineItem, Property, Task } from "../../api/types";
 import { formatDate, formatTaskLeaseLabel } from "../../lib/format";
 import { isWorkLayoutMobile, subscribeToWorkLayout } from "../navigation";
+import { BreakableText } from "../ui/BreakableText";
 import { HausgeldSummary } from "./HausgeldSummary";
 
 const DEADLINE_LABELS: Record<string, string> = {
@@ -410,9 +411,9 @@ export function WorkOverview({
                           />
                           <div className="today-record-fields" aria-hidden="true">
                             <span className={row.overdue ? "today-overdue" : undefined}>{row.dueDate ? <time dateTime={row.dueDate}>{formatDate(row.dueDate)}</time> : "—"}</span>
-                            <strong>{row.propertyName ?? "—"}</strong>
-                            <span><strong>{row.title}</strong>{row.task?.unit_number && <small>{row.task.unit_number}</small>}</span>
-                            <span className="today-row-assignee">{row.task?.assigned_user_name ? <><span>Zuständig: </span>{row.task.assigned_user_name}</> : "—"}</span>
+                            <strong><BreakableText>{row.propertyName ?? "—"}</BreakableText></strong>
+                            <span><strong><BreakableText>{row.title}</BreakableText></strong>{row.task?.unit_number && <small><BreakableText>{row.task.unit_number}</BreakableText></small>}</span>
+                            <span className="today-row-assignee">{row.task?.assigned_user_name ? <><span>Zuständig: </span><BreakableText>{row.task.assigned_user_name}</BreakableText></> : "—"}</span>
                             <span className="today-row-arrow"><ArrowRight size={17} aria-hidden="true" /></span>
                           </div>
                         </li>
@@ -451,17 +452,17 @@ export function WorkOverview({
               <>
                 <header className="today-dossier-heading grid gap-2 [&>*]:!my-0">
                   <RecordHeading>{selectedProperty ? (
-                    <Link to={`/objekte/${selectedProperty.id}`} className="today-property-link">{selected.propertyName ?? selectedProperty.name}</Link>
-                  ) : selected.propertyName ?? selected.title}</RecordHeading>
-                  {selected.task?.unit_number && <p className="today-muted">{selected.task.unit_number}</p>}
+                    <Link to={`/objekte/${selectedProperty.id}`} className="today-property-link"><BreakableText>{selected.propertyName ?? selectedProperty.name}</BreakableText></Link>
+                  ) : <BreakableText>{selected.propertyName ?? selected.title}</BreakableText>}</RecordHeading>
+                  {selected.task?.unit_number && <p className="today-muted"><BreakableText>{selected.task.unit_number}</BreakableText></p>}
                 </header>
                 <dl className="today-dossier-fields">
-                  {selected.propertyName && <div><dt>Vorgang</dt><dd>{selected.title}</dd></div>}
+                  {selected.propertyName && <div><dt>Vorgang</dt><dd><BreakableText>{selected.title}</BreakableText></dd></div>}
                   {selected.dueDate && <div><dt>Frist</dt><dd className={selected.overdue ? "today-overdue" : undefined}><time dateTime={selected.dueDate}>{formatDate(selected.dueDate)}</time></dd></div>}
-                  {selected.task?.assigned_user_name && <div><dt>Zuständig</dt><dd>{selected.task.assigned_user_name}</dd></div>}
-                  {selected.task?.lease_label && <div><dt>Mietvertrag</dt><dd>{formatTaskLeaseLabel(selected.task.lease_label)}</dd></div>}
-                  {selected.task?.note && <div className="today-dossier-note"><dt>Notiz</dt><dd>{selected.task.note}</dd></div>}
-                  {selected.deadline && <div className="today-dossier-note"><dt>{selected.deadline.reference}</dt><dd>{selected.deadline.detail}</dd></div>}
+                  {selected.task?.assigned_user_name && <div><dt>Zuständig</dt><dd><BreakableText>{selected.task.assigned_user_name}</BreakableText></dd></div>}
+                  {selected.task?.lease_label && <div><dt>Mietvertrag</dt><dd><BreakableText>{formatTaskLeaseLabel(selected.task.lease_label)}</BreakableText></dd></div>}
+                  {selected.task?.note && <div className="today-dossier-note"><dt>Notiz</dt><dd><BreakableText>{selected.task.note}</BreakableText></dd></div>}
+                  {selected.deadline && <div className="today-dossier-note"><dt><BreakableText>{selected.deadline.reference}</BreakableText></dt><dd><BreakableText>{selected.deadline.detail}</BreakableText></dd></div>}
                 </dl>
                 {unitId && propertiesFailed && (
                   <p className="today-muted">Ob für diese Einheit Hausgeld gilt, ist unbekannt: Die Objektliste konnte nicht geladen werden.</p>
@@ -493,7 +494,7 @@ export function WorkOverview({
         <footer ref={actionBar} className="today-action">
           <div>
             <strong>Nächster Schritt</strong>
-            <p>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</p>
+            <p><BreakableText>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</BreakableText></p>
           </div>
           {selected.task ? canWrite ? (
             <button type="button" className="btn btn--primary" aria-label={pending ? undefined : `Erledigen: ${selected.task.title}`} disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : "Erledigen"}</button>

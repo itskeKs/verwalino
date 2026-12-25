@@ -1,4 +1,5 @@
 import { DataTable } from "./ui/table";
+import { BreakableText } from "./ui/BreakableText";
 import { Notice } from "./ui/notice";
 import { ListState } from "./ui/list-state";
 import { meterTypeLabel } from "../lib/domainLabels";
@@ -75,7 +76,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
                 const use = override?.consumption ?? quantityInputValue(row.consumption);
                 const baseInvalid = override?.base_quantity !== undefined && !quantityValid(override.base_quantity);
                 const useInvalid = override?.consumption !== undefined && !quantityValid(override.consumption);
-                return <tr key={sliceKey(row)}><td data-label="Einheit / Zeitraum"><span className="cell-text">{label}</span></td><td data-label="Grundmenge"><div className="grid gap-2">
+                return <tr key={sliceKey(row)}><td data-label="Einheit / Zeitraum"><BreakableText>{label}</BreakableText></td><td data-label="Grundmenge"><div className="grid gap-2">
                   <input aria-label={baseLabel} type="text" inputMode="decimal" value={base} aria-invalid={baseInvalid}
                     onChange={event => editSlice(config, row, "base_quantity", event.target.value)} />
                   <small>{override?.base_quantity !== undefined ? "Manuelle Grundmenge" : config.base_key === "VOLUME" ? "Handeingabe erforderlich" : "Gespeicherte Einheitsbasis"}</small>
@@ -83,7 +84,7 @@ export function HeatingInputs({ options, configs, onChange, candidates, disabled
                 </td>{config.consumption_recorded && <td data-label="Verbrauch"><div className="grid gap-2"><input aria-label={useLabel} type="text" inputMode="decimal" value={use} aria-invalid={useInvalid}
                   onChange={event => editSlice(config, row, "consumption", event.target.value)} /><small>{override?.consumption !== undefined ? "Manueller Verbrauch" : "Automatische Zählerbasis"}</small>
                   {useInvalid && <small role="alert" className="error-text">{quantityMessage(useLabel)}</small>}</div></td>}
-                <td data-label="Quelle / Hinweis"><span className="cell-text">{row.reason || "—"}</span></td></tr>;
+                <td data-label="Quelle / Hinweis"><BreakableText>{row.reason || "—"}</BreakableText></td></tr>;
               })}</tbody></DataTable>
             {config.slices.some(slice => !source.rows.some(row => sliceKey(row) === sliceKey(slice))) && <Notice tone="error">Gespeicherte Handwerte passen nicht mehr zu den Zeiträumen. <button className="btn" type="button" onClick={() => update(config, { slices: [] })}>Heizhandwerte zurücksetzen</button></Notice>}
           </>}

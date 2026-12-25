@@ -984,24 +984,23 @@ its originating button have clearance above and below for the focus outline.
 Deletion confirmations, notices and structured inputs use the same unit
 label as the context. No return information is written to history or session storage.
 
-Free text wraps wherever it is shown on the work pages (overview, statements, reports, deadlines, tasks, messages, letters). A
-name, label, note or file name goes into `.cell-text` in every table cell, in a row header too: the property, lease, tenant and unit of
-a statement, the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the Anlage V label and
-note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a letter, and the
-statements of a correction group. The token breaks anywhere inside its cell (`overflow-wrap: anywhere`) and never widens the table past its
-card. In a `wide` table from 1024 px up it is held to 32 characters (`max-width: 32ch`), so a word of up to 32 characters
-(„Schornsteinfegergebühren“, „Wohngebäudeversicherungsprämie“) keeps its column and stays whole however long the text of the other
-columns is, and only a longer string wraps inside the column; the `.cell-name` of main (at most 10 rem, for a name) is not used on these pages,
-because it would cut an ordinary cost label inside the word although its cell has the width. A caption of a stacked table takes the full
-width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line (`numeric`, `time`). The key/value lists
-(`.settlement-context`, `.today-dossier-fields`), the rows of the work overview (`.today-record-fields`) and the cards of the task and
-message lists are no tables and break any token the same way, never a date. `features/design/p4.feature` measures the pages with
-an 80-character tenant, a 95-character property, a 50-character unit number and an 80-character location, a 90-character task title and a 120-character
-note, a 90-character letter template and subject, a 90-character message, an 85-character cost label, category and a 100-character
-note, and a 66-character file name at 1280, 1024 and 360 px; its `tablefit` and `bounds` checks fail when a table is wider than its card or a value
-leaves its cell, its `words` check when a string of up to 32 characters breaks inside the word or a longer one breaks although its cell could hold it,
-its `captions` check when the caption of a table is narrower than the table, its `direction` check when a minus stands beside „Guthaben“,
-„Nachzahlung“ or „Rückstand“ or a direction is written as „(Guthaben)“ behind an amount, and its `sticky` check when a
+Free text on the work pages (overview, statements, reports, deadlines, tasks, messages, letters) goes through `BreakableText`
+(`ui/BreakableText.tsx`, the rule of the table section above) wherever it is shown: the property, lease, tenant and unit of a statement,
+the cost label, category and note, the heating row („Einheit / Zeitraum“, „Quelle / Hinweis“), the statements of a correction group,
+the Anlage V label and note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a
+letter and the saved template, the title and subject of a message, the title, note and context of a task, and the property, title, unit,
+assignee, note and deadline of a row and the dossier of the work overview. None of these cells, rows or cards has a wrap rule or a width
+cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column. The
+`.cell-name` of the shared table (at most 10 rem, for a name) is not used on these pages. A caption of a stacked table takes the full
+width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line
+(`numeric`, `time`). `features/design/p4.feature` measures the pages with an 80-character tenant, a 95-character property, a
+50-character unit number and an 80-character location, a 90-character task title and a 120-character note, a 90-character letter
+template and subject, a 90-character message, an 85-character cost label, category and a 100-character note, and a 66-character file
+name, and beside them with the words „Mietkautionskonto“, „Instandhaltungsrücklage“, „Betriebskostennachzahlung“,
+„Wohngebäudeversicherungsprämie“ and „Schwarzenberger“, at 1280, 1024 and 360 px. Its `tablefit` and `bounds` checks fail when a table is
+wider than its card or a value leaves its cell, its `words` check when a word of up to 30 characters breaks inside the word, its
+`captions` check when the caption of a table is narrower than the table, its `direction` check when a minus stands beside
+„Guthaben“, „Nachzahlung“ or „Rückstand“ or a direction is written as „(Guthaben)“ behind an amount, and its `sticky` check when a
 sticky bar covers the control that has just been focused (the overview sets `--sticky-clearance`, the height of its „Nächster
 Schritt“ bar plus the padding under it, and `index.css` makes it the `scroll-margin-block-end` of every control, so a key
 press scrolls a row clear of the bar).
@@ -2420,6 +2419,9 @@ imports and on a design token nothing reads.
   its rows, which stack together) stacks below 1024 px instead of 900 px.
   Never put a `style` attribute or a text utility class on a cell: it would change the value
   but not the generated label, so format inside the cell with a `span`.
+  Free text in a table cell or list row goes through `BreakableText`: a word of up to 30 characters
+  never breaks inside the word; a longer unbreakable string may break after any character. Columns
+  carry no width cap for text.
   Master data, deposits and the CSV preview use the same stacked layout. A row header
   names the value in each key-value row, including privacy and mandate details.
   The people, unit and reminder lists, reminder breakdowns, dispatch history, the lease table

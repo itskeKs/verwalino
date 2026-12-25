@@ -1,5 +1,6 @@
 import { ListState } from "../components/ui/list-state";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { Notice } from "../components/ui/notice";
 import { DateField } from "../components/ui/date-field";
 import { Select } from "../components/ui/select";
@@ -126,7 +127,7 @@ export function LettersPage() {
     <h1>Briefe</h1>
     {result && <Notice tone="success" sticky onClose={() => setResult(null)}>{result}</Notice>}
     <p>Erstellen Sie für jeden Mieter am Stichtag ein PDF. Die Briefe werden nicht versendet.</p>
-    <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]" aria-label="Briefauswahl">
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefauswahl">
       <ListState flush loading={loading} error={loadError} retry={() => { setLoading(true); setLoadError(null); setReload(value => value + 1); }}
         empty={!templates.length ? "Keine Vorlagen vorhanden." : null} />
       {!loading && !loadError && !properties.length && <Notice tone="info">Keine Objekte vorhanden. Legen Sie unter „Objekte“ ein Objekt an.</Notice>}
@@ -146,7 +147,7 @@ export function LettersPage() {
       </div> : <p>Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden.</p>}
     </section>
 
-    <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]" aria-label="Platzhalterhilfe">
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Platzhalterhilfe">
       <h2>Platzhalter und Klartext</h2>
       <p>Diese Platzhalter exakt einschließlich der doppelten geschweiften Klammern in Betreff oder Brieftext verwenden:</p>
       <ul className="flex flex-wrap gap-2 [&>*]:!my-0">{placeholders.map(value => <li className="min-w-0 rounded border p-2" key={value}>{value}</li>)}</ul>
@@ -156,7 +157,7 @@ export function LettersPage() {
       <p>Änderungen an einer gespeicherten Vorlage gelten nur für neue Briefe. Bereits erstellte PDFs bleiben unverändert.</p>
     </section>
 
-    {canWrite && editor && <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]">
+    {canWrite && editor && <section className="card grid gap-4 [&>*]:!my-0">
       <h2>{editor.id ? "Gespeicherte Vorlage bearbeiten" : "Vorlage anlegen"}</h2>
       <form className="grid gap-4 [&>*]:!my-0" onSubmit={saveTemplate}>
         <fieldset disabled={!!busy} style={{ border: 0, padding: 0 }} className="form-grid">
@@ -171,20 +172,20 @@ export function LettersPage() {
         </div>
       </form>
     </section>}
-    {template && !editor && <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]" aria-label="Gespeicherte Vorlage">
-      <h2>Gespeicherte Vorlage: {template.name}</h2>
-      <p>Betreff: {template.subject}</p><p className="whitespace-pre-wrap">{template.body}</p>
+    {template && !editor && <section className="card grid gap-4 [&>*]:!my-0" aria-label="Gespeicherte Vorlage">
+      <h2><BreakableText>{`Gespeicherte Vorlage: ${template.name}`}</BreakableText></h2>
+      <p><BreakableText>{`Betreff: ${template.subject}`}</BreakableText></p><p className="whitespace-pre-wrap"><BreakableText>{template.body}</BreakableText></p>
     </section>}
     {issueError && <Notice tone="error">{issueError}</Notice>}
 
 
-    <section className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]" aria-label="Briefhistorie">
+    <section className="card grid gap-4 [&>*]:!my-0" aria-label="Briefhistorie">
       <h2>Erstellte Briefe</h2>
       {!propertyId ? <p>Bitte ein Objekt wählen, um die gespeicherten Briefe zu sehen.</p> : history.propertyId === propertyId && <>
         <ListState flush loading={history.loading} error={history.error} empty={!history.documents.length ? "Keine Briefe vorhanden." : null}
           retry={busy ? undefined : () => { setHistory({ propertyId, documents: [], loading: true, error: null }); setHistoryReload(value => value + 1); }} />
         {history.documents.length > 0 && <DataTable wide><thead><tr><th>Empfänger</th><th>Betreff</th><th>Stichtag</th><th>Erstellt</th><th>Dokument</th></tr></thead><tbody>
-          {history.documents.map(item => <tr key={item.id}><td><span className="cell-text">{item.recipient_name}</span></td><td><span className="cell-text">{item.subject}</span></td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a className="link underline" href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
+          {history.documents.map(item => <tr key={item.id}><td><BreakableText>{item.recipient_name}</BreakableText></td><td><BreakableText>{item.subject}</BreakableText></td><td>{formatDate(item.as_of)}</td><td>{formatDateTime(item.created_at)}</td><td><a className="link underline" href={item.pdf_url} target="_blank" rel="noopener noreferrer" aria-label={`PDF für ${item.recipient_name}`}>PDF öffnen</a></td></tr>)}
         </tbody></DataTable>}
       </>}
     </section>

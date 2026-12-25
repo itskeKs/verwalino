@@ -1,5 +1,6 @@
 import { headerRow } from "../lib/utils";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { ListState } from "../components/ui/list-state";
 import { Notice } from "../components/ui/notice";
 import { runLabel } from "../lib/domainLabels";
@@ -496,11 +497,11 @@ export function SettlementsPage() {
                   <td data-label="Zeitraum">
                     {formatDate(run.period_start)} bis {formatDate(run.period_end)}
                   </td>
-                  <td data-label="Objekt"><span className="cell-text">{settlementContext(run, records).property}</span></td>
+                  <td data-label="Objekt"><BreakableText>{settlementContext(run, records).property}</BreakableText></td>
                   <td data-label="Mietvertrag">
-                    <span className="cell-text">{run.lease_agreement_id
+                    <BreakableText>{run.lease_agreement_id
                       ? leaseLabel(settlementContext(run, records))
-                      : "—"}</span>
+                      : "—"}</BreakableText>
                   </td>
                   <td data-label="Typ">{runLabel(run.run_type)}</td>
                   <td data-label="Ergebnis" className="numeric">

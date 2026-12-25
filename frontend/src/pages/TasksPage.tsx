@@ -11,6 +11,7 @@ import type { LeaseRecord, Property, Task, TaskInput, TaskPage, Unit, User } fro
 import { useAuth } from "../auth/useAuth";
 import { errorMessage as message } from "../api/client";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../components/ui/dialog";
+import { BreakableText } from "../components/ui/BreakableText";
 
 interface Choices { properties: Property[]; units: Unit[]; leases: LeaseRecord[]; users: User[] }
 interface Form { title: string; note: string; due: string; assigned: string; property: string; unit: string; lease: string }
@@ -167,10 +168,10 @@ function TasksContent() {
     <ListState flush loading={loading} error={listError && 'Aufgaben konnten nicht geladen werden: ' + listError}
       empty={page?.items.length === 0 ? "Keine Aufgaben vorhanden." : null} />
     {mutationError && !editing && !deleting && <Notice tone="error">{mutationError}</Notice>}
-    {page && page.items.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{page.items.map(task => <li key={task.id} className="card grid gap-4 [&>*]:!my-0 [overflow-wrap:anywhere]">
-      <h2>{task.title}</h2>{task.note && <p className="whitespace-pre-wrap">{task.note}</p>}
-      <p>{task.completed ? "Erledigt" : "Offen"} · {task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · {task.assigned_user_name || "Zuständig zugeordnet"}</p>
-      <p>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</p>
+    {page && page.items.length > 0 && <ul className="grid gap-4 [&>*]:!my-0">{page.items.map(task => <li key={task.id} className="card grid gap-4 [&>*]:!my-0">
+      <h2><BreakableText>{task.title}</BreakableText></h2>{task.note && <p className="whitespace-pre-wrap"><BreakableText>{task.note}</BreakableText></p>}
+      <p><BreakableText>{`${task.completed ? "Erledigt" : "Offen"} · ${task.due_date ? `Fällig am ${formatDate(task.due_date)}` : "Ohne Fälligkeit"} · ${task.assigned_user_name || "Zuständig zugeordnet"}`}</BreakableText></p>
+      <p><BreakableText>{[task.property_name, task.unit_number ? `Einheit ${task.unit_number}` : null, task.lease_label ? formatTaskLeaseLabel(task.lease_label) : null].filter(Boolean).join(" · ") || "Ohne Objektbindung"}</BreakableText></p>
       {canWrite && <div className="actions"><button className="btn" disabled={pending || !choices} onClick={() => openEditor(task)}>Bearbeiten</button><button className="btn" disabled={pending} onClick={() => void mutate(() => updateTask(task.id, { completed: !task.completed }))}>{task.completed ? "Wiederöffnen" : "Erledigen"}</button><button className="btn" disabled={pending} onClick={() => { setMutationError(null); setDeleting(task); }}>Löschen</button></div>}
     </li>)}</ul>}
     {(showPrevious || showNext) && <div className="actions">

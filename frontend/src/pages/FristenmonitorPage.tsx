@@ -1,6 +1,7 @@
 import { headerRow } from "../lib/utils";
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { ListState } from "../components/ui/list-state";
 import { DateField } from "../components/ui/date-field";
 /**
@@ -139,12 +140,12 @@ export function FristenmonitorPage() {
                       )}
                     </div></div>
                   </td>
-                  <td><span className="cell-text">{it.reference}</span></td>
+                  <td><BreakableText>{it.reference}</BreakableText></td>
                   <td>
                     {it.due_date ? formatDate(it.due_date) : "—"}
                   </td>
                   <td>
-                    <span className="cell-text">{prettyDetail(it.detail)}</span>
+                    <BreakableText>{prettyDetail(it.detail)}</BreakableText>
                   </td>
                 </tr>
               ))}

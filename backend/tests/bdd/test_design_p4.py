@@ -31,8 +31,8 @@ LONG = {
 }
 
 
-# Ordinary German words of 24 and 30 characters: they never break inside the word while their cell has the width for them.
-WORDS = ("Schornsteinfegergebühren", "Wohngebäudeversicherungsprämie")
+# Ordinary German words of 15 to 30 characters: they never break inside the word, however long the text of the other columns is.
+WORDS = ("Mietkautionskonto", "Instandhaltungsrücklage", "Betriebskostennachzahlung", "Wohngebäudeversicherungsprämie", "Schwarzenberger")
 
 @given(parsers.parse("the overview contains {count:d} due tasks and letter templates"))
 def overview_records(world, count):
@@ -65,6 +65,11 @@ def long_records(world):
     template = create(world, "/api/letters/templates", {"name": LONG["template"], "subject": LONG["subject"], "body": "Guten Tag {{mieter.name}}"})
     data["long_template"] = template
     create(world, "/api/letters/issue", {"request_id": str(uuid4()), "as_of": "2026-03-01", "property_id": property_id, "template_id": template["id"]})
+    # Ordinary long words beside the unbreakable texts: in the overview and the task list, and as the subject of an issued letter.
+    for word in WORDS:
+        create(world, "/api/tasks", {"property_id": property_id, "unit_id": data["units"][0]["id"], "title": word, "note": word, "due_date": date.today().isoformat()})
+    words_template = create(world, "/api/letters/templates", {"name": WORDS[0], "subject": WORDS[2], "body": "Guten Tag {{mieter.name}}"})
+    create(world, "/api/letters/issue", {"request_id": str(uuid4()), "as_of": "2026-03-01", "property_id": property_id, "template_id": words_template["id"]})
 
 
 @then("the P4 confirmations pass the dialog and footer checks")
@@ -157,14 +162,14 @@ def statement_lines():
         return line("COST", cost_entry_id=COST_ENTRY, cost_category_code="GRUNDSTEUER", label=label, note=note, distribution_key="WOHNFLAECHE",
                     total_amount="1200.00", distribution_base_total="70.00", distribution_base_share="70.00", time_share_days=365,
                     time_share_total_days=365, amount="1200.00", sort_order=order)
+    last = len(WORDS) + 1
     return [
         cost(1, LONG["label"], LONG["line note"]),
-        # Words of up to 32 characters stay whole beside a long note, as long as their cell has the room.
-        cost(2, WORDS[0], LONG["line note"]),
-        cost(3, WORDS[1], LONG["line note"]),
-        line("ADVANCE_PAYMENT", label=LONG["label"], amount="1800.00", sort_order=4, note="Quelle: manual"),
-        line("SUBTOTAL", label="Betriebskosten abzüglich Vorauszahlungen", amount="-600.00", sort_order=5, note="Quelle: manual"),
-        line("BALANCE", label="Guthaben", amount="-144.60", sort_order=6, note="Guthaben (Mieter erhält zurück)"),
+        # A word of up to 30 characters stays whole beside a long note: its column grows instead.
+        *(cost(2 + index, word, LONG["line note"]) for index, word in enumerate(WORDS)),
+        line("ADVANCE_PAYMENT", label=LONG["label"], amount="1800.00", sort_order=last + 1, note="Quelle: manual"),
+        line("SUBTOTAL", label="Betriebskosten abzüglich Vorauszahlungen", amount="-600.00", sort_order=last + 2, note="Quelle: manual"),
+        line("BALANCE", label="Guthaben", amount="-144.60", sort_order=last + 3, note="Guthaben (Mieter erhält zurück)"),
     ]
 
 
@@ -192,13 +197,17 @@ async def long_texts_fit(browser_world, names):
         "accounting_scope_id": None, "income_date_basis": "value_date", "expense_date_basis": "invoice_date",
         "income": [{"payment_type": "KALTMIETE", "amount": "8400.00"}],
         "expenses": [{"category_id": str(uuid4()), "category_code": "GRUNDSTEUER", "category_name": LONG["category"],
-                      "tenant_apportionability": "FULL", "amount": "1200.00"}],
+                      "tenant_apportionability": "FULL", "amount": "1200.00"},
+                     *({"category_id": str(uuid4()), "category_code": "SONSTIGE", "category_name": word,
+                        "tenant_apportionability": "FULL", "amount": "100.00"} for word in WORDS)],
         "income_total": "8400.00", "expense_total": "1200.00", "balance": "7200.00", "footnote": "Stichtag 31.12.2026.",
     }
     anlage_v = {
         "property_id": data["property"]["id"], "property_name": LONG["property"], "year": 2026, "accounting_scope_id": None,
         "lines": [{"key": "rent", "label": LONG["label"], "section": "Einnahmen", "amount": "8400.00", "note": LONG["line note"]},
-                  {"key": "tax", "label": LONG["category"], "section": "Werbungskosten", "amount": "1200.00", "note": LONG["line note"]}],
+                  {"key": "tax", "label": LONG["category"], "section": "Werbungskosten", "amount": "1200.00", "note": LONG["line note"]},
+                  *({"key": f"word-{index}", "label": word, "section": "Werbungskosten", "amount": "100.00", "note": LONG["line note"]}
+                    for index, word in enumerate(WORDS))],
         "unmapped": [{"code": "X", "label": LONG["category"], "section": "Werbungskosten", "amount": "10.00", "note": LONG["line note"]}],
         "reconciliation": [{"section": "Einnahmen", "mapped_total": "8400.00", "unmapped_total": "0.00", "report_total": "8400.00", "difference": "0.00"},
                            {"section": "Werbungskosten", "mapped_total": "1200.00", "unmapped_total": "10.00", "report_total": "1210.00", "difference": "0.00"}],
@@ -223,7 +232,9 @@ async def long_texts_fit(browser_world, names):
 
     # Deadlines: the reference and the note of a deadline have no place to break either.
     deadlines = [{"kind": "BK_ABRECHNUNG", "reference": LONG["subject"], "due_date": "2026-03-01", "status": "DUE", "is_statutory": True,
-                  "is_provisional": False, "property_id": data["property"]["id"], "detail": f"section 556 {LONG['line note']}"}]
+                  "is_provisional": False, "property_id": data["property"]["id"], "detail": f"section 556 {LONG['line note']}"},
+                 *({"kind": "BK_ABRECHNUNG", "reference": word, "due_date": "2026-03-01", "status": "DUE", "is_statutory": True,
+                    "is_provisional": False, "property_id": data["property"]["id"], "detail": f"Frist nach {word}"} for word in WORDS)]
     fristen = re.compile(r"/api/fristen\?")
     await page.route(fristen, lambda route: route.fulfill(json=deadlines))
     try:
@@ -239,12 +250,14 @@ async def long_texts_fit(browser_world, names):
          "state_label": "Prüfung nötig", "at": "2026-03-01T08:00:00+00:00", "target": "/posteingang", "stage": None},
         {"kind": "DECLARATION_IMPORT", "id": str(uuid4()), "title": "Teilungserklärung einlesen", "subject": f"Neues Objekt: {LONG['file']}",
          "state": "WAITING", "state_label": "Wartet auf Verarbeitung", "at": None, "target": "/teilungserklaerung/import", "stage": None},
+        {"kind": "INTAKE_BATCH", "id": str(uuid4()), "title": WORDS[3], "subject": WORDS[4], "state": "REVIEW",
+         "state_label": "Prüfung nötig", "at": "2026-03-01T08:00:00+00:00", "target": "/posteingang", "stage": None},
     ]
     notices = re.compile(r"/api/meldungen$")
     await page.route(notices, lambda route: route.fulfill(json={"items": meldungen}))
     try:
         await browser_world.visit("/meldungen")
-        await expect(page.locator(".meldung-row")).to_have_count(2)
+        await expect(page.locator(".meldung-row")).to_have_count(3)
         await check("/meldungen")
     finally:
         await page.unroute(notices)

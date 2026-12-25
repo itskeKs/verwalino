@@ -1,5 +1,6 @@
 import { Notice } from "../components/ui/notice";
 import { DataTable } from "../components/ui/table";
+import { BreakableText } from "../components/ui/BreakableText";
 import { ListState } from "../components/ui/list-state";
 import { Select } from "../components/ui/select";
 import { useEffect, useRef, useState } from "react";
@@ -83,7 +84,7 @@ function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
             <DataTable aria-label={`Anlage V ${section}`}>
               <thead><tr><th scope="col">Zuordnung</th><th scope="col">Betrag</th></tr></thead>
               <tbody>{summary.lines.filter(row => row.section === section).map(row => <tr key={row.key}>
-                <th scope="row"><span className="cell-text text-sm font-normal normal-case tracking-normal text-foreground">{row.label}</span><p className="cell-text text-sm text-muted-foreground font-normal normal-case tracking-normal whitespace-normal">{row.note}</p></th>
+                <th scope="row"><span className="text-sm font-normal normal-case tracking-normal text-foreground"><BreakableText>{row.label}</BreakableText></span><p className="text-sm text-muted-foreground font-normal normal-case tracking-normal whitespace-normal"><BreakableText>{row.note}</BreakableText></p></th>
                 <td className="numeric">{formatMoney(centsFromDecimal(row.amount))}</td>
               </tr>)}</tbody>
             </DataTable>
@@ -91,9 +92,9 @@ function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
           <div className="grid gap-2 [&>*]:!my-0">
             <h4 className="font-semibold">Nicht zugeordnet</h4>
             {summary.unmapped.length === 0 ? <p>Keine nicht zugeordneten Beträge vorhanden.</p> : <ul className="grid gap-4 [&>*]:!my-0">
-              {summary.unmapped.map((row, index) => <li key={`${row.section}-${row.code}-${index}`} className="[overflow-wrap:anywhere]">
-                <span>{row.label}</span> · <span className="numeric">{formatMoney(centsFromDecimal(row.amount))}</span>
-                <p className="text-sm text-muted-foreground">{row.note}</p>
+              {summary.unmapped.map((row, index) => <li key={`${row.section}-${row.code}-${index}`}>
+                <span><BreakableText>{row.label}</BreakableText></span> · <span className="numeric">{formatMoney(centsFromDecimal(row.amount))}</span>
+                <p className="text-sm text-muted-foreground"><BreakableText>{row.note}</BreakableText></p>
               </li>)}
             </ul>}
           </div>
@@ -244,7 +245,7 @@ export function ReportsPage() {
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.income.length ? "Keine Einnahmen vorhanden." : null} />
       <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Umlagefähigkeit</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
-          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><span className="cell-text">{row.category_name}</span></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
+          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><BreakableText>{row.category_name}</BreakableText></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.expenses.length ? "Keine Ausgaben vorhanden." : null} />
       <dl className="grid grid-cols-2 gap-2 [&>*]:!my-0"><dt className={keyTerm}>Einnahmen</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.income_total))}</dd><dt className={keyTerm}>Ausgaben</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.expense_total))}</dd><dt className={keyTerm}>Saldo</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.balance))}</dd></dl>
