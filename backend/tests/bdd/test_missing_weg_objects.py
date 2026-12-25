@@ -21,7 +21,8 @@ def missing_views(browser_world):
                 ("weg-abrechnungen", "WEG-Abrechnung nicht gefunden."),
             ):
                 await b.visit(f"/{route}/00000000-0000-0000-0000-000000000000")
-                alert = b.page.locator("p.error-text")
+                # The payment page tells it in a notice (#1515); the plan and the statement still use a plain error line.
+                alert = b.page.get_by_role("alert") if route == "zahlungen" else b.page.locator("p.error-text")
                 await expect(alert).to_have_text(message)
                 assert await b.page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 views.append(await alert.inner_text())

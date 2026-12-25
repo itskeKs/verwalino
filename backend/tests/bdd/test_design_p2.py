@@ -90,9 +90,9 @@ async def reminder_selection(browser_world, names):
     await check(browser_world.page, names, "batch-dialog")
 
 
-@then(parsers.parse('the draft confirmations and issued reminder with dispatch history pass "{names}"'))
+@then(parsers.parse('the draft confirmations pass "{names}"'))
 @browser_step
-async def reminder_actions(browser_world, names):
+async def reminder_confirmations(browser_world, names):
     page = browser_world.page
     recipient = {"person_id": str(browser_world.world.data["people"][0].id),
                  "name": "Erika Mustermann", "email": "erika@example.test"}
@@ -107,7 +107,12 @@ async def reminder_actions(browser_world, names):
         await check(page, names, "notice-" + action.split()[0].lower())
         await confirm_in_app(page, action, accept=action == "Mahnung ausgeben")
     await expect(page.get_by_role("region", name="E-Mail-Versand").locator("tbody tr")).to_have_count(2)
-    await check(page, names, "issued")
+
+
+@then(parsers.parse('the issued reminder with dispatch history passes "{names}"'))
+@browser_step
+async def issued_reminder(browser_world, names):
+    await check(browser_world.page, names, "issued")
 
 
 @then(parsers.parse('the bank review and split dialog pass "{names}"'))

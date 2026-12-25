@@ -109,7 +109,8 @@ def statement_outside(browser_world):
         page = browser_world.page
         await expect(page.get_by_role("heading", name="Kontoauszug", exact=True)).to_have_count(0)
         await button(page, "Abrufen").click()
-        await expect(page.locator(".error-text").filter(has_text="outside accounting scope")).to_be_visible()
+        # The refusal is a notice under the „Abrechnungskreis“ choice (#1515), no longer a plain error line.
+        await expect(page.get_by_role("alert").filter(has_text="outside accounting scope")).to_be_visible()
     browser_world.run(run())
 
 

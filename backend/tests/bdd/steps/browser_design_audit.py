@@ -205,7 +205,8 @@ AUDIT = r"""names => {
       }
     },
     tablefit() {
-      for (const e of all('table')) {
+      // The day grid of an open calendar is no data table: its popover is bounded on purpose (`max-height`) and scrolls itself.
+      for (const e of all('table:not(.ui-date-calendar table)')) {
         if (rect(e).width > e.parentElement.clientWidth + .5) fail(e,'width',rect(e).width);
         for (let p=e.parentElement; p && !p.matches('.app-main, body'); p=p.parentElement)
           if (['auto','scroll'].includes(style(p).overflowX)) fail(p,'overflowX',style(p).overflowX);
