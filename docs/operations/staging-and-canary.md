@@ -308,7 +308,7 @@ Sanitized reports are retained for 14 days. Inspect Actions if an alert transpor
 ## Validation and operator work
 
 `make test-installer` covers fake Docker/Git deployment contracts and the canary's
-fake HTTP server. `make test-scenario-issues` covers reporter deduplication.
+fake HTTP server. `make test-scenario-issues` covers the reporter (the collected nightly issue and canary deduplication).
 Targeted backend tests cover mail denial before any SMTP connection and generic
 signup responses or failed document receipts when submission is refused.
 Compose `config -q`, workflow YAML parsing/actionlint, lint, docs link checks and

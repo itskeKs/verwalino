@@ -19,10 +19,10 @@ What exists today: [feature-status.md](feature-status.md).
   `outcome:<id>` on the issues; the lines under an outcome are the rules for its issues.
 - Read one issue with `gh issue view N -R itskeKs/verwalino`; list a milestone with
   `gh issue list -R itskeKs/verwalino --milestone "<title>"`.
-- Failing scenarios, evals and install checks are filed as issues with the label `scenario`
-  ([template](../.github/ISSUE_TEMPLATE/scenario-failure.md)). Nightly scenario reports
-  deduplicate by fingerprint and reopen closed failures as `regression`; `@known-flaky`
-  scenarios are excluded ([filing rules](../features/README.md#failure-issues)).
+- Failing nightly scenarios are listed in one collected issue with the label `scenario`, rewritten
+  by every run and closed by the first run without failures; `@known-flaky` scenarios are excluded
+  ([rules](../features/README.md#failure-issues)). The hosted canary has an issue of its own
+  ([template](../.github/ISSUE_TEMPLATE/scenario-failure.md)).
 
 ## Milestones
 

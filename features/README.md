@@ -210,44 +210,47 @@ Traces are discarded on success. There is no synthetic Vite log for a built self
 ### Failure issues
 
 After uploading the report, the nightly workflow runs
-[`scripts/scenario_issues.py`](../scripts/scenario_issues.py). It groups failed steps by
-`feature::scenario::step::error kind`, hashes that string with SHA-256 to a stable
-16-character token, and stores both the readable fingerprint and the exact
-`<!-- scenario-fingerprint: <token> -->` marker in the issue body. The error kind is
-the structured exception class; if absent, it is the first error line with ids,
-numbers, paths, timestamps and request ids normalized. Setup/teardown failures use
-the scenario error and a `setup/teardown` step. Browser/API variants with the same
-fingerprint share one lookup and one issue per run; artifact names are combined.
+[`scripts/scenario_issues.py`](../scripts/scenario_issues.py). It keeps **one collected issue**
+for every failing scenario: titled "Nightly scenarios: failing scenarios", labelled `scenario`
+and found by the marker line `<!-- scenario-fingerprint: collected -->` in its body. There is
+never more than one open collected issue and no issue per failure.
 
-Failures of different scenarios that carry the same `scenario-error` hash (the second marker
-in the issue body, a hash of the normalized error text) are one issue: the fingerprints differ,
-the cause is one. Work from the oldest open one, fix them together and close the others as its
-duplicates.
+The script groups failed steps by `feature::scenario::step::error kind`, hashes that string with
+SHA-256 to a stable 16-character token and lists one line per token in the body: the token, the
+scenario, the failing step, the error kind, the modes it fails in and the date it was first seen.
+The error kind is the structured exception class; if absent, it is the first error line with ids,
+numbers, paths, timestamps and request ids normalized. Setup/teardown failures use the scenario
+error and a `setup/teardown` step. Browser/API variants with the same fingerprint are one line.
 
-The reporter searches both open and closed issues with label `scenario` and the
-token in the body, then checks the complete marker line for an exact match. A new
-fingerprint creates an issue from the [failure template](../.github/ISSUE_TEMPLATE/scenario-failure.md),
-including the first run, errors, artifact names and a scenario-specific
-`make test-scenarios-report` command (an outline selects all examples of its source
-template). The labels are `scenario` plus feature-level `@area:<name>` tags, if
-present; missing required labels are created, and no milestone is assigned. An open issue receives
-one comment with the run URL, date and mode; the step error is included only
-when it changed since the previous report. A closed issue is reopened, labelled
-`regression`, and receives the run comment. Passing and skipped scenarios do
-nothing; issues are never automatically closed. Lookups finish before the write
-batch, and searches and writes are sequential with at least two seconds between requests.
-Error text in issue bodies and comments retains at most 20,000 original characters,
-split between the head and tail with a marker counting omitted characters and pointing to the full run artifact.
-Each filing step (one per mode in the nightly) creates at most 10 new failure issues plus one summary issue listing any
-remaining scenario names and fingerprints; comments and reopenings are not capped.
+Every run rewrites the body: the run URL, date and mode, and the list. A failure that still fails
+keeps its first-seen date (carried over from the previous body); one that no longer fails leaves
+the list, and one that returns after leaving starts again. The two nightly legs (`selfhost` and
+`hosted`) update only the lines of their own mode and keep the other leg's, so a passing leg never
+removes the failures of the other. The full error text of the failures that are new in a run goes
+into one comment of that run, not one per failure; all of it together is capped at 20,000 original
+characters, split between head and tail per failure with a marker counting omitted characters and
+pointing to the full run artifact. Body and comment stay below GitHub's 65,536-character limit;
+what does not fit is counted in a closing line.
+
+A run without failures closes the collected issue with a comment naming the run. The next
+failing run opens a new collected issue (it does not reopen the closed one), so an issue that a
+person closed while scenarios still fail is not reopened either. Reports without any non-canary
+scenario (the canary's) never touch it. The old per-failure issues are not touched; close them by
+hand. Searches and writes are sequential with at least two seconds between requests; the search
+finds the issue by its complete marker line, not by the fuzzy search match.
+
+The hosted canary (fingerprint `canary`) keeps its own issue from the
+[failure template](../.github/ISSUE_TEMPLATE/scenario-failure.md): one issue while it is open,
+one comment per failing run ([staging and canary](../docs/operations/staging-and-canary.md)).
 
 To silence a known flaky scenario, add `@known-flaky` above its `Scenario:` (or
 above `Feature:` to silence the whole feature). It still runs and appears in the
-report, but its failures are excluded from issue filing. Remove the tag after
-fixing the flakiness. Manual `workflow_dispatch` runs file nothing unless the
-boolean input **`file_issues`** is enabled. The job has `issues: write`, uses
-`GITHUB_TOKEN` through `gh api`, and serializes runs to avoid concurrent filing.
-If scenario execution produces no JSON report, it logs that fact and files nothing.
+report, but its failures are excluded from the collected issue. Remove the tag after
+fixing the flakiness. Manual `workflow_dispatch` runs change nothing unless the
+boolean input **`file_issues`** is enabled. The job has `issues: write` (enough to edit, comment on,
+close and create issues and labels), uses `GITHUB_TOKEN` through `gh api`, and serializes runs
+because every run rewrites the one issue.
+If scenario execution produces no JSON report, it logs that fact and leaves the issue as it is.
 
 Preview the plan with read-only GitHub access:
 
@@ -411,8 +414,8 @@ environment; each additional login is used only by its corresponding retention f
 
 The matrix is `mode: [selfhost, hosted]`. Report metadata uses the same validated
 `HV_DEPLOYMENT_MODE` policy as scenario tag selection and defaults to `selfhost`;
-the workflow sets it from its matrix, and failure issues carry the leg's mode. The
-legs share one concurrency group, because issue filing must not run twice at once, so
+the workflow sets it from its matrix, and the collected issue lists the modes each failure
+occurs in. The legs share one concurrency group, because both rewrite the one collected issue, so
 they run one after the other; a manual run on another ref that starts meanwhile can cancel the queued hosted leg. The `selfhost` leg is the installation described above and
 the only leg that uses it. The `hosted` leg skips the installer, because the portable installer
 never starts hosted mode (DEPLOY.md). It starts the shared test database and the
