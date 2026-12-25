@@ -990,7 +990,9 @@ the cost label, category and note, the heating row („Einheit / Zeitraum“, �
 the Anlage V label and note, the category of the expenses, the reference and the note of a deadline, the recipient and subject of a
 letter and the saved template, the title and subject of a message, the title, note and context of a task, and the property, title, unit,
 assignee, note and deadline of a row and the dossier of the work overview. None of these cells, rows or cards has a wrap rule or a width
-cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column. The
+cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column (the
+title and the assignee column of the overview rows never get less than their longest word, the property gives way first; the
+direction word of a Hausgeld amount never breaks inside the word). The
 `.cell-name` of the shared table (at most 10 rem, for a name) is not used on these pages. A caption of a stacked table takes the full
 width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line
 (`numeric`, `time`). `features/design/p4.feature` measures the pages with an 80-character tenant, a 95-character property, a

@@ -1,4 +1,6 @@
-.today { --work-row-grid: minmax(85px, .65fr) minmax(0, 1.45fr) minmax(0, 1.65fr) minmax(0, 1fr) 44px; }
+/* The title and the assignee never get less than their longest word (`min-content`; a long string breaks after every character,
+   so only a word counts), so an ordinary word stays whole; the property gives way first. */
+.today { --work-row-grid: minmax(85px, .65fr) minmax(0, 1.45fr) minmax(min-content, 1.65fr) minmax(min-content, 1fr) 44px; }
 .today .today-muted { color: hsl(var(--muted-foreground)); }
 .today .today-overdue { color: hsl(var(--destructive)); }
 .today-context {
@@ -140,6 +142,8 @@
 .today-dossier-fields dt { color: hsl(var(--muted-foreground)); }
 /* A date keeps one line; free text goes through `BreakableText`, which holds the break opportunities of a long string itself. */
 .today-record-fields time, .today-dossier-fields time { white-space: nowrap; }
+/* A direction word of an amount („Rückstand“, „Guthaben“) stays whole while the amount may wrap in a narrow column. */
+.hausgeld-direction { overflow-wrap: normal; }
 .today-dossier-note { flex-basis: 100%; }
 .today-dossier-note dd { white-space: pre-wrap; }
 .today-back {

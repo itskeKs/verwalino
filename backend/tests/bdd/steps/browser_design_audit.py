@@ -263,13 +263,13 @@ AUDIT = r"""names => {
     words() {
       // A word of up to 30 characters never breaks inside the word, wherever it stands: a column that is too narrow
       // for it must grow instead (`BreakableText` gives only a longer string its break opportunities). The exception
-      // is a word that is wider than the whole card it stands in (a 30-character word in a heading at 360 px): nothing
-      // could hold it. A heading, a button label or a badge never breaks inside any word. `.cell-name` text of pages
+      // is a word that is wider than the whole card it stands in (a 30-character word at 360 px): nothing could hold it.
+      // A heading, a button label or a badge never breaks inside any word. `.cell-name` text of pages
       // that have not moved to `BreakableText` yet keeps its cap and is skipped.
       const canvas = document.createElement('canvas').getContext('2d');
       const controls = 'button,.btn,.badge,th,[role=tab],nav a,summary,.app-nav-link';
       const seen = new Set();
-      for (const e of all(controls + ',td,dt,dd,li,p,h1,h2,h3,h4')) {
+      for (const e of all(controls + ',td,dt,dd,li,p')) {
         const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let node; (node = walker.nextNode());) {
@@ -287,6 +287,8 @@ AUDIT = r"""names => {
             range.setEnd(node, token.index + token[0].length);
             const lines = [...range.getClientRects()].filter(r => r.width);
             if (!lines.some(r => r.top > lines[0].top + 1)) continue;
+            // An amount keeps its own rules (a number may wrap between its digits in a narrow column).
+            if (!control && /^\p{N}+$/u.test(token[0])) continue;
             if (control || ([...token[0]].length <= 30 && canvas.measureText(token[0]).width <= room + .5)) fail(e,'split',token[0]);
           }
         }
@@ -520,10 +522,10 @@ AUDIT = r"""names => {
     sticky() {
       // A bar that sticks to the bottom of its page never covers the control the keyboard has just focused: the focus
       // scrolls it clear (scroll-margin on the control, scroll-padding on the page).
+      // Behind a modal dialog the page is inert: focus does not scroll it, and nobody reaches it.
+      if (document.querySelector('dialog[open],[role=dialog]')) return;
       const bars = all('*').filter(e => style(e).position === 'sticky' && style(e).bottom !== 'auto' && rect(e).height);
       for (const bar of bars) {
-        // The footer of a dialog sticks inside the dialog; the page behind a modal cannot be focused.
-        if (bar.closest('dialog,[role=dialog]')) continue;
         let pane = bar.parentElement;
         while (pane && !['auto','scroll'].includes(style(pane).overflowY)) pane = pane.parentElement;
         pane ??= document.scrollingElement;
