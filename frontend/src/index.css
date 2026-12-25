@@ -187,25 +187,12 @@
 :where(.theme-option-caption svg) { margin-top: 3px; flex-shrink: 0; }
 .theme-save-row { display: flex; align-items: center; gap: 17px; flex-wrap: wrap; }
 :where(.theme-save-row p) { font-size: 14px; color: hsl(var(--muted-foreground)); }
-.property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 17px; margin-bottom: 25px; }
+.property-page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
 .list-search { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
 :where(.list-search label) { flex: 1; min-width: min(100%,200px); }
 .list-back-link { display: inline-flex; align-items: center; min-height: 44px; }
 .list-search :is(input, :where(.ui-select-trigger, .ui-select-carrier)), .list-search .ui-select { width: 100%; }
-:where(.property-page-header h1) { margin: 0; }
 .property-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.property-cards { display: none; }
-.property-card { background: hsl(var(--card)); padding: 23px; border: 1px solid hsl(var(--ui-border)); border-radius: 0; min-width: 0; }
-:where(.property-card h2) { font-size: 1.05rem; line-height: 1.5; margin: 13px 0 8px; overflow-wrap: anywhere; }
-.property-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-:where(.property-card-heading svg) { color: hsl(var(--primary)); width: 26px; height: 26px; stroke-width: 1.5; }
-.property-card-address { color: hsl(var(--muted-foreground)); font-size: 14px; overflow-wrap: anywhere; }
-:where(.property-card dl) { display: grid; grid-template-columns: 1fr; gap: 4px; border-top: 1px solid hsl(var(--ui-border)); padding-top: 15px; font-size: 14px; }
-/* A class, because Tailwind's reset (dl { margin: 0 }) outranks the zero-specificity rule above. */
-.property-card-period { margin: 18px 0; }
-:where(.property-card dt) { color: hsl(var(--muted-foreground)); }
-:where(.property-card dd) { margin: 0; }
-.property-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 400px) {
   .app-topbar .topbar-brand { font-size: 1rem; }
 }
@@ -217,9 +204,6 @@
   .theme-option-caption { padding: 16px; }
   .theme-save-row { align-items: flex-start; gap: 12px; }
   .personal-design { padding: 20px 17px; }
-  .property-table { display: none; }
-  .property-cards { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
-  .property-card { padding: 18px; }
 }
 
 
@@ -319,6 +303,8 @@ code {
   font-size: 14px;
   padding: 0.5rem 0;
 }
+/* In a container that owns the gap to its neighbours (`grid gap-4`) the hint adds no padding to that gap: the text sits 16 px, not 24 px, from its neighbour. */
+.empty-hint--flush { padding-block: 0; }
 
 .muted {
   color: hsl(var(--muted-foreground));
@@ -448,6 +434,8 @@ code {
 :where(a:where(:not([class], [role], nav a, [role="navigation"] a, :has(> :not(br))))) { color: hsl(var(--primary)); text-decoration: underline; }
 .link { color: hsl(var(--primary)); text-decoration: none; font-weight: 600; }
 .link:hover, .link-button:hover { text-decoration: underline; }
+/* A link inside a sentence says it is one at rest: `link underline` (a plain `.link` is underlined only on hover). */
+.link.underline { text-decoration: underline; text-underline-offset: 2px; }
 .actions, .form-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .btn, button:not([class]) {
@@ -469,7 +457,10 @@ code {
 @media (max-width: 899.98px) {
   /* Reserve two 16px card insets, two borders and two 12px cell insets. */
   :where(td .actions, td .form-actions) { max-inline-size: min(100%, calc(100vw - 2 * var(--gutter) - 58px)); }
-  :is(.actions, .form-actions, .property-actions, .property-card-actions) > :is(.btn, button:not([class])) { width: 100%; }
+  :is(.actions, .form-actions, .property-actions) > :is(.btn, button:not([class])) { width: 100%; }
+  /* The actions of a header row fill the row, as the cards do: its stacked buttons have the width of the cards below. The one
+     button of a row (not in a group) is such an action too. */
+  .header-row > :is(.actions, .btn, button:not([class])) { width: 100%; }
 }
 .btn--small { padding-inline: 12px; }
 .btn--ghost { border: 0; color: hsl(var(--primary)); }
@@ -741,10 +732,13 @@ label.select-caption-stack, label.select-caption-row,
 /* Caption line boxes are natural; controls retain the application's 1.5 line height. */
 :is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) :is(input, :where(.ui-select-trigger, .ui-select-carrier)):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
 :where(:is(.select-caption-stack, .select-caption-grid, .select-caption-row, .property-selector, .search-choice) textarea) { line-height: 1.5; }
-.form-grid .select-caption-stack, .search-choice.select-caption-stack { row-gap: 6px; }
+.form-grid .select-caption-stack { row-gap: 6px; }
+/* The search field and the choice are two fields of the group: the gap between them is a field gap, the captions own the 6 px. */
+.search-choice.select-caption-stack { row-gap: 16px; }
 .search-choice.select-caption-stack legend { margin-bottom: 6px; }
 :is(.select-caption-stack, .public-auth-field) > :where(:is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), .ui-select, .ui-date) + :is(p, label)) { margin-top: 10px; }
 .form-grid.select-caption-grid :is(label, .search-choice) { row-gap: 6px; }
+.form-grid.select-caption-grid .search-choice.select-caption-stack { row-gap: 16px; }
 .select-caption-row {
   display: flex;
   flex-wrap: wrap;
@@ -795,7 +789,7 @@ label.select-caption-stack, label.select-caption-row,
 
 .profile-badges {
   display: flex;
-  gap: 0.5rem;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -809,12 +803,13 @@ label.select-caption-stack, label.select-caption-row,
 .declaration-import-heading {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 16px;
   align-items: flex-start;
 }
 
-:where(.declaration-import-heading h1) {
-  margin-bottom: 0.35rem;
+:where(.declaration-import-heading > div, .declaration-review-heading > div) {
+  display: grid;
+  gap: 8px;
 }
 
 .declaration-import-live {
@@ -826,9 +821,9 @@ label.select-caption-stack, label.select-caption-row,
 .declaration-import-steps {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.5rem;
+  gap: 8px;
   list-style: none;
-  margin: 1rem 0 1.25rem;
+  margin: 0;
   padding: 0;
   counter-reset: declaration-step;
 }
@@ -839,15 +834,11 @@ label.select-caption-stack, label.select-caption-row,
   color: hsl(var(--muted-foreground));
   font-size: 14px;
   font-weight: 600;
-  padding: 0 0 0.5rem;
+  padding: 0 0 8px;
 }
 
 :where(.declaration-import-steps li)::before {
   content: counter(declaration-step) ". ";
-}
-
-.declaration-import-section {
-  margin-bottom: 1rem;
 }
 
 :where(.declaration-import-section fieldset) {
@@ -876,29 +867,14 @@ label.select-caption-stack, label.select-caption-row,
 
 .declaration-document-list {
   display: grid;
-  gap: 0.75rem;
-  margin: 1rem 0;
+  gap: 16px;
+  margin: 0;
 }
 
 .declaration-document-item {
   border: 1px solid hsl(var(--ui-border));
   border-radius: 0;
-  padding: 0.9rem;
-}
-
-.declaration-document-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(11rem, 0.45fr);
-  gap: 0.8rem;
-}
-
-.declaration-document-main :is(input, :where(.ui-select-trigger, .ui-select-carrier)),
-.declaration-document-main .ui-select {
-  width: 100%;
-}
-
-.declaration-document-actions {
-  margin-top: 0.25rem;
+  padding: 16px;
 }
 
 /* --- Teilungserklärung review --- */
@@ -914,30 +890,22 @@ label.select-caption-stack, label.select-caption-row,
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 16px;
 }
 
-:where(.declaration-review-heading h1),
-:where(.declaration-review-group h2),
-:where(.declaration-candidate h3),
-:where(.declaration-candidate h4),
-:where(.declaration-evidence h4) {
-  margin-bottom: 0.35rem;
-}
-
-.declaration-review-group,
-.declaration-approval-panel {
-  margin-bottom: 1rem;
+:where(.declaration-candidate > header > div) {
+  display: grid;
+  gap: 8px;
 }
 
 .declaration-candidate-list {
   display: grid;
-  gap: 1rem;
+  gap: 16px;
 }
 
 .declaration-candidate {
   border-top: 1px solid hsl(var(--ui-border));
-  padding-top: 1rem;
+  padding-top: 16px;
 }
 
 .declaration-candidate:first-child {
@@ -952,7 +920,6 @@ label.select-caption-stack, label.select-caption-row,
   margin: 0;
 }
 
-.declaration-decision-actions { margin-top: 8px; }
 .declaration-bulk-select,
 .declaration-decision-actions {
   display: flex;
@@ -963,13 +930,14 @@ label.select-caption-stack, label.select-caption-row,
 
 .declaration-bulk-select {
   font-size: 14px;
+  margin: 0;
 }
 
 .declaration-value-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin: 0.75rem 0;
+  gap: 16px;
+  margin: 0;
 }
 
 :where(.declaration-value-grid section),
@@ -977,7 +945,14 @@ label.select-caption-stack, label.select-caption-row,
 .candidate-decision {
   border: 1px solid hsl(var(--ui-border));
   border-radius: 0;
-  padding: 0.8rem;
+  padding: 16px;
+}
+
+:where(.declaration-value-grid section),
+.declaration-evidence {
+  align-content: start;
+  display: grid;
+  gap: 8px;
 }
 
 :where(.declaration-value-grid pre),
@@ -988,22 +963,32 @@ label.select-caption-stack, label.select-caption-row,
   font: 14px/1.45 var(--sans);
 }
 
+/* One line per issue, flush with the card's content (no list marker, so no indent). */
 .declaration-issues {
-  margin: 0.75rem 0;
-  padding-left: 1.25rem;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .declaration-rule-details {
   display: grid;
-  gap: 0.45rem;
-  margin: 0.75rem 0;
+  gap: 8px;
+  margin: 0;
 }
 
-:where(.declaration-rule-details div) {
-  display: grid;
-  grid-template-columns: minmax(10rem, 0.35fr) 1fr;
-  gap: 0.75rem;
+/* The label column is as wide as the one of a key/value table (components/ui/table.css). A value keeps at least 12rem: in a
+   row that is narrower than label, gap and value, the value wraps below its label, so no word of either breaks in the middle. */
+:where(.declaration-rule-details div, .knowledge-rule-details div) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
 }
+:where(.declaration-rule-details dt, .knowledge-rule-details dt) { flex: 0 0 180px; max-width: 100%; }
+:where(.declaration-rule-details dd, .knowledge-rule-details dd) { flex: 1 1 12rem; min-width: 0; }
+:where(.knowledge-rule-details dt) { color: hsl(var(--muted-foreground)); font-size: 14px; }
+:where(.knowledge-rule-details dd) { margin: 0; }
 
 :where(.declaration-rule-details dt) {
   font-weight: 600;
@@ -1014,37 +999,38 @@ label.select-caption-stack, label.select-caption-row,
 }
 
 .declaration-evidence {
-  margin: 0.75rem 0;
+  margin: 0;
 }
 
 .declaration-evidence-list {
   display: grid;
-  gap: 0.5rem;
+  gap: 16px;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+:where(.declaration-evidence-list li) {
+  display: grid;
+  gap: 8px;
 }
 
 .declaration-evidence-frame {
   border: 1px solid hsl(var(--ui-border));
   border-radius: 0;
   height: 420px;
-  margin-top: 0.75rem;
+  margin: 0;
   width: 100%;
 }
 
 .candidate-decision {
-  row-gap: 0;
-  margin: 0.75rem 0 0;
+  margin: 0;
 }
 
 :where(.candidate-decision legend) {
   font-weight: 600;
   padding: 0 0.25rem;
 }
-
-.candidate-decision > .empty-hint { margin-top: 16px; }
-:where(.declaration-evidence-list .actions) { margin-block: 8px; }
 
 :where(.candidate-decision label),
 :where(.candidate-decision textarea) {
@@ -1067,7 +1053,7 @@ label.select-caption-stack, label.select-caption-row,
 
 /* Keep the top edge fixed while validation changes the body height. */
 .dialog-overlay, dialog::backdrop { background: hsl(var(--foreground) / .45); }
-dialog, .dialog-content, .declaration-approval-dialog {
+dialog, .dialog-content {
   --dialog-inset: clamp(8px, 10vh, 96px);
   position: fixed;
   inset: var(--dialog-inset) 0 auto;
@@ -1086,19 +1072,19 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .dialog-content { display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
 .dialog-heading { flex: none; min-height: 44px; padding-right: 52px; display: grid; align-content: center; gap: 8px; }
 .dialog-body { scroll-padding-block: 8px; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.dialog-footer { flex: none; background: hsl(var(--background)); }
+.dialog-footer { flex: none; margin: 0; background: hsl(var(--background)); }
 .dialog-close { position: absolute; top: 10px; right: 8px; width: 44px; height: 44px; display: grid; place-items: center; }
 .dialog-close:hover { background: hsl(var(--accent)); }
 @media (max-width: 899.98px) {
-  dialog, .dialog-content, .declaration-approval-dialog { --dialog-inset: 8px; width: calc(100vw - 16px); padding: 16px; }
+  dialog, .dialog-content { --dialog-inset: 8px; width: calc(100vw - 16px); padding: 16px; }
   .dialog-close { top: 8px; right: 4px; }
 }
 
 .declaration-publication-audience {
   display: grid;
-  gap: 0.75rem;
+  gap: 8px;
   min-width: 0;
-  margin-block: 1rem;
+  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -1119,15 +1105,15 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .declaration-approval-summary {
   display: grid;
   gap: 8px;
-  margin-top: 16px;
+  margin: 0;
 }
 
 :where(.declaration-approval-summary div) {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 16px;
   border-bottom: 1px solid hsl(var(--ui-border));
-  padding-bottom: 0.35rem;
+  padding-bottom: 6px;
 }
 
 :where(.declaration-approval-summary dt) {
@@ -1141,28 +1127,31 @@ dialog, .dialog-content, .declaration-approval-dialog {
 
 /* --- Dokumente & Wissen --- */
 
+/* Every container owns the gap between its children (DESIGN.md "Form rhythm"): 6, 8, 16 or 24 px,
+   and headings, paragraphs and lists inside carry no margin of their own. */
 .knowledge-page,
 .knowledge-section {
   display: grid;
-  gap: 1rem;
+  gap: 16px;
 }
 
-.knowledge-page-heading,
-.knowledge-section-heading,
-:where(.knowledge-rule header),
-:where(.knowledge-viewer header) {
-  align-items: flex-start;
-  display: flex;
-  gap: 1rem;
-  justify-content: space-between;
+:where(.knowledge-page-heading > div, .knowledge-rule header > div) {
+  display: grid;
+  gap: 8px;
 }
 
 :where(.knowledge-page-heading > div > p),
 :where(.knowledge-rule header p),
-.knowledge-disclosure,
-:where(.knowledge-viewer header p) {
+.knowledge-disclosure {
   color: hsl(var(--muted-foreground));
   margin: 0;
+}
+
+:where(.knowledge-rule header) {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
 }
 
 .knowledge-counts,
@@ -1171,7 +1160,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
   background: hsl(var(--muted));
   border-radius: 0;
   font-size: 14px;
-  padding: 0.2rem 0.5rem;
+  padding: 4px 8px;
 }
 
 .knowledge-status--needs_clarification {
@@ -1187,7 +1176,7 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .knowledge-document-list,
 .knowledge-hit-list {
   display: grid;
-  gap: 0.65rem;
+  gap: 8px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1199,26 +1188,24 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .knowledge-answer {
   border: 1px solid hsl(var(--ui-border));
   border-radius: 0;
-  padding: 0.9rem;
+  padding: 16px;
 }
 
 .knowledge-document {
   align-items: baseline;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .knowledge-topic {
   display: grid;
-  gap: 0.75rem;
+  gap: 16px;
 }
-
-:where(.knowledge-topic > h3) { margin: 0.4rem 0 0; }
 
 .knowledge-rule {
   display: grid;
-  gap: 0.8rem 1.25rem;
+  gap: 16px;
   grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr);
 }
 
@@ -1227,31 +1214,23 @@ dialog, .dialog-content, .declaration-approval-dialog {
 .knowledge-rule-expanded { display: contents; }
 .knowledge-rule .knowledge-sources { align-self: start; grid-column: 2; grid-row: 1 / span 2; }
 .knowledge-rule-toggle { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; font-weight: inherit; padding: 0; text-align: left; }
+.knowledge-rule-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 .knowledge-rule-details {
   display: grid;
-  gap: 0.45rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0.8rem 0;
+  gap: 8px;
+  margin: 0;
 }
 
-:where(.knowledge-rule-details div) { display: grid; gap: 0.15rem; }
-:where(.knowledge-rule-details dt) { color: hsl(var(--muted-foreground)); font-size: 14px; }
-:where(.knowledge-rule-details dd) { margin: 0; }
-
-.knowledge-sources { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.knowledge-sources { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .link-button { background: none; border: 0; color: hsl(var(--primary)); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 
 .knowledge-search-label,
 :where(.knowledge-question-form label) { display: grid; gap: 6px; font-weight: 600; }
 .knowledge-search-label :is(input, :where(.ui-select-trigger, .ui-select-carrier)), :where(.knowledge-question-form textarea) { width: 100%; }
-.knowledge-question-form { display: grid; gap: 0.75rem; }
+.knowledge-question-form { display: grid; gap: 16px; }
 :where(.knowledge-question-form textarea) { min-height: 5.5rem; }
 .knowledge-answer-meta { color: hsl(var(--muted-foreground)); font-size: 14px; }
-
-.knowledge-viewer[open] { display: grid; gap: 16px; overflow: auto; }
-:where(.knowledge-viewer iframe) { border: 1px solid hsl(var(--ui-border)); height: min(65vh, 52rem); width: 100%; }
-.knowledge-viewer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* --- Responsive helpers --- */
 
@@ -1298,7 +1277,6 @@ dialog, .dialog-content, .declaration-approval-dialog {
 
 @media (max-width: 899.98px) {
   .declaration-import-heading,
-  .declaration-document-main,
   .declaration-review-heading,
   .declaration-review-group-heading,
   :where(.declaration-candidate > header) {
@@ -1310,16 +1288,11 @@ dialog, .dialog-content, .declaration-approval-dialog {
     grid-template-columns: 1fr 1fr;
   }
 
-  .declaration-value-grid,
-  :where(.declaration-rule-details div),
-  .knowledge-rule-details {
+  .declaration-value-grid {
     grid-template-columns: 1fr;
   }
 
-  .knowledge-page-heading,
-  .knowledge-section-heading,
-  :where(.knowledge-rule header),
-  :where(.knowledge-viewer header) {
+  :where(.knowledge-rule header) {
     display: grid;
     grid-template-columns: 1fr;
   }

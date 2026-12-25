@@ -124,7 +124,8 @@ async def from_person_page(browser_world, number, width):
         await expect(hint).to_be_visible()  # loaded: the picture shows the card, not its loading line
     await capture(page, 'person', width, card, anchor=page.get_by_role('heading', name='Rollen / Profile', exact=True))
     await expect(hint).to_be_visible()
-    await choose(card.get_by_role('combobox', name='Einheit *', exact=True), label=f'Einheit {number}')
+    # The option names the property after the unit, like the person page's own table does.
+    await choose(card.get_by_role('combobox', name='Einheit *', exact=True), label=f"Einheit {number} · {b.world.data['entry_property']['name']}")
     await button(card, 'Eigentum zuordnen').click()
     await save_ownership(b, None, '2020-01-01', 'form-from-person')
 

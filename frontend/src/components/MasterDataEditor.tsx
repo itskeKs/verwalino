@@ -1,3 +1,5 @@
+import { Notice } from "./ui/notice";
+import { useConfirm } from "./ui/useConfirm";
 import { DateField } from "./ui/date-field";
 import { Select } from "./ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,9 +24,11 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
   active?: boolean;
   setActive?: (active: boolean) => Promise<unknown>;
   endLabel?: string;
-  confirmChanges?: (changes: Partial<T>) => string | null;
+  confirmChanges?: (changes: Partial<T>) => { title: string; description: string; destructive?: boolean } | null;
   description?: string;
 }) {
+  const confirm = useConfirm();
+  const [confirming, setConfirming] = useState(false);
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
     }
   }
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busyRef.current) return;
     let changes: Partial<T> = {};
@@ -61,7 +65,14 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
     }
     if (!Object.keys(changes).length) { setOpen(false); return; }
     const confirmation = confirmChanges?.(changes);
-    if (confirmation && !window.confirm(confirmation)) return;
+    if (confirmation) {
+      const current = generation.current;
+      setConfirming(true);
+      const accepted = await confirm({ title: confirmation.title, description: confirmation.description, action: "Änderungen speichern", destructive: confirmation.destructive ?? false });
+      if (current !== generation.current) return;
+      setConfirming(false);
+      if (!accepted) return;
+    }
     void mutate(() => save(changes));
   }
 
@@ -70,12 +81,13 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
       setValues(Object.fromEntries(fields.map(field => [field.key, String(initial[field.key] ?? "")])));
       setError(null); setOpen(true);
     }}>{title}</button>
-    {setActive && endLabel && <button type="button" className="btn btn--small" disabled={busy} onClick={() => {
+    {setActive && endLabel && <button type="button" className="btn btn--small" disabled={busy} onClick={async () => {
+      const current = generation.current;
       const label = active !== false ? endLabel : endLabel.replace("beenden", "reaktivieren");
-      if (!busyRef.current && window.confirm(`${label}? Historische Daten bleiben erhalten.`)) void mutate(() => setActive(active === false));
+      if (!busyRef.current && await confirm({ title: `${label}?`, description: "Historische Daten bleiben erhalten.", action: label, destructive: active !== false }) && current === generation.current) void mutate(() => setActive(active === false));
     }}>{active !== false ? endLabel : endLabel.replace("beenden", "reaktivieren")}</button>}
-    {!open && error && <p role="alert" className="error-text">{error}</p>}
-    <Dialog open={open} onOpenChange={value => { if (!busyRef.current) setOpen(value); }}>
+    {!open && error && <Notice tone="error">{error}</Notice>}
+    <Dialog open={open && !confirming} onOpenChange={value => { if (!busyRef.current) setOpen(value); }}>
       <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onPointerDownOutside={event => { if (busyRef.current) event.preventDefault(); }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description ?? "Stammdaten ändern. Historische Buchungen bleiben erhalten."}</DialogDescription>
@@ -87,8 +99,8 @@ export function MasterDataEditor<T extends object>({ title, initial, fields, sav
               </Select> : field.date ? <DateField value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />
               : <input type="text" maxLength={field.maxLength} value={values[field.key] ?? ""} onChange={event => setValues({ ...values, [field.key]: event.target.value })} />}
             </label>)}
-            {error && <p role="alert" className="error-text">{error}</p>}
-            <div className="form-actions">
+            {error && <Notice tone="error">{error}</Notice>}
+            <div className="actions form-full-width">
               <button type="submit" className="btn btn--primary">{busy ? "Speichern…" : "Änderungen speichern"}</button>
               <button type="button" className="btn" onClick={() => setOpen(false)}>Abbrechen</button>
             </div>

@@ -1,7 +1,7 @@
 .ui-notice {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px;
   padding: 16px;
   border-inline-start: 4px solid currentColor;
   overflow-wrap: anywhere;
@@ -11,3 +11,10 @@
 .ui-notice[data-tone="success"] { color: hsl(var(--success-foreground)); background: hsl(var(--success)); }
 .ui-notice[data-tone="warning"] { color: hsl(var(--warning-foreground)); background: hsl(var(--warning)); }
 .ui-notice[data-tone="error"] { color: hsl(var(--destructive)); background: hsl(var(--destructive) / 0.08); }
+.ui-notice[data-sticky] { position: sticky; top: 0; z-index: 10; }
+/* A notice with a close button keeps the height of one without: the 44 px target sits in the 5 px that the padding gives up,
+   and the text keeps its 16 px from the edge through its own padding. */
+.ui-notice[data-closable] { grid-template-columns: 20px minmax(0, 1fr) 44px; align-items: center; padding: 5px 5px 5px 16px; }
+.ui-notice[data-closable] > div { padding-block: 11px; }
+.notice-close { display: grid; place-items: center; width: 44px; height: 44px; color: inherit; }
+.notice-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }

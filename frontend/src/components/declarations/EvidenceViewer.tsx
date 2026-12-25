@@ -11,7 +11,7 @@ interface EvidenceViewerProps {
 export function EvidenceViewer({ importId, evidence, documentTitles }: EvidenceViewerProps) {
   const [selected, setSelected] = useState<CandidateEvidence | null>(null);
 
-  if (!evidence.length) return <p className="empty-hint">Keine Quellen hinterlegt.</p>;
+  if (!evidence.length) return <p className="empty-hint empty-hint--flush">Keine Quellen hinterlegt.</p>;
 
   const documentTitle = selected
     ? documentTitles.get(selected.document_id) ?? selected.document_id

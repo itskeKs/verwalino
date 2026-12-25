@@ -23,7 +23,7 @@ it("lets an owner admin create a mandate and shows it in the reloaded list", asy
   vi.spyOn(api, "get").mockResolvedValueOnce([] as never).mockResolvedValue([mandate] as never);
   const post = vi.spyOn(api, "post").mockResolvedValue(mandate as never);
   renderPage("OWNER_ADMIN");
-  await screen.findByText(/Noch keine Mandate angelegt/);
+  await screen.findByText(/Keine Mandate vorhanden/);
 
   fireEvent.click(screen.getByRole("button", { name: /Neues Mandat/ }));
   fireEvent.change(screen.getByLabelText("Bezeichnung"), { target: { value: "WEG Beispiel" } });
@@ -50,6 +50,6 @@ it("shows the server error in the form and offers no create button to a clerk", 
 
   cleanup();
   renderPage("CLERK");
-  await screen.findByText(/Noch keine Mandate angelegt/);
+  await screen.findByText(/Keine Mandate vorhanden/);
   expect(screen.queryByRole("button", { name: /Neues Mandat/ })).not.toBeInTheDocument();
 });

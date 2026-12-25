@@ -142,6 +142,7 @@ it("carries list return state on every row link, unit hop and detail replacement
 const bareLinks: Record<string, string> = {
   "UnitDetailPage.tsx /personen Personen": "Help links to another area.",
   "MietkontoPage.tsx /mahnungen Mahnungen": "Help link to older notices.",
+  "MandateDetailPage.tsx /berechtigungen/teamrechte Teamrechte": "Help link to where a Bereich is created.",
   "PropertyDataDomainsPage.tsx /kontaktdaten-rechte Kontaktdaten-Rechte vorbereiten": "Cross-area navigation.",
   "PropertyDataDomainsPage.tsx /altquellen Bereits zugeordnete Altquellen prüfen": "Cross-area navigation.",
   "PropertyDataDomainsPage.tsx /berechtigungen/pruefungen/quellen Eigene Originale prüfen und für den Datenbereich freigeben": "Cross-area navigation.",

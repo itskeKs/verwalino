@@ -204,8 +204,8 @@ it("saves a location edit without resubmitting legacy negative areas", async () 
     return saved;
   });
   fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByRole("textbox", { name: "Fläche (m²)" })).toHaveValue("-12.50");
-  expect(screen.getByRole("textbox", { name: "Beheizte Fläche (m²)" })).toHaveValue("-4.00");
+  expect(screen.getByRole("textbox", { name: "Fläche (m²)" })).toHaveValue("-12,50");
+  expect(screen.getByRole("textbox", { name: "Beheizte Fläche (m²)" })).toHaveValue("-4,00");
   fireEvent.change(screen.getByRole("textbox", { name: "Lage" }), { target: { value: "Vorderhaus" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
 
@@ -238,7 +238,19 @@ it.each([
   expect(screen.queryByText(message)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
-  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75,50" }));
+  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75.50" }));
+});
+
+it("associates the integer refusal with the MEA field", async () => {
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  vi.spyOn(endpoints, "createUnit").mockRejectedValueOnce(new ApiError(422, "MEA_MUST_BE_INTEGER", "MEA_MUST_BE_INTEGER"));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Nummer *" }), { target: { value: "1" } });
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "1,5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await screen.findByText("MEA_MUST_BE_INTEGER");
+  expect(input).toHaveAccessibleDescription("MEA_MUST_BE_INTEGER");
 });
 
 // #1058: "1.000" typed for one thousand is refused by the API, which answers with the sentence; the form shows it at the field.

@@ -1,5 +1,6 @@
+import { Notice } from "../ui/notice";
 import { useEffect, useState } from "react";
-import { Check, Circle, LoaderCircle } from "lucide-react";
+import { Circle, LoaderCircle } from "lucide-react";
 import { formatElapsed } from "../../lib/format";
 import type { DeclarationImportStep } from "../../api/types";
 
@@ -23,24 +24,25 @@ function RunningTime({ seconds, receivedAt }: { seconds: number; receivedAt: num
 /** The steps of a started import as the server reported them: done, running (with its time) or waiting. */
 export function DeclarationImportProgress({ steps, receivedAt }: { steps: DeclarationImportStep[]; receivedAt: number }) {
   return (
-    <ol className="mt-4 grid gap-3 list-none p-0 m-0" aria-label="Verarbeitungsschritte">
-      {steps.map((step) => (
+    <ol className="grid gap-4 list-none p-0" aria-label="Verarbeitungsschritte">
+      {steps.map((step) => step.state === "DONE" ? (
+        <li key={step.label}><Notice tone="success">{step.label} · {STATE_WORDS.DONE}{step.detail && ` · ${step.detail}`}</Notice></li>
+      ) : (
         <li
           key={step.label}
           aria-current={step.state === "RUNNING" ? "step" : undefined}
-          className="flex items-start gap-3 min-w-0"
+          className="flex items-start gap-4 min-w-0"
         >
           <span
             aria-hidden="true"
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center ${
-              step.state === "DONE" ? "text-emerald-700" : step.state === "RUNNING" ? "text-primary" : "text-muted-foreground"
+            className={`flex h-5 w-5 shrink-0 items-center justify-center ${
+              step.state === "RUNNING" ? "text-primary" : "text-muted-foreground"
             }`}
           >
-            {step.state === "DONE" && <Check className="h-4 w-4" />}
             {step.state === "RUNNING" && <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             {step.state === "WAITING" && <Circle className="h-4 w-4" />}
           </span>
-          <span className="min-w-0">
+          <span className="grid min-w-0 gap-[6px]">
             <span className={`block text-sm break-words ${step.state === "WAITING" ? "text-muted-foreground" : "font-semibold"}`}>
               {step.label}
             </span>

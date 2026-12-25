@@ -32,3 +32,11 @@ it("reads the selection after a consumer clears a refused file", async () => {
   await userEvent.upload(screen.getByLabelText("Beleg"), new File(["x"], "wrong.txt"));
   expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
 });
+
+it("names the files a consumer holds while the input is empty", async () => {
+  const { rerender } = render(<FileField caption="Beleg" heldStatus="beleg.pdf" />);
+  expect(screen.getByText("beleg.pdf")).toBeVisible();
+  expect(screen.queryByText("Keine Datei ausgewählt")).toBeNull();
+  rerender(<FileField caption="Beleg" />);
+  expect(screen.getByText("Keine Datei ausgewählt")).toBeVisible();
+});

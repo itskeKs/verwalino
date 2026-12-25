@@ -193,7 +193,7 @@ async def _expect_approval_ready(page, import_id):
         except Exception as diagnostic_error:
             state['candidates_error'] = type(diagnostic_error).__name__
         try:
-            state['visible_pending_count'] = await page.locator('[aria-label="Prüfstatus: PENDING"]:visible').count()
+            state['visible_pending_count'] = await page.locator('[aria-label="Prüfstatus: Offen"]:visible').count()
             state['review_errors'] = await page.locator('.declaration-review-page [role="alert"]:visible').all_text_contents()
         except Exception as diagnostic_error:
             state['visible_review_error'] = type(diagnostic_error).__name__
@@ -207,7 +207,7 @@ def review_declaration(browser_world):
     b = browser_world
     async def run():
         await expect(b.page.get_by_role('heading',name='Teilungserklärung prüfen',exact=True)).to_be_visible(timeout=20_000)
-        pending = b.page.locator('article.declaration-candidate').filter(has=b.page.locator('[aria-label="Prüfstatus: PENDING"]'))
+        pending = b.page.locator('article.declaration-candidate').filter(has=b.page.locator('[aria-label="Prüfstatus: Offen"]'))
         await expect(pending.first).to_be_visible()
         while await pending.count():
             count = await pending.count()
