@@ -73,7 +73,7 @@ AGENTS.md retains the safety baseline and tests/CI check parity.
 
 `make help` lists every target.
 
-- **`make test`** — the whole run before a merge: agent-rule, scenario-filing, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
+- **`make test`** — the whole run before a merge: agent-rule, scenario-issue, record-finding, review-worktree, acceptance hand-off and installer contracts, the backend
   suite (including the BDD scenarios), frontend vitest and typecheck. Needs the test database.
 - **`make lint`** — ruff over the backend, eslint and `tsc` over the frontend.
 - **`make mail-previews`** — synthetic transactional mail gallery and 600/375 px light/dark PNGs;

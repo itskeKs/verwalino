@@ -168,8 +168,8 @@ E   Step: Then the property is reported as not found  (features/organization_iso
 ```
 
 Fix the behaviour or, if the behaviour was changed on purpose, change the sentence in
-the feature file in the same commit. Nightly failures become deduplicated issues as
-described below.
+the feature file in the same commit. The nightly run keeps the failures in one collected issue
+as described below.
 
 ## Scenario reports and nightly runs
 
@@ -229,15 +229,21 @@ the list, and one that returns after leaving starts again. The two nightly legs 
 removes the failures of the other. The full error text of the failures that are new in a run goes
 into one comment of that run, not one per failure; all of it together is capped at 20,000 original
 characters, split between head and tail per failure with a marker counting omitted characters and
-pointing to the full run artifact. Body and comment stay below GitHub's 65,536-character limit;
-what does not fit is counted in a closing line.
+pointing to the full run artifact. Body and comment stay below GitHub's 65,536-character limit.
+When the lines do not all fit, the last ones lose their description and keep the token, the modes
+and the first-seen date (the description shows only `…`), so the next run and the other leg still
+know them; only lines beyond even that are counted in a closing line. The body also carries one
+fixed line with the `make test-scenarios-report PYTEST_ARGS="-q -k …"` command that reproduces a
+listed scenario locally.
 
 A run without failures closes the collected issue with a comment naming the run. The next
 failing run opens a new collected issue (it does not reopen the closed one), so an issue that a
 person closed while scenarios still fail is not reopened either. Reports without any non-canary
-scenario (the canary's) never touch it. The old per-failure issues are not touched; close them by
-hand. Searches and writes are sequential with at least two seconds between requests; the search
-finds the issue by its complete marker line, not by the fuzzy search match.
+scenario (the canary's) never touch it, and neither does a report in which no scenario passed or
+failed (a collection error skips every collected scenario): that run says nothing about the list.
+The old per-failure issues are not touched; close them by hand. Searches and writes are sequential
+with at least two seconds between requests; the search finds the issue by its complete marker line,
+not by the fuzzy search match.
 
 The hosted canary (fingerprint `canary`) keeps its own issue from the
 [failure template](../.github/ISSUE_TEMPLATE/scenario-failure.md): one issue while it is open,

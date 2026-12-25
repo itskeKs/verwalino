@@ -350,7 +350,7 @@ jobs:
       - name: Agent rule and Codex hook contracts
         run: make test-agent-rules
 
-      - name: Scenario failure filing contracts
+      - name: Collected nightly scenario issue and canary issue contracts
         run: make test-scenario-issues
 
       - name: Record-finding contracts
