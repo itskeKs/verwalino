@@ -67,13 +67,21 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("rhythm", '<main><ul style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ul></main>'),
     ("rhythm", '<main><ol style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ol></main>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
+    # A card's content box is narrower than the card by its padding and its borders: a button that fills it beside one that does not.
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button style="width:100%">Alle</button><button>Kurz</button></div></main>'),
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px"><button style="width:100%;display:block">Alle</button><button style="width:120px">Kurz</button></div></main>'),
+    ("amounts", '<main><table style="width:60px;table-layout:fixed"><tr><td style="overflow-wrap:anywhere">1.234,56 €</td></tr></table></main>'),
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th>Anteil</th></tr></thead><tbody><tr><td>Müller</td><td>1.234,56 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:left">Anteil</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right">1.234,56 €</td></tr></tbody></table></main>'),
+    # A stacked cell of a choice shows no caption: the checkbox names itself.
+    ("captions", '<style>td::before {content:"Auswahl"}</style><main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))
 
 
 async def probe(page, name, markup):
-    if name == "bounds":
+    if name in ("bounds", "cardbuttons"):
         await page.set_viewport_size({"width": 360, "height": 800})
     await page.set_content("<!doctype html>" + markup)
     result = await page.evaluate(AUDIT, [name])
@@ -128,6 +136,27 @@ def test_rhythm_accepts_the_scale(browser_world, markup):
 async def accepts_rhythm(page, markup):
     await page.set_content("<!doctype html><style>body {margin:0} button, input {height:44px} p, h1, h2 {margin:0}</style>" + markup)
     assert (await page.evaluate(AUDIT, ["rhythm"]))["failures"] == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("name", "markup"), [
+    # Every button of a card fills its row, or none does.
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button style="width:100%">Alle</button><button style="width:100%">Beide</button></div></main>'),
+    ("cardbuttons", '<main><div class="card" style="box-sizing:border-box;width:300px;padding:16px;border:1px solid"><button>Eins</button><button>Zwei</button></div></main>'),
+    # A column of amounts: one line each, right-aligned with its heading; a table of facts keeps its values at the start.
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Name</th><th style="text-align:right">Anteil</th></tr></thead><tbody><tr><td>Müller</td><td style="text-align:right;white-space:nowrap">1.234,56 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table style="width:400px"><tbody><tr><th scope="row">Betrag</th><td>1.234,56 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table style="width:400px"><thead><tr><th>Beschluss</th></tr></thead><tbody><tr><td>Dachreparatur bis 5.000,00 € beschlossen</td></tr></tbody></table></main>'),
+    ("captions", '<main><table><tbody><tr><td><label class="choice-cell"><input type="checkbox" aria-label="Januar auswählen"></label></td></tr></tbody></table></main>'),
+])
+def test_design_checks_accept_the_rule(browser_world, name, markup):
+    browser_world.run(accepts(browser_world.page, name, markup))
+
+
+async def accepts(page, name, markup):
+    await page.set_viewport_size({"width": 360, "height": 800})
+    await page.set_content("<!doctype html><style>body {margin:0}</style>" + markup)
+    assert (await page.evaluate(AUDIT, [name]))["failures"] == []
 
 
 @pytest.mark.browser

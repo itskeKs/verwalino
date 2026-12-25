@@ -146,11 +146,37 @@ AUDIT = r"""names => {
       // Below 900 px the buttons of one card either all fill its row (an `.actions` group) or none does: never both.
       if (!mobile) return;
       for (const card of all('.card')) {
-        const inner = rect(card).width - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
+        // The row a button can fill is the card's content box: its borders and padding are not part of it.
+        const inner = rect(card).width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
+          .reduce((sum, key) => sum + (parseFloat(style(card)[key]) || 0), 0);
         const own = buttons.filter(e => e.closest('.card') === card && !e.closest('table, dialog, [role=dialog]'));
         const filling = own.filter(e => rect(e).width >= inner - 1);
         if (filling.length && filling.length < own.length)
           for (const e of own) if (!filling.includes(e)) fail(e, 'card buttons', [rect(e).width, inner]);
+      }
+    },
+    amounts() {
+      // An amount stays on one line, and a table cell that holds nothing but amounts sits at the right of its column
+      // (`.numeric`), with its heading. A table without a heading row is a list of facts: its values stand at the start.
+      const token = /-?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/gu;
+      for (const cell of all('td, th')) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) for (const match of node.data.matchAll(token)) {
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = [...range.getClientRects()].filter(r => r.width);
+          if (lines.some(r => r.top > lines[0].top + 1)) fail(cell, 'amount split', match[0]);
+        }
+        const table = cell.closest('table');
+        if (!cell.matches('td') || style(cell).display !== 'table-cell' || !table?.tHead) continue;
+        const rest = cell.textContent.replace(token, '');
+        if (rest === cell.textContent || rest.replace(/[\s()\d]/gu, '')) continue;
+        const align = style(cell).textAlign;
+        if (!/^(right|end)$/.test(align)) fail(cell, 'amount alignment', align);
+        const head = table.tHead.rows[table.tHead.rows.length - 1];
+        if (head.cells.length === cell.parentElement.cells.length && style(head.cells[cell.cellIndex]).textAlign !== align)
+          fail(head.cells[cell.cellIndex], 'amount heading alignment', style(head.cells[cell.cellIndex]).textAlign);
       }
     },
     amountfields() {
@@ -240,6 +266,11 @@ AUDIT = r"""names => {
         const offset = (caption.top + caption.bottom - box.top - box.bottom) / 2;
         if (Math.abs(gap - 8) > .5 || Math.abs(offset) > 1)
           fail(field, 'choice caption ' + label.innerText.slice(0,40), [gap, offset]);
+      }
+      // A stacked cell that holds only a choice shows no caption of its own: the choice names itself (aria-label).
+      for (const cell of all('td:has(> .choice-cell)')) {
+        const caption = getComputedStyle(cell, '::before').content;
+        if (!['none', 'normal', '""'].includes(caption)) fail(cell, 'choice cell caption', caption);
       }
       for (const field of all('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]), textarea,.ui-select-trigger')) {
         const wrapper = field.closest('.ui-select,.ui-date') || field;
