@@ -1,6 +1,9 @@
 /* The title and the assignee never get less than their longest word (`min-content`; a long string breaks after every character,
-   so only a word counts), so an ordinary word stays whole; the property gives way first. */
-.today { --work-row-grid: minmax(85px, .65fr) minmax(0, 1.45fr) minmax(min-content, 1.65fr) minmax(min-content, 1fr) 44px; }
+   so only a word counts), so an ordinary word stays whole; the property gives way first. The columns are the tracks of one grid
+   (`.today-list`): the header and every row are subgrids of it, so a column starts at the same x under its header and in every
+   row, and the longest word of one row widens that column for all. The first and the last track carry the 12 px inset of a row
+   (a row has no inline padding of its own: a subgrid would add it to the cells at its edges). */
+.today { --work-row-grid: minmax(97px, .65fr) minmax(0, 1.45fr) minmax(min-content, 1.65fr) minmax(min-content, 1fr) 56px; }
 .today .today-muted { color: hsl(var(--muted-foreground)); }
 .today .today-overdue { color: hsl(var(--destructive)); }
 .today-context {
@@ -74,18 +77,25 @@
 .today-search :is(input[type="search"], :where(.ui-select-trigger, .ui-select-carrier)) { width: 100%; --field-text-start: 40px; }
 .today-columns, .today-record-fields {
   display: grid;
-  grid-template-columns: var(--work-row-grid);
   align-items: center;
   gap: 8px;
 }
+.today[data-layout="desktop"] .today-list { grid-template-columns: var(--work-row-grid); }
+.today[data-layout="desktop"] .today-list :is(.today-columns, .today-set, .today-records, .today-record, .today-record-fields) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.today[data-layout="desktop"] .today-group { grid-column: 1 / -1; }
+.today[data-layout="desktop"] :is(.today-columns, .today-record-fields) > :first-child { padding-inline-start: 12px; }
 .today-columns {
   min-height: 43px;
-  padding: 7px 8px 7px 12px;
+  padding-block: 7px;
   border-block: 1px solid hsl(var(--ui-border));
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
 }
-.today-columns > :last-child { text-align: center; }
+.today-columns > :last-child { width: 44px; text-align: center; }
 .today-group {
   padding: 3px 12px;
   border-bottom: 1px solid hsl(var(--ui-border));
@@ -103,7 +113,7 @@
   min-height: 53px;
   text-align: left;
   border-bottom: 1px solid hsl(var(--ui-border));
-  padding: 4px 12px;
+  padding-block: 4px;
 }
 .today-row[aria-current="true"] + .today-record-fields, .today-row:is(:hover, :focus-visible) + .today-record-fields { background: hsl(var(--accent)); }
 .today-row:active + .today-record-fields { background: var(--row-pressed); }

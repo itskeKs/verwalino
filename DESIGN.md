@@ -992,7 +992,9 @@ letter and the saved template, the title and subject of a message, the title, no
 assignee, note and deadline of a row and the dossier of the work overview. None of these cells, rows or cards has a wrap rule or a width
 cap of its own, so a word keeps its column however long the text of the other columns is, and a long string wraps inside its column (the
 title and the assignee column of the overview rows never get less than their longest word, the property gives way first; the
-direction word of a Hausgeld amount never breaks inside the word). The
+header and every row of the list are subgrids of one grid (`.today-list`, from 900 px), so a column starts at the same x under its
+header and in every row and the longest word of one row widens it for all; the direction word of a Hausgeld amount never breaks
+inside the word). The
 `.cell-name` of the shared table (at most 10 rem, for a name) is not used on these pages. A caption of a stacked table takes the full
 width of the table (`display: block`), never the width of its longest word. Amounts and dates are no free text and keep one line
 (`numeric`, `time`). `features/design/p4.feature` measures the pages with an 80-character tenant, a 95-character property, a
@@ -1001,7 +1003,8 @@ template and subject, a 90-character message, an 85-character cost label, catego
 name, and beside them with the words „Mietkautionskonto“, „Instandhaltungsrücklage“, „Betriebskostennachzahlung“,
 „Wohngebäudeversicherungsprämie“ and „Schwarzenberger“, at 1280, 1024 and 360 px. Its `tablefit` and `bounds` checks fail when a table is
 wider than its card or a value leaves its cell, its `words` check when a word of up to 30 characters breaks inside the word, its
-`captions` check when the caption of a table is narrower than the table, its `direction` check when a minus stands beside
+`captions` check when the caption of a table is narrower than the table, its `columns` check when a column of a list starts at
+a different x in two rows of the list or not under its header (the overview), its `direction` check when a minus stands beside
 „Guthaben“, „Nachzahlung“ or „Rückstand“ or a direction is written as „(Guthaben)“ behind an amount, and its `sticky` check when a
 sticky bar covers the control that has just been focused (the overview sets `--sticky-clearance`, the height of its „Nächster
 Schritt“ bar plus the padding under it, and `index.css` makes it the `scroll-margin-block-end` of every control, so a key

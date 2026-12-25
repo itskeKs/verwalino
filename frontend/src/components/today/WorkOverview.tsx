@@ -390,7 +390,7 @@ export function WorkOverview({
                 queueHeading.current?.focus();
                 setRevision(n => n + 1);
               }} />
-            {filtered.length > 0 && <>
+            {filtered.length > 0 && <div className="today-list grid gap-2 [&>*]:!my-0">
               <div className="today-columns" aria-hidden="true">
                 <span>Frist</span><span>Objekt</span><span>Vorgang</span><span>Zuständig</span><span>Akte</span>
               </div>
@@ -398,9 +398,9 @@ export function WorkOverview({
                 const group = filtered.filter(row => row.overdue === overdue);
                 if (group.length === 0) return null;
                 return (
-                  <div className="grid gap-2 [&>*]:!my-0" key={String(overdue)}>
+                  <div className="today-set grid gap-2 [&>*]:!my-0" key={String(overdue)}>
                     <h3 className={`today-group ${overdue ? "today-overdue" : ""}`}>{overdue ? "Überfällig" : "Fällig"}{!waiting && <> <span>· {group.length}{countNote}{deadlineNote}</span></>}</h3>
-                    <ul className="grid gap-2 [&>*]:!my-0">
+                    <ul className="today-records grid gap-2 [&>*]:!my-0">
                       {group.map(row => (
                         <li className="today-record" key={row.id}>
                           <button
@@ -430,7 +430,7 @@ export function WorkOverview({
                   </div>
                 );
               })}
-            </>}
+            </div>}
             {emptyMessage !== null && !compactEmpty && <ListState flush loading={false} error={null} empty={emptyMessage} />}
             {filtered.length === 0 && !noRows && !waiting && !visibleTaskError && (deadlinesLoading
               ? <p className="today-list-message" role="status">Fristen werden geladen…</p>
