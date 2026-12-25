@@ -119,12 +119,15 @@ it("saves creditor edits only after renewed bank confirmation and reloads", asyn
 });
 it("changes only manually confirmed history and explicitly confirmed revocation", async () => {
   show(); await load(); change("Sequenz SIGNED-1", "RCUR"); change("Tatsächlicher vorheriger Einzug SIGNED-1", "2026-09-20");
-  expect(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie SIGNED-1 speichern" }));
+  // The reference belongs to the accessible name, not to the visible label: a 35-character reference would run off a phone.
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toHaveTextContent(/^Historie speichern$/);
+  expect(screen.getByRole("button", { name: "Historie speichern SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Historie manuell/)); fireEvent.click(screen.getByRole("button", { name: "Historie speichern SIGNED-1" }));
   await waitFor(() => expect(sepa.updateSepaMandate).toHaveBeenCalledWith("m1", { sequence_type: "RCUR", last_used_on: "2026-09-20" }));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat SIGNED-1 widerrufen" }));
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toHaveTextContent(/^Mandat widerrufen$/);
+  expect(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Widerruf von SIGNED-1/)); fireEvent.click(screen.getByRole("button", { name: "Mandat widerrufen SIGNED-1" }));
   await waitFor(() => expect(sepa.revokeSepaMandate).toHaveBeenCalledWith("m1"));
   await waitFor(() => expect(sepa.getSepaAccount).toHaveBeenCalledTimes(3));
   expect(sepa.downloadSepaXml).not.toHaveBeenCalled();

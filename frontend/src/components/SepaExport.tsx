@@ -183,10 +183,10 @@ function MandateHistory({ mandate, tenantName, canWrite, onSave, onRevoke }: { m
         <div className="select-caption-stack"><label htmlFor={`sepa-sequence-${mandate.id}`}>Sequenz {mandate.reference}</label><Select id={`sepa-sequence-${mandate.id}`} value={sequence} onChange={event => { setSequence(event.target.value as SepaSequence); setLastUsed(""); setConfirmed(false); }}><option value="FRST">Erster Einzug</option><option value="RCUR">Wiederkehrender Einzug</option></Select></div>
         <div className="select-caption-stack"><label htmlFor={`sepa-last-${mandate.id}`}>Tatsächlicher vorheriger Einzug {mandate.reference}</label><DateField id={`sepa-last-${mandate.id}`} value={lastUsed} disabled={sequence !== "RCUR"} onChange={event => { setLastUsed(event.target.value); setConfirmed(false); }} /></div>
         <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Historie manuell anhand tatsächlich bei der Bank vorgelegter Einzüge geprüft (auch zurückgewiesen, zurückgegeben oder erstattet), nicht anhand eines Downloads.</label>
-        <button type="submit" className="btn btn--primary" disabled={!valid}>Historie {mandate.reference} speichern</button>
+        <button type="submit" className="btn btn--primary" aria-label={`Historie speichern ${mandate.reference}`} disabled={!valid}>Historie speichern</button>
       </form>
       <label><input type="checkbox" checked={revokeConfirmed} onChange={event => setRevokeConfirmed(event.target.checked)} /> Widerruf von {mandate.reference} ausdrücklich bestätigen.</label>
-      <button type="button" className="btn" disabled={!revokeConfirmed} onClick={onRevoke}>Mandat {mandate.reference} widerrufen</button>
+      <button type="button" className="btn" aria-label={`Mandat widerrufen ${mandate.reference}`} disabled={!revokeConfirmed} onClick={onRevoke}>Mandat widerrufen</button>
     </>}
   </section>;
 }
