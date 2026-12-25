@@ -1,14 +1,15 @@
 """Payment, bank and reminder states beyond the initial routes."""
+import hashlib
 from pathlib import Path
 
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then
 
-from tests.bdd.steps.browser_bank import review_transaction, statement, transaction
+from tests.bdd.steps.browser_bank import return_to_transactions, review_transaction, statement, transaction, unbroken_receipt_texts
 from tests.bdd.steps.browser_common import browser_step, button, choose, confirm_in_app, field, fill_date, ledger
 from tests.bdd.steps.browser_design_audit import audit, capture
 from tests.bdd.steps.browser_dunning import confirm_batch, preview_batch
-from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.browser_setup import create, unbroken
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p2.feature"))
 
@@ -22,6 +23,7 @@ def payment_records(world, count):
             "lease_agreement_id": data["leases"][0]["id"], "tenant_profile_id": data["tenants"][0]["id"],
             "payment_type": "KALTMIETE", "direction": "IN", "amount": "700.00",
             "value_date": f"2026-{month:02}-01", "period_year": 2026, "period_month": month,
+            **({"note": unbroken("Notiz", hashlib.sha256(world.data["scenario"].encode()).hexdigest()[:8])} if data.get("unbroken") else {}),
         })
     csv = b"\n".join(statement(world).splitlines()[:count + 1]) + b"\n"
     response = world.act("POST", f"/api/bank-accounts/{data['account']['id']}/imports",
@@ -121,15 +123,22 @@ async def bank_review(browser_world, names):
     page = browser_world.page
     await browser_world.visit(f"/bankkonten/{browser_world.world.data['account']['id']}/umsaetze")
     await button(page, "Kontoauszug importieren").click()
-    await field(page, "Kontoauszug").set_input_files({
-        "name": "receipts.csv", "mimeType": "text/csv", "buffer": statement(browser_world.world),
-    })
+    world = browser_world.world
+    # A file name is a free text too: the chosen file shows it.
+    name = unbroken("Auszug", "", length=70) + ".csv" if world.data.get("unbroken") else "receipts.csv"
+    await field(page, "Kontoauszug").set_input_files({"name": name, "mimeType": "text/csv", "buffer": statement(world)})
     await button(page, "Vorschau erstellen").click()
     await button(page, "Übernehmen").wait_for()
     await check(page, names, "import-preview")
     await browser_world.visit(f"/bankkonten/{browser_world.world.data['account']['id']}/umsaetze")
     dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
     await check(page, names, "review")
+    if browser_world.world.data.get("unbroken"):
+        await return_to_transactions(page)
+        purpose = unbroken_receipt_texts(browser_world.world)[1]
+        dossier = await review_transaction(page, transaction(browser_world, purpose))
+        await check(page, names, "review-unbroken")
+        dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
     await button(dossier, "Aufteilen").click()
     await page.get_by_role("dialog").wait_for()
     await check(page, names, "split")
