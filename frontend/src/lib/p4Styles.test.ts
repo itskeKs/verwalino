@@ -54,9 +54,9 @@ it("gives the link of a key/value row its 44 px target inside the gap of its row
   expect(own.position).toBe("relative");
   expect(target.position).toBe("absolute");
   expect(target["inset-block"]).toBe("min(0px, calc((100% - 44px) / 2))");
-  // A one-line value is about 22 px high: its target reaches 11 px above and below, which the gap between the rows must hold.
-  expect(gaps.length).toBe(2);
-  for (const gap of gaps) expect(Number.parseFloat(gap.split(" ")[0])).toBeGreaterThanOrEqual(12);
+  // A one-line value is about 22 px high: its target reaches 11 px above and below, which the gap between the rows must hold
+  // (16 px, the rhythm scale's next step above 8 px); the narrow layout keeps the gap of the wide one.
+  expect(gaps).toEqual(["16px"]);
 });
 
 it("never hyphenates the title of a dialog", () => {

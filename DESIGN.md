@@ -938,7 +938,7 @@ of 44 px, including the compact status and property filters at desktop widths
 
 The „Abrechnungskontext“ groups „Mieter“, „Objekt“, „Einheit“, „Mietverhältnis“
 and „Abrechnungszeitraum“ on the creation form and the statement. At desktop
-widths, each label aligns with the first line of its value. The rows are 12 px apart. The „Objekt“ link keeps a
+widths, each label aligns with the first line of its value. The rows are 16 px apart. The „Objekt“ link keeps a
 44 px target (a `::after` area) without making its row taller than the others: the area reaches into the gap
 between the rows and never into a neighbouring row, so a click on „Mieter“ or „Einheit“ opens nothing.
 The result row of a statement and of its preview is labelled by its direction,
