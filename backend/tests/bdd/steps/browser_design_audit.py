@@ -214,22 +214,45 @@ AUDIT = r"""names => {
       }
     },
     keyvalue() {
-      // A key/value table (no header row, one row header and one value per row) looks the same wherever it sits: the same
-      // inset and fill of its labels, rows of at least 44 px (side by side), and values that align alike, to the start:
-      // right alignment is for the numbers of a table column, not for one value of a list of different things.
-      const tables = all('table').filter(t => !t.tHead && t.tBodies.length &&
-        [...t.tBodies].every(b => [...b.rows].every(r => r.cells.length === 2 && r.cells[0].matches('th[scope=row]'))));
-      const looks = new Map();
+      // A key/value table has no header row and starts with a row header; then every row of it is one row header and one value, and it
+      // looks the same wherever it sits: the same inset and fill of its labels, rows of at least 44 px (side by side), values that
+      // align alike, to the start (right alignment is for the numbers of a table column, not for one value of a list of different
+      // things), and on a page with several of them the label columns start and end alike, measured from the table's own edge.
+      // Not covered: a table whose first row is no row header (it cannot be told from a table that lost its header row), and the
+      // label column of a stacked table (below 900 px a label is a block over its value).
+      const tables = all('table').filter(t => !t.tHead && t.tBodies.length && t.tBodies[0].rows[0]?.cells[0]?.matches('th[scope=row]'));
+      const looks = new Map(), columns = new Map();
       for (const t of tables) {
-        const heads = [...t.tBodies].flatMap(b => [...b.rows]).filter(visible).map(r => r.cells[0]);
-        for (const th of heads) {
-          const own = style(th), value = th.parentElement.cells[1];
+        for (const row of [...t.tBodies].flatMap(b => [...b.rows]).filter(visible)) {
+          if (row.cells.length !== 2 || !row.cells[0].matches('th[scope=row]')) {
+            fail(row, 'key/value row', [...row.cells].map(c => c.localName + (c.getAttribute('scope') ? '[scope=' + c.getAttribute('scope') + ']' : '')).join(' '));
+            continue;
+          }
+          const th = row.cells[0], own = style(th), value = row.cells[1];
           if (!['left','start'].includes(style(value).textAlign)) fail(value,'value alignment',style(value).textAlign);
-          if (!mobile && rect(th.parentElement).height < 43.5) fail(th.parentElement,'row height',rect(th.parentElement).height);
+          if (!mobile && rect(row).height < 43.5) fail(row,'row height',rect(row).height);
           looks.set(own.paddingLeft + ' ' + own.backgroundColor, th);
+          columns.set(Math.round(rect(th).left - rect(t).left) + ' ' + Math.round(rect(th).width), th);
         }
       }
       if (looks.size > 1) fail([...looks.values()][1], 'label look', [...looks.keys()].join(' | '));
+      if (!mobile && columns.size > 1) fail([...columns.values()][1], 'label column (start, width)', [...columns.keys()].join(' | '));
+    },
+    lastrule() {
+      // The rows of a list have a rule between neighbours, none after the last row: it would float above the edge of the card.
+      for (const list of all('ul, ol')) {
+        const last = [...list.children].filter(visible).at(-1);
+        if (!last) continue;
+        const s = style(last);
+        if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !parseFloat(s.borderTopWidth) && !parseFloat(s.borderLeftWidth))
+          fail(last, 'rule after the last row', s.borderBottomWidth);
+      }
+    },
+    cardinset() {
+      // Cards of one page have one inset, whatever they hold.
+      const insets = new Map();
+      for (const card of all('.card')) insets.set(style(card).paddingLeft + ' ' + style(card).paddingTop, card);
+      if (insets.size > 1) fail([...insets.values()][1], 'card inset', [...insets.keys()].join(' | '));
     },
     captions() {
       for (const field of all(':is(.form-grid,fieldset,dialog,[role=dialog]) label > input:is([type=checkbox],[type=radio])')) {

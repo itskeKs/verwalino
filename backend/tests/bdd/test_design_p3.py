@@ -26,15 +26,48 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/p3.feature"
 LONG_NAME = "VERSICHERUNGSBEITRAGSRECHNUNGGEBAEUDEHAFTPFLICHT20262027X.PDF"
 assert len(LONG_NAME) == 61
 
+# Free text without a place to break, as long as a careless name gets: the name of a property (95 characters), the number a cost
+# item carries as its purpose (80), and the supplier an extraction proposes (90). No cell of a table may grow with them.
+LONG_PROPERTY = "LIEGENSCHAFTSVERWALTUNGSGESELLSCHAFTBEISPIELSTADTWOHNANLAGEMUSTERSTRASSEHAUSNUMMERZWEIUNDDREISSIG"[:95]
+LONG_PURPOSE = "VERWENDUNGSZWECKGRUNDSTEUERBESCHEIDERSTESHALBJAHR2026ZAHLUNGSAUFFORDERUNGMITLANGERKENNUNG"[:80]
+LONG_SUPPLIER = "STADTWERKEBEISPIELSTADTVERSORGUNGSUNDENTSORGUNGSBETRIEBEGESELLSCHAFTMITBESCHRAENKTERHAFTUNGUNDCOKG"[:90]
+assert (len(LONG_PROPERTY), len(LONG_PURPOSE), len(LONG_SUPPLIER)) == (95, 80, 90)
+
 # What an extraction attempt proposes for a receipt: every row of the card „Extrahierte Felder“, one of them not recognised.
 PROPOSAL = {
-    "vendor_name": "Stadtwerke Beispielstadt GmbH & Co. KG", "invoice_date": "2026-01-15", "document_number": "RE-2026-0042",
+    "vendor_name": LONG_SUPPLIER, "invoice_date": "2026-01-15", "document_number": LONG_PURPOSE,
     "gross_amount": "312.00", "vat_amount": "49.82", "vat_rate": "19.00", "service_period_from": "2026-01-01", "service_period_to": None,
     "suggested_category_code": "GRUNDSTEUER", "vendor_iban": "DE02120300000000202051", "confidence": 0.84,
     "field_confidences": {"vendor_name": 0.97, "invoice_date": 0.95, "document_number": 0.9, "gross_amount": 0.98, "vat_amount": 0.62,
                           "vat_rate": 0.4, "vendor_iban": 0.9},
     "raw_text": "Rechnung", "is_einvoice": True, "source_format": "ZUGFERD", "attempt_id": "00000000-0000-4000-8000-000000000001",
 }
+
+# What the model-assisted processing of the receipt has cost: the card „Verbrauch der KI-Verarbeitung“ has to sit like the cards above it.
+USAGE = {
+    "stages": [{"stage": "READING", "model": "gpt-5.4-mini", "calls": 1, "usage_status": "REPORTED", "reported_input_tokens": 1000,
+                "reported_output_tokens": 200, "input_tokens": 1000, "output_tokens": 200, "estimated_cost_usd": "0.00165"}],
+    "total": {"usage_status": "REPORTED", "reported_input_tokens": 1000, "reported_output_tokens": 200, "input_tokens": 1000,
+              "output_tokens": 200, "estimated_cost_usd": "0.00165"},
+}
+
+# The end of a file name (the last three characters of its stem and its extension) is on one line: the box of the name is measured
+# from the first of these characters to the last. Returns the number of lines it occupies, or 0 when the name is not in the box.
+END_LINES = r"""([selector, end]) => {
+  const root = document.querySelector(selector);
+  if (!root) return 0;
+  const nodes = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  while (walker.nextNode()) { nodes.push([walker.currentNode, text.length]); text += walker.currentNode.textContent; }
+  const at = text.lastIndexOf(end);
+  if (at < 0) return 0;
+  const locate = offset => { for (let i = nodes.length - 1; i >= 0; i--) if (offset >= nodes[i][1]) return [nodes[i][0], offset - nodes[i][1]]; };
+  const range = document.createRange();
+  range.setStart(...locate(at));
+  const [node, offset] = locate(at + end.length - 1);
+  range.setEnd(node, offset + 1);
+  return new Set([...range.getClientRects()].map(rect => Math.round(rect.top / 4))).size;
+}"""
 
 # The chip of a shortened hash is focused: its full value covers neither the ring around the chip (3 px wide, 3 px off it) nor
 # any action of its row. A point on the tooltip belongs to the chip (the tooltip is its pseudo-element).
@@ -68,7 +101,7 @@ def cost_record(world, seed_data, state):
         "confirmed": confirmed_cost_with_receipt,
         "rejected": rejected_cost_with_receipt,
     }[state]
-    world.data["receipt_filename"] = LONG_NAME
+    world.data.update(receipt_filename=LONG_NAME, property_name=LONG_PROPERTY, cost_document_number=LONG_PURPOSE)
     # Earlier drafts, so that every list shows several rows and the rhythm between rows is measured; the last record is the one of the scenario.
     for amount in (1200, 1800):
         _receipt_with_cost(world, seed_data, amount)
@@ -205,17 +238,23 @@ async def proposal_card(browser_world, names):
         response = await route.fetch()
         await route.fulfill(response=response, json={**await response.json(), "extraction_payload": PROPOSAL})
 
+    async def usage(route):
+        await route.fulfill(json=USAGE)
+
     pattern = re.compile(rf"/api/invoice-documents/{receipt}(\?.*)?$")
     await page.route(pattern, propose)
+    await page.route(f"**/api/invoice-documents/{receipt}/model-usage", usage)
     try:
         await browser_world.visit(f"/belege/{receipt}")
         card = page.get_by_role("table", name="Extrahierte Felder", exact=True)
         await expect(card).to_be_visible()
         await expect(card.get_by_text("nicht erkannt", exact=True)).to_have_count(1)
+        await expect(page.get_by_role("heading", name="Verbrauch der KI-Verarbeitung", exact=True)).to_be_visible()
         await page.wait_for_load_state("networkidle")
         assert not (issues := await audit(page, names)), issues
     finally:
         await page.unroute(pattern, propose)
+        await page.unroute(f"**/api/invoice-documents/{receipt}/model-usage", usage)
 
 
 @then("the full value of every shortened hash covers neither its focus ring nor the actions of its row")
@@ -234,3 +273,77 @@ async def hash_tooltip(browser_world):
             surface = await chips.nth(index).evaluate(HASH_SURFACE)
             assert surface["tip"] != surface["row"] and surface["tip"] != surface["text"], (path, index, surface)
             assert surface["tip"] != "rgba(0, 0, 0, 0)", (path, index, surface)
+
+
+@then("a failed action is reported next to its button")
+@browser_step
+async def failed_action(browser_world):
+    """The refusal of „Integrität prüfen“ on the receipt and of „Bestätigen“ on the cost item is an alert under the buttons, not a line above the first card."""
+    page = browser_world.page
+    data = browser_world.world.data
+    receipt, cost = data["receipt"]["id"], data["cost"]["id"]
+    for path, endpoint, trigger in (
+        (f"/belege/{receipt}", f"invoice-documents/{receipt}/verify", "Integrität prüfen"),
+        (f"/kosten/{cost}", f"cost-entries/{cost}/confirm", "Bestätigen"),
+    ):
+        async def refuse(route):
+            await route.fulfill(status=409, json={"detail": "Die Aktion konnte nicht ausgeführt werden."})
+
+        await page.route(f"**/api/{endpoint}", refuse)
+        try:
+            await browser_world.visit(path)
+            main = page.locator(".app-main")
+            clicked = main.get_by_role("button", name=trigger, exact=True)
+            await expect(clicked).to_be_visible()
+            await clicked.click()
+            alert = main.get_by_role("alert").filter(has_text="Die Aktion konnte nicht ausgeführt werden.")
+            await expect(alert).to_have_count(1)
+            button, notice, title = await clicked.bounding_box(), await alert.bounding_box(), await main.locator("h1").bounding_box()
+            gap = notice["y"] - (button["y"] + button["height"])
+            assert notice["y"] > title["y"] + title["height"] and 0 <= gap <= 140, (path, button, notice, title)
+        finally:
+            await page.unroute(f"**/api/{endpoint}", refuse)
+
+
+@then(parsers.parse('a failed load keeps the way back and the title and passes the design checks "{names}"'))
+@browser_step
+async def failed_load(browser_world, names):
+    page = browser_world.page
+    data = browser_world.world.data
+    receipt, cost = data["receipt"]["id"], data["cost"]["id"]
+    for path, endpoint, back, title in (
+        (f"/belege/{receipt}", f"invoice-documents/{receipt}", "← Alle Belege", "Beleg"),
+        (f"/kosten/{cost}", f"cost-entries/{cost}", "← Alle Kostenpositionen", "Kostenposition"),
+    ):
+        async def fail(route):
+            await route.fulfill(status=503, json={"detail": "Derzeit nicht verfügbar."})
+
+        pattern = re.compile(rf"/api/{endpoint}(\?.*)?$")
+        await page.route(pattern, fail)
+        try:
+            await browser_world.visit(path)
+            main = page.locator(".app-main")
+            await expect(main.get_by_role("button", name="Erneut laden", exact=True)).to_be_visible()
+            await expect(main.get_by_role("link", name=back, exact=True)).to_be_visible()
+            await expect(main.get_by_role("heading", level=1, name=title, exact=True)).to_be_visible()
+            await page.wait_for_load_state("networkidle")
+            assert not (issues := await audit(page, names)), (path, issues)
+        finally:
+            await page.unroute(pattern, fail)
+
+
+@then("the end of a long file name stays in one piece at every width")
+@browser_step
+async def file_name_end(browser_world):
+    """At every width from a small phone to the table breakpoint the name breaks somewhere, but never inside „27X.PDF“."""
+    page = browser_world.page
+    receipt = browser_world.world.data["receipt"]["id"]
+    end = LONG_NAME[-7:]
+    for path, selector in (("/belege", ".cell-name"), (f"/belege/{receipt}", "h1")):
+        await browser_world.visit(path)
+        await expect(page.locator(".app-main " + selector).first).to_be_visible()
+        await page.wait_for_load_state("networkidle")
+        for width in (*range(320, 481, 8), *range(1024, 1151, 18)):
+            await page.set_viewport_size({"width": width, "height": 900})
+            lines = await page.evaluate(END_LINES, [".app-main " + selector, end])
+            assert lines == 1, (path, width, lines)
