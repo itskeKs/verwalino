@@ -1,5 +1,7 @@
 """P3 exercises the same evidence chain as the inbox review journey."""
 import asyncio
+import hashlib
+import uuid
 from pathlib import Path
 
 from playwright.async_api import expect
@@ -27,7 +29,26 @@ def cost_record(world, seed_data, state):
         "confirmed": confirmed_cost_with_receipt,
         "rejected": rejected_cost_with_receipt,
     }[state]
+    # Earlier drafts, so that every list shows several rows and the rhythm between rows is measured; the last record is the one of the scenario.
+    for amount in (1200, 1800):
+        _receipt_with_cost(world, seed_data, amount)
     create(world, seed_data, 2400)
+
+
+async def several_files(api):
+    """A batch of three received files, which no worker has inspected."""
+    files = [document([f"Beleg {number}"]) for number in (1, 2, 3)]
+    items = [{"client_item_key": f"document-{number}", "filename": f"beleg-{number}.pdf", "mime_type": "application/pdf",
+              "content_sha256": hashlib.sha256(data).hexdigest(), "content_byte_size": len(data)}
+             for number, data in enumerate(files, 1)]
+    created = await api.post("/api/intake-batches", json={"items": items}, headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert created.status_code == 201, created.text
+    batch = created.json()
+    for number, data in enumerate(files, 1):
+        sent = await api.post(f"/api/intake-batches/{batch['id']}/items", data={"client_item_key": f"document-{number}"},
+                              files={"file": (f"beleg-{number}.pdf", data, "application/pdf")})
+        assert sent.status_code == 202, sent.text
+    return batch
 
 
 @given("an isolated inbox administrator with two accounting scopes")
@@ -56,12 +77,16 @@ def review_records(world, monkeypatch):
     option, = get(world, f"/api/allocation-sets/{adoption['id']}/mapping-options")["options"]
     data["mapping"] = post(world, "/api/context-mappings", activation(adoption, option, valid_to="2026-12-31"))
 
-    upload(["Zweite Rechnung"], scope_hint_id=scope)
-    partition = post(world, f"/api/document-refs/{data['ref']['id']}/partition", partition_command([data["logical"]]))
-    command = assignment_command(partition, data["extraction"], data["other_scope"]["id"])
-    post(world, f"/api/logical-documents/{data['logical']['id']}/assignment-proposals", command)
-    data["case"], = get(world, "/api/exceptions")["items"]
-    assert data["case"]["cause"] == "scope_hint_conflict"
+    for title in ("Zweite Rechnung", "Dritte Rechnung"):
+        upload([title], scope_hint_id=scope)
+        partition = post(world, f"/api/document-refs/{data['ref']['id']}/partition", partition_command([data["logical"]]))
+        command = assignment_command(partition, data["extraction"], data["other_scope"]["id"])
+        post(world, f"/api/logical-documents/{data['logical']['id']}/assignment-proposals", command)
+    cases = get(world, "/api/exceptions")["items"]
+    assert len(cases) == 2 and {case["cause"] for case in cases} == {"scope_hint_conflict"}
+    data["case"] = cases[0]
+    # The batch page shows several files, so the rows of one batch are measured too.
+    data["batch"] = world.run(several_files(world.actor))
 
 
 @when("the inbox administrator signs in to the browser")
