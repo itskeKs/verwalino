@@ -110,8 +110,23 @@ def long_wide_unit_numbers(world):
 
 
 @given("an invitation to the meeting of the levy was sent by e-mail to its first owner")
-def levy_invitation_sent(world):
-    """One mail attempt, so the dispatch history of the meeting page is a table the audit measures at phone width."""
+def levy_invitation_sent(world, monkeypatch):
+    """One mail attempt, so the dispatch history of the meeting page is a table the audit measures at phone width.
+
+    The mail server is a fake transport that this step installs itself: the attempt ends `accepted` whether or not a
+    Mailpit runs beside the suite (the browser job of CI starts none, and the attempt then ends `failed`).
+    """
+    from app.core.config import Settings, settings
+    from tests.test_mail_service import FakeSMTP
+
+    for name, field in Settings.model_fields.items():
+        if name.startswith("smtp_") or name == "mail_allowlist":
+            monkeypatch.setattr(settings, name, field.default)
+    for name, value in (("smtp_host", "127.0.0.1"), ("smtp_port", 1025), ("smtp_from", "verwaltung@example.invalid"), ("smtp_security", "plain")):
+        monkeypatch.setattr(settings, name, value)
+    FakeSMTP.messages, FakeSMTP.calls, FakeSMTP.error = [], [], None
+    monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
     data = world.data
     response = world.act("POST", f"/api/mail/invitation/{data['register_meeting']}", json={
         "person_id": data["levy_owners"][0]["person_id"], "request_id": str(uuid4())})
