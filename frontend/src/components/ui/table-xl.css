@@ -42,6 +42,7 @@
   .table-wrap--xl td a:not(.btn) { min-height: 0; position: relative; }
   .table-wrap--xl td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
   .table-wrap--xl td > .badge { margin-block: -1px; }
+  .table-wrap--xl td > .choice-cell { position: static; margin-inline: -12px; }
   .table-wrap--xl td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
   .table-wrap--xl td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
 }

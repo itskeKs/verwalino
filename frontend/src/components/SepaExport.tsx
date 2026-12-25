@@ -50,6 +50,9 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<{ request: SepaExportRequest; preview: SepaPreview } | null>(null);
   const lifecycle = useRef({ mounted: false, generation: 0, busy: false });
+  const errorBox = useRef<HTMLDivElement>(null);
+  // The refusal sits above the long panel, the button that caused it far below: bring it into view.
+  useEffect(() => { if (error) errorBox.current?.scrollIntoView?.({ block: "nearest" }); }, [error]);
   useEffect(() => { const state = lifecycle.current; state.mounted = true; return () => { state.mounted = false; state.generation++; }; }, []);
   const invalidate = useCallback(() => { lifecycle.current.generation++; setResult(null); setError(null); }, []);
   const current = (generation: number) => lifecycle.current.mounted && lifecycle.current.generation === generation;
@@ -106,7 +109,7 @@ function SepaWorkspace({ bankId, propertyId, scopeId, scopeValid, canWrite }: { 
   return <div className="grid grid-cols-1 gap-4 [&>*]:!my-0">
     <button type="button" className="btn" disabled={!!busy || !scopeValid} onClick={load}>{busy === "load" ? "SEPA-Konfiguration wird geladen…" : "SEPA-Konfiguration laden"}</button>
     {!scopeValid && <Notice tone="error">Bitte einen verfügbaren Export-Abrechnungskreis wählen.</Notice>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <div ref={errorBox} className="scroll-mt-2"><Notice tone="error">{error}</Notice></div>}
     {account && <>
       <p>Bankkonto: {account.bank.label} · IBAN {account.bank.iban ? formatIban(account.bank.iban) : "fehlt – bestehendes Bankkonto separat bearbeiten"} · BIC {account.bank.bic || "nicht hinterlegt"}. Die Bank-IBAN wird hier nicht bearbeitet.</p>
       <fieldset disabled={!!busy} className="grid grid-cols-1 gap-4 min-w-0 border-0 p-0 [&>*]:!my-0" key={revision} onChange={invalidate}>

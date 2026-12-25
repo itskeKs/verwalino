@@ -823,7 +823,7 @@ ignores a blank month, so a month that is set offers no empty choice), and „Mo
 the SEPA export, which starts with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
 „Abrechnungskreis“. An „Abrechnungskreis“ choice that offers nothing says where scopes
 are created and which right it needs (`explainNone` of `AccountingScopeSelector`). The
-payment form keeps its inputs and displays a submission refusal inside the form. A year takes a whole number in a range with the step 1, like „Baujahr“ (the shared refusal names the range): „Periode Jahr“ of a payment and the bank split, „Jahr“ of a payment draft and of the SEPA export. The empty text of a list says what is empty: the ledger of „Mietkonto“ lists every item of the period, so it reads „Keine Posten in diesem Zeitraum vorhanden.“, while „Offene Posten“ reads „Keine offenen Posten vorhanden.“. Amount
+payment form keeps its inputs and displays a submission refusal inside the form. A refusal of the SEPA export comes into view (`scroll-mt-2`), because the button that caused it lies far below it. A year takes a whole number in a range with the step 1, like „Baujahr“ (the shared refusal names the range): „Periode Jahr“ of a payment and the bank split, „Jahr“ of a payment draft and of the SEPA export. The empty text of a list says what is empty: the ledger of „Mietkonto“ lists every item of the period, so it reads „Keine Posten in diesem Zeitraum vorhanden.“, while „Offene Posten“ reads „Keine offenen Posten vorhanden.“. Amount
 feedback sits at „Betrag“: a payment takes a positive amount (the database holds
 `amount > 0`, the direction carries the sign), so „0“, „0,00“ and „-5“ are refused at the
 field before anything is sent with „Betrag: Bitte einen positiven Betrag wie 1.234,56 mit
@@ -1220,6 +1220,7 @@ A choice label is a minimum 44 px hit area with an 8 px gap beside a fixed 20 px
 control. In payment reconciliation, Hausgeld booking and the dunning batch the label
 (`.choice-cell`, the only content of its own „Auswahl“ cell) fills the entire table cell
 and starts its box at the 12 px inset of the header and cell text.
+In a stacked row the label lies under the cell's heading „Auswahl“ and keeps the width of the cell, so heading and box never overlap.
 The design selector puts focus on the whole theme card. Long captions wrap beside the control. A checkbox shows a tick when
 checked and a bar when indeterminate. A selected radio shows a forest dot.
 Hover fills the row with accent, press adds an inset line on muted, keyboard focus
@@ -2524,7 +2525,7 @@ imports and on a design token nothing reads.
 - **Selectors.** `PropertySelector.tsx`, `SearchChoice.tsx` (generic, any paged endpoint),
   `AccountingScopeSelector.tsx` (wraps `SearchChoice`): `fieldset` + `legend`, a search input above a shared
   `Select` with an empty option ("Alle Objekte", "Bitte wählen"), the current selection survives new
-  searches, errors as `role="alert"`, "Weitere laden" for more pages. The full property list
+  searches, errors as `role="alert"`, "Weitere laden" for more pages. An option of `AccountingScopeSelector` names the type of its scope in German („Mietobjekt“, „WEG“, „SEV“, „Mischobjekt“), never by its code, and so does the sentence of the reminder run that asks for a scope. The full property list
   uses German numeric collation; the paged property and accounting scope selectors retain server
   ordering across pages pending a backend change.
 - **Upload.** All ten upload sites use `FileField`. The transparent input covers an outline

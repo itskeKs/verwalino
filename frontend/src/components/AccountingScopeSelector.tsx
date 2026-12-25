@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { managementLabel } from "../lib/domainLabels";
 import { formatDate } from "../lib/format";
 import { api } from "../api/client";
 import { SearchChoice } from "./SearchChoice";
@@ -59,6 +60,6 @@ export function AccountingScopeSelector({ propertyId, value, onChange, kind, cap
       scope_type: "", valid_from: "", valid_to: null,
     }) : null}
     onChange={item => { setError(null); setSelected(item); onChange(item?.id ?? null, item?.scope_type ?? null, item?.property_id ?? null); }}
-    display={item => !item.valid_from ? item.label : `${item.label} · ${item.scope_type} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`}
+    display={item => !item.valid_from ? item.label : `${item.label} · ${managementLabel(item.scope_type)} · ${formatDate(item.valid_from)} – ${item.valid_to ? formatDate(item.valid_to) : "offen"}`}
   />{error && <p role="alert" className="error-text">{error}</p>}</div>;
 }

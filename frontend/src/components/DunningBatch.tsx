@@ -14,7 +14,11 @@ import type { DunningNotice } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
 import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
+import { managementLabel } from "../lib/domainLabels";
 import { amountMessage, parseGermanAmount } from "../lib/germanAmount";
+
+/** A reminder run is for rent: the selector and the sentence that asks for a scope name the same type. */
+const SCOPE_KIND = "MIET";
 
 interface Props {
   periodStart: string;
@@ -165,14 +169,14 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
       <p>Gebühren und Verzugszinsen richten sich nach den Mahneinstellungen der Organisation.</p>
       {policyError && <ListState loading={false} error={policyError} retry={() => setPolicyRevision(value => value + 1)} empty={null} />}
       {!policy && !policyError && <p>Berechtigungskontext wird geprüft…</p>}
-      {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen MIET-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
+      {policy?.session === sessionKey && policy.requiresScope && !scopeId && <p>Für diesen Mahnlauf einen {managementLabel(SCOPE_KIND)}-Abrechnungskreis mit Vorbereitungsrecht auswählen.</p>}
       <fieldset disabled={!!pending} className="select-caption-grid form-grid min-w-0 border-0 p-0 [&>*]:!my-0">
         <label>Stichtag *<DateField value={referenceDate} onChange={e => { invalidate(); setReferenceDate(e.target.value); }} /></label>
         <label>Mindestrückstand (EUR) *<input inputMode="decimal" value={threshold} aria-invalid={thresholdRefused ? true : undefined} aria-describedby={thresholdRefused ? "dunning-threshold-error" : undefined}
           onChange={e => { invalidate(); setThreshold(e.target.value); }} /></label>
         <label>Karenztage<input inputMode="numeric" value={grace} onChange={e => { invalidate(); setGrace(e.target.value); }} /></label>
         <label className="min-w-0">Immobilie für Abrechnungskreis<Select className="w-full" value={propertyId} onChange={e => { invalidate(); setPropertyId(e.target.value); setScopeId(null); setScopeValid(!e.target.value); }}><option value="">Ohne expliziten Abrechnungskreis</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
-        {propertyId && <div className="form-full-width"><AccountingScopeSelector key={propertyId} propertyId={propertyId} kind="MIET" capability="prepare" explainNone value={scopeId}
+        {propertyId && <div className="form-full-width"><AccountingScopeSelector key={propertyId} propertyId={propertyId} kind={SCOPE_KIND} capability="prepare" explainNone value={scopeId}
           onChange={id => { invalidate(); setScopeId(id); }} onValidityChange={setScopeValid} /></div>}
       </fieldset>
       {thresholdRefused && <p id="dunning-threshold-error" role="alert" className="error-text">{amountMessage("Mindestrückstand (EUR)", true)}</p>}

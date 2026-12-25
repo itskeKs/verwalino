@@ -75,6 +75,8 @@
   .table-wrap td a:not(.btn) { min-height: 0; position: relative; }
   .table-wrap td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
   .table-wrap td > .badge { margin-block: -1px; }
+  /* A choice cell lies under its cell's heading, not over it, and keeps the cell's whole width (index.css `.choice-cell`). */
+  .table-wrap td > .choice-cell { position: static; margin-inline: -12px; }
   /* A cell without a label holds the row's actions: each is one full-width target. */
   .table-wrap td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
   .table-wrap td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
@@ -119,6 +121,7 @@
   .table-wrap--wide td a:not(.btn) { min-height: 0; position: relative; }
   .table-wrap--wide td a:not(.btn)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
   .table-wrap--wide td > .badge { margin-block: -1px; }
+  .table-wrap--wide td > .choice-cell { position: static; margin-inline: -12px; }
   .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])) :is(.btn, button:not([class])) { display: flex; width: 100%; }
   .table-wrap--wide td:not([data-header], [data-label]:not([data-label=""])):empty { display: none; }
 }
