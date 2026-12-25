@@ -15,7 +15,7 @@ import { CommercialPreallocationInputs } from "../components/CommercialPrealloca
 import { commercialRulesPayload } from "../lib/commercialPreallocation";
 import { heatingConfigsForInput, heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
-import { amountInputValue, amountReader, parseGermanAmount, parseGermanQuantity, quantityInputValue, quantityMessage, type AmountReader } from "../lib/germanAmount";
+import { ANY_DECIMALS, amountInputValue, amountReader, parseGermanAmount, parseGermanQuantity, quantityInputValue, quantityMessage, type AmountReader } from "../lib/germanAmount";
 /**
  * Settlement detail page -- view, compute, preview, finalize, PDF download, correction.
  *
@@ -501,7 +501,9 @@ function SettlementDetail({ runId }: { runId?: string }) {
 
   /** The label of a unit's consumption field, as its own label names it. */
   const consumptionLabel = (unitId: string) => `Verbrauch (${getUnitLabel(unitId)})`;
-  const consumptionInvalid = (metric: UnitMetricIn) => !!metric.consumption?.trim() && parseGermanQuantity(metric.consumption) === null;
+  // The consumption of a unit has no limit of decimals on the server (`Decimal(...)`); a text of only spaces is nothing entered, as for the actions.
+  const consumptionEntered = (metric: UnitMetricIn) => !!metric.consumption?.trim();
+  const consumptionInvalid = (metric: UnitMetricIn) => consumptionEntered(metric) && parseGermanQuantity(metric.consumption!, ANY_DECIMALS) === null;
 
   function getCategoryLabel(code: string | null): string {
     if (!code) return "—";
@@ -543,8 +545,8 @@ function SettlementDetail({ runId }: { runId?: string }) {
   /** The consumptions that were entered, as decimals; `amounts.refusal` names the first one that is no quantity. */
   function readUnitMetrics(amounts: AmountReader) {
     return unitMetrics
-      .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && u.consumption)
-      .map((u) => ({ ...u, consumption: amounts.quantity(consumptionLabel(u.unit_id), u.consumption ?? ""), person_count: null }));
+      .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && consumptionEntered(u))
+      .map((u) => ({ ...u, consumption: amounts.quantity(consumptionLabel(u.unit_id), u.consumption ?? "", ANY_DECIMALS), person_count: null }));
   }
 
   // --- Actions ---
@@ -962,7 +964,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
                           });
                         }}
                       />
-                      {consumptionInvalid(m) && <small id={`settlement-consumption-error-${idx}`} role="alert" className="error-text block">{quantityMessage(consumptionLabel(m.unit_id))}</small>}
+                      {consumptionInvalid(m) && <small id={`settlement-consumption-error-${idx}`} role="alert" className="error-text block">{quantityMessage(consumptionLabel(m.unit_id), ANY_DECIMALS)}</small>}
                       {consumptionSuggestions.filter(source => source.unit_id === m.unit_id).map(source =>
                         <small key={source.unit_id} className="block">
                           {source.start_reading && source.end_reading

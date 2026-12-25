@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getHeatingConsumption } from "../api/endpoints";
 import type { HeatingBaseKey, HeatingConfig, HeatingConsumptionCandidate, HeatingSlice } from "../api/types";
-import { parseGermanQuantity, quantityInputValue, quantityMessage } from "./germanAmount";
+import { ANY_DECIMALS, parseGermanQuantity, quantityInputValue, quantityMessage } from "./germanAmount";
 
 type CandidateState = { rows: HeatingConsumptionCandidate[]; error: string | null; loading: boolean };
 // The state of a heating form holds the text of its fields: what the user typed, or a stored quantity in the German format
@@ -15,8 +15,9 @@ const fieldValid = (typed: string | undefined, stored: string | null | undefined
   typed !== undefined ? quantityValid(typed) : apiQuantityValid(stored);
 export const sliceKey = (row: Pick<HeatingSlice, "unit_id" | "period_from" | "period_to">) => `${row.unit_id}/${row.period_from}/${row.period_to}`;
 const requestKey = (runId: string, config: HeatingConfig) => JSON.stringify([runId, config.cost_entry_id, config.meter_type.trim(), config.base_key]);
-export const fractionValid = (value: string) => /^0\.(?:[56]\d*|70*)$/.test(parseGermanQuantity(value) ?? "");
-export const seventy = (value: string) => /^0\.70*$/.test(parseGermanQuantity(value) ?? "");
+// The server takes any decimal between 0.50 and 0.70 as the share (`HeatingConfigIn`), so the share has no limit of decimals.
+export const fractionValid = (value: string) => /^0\.(?:[56]\d*|70*)$/.test(parseGermanQuantity(value, ANY_DECIMALS) ?? "");
+export const seventy = (value: string) => /^0\.70*$/.test(parseGermanQuantity(value, ANY_DECIMALS) ?? "");
 
 /** Candidate identity includes every GET parameter; obsolete responses cannot unlock actions. */
 export function useHeatingCandidates(runId: string, configs: HeatingConfig[], enabled: boolean) {
@@ -63,14 +64,14 @@ export function heatingConfigsForInput(configs: HeatingConfig[]): HeatingConfig[
 }
 
 /** The text of a quantity field as the API takes it; a text the parser refuses is a defect of the caller, which blocks the actions first. */
-function sent(label: string, text: string): string {
-  const quantity = parseGermanQuantity(text);
-  if (quantity === null) throw new Error(quantityMessage(label));
+function sent(label: string, text: string, decimals?: number | null): string {
+  const quantity = parseGermanQuantity(text, decimals);
+  if (quantity === null) throw new Error(quantityMessage(label, decimals));
   return quantity;
 }
 
 export function heatingPayload(configs: HeatingConfig[]): HeatingConfig[] {
-  return configs.map(config => ({ ...config, meter_type: config.meter_type.trim(), consumption_fraction: sent("Verbrauchsanteil", config.consumption_fraction),
+  return configs.map(config => ({ ...config, meter_type: config.meter_type.trim(), consumption_fraction: sent("Verbrauchsanteil", config.consumption_fraction, ANY_DECIMALS),
     slices: config.slices.map(slice => ({ unit_id: slice.unit_id, period_from: slice.period_from, period_to: slice.period_to,
       ...(slice.base_quantity !== undefined ? { base_quantity: sent("Grundmenge", slice.base_quantity) } : {}),
       ...(config.consumption_recorded && slice.consumption !== undefined ? { consumption: sent("Heizverbrauch", slice.consumption) } : {}),

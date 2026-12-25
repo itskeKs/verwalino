@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import * as api from "../api/endpoints";
-import { quantityMessage } from "../lib/germanAmount";
+import { ANY_DECIMALS, quantityMessage } from "../lib/germanAmount";
 import { SettlementDetailPage } from "./SettlementDetailPage";
 
 vi.mock("../api/endpoints", async importOriginal => ({
@@ -251,14 +251,14 @@ it.each(["1.234", "1,234.50", "-1", "abc"])("refuses the consumption %j at its f
   change("Verbrauch (1)", typed);
   expect(screen.getByLabelText("Verbrauch (1)")).toHaveValue(typed);
   expect(screen.getByLabelText("Verbrauch (1)")).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByText(quantityMessage("Verbrauch (1)"))).toBeVisible();
+  expect(screen.getByText(quantityMessage("Verbrauch (1)", ANY_DECIMALS))).toBeVisible();
   await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
   for (const name of ["Berechnen", "Vorschau"]) {
     fireEvent.click(screen.getByRole("button", { name }));
-    await waitFor(() => expect(screen.getAllByText(quantityMessage("Verbrauch (1)"))).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(quantityMessage("Verbrauch (1)", ANY_DECIMALS))).toHaveLength(2));
   }
   fireEvent.click(screen.getByRole("button", { name: "Finalisieren" }));
-  expect(screen.getAllByText(quantityMessage("Verbrauch (1)"))).toHaveLength(2);
+  expect(screen.getAllByText(quantityMessage("Verbrauch (1)", ANY_DECIMALS))).toHaveLength(2);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.computeSettlement).not.toHaveBeenCalled(); expect(api.previewSettlement).not.toHaveBeenCalled(); expect(api.finalizeSettlement).not.toHaveBeenCalled();
 });
@@ -269,4 +269,48 @@ it("shows a stored consumption in German and sends it back unchanged", async () 
   await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics })));
+});
+
+// A text of only spaces is nothing entered, as an empty field is: the field and the actions read it the same way.
+it("reads a consumption of only spaces as not entered, at the field and on every action", async () => {
+  show(); await openConsumption();
+  change("Verbrauch (1)", "   ");
+  expect(screen.getByLabelText("Verbrauch (1)")).not.toHaveAttribute("aria-invalid", "true");
+  expect(screen.queryByText(quantityMessage("Verbrauch (1)", ANY_DECIMALS))).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics: [] })));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Vorschau" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
+  await waitFor(() => expect(api.previewSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics: [] })));
+  expect(screen.queryByText(quantityMessage("Verbrauch (1)", ANY_DECIMALS))).toBeNull();
+});
+// The server accepts any decimal between 0.50 and 0.70 as a share and any decimal as the consumption of a unit; a value it
+// returns is never refused by a limit of decimals that only the form has.
+it("loads a stored share and a stored consumption with more than six decimals and sends them back unchanged", async () => {
+  const saved = { ...config, consumption_fraction: "0.6666666666" };
+  const unit_metrics = [{ unit_id: "unit-1", consumption: "12.1234567", person_count: null }];
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...run, extra_inputs: { external_amounts: [], manual_amounts: [], unit_metrics, heating_inputs: [saved] } } as never);
+  show();
+  expect(await openConsumption()).toHaveValue("12,1234567");
+  expect(screen.getByLabelText("Verbrauchsanteil (0,50–0,70)")).toHaveValue("0,6666666666");
+  for (const label of ["Verbrauch (1)", "Verbrauchsanteil (0,50–0,70)"]) expect(screen.getByLabelText(label)).not.toHaveAttribute("aria-invalid", "true");
+  expect(screen.queryByText(/Verbrauchsanteil zwischen 0,50 und 0,70 eingeben/)).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({ unit_metrics, heating_inputs: [saved] })));
+});
+it("accepts a typed share and a typed consumption of any length", async () => {
+  show(); await openConsumption();
+  change("Verbrauch (1)", "12,1234567");
+  expect(screen.getByLabelText("Verbrauch (1)")).not.toHaveAttribute("aria-invalid", "true");
+  fireEvent.click(await screen.findByLabelText("Intern nach HeizkostenV abrechnen: Heizung"));
+  change("Verbrauchsanteil (0,50–0,70)", "0,55555555"); change("Zählertyp", "HEIZUNG");
+  expect(screen.getByLabelText("Verbrauchsanteil (0,50–0,70)")).not.toHaveAttribute("aria-invalid", "true");
+  await screen.findByLabelText("Heizverbrauch 1 01.01.2025–30.06.2025");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({
+    unit_metrics: [{ unit_id: "unit-1", consumption: "12.1234567", person_count: null }],
+    heating_inputs: [expect.objectContaining({ consumption_fraction: "0.55555555" })] })));
 });

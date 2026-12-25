@@ -1,7 +1,7 @@
 import { centsFromDecimal, formatDecimal, formatMoney } from "./format";
 
-/** What a typed decimal may look like: its decimals and integer digits, the decimals it is padded to, and whether it may be negative. */
-interface DecimalShape { decimals: number; integerDigits: number; padTo: number; signed: boolean }
+/** What a typed decimal may look like: its decimals (`null`: any number of them) and integer digits, the decimals it is padded to, and whether it may be negative. */
+interface DecimalShape { decimals: number | null; integerDigits: number; padTo: number; signed: boolean }
 const AMOUNT: DecimalShape = { decimals: 2, integerDigits: 12, padTo: 2, signed: true };
 // The API's quantities (consumptions, base areas, shares) are finite, nonnegative, below 10^18 and exact to six decimals.
 const QUANTITY: DecimalShape = { decimals: 6, integerDigits: 18, padTo: 0, signed: false };
@@ -15,8 +15,9 @@ const QUANTITY: DecimalShape = { decimals: 6, integerDigits: 18, padTo: 0, signe
 function parseGermanDecimal(input: string, { decimals, integerDigits, padTo, signed }: DecimalShape): string | null {
   const value = input.trim();
   const sign = signed ? "-?" : "";
-  const grouped = new RegExp(`^${sign}[1-9]\\d{0,2}(?:\\.\\d{3})+,\\d{1,${decimals}}$`).test(value);
-  const plain = new RegExp(`^${sign}\\d+(?:[.,]\\d{1,${decimals}})?$`).test(value);
+  const places = decimals === null ? "+" : `{1,${decimals}}`;
+  const grouped = new RegExp(`^${sign}[1-9]\\d{0,2}(?:\\.\\d{3})+,\\d${places}$`).test(value);
+  const plain = new RegExp(`^${sign}\\d+(?:[.,]\\d${places})?$`).test(value);
   if (!grouped && (!plain || /^-?[1-9]\d{0,2}\.\d{3}$/.test(value))) return null;
   const normalized = (grouped ? value.replaceAll(".", "") : value).replace(",", ".");
   const [whole, fraction = ""] = normalized.replace(/^-/, "").split(".");
@@ -31,9 +32,16 @@ export function parseGermanAmount(input: string): string | null {
   return parseGermanDecimal(input, AMOUNT);
 }
 
-/** A typed quantity (a consumption, a base area, a share): nonnegative, up to six decimals, returned as typed, without padding (`1.234,5` is `1234.5`). */
-export function parseGermanQuantity(input: string): string | null {
-  return parseGermanDecimal(input, QUANTITY);
+/** For a quantity whose server side has no limit of decimals (`parseGermanQuantity`). */
+export const ANY_DECIMALS = null;
+
+/**
+ * A typed quantity (a consumption, a base area, a share): nonnegative, returned as typed, without padding (`1.234,5` is `1234.5`).
+ * It has up to six decimals, the limit of the slices the API takes (`HeatingSliceIn`); `decimals` is `ANY_DECIMALS` for a field whose
+ * server side has no such limit (a share between 0.50 and 0.70, the consumption of a unit), so a value loaded from there is never refused.
+ */
+export function parseGermanQuantity(input: string, decimals: number | null = QUANTITY.decimals): string | null {
+  return parseGermanDecimal(input, { ...QUANTITY, decimals });
 }
 
 /** The German refusal of a money field, naming the field the way its label does. */
@@ -41,9 +49,10 @@ export function amountMessage(label: string, nonNegative = false): string {
   return `${label}: Bitte eine ${nonNegative ? "nichtnegative " : ""}Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.`;
 }
 
-/** The German refusal of a quantity field, naming the field the way its label does. */
-export function quantityMessage(label: string): string {
-  return `${label}: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma und höchstens sechs Nachkommastellen eingeben.`;
+/** The German refusal of a quantity field, naming the field the way its label does; `decimals` as for `parseGermanQuantity`. */
+export function quantityMessage(label: string, decimals: number | null = QUANTITY.decimals): string {
+  const limit = decimals === null ? "" : " und höchstens sechs Nachkommastellen";
+  return `${label}: Bitte eine nichtnegative Zahl wie 1.234,5 mit Dezimalkomma${limit} eingeben.`;
 }
 
 /**
@@ -79,10 +88,10 @@ export function amountReader() {
     optional: <Blank extends string | null>(label: string, text: string, blank: Blank, sign?: Sign): string | Blank =>
       text.trim() ? read(label, text, sign) : blank,
     /** A typed quantity (a consumption): the API decimal, or the text unchanged with the refusal set. */
-    quantity: (label: string, text: string): string => {
-      const quantity = parseGermanQuantity(text);
+    quantity: (label: string, text: string, decimals?: number | null): string => {
+      const quantity = parseGermanQuantity(text, decimals);
       if (quantity !== null) return quantity;
-      refusal ??= { field: label, message: quantityMessage(label) };
+      refusal ??= { field: label, message: quantityMessage(label, decimals) };
       return text;
     },
     get refusal() { return refusal; },
