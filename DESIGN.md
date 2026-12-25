@@ -775,8 +775,10 @@ restriction in a warning notice. Save notices with „Schließen“ clear on the
 A period reads „März 2027“, or just the year when no month is assigned. Bank splits
 use the shared month choice. Optional payment months can be left blank. SEPA starts
 with „Bitte ausdrücklich wählen“. A rejected rent-account query appears beside
-„Abrechnungskreis“. The payment form keeps its inputs and displays a submission
-refusal inside the form. Amount feedback sits at „Betrag“.
+„Abrechnungskreis“. An „Abrechnungskreis“ choice that offers nothing says where scopes
+are created and which right it needs (`explainNone` of `AccountingScopeSelector`). The
+payment form keeps its inputs and displays a submission refusal inside the form. Amount
+feedback sits at „Betrag“.
 
 ### Bank transaction review (#1402)
 

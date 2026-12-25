@@ -36,7 +36,7 @@ export function SepaExport({ bankAccounts, properties }: { bankAccounts: BankAcc
     <p>Vollständiger Export des ganzen Bankobjekts mit allen im Monat überlappenden Mietverhältnissen. Fehlende oder veraltete Mandate blockieren den gesamten Export; niemand wird stillschweigend ausgelassen. Vollständiger Lesezugriff auf Bank und Mieterkontakte sowie Exportberechtigung sind erforderlich und werden serverseitig geprüft.</p>
     <div className="select-caption-stack"><label htmlFor="sepa-bank">SEPA-Bankkonto *</label><Select id="sepa-bank" value={bankId} onChange={event => { setBankId(event.target.value); setScopeId(null); setScopeValid(true); }}><option value="">Bitte ausdrücklich wählen</option>{bankAccounts.map(item => <option key={item.id} value={item.id}>{item.label} · {properties.find(property => property.id === item.property_id)?.name ?? item.property_name ?? "Objekt nicht verfügbar"}</option>)}</Select></div>
     {bank && <>
-      <AccountingScopeSelector key={bank.id} propertyId={bank.property_id} capability="export" value={scopeId} onChange={setScopeId} onValidityChange={onValidity} />
+      <AccountingScopeSelector key={bank.id} propertyId={bank.property_id} capability="export" explainNone value={scopeId} onChange={setScopeId} onValidityChange={onValidity} />
       <SepaWorkspace key={`${auth?.session?.organization_id}:${auth?.session?.user_id}:${auth?.session?.role}:${bank.id}:${bank.property_id}:${scopeId ?? ""}:${scopeValid}`} bankId={bank.id} propertyId={bank.property_id} scopeId={scopeId} scopeValid={scopeValid} canWrite={canWrite} />
     </>}
   </section>;

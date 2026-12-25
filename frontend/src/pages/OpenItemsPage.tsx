@@ -214,7 +214,7 @@ export function OpenItemsPage() {
       <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Zeitraum wählen</h2>
         <fieldset disabled={querying} className="form-grid select-caption-grid min-w-0 border-0 p-0 [&>*]:!my-0"  onChangeCapture={() => { restoreQuery.current = false; restoreFocus.current = undefined; setResults(null); setError(null); }}>
-          <AccountingScopeSelector kind="MIET" capability="read" value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
+          <AccountingScopeSelector kind="MIET" capability="read" explainNone value={scopeId} onChange={id => { setPrepareScope(null); setScopeId(id); }} />
           <label>
             Zeitraum von *
             <DateField

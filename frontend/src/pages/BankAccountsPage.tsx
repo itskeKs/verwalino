@@ -253,7 +253,7 @@ function BankAccounts() {
                 placeholder="Commerzbank"
               />
             </label>
-            <AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
+            <AccountingScopeSelector key={`${form.property_id}:${form.account_type}`} kind={form.account_type === "KAUTION" ? "MIET" : form.account_type === "RUECKLAGE" ? "WEG" : undefined} propertyId={form.property_id} explainNone value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} />
             <div className="form-actions [&>*]:!my-0">
               <button
                 type="submit"

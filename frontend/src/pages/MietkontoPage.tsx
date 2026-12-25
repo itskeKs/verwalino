@@ -330,7 +330,7 @@ export function MietkontoPage() {
           <div className="grid gap-2 min-w-0">
             <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedUnitId}:${selectedPlanId}`}
               propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
-              capability="read" value={scopeId} onChange={setScopeId} />
+              capability="read" explainNone value={scopeId} onChange={setScopeId} />
             {queryError && <Notice tone="error">{queryError}</Notice>}
           </div>
           {viewMode === "unit" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
