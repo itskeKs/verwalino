@@ -513,6 +513,9 @@ export function PaymentDetailPage() {
                   Jahr
                   <input
                     type="number"
+                    min="2000"
+                    max="2100"
+                    step="1"
                     value={editPeriodYear ?? ""}
                     onChange={(e) => setEditPeriodYear(e.target.value ? parseInt(e.target.value, 10) : null)}
                   />

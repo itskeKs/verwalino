@@ -184,6 +184,7 @@ it('edits the period month of a draft by name before the year and patches its nu
   fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }));
   const month = screen.getByRole('combobox', { name: 'Monat' });
   expect(month.compareDocumentPosition(screen.getByLabelText('Jahr'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  for (const [name, value] of [['min', '2000'], ['max', '2100'], ['step', '1']]) expect(screen.getByLabelText('Jahr')).toHaveAttribute(name, value);
   expect(nativeSelect(month)).toHaveValue('');
   expect(within(nativeSelect(month)).getAllByRole('option', { hidden: true }).map(option => option.textContent).slice(0, 2)).toEqual(['Ohne Monat', 'Januar']);
   chooseOption(month, '3');

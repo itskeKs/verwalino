@@ -128,6 +128,10 @@ describe("typed payment amount", () => {
     await openCreate();
     const month = screen.getByRole("combobox", { name: "Periode Monat" });
     expect(month.compareDocumentPosition(screen.getByLabelText("Periode Jahr"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // A year takes a whole number in a range, as „Baujahr“ does, so the shared refusal names the range.
+    expect(screen.getByLabelText("Periode Jahr")).toHaveAttribute("min", "2000");
+    expect(screen.getByLabelText("Periode Jahr")).toHaveAttribute("max", "2100");
+    expect(screen.getByLabelText("Periode Jahr")).toHaveAttribute("step", "1");
     expect(within(nativeSelect(month)).getAllByRole("option", { hidden: true }).map(option => option.textContent).slice(0, 3)).toEqual(["Ohne Monat", "Januar", "Februar"]);
     expect(nativeSelect(month)).toHaveValue("");
     chooseOption(month, "3");
