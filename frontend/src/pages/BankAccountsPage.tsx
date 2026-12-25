@@ -26,6 +26,7 @@ import { ApiError } from "../api/client";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { BankAccountScopeAssignment } from "../components/BankAccountScopeAssignment";
+import "./BankAccountsPage.css";
 
 const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   LAUFEND: "Laufendes Konto",
@@ -276,7 +277,7 @@ function BankAccounts() {
       )}
 
       {success && <Notice tone="success" sticky onClose={() => setSuccess(null)}>{success}</Notice>}
-      {(!error || shown.length > 0) && <div className="card grid gap-4 [&>*]:!my-0">
+      {(!error || shown.length > 0) && <div className="card grid gap-4 [&>*]:!my-0 bank-account-list">
         {loading && !loaded ? (
           <ListState loading error={null} empty={null} />
         ) : shown.length === 0 ? (
@@ -285,31 +286,31 @@ function BankAccounts() {
           <DataTable wide>
             <thead>
               <tr>
-                <th>Bezeichnung</th>
-                <th>Objekt</th>
-                <th>Kontotyp</th>
-                <th>Abrechnungskreis</th>
-                <th>IBAN</th>
-                <th>Bank</th>
-                <th>Aktionen</th>
+                <th className="account-cell">Bezeichnung</th>
+                <th className="account-cell">Objekt</th>
+                <th className="account-cell">Kontotyp</th>
+                <th className="account-cell">Abrechnungskreis</th>
+                <th className="account-cell">IBAN</th>
+                <th className="account-cell">Bank</th>
+                <th className="account-cell">Aktionen</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td data-label="Bezeichnung"><strong className="cell-name">{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
-                  <td data-label="Objekt"><span className="cell-name">{a.property_name ?? "Objekt nicht verfügbar"}</span></td>
-                  <td data-label="Kontotyp">
+                  <td className="account-cell" data-label="Bezeichnung"><strong className="cell-name">{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
+                  <td className="account-cell" data-label="Objekt"><span className="cell-name">{a.property_name ?? "Objekt nicht verfügbar"}</span></td>
+                  <td className="account-cell" data-label="Kontotyp">
                     <span className={`badge ${ACCOUNT_TYPE_CSS[a.account_type] ?? ""}`}>
                       {ACCOUNT_TYPE_LABELS[a.account_type] ?? "—"}
                     </span>
                   </td>
-                  <td data-label="Abrechnungskreis">{a.accounting_scope_label ? <span className="cell-name">{a.accounting_scope_label}</span> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>
-                  <td data-label="IBAN">
+                  <td className="account-cell" data-label="Abrechnungskreis">{a.accounting_scope_label ? <span className="cell-name">{a.accounting_scope_label}</span> : <span className="badge badge--review">Nicht zugeordnet</span>}</td>
+                  <td className="account-cell" data-label="IBAN">
                     {a.iban ? <span className="min-[1280px]:whitespace-nowrap">{formatIban(a.iban)}</span> : "—"}
                   </td>
-                  <td data-label="Bank">{a.bank_name ? <span className="cell-name">{a.bank_name}</span> : "—"}</td>
-                  <td>
+                  <td className="account-cell" data-label="Bank">{a.bank_name ? <span className="cell-name">{a.bank_name}</span> : "—"}</td>
+                  <td className="account-cell">
                     <div className="actions [&>*]:!my-0">
                       <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`} state={listReturnState}>Umsätze</Link>
                       {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"

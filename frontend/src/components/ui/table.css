@@ -27,11 +27,10 @@
 .table-wrap--wide > .data-table { overflow-wrap: break-word; }
 .paged-list .paged-table:has(> .table-wrap) { overflow: visible; }
 /* A name in a column of a wide table: stacked rows give it the full width and let a long token wrap anywhere. Side by side,
-   its column is at least as wide as the longest word up to `clamp(6rem, 9.5vw, 10rem)` (97 px at 1024 px, 160 px from 1684 px), so
-   a normal name never breaks inside a word, and a word that alone is longer wraps inside the column instead of widening the table
-   past its card. The cap follows the viewport so that several such columns (an account list with four) still fit at 1024 px. */
+   its column is at least as wide as the longest word up to 10rem (150 px), so a normal name never breaks inside a word, and a
+   word that alone is longer wraps inside the column instead of widening the table past its card. */
 .table-wrap--wide .cell-name { overflow-wrap: anywhere; }
-@media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: clamp(6rem, 9.5vw, 10rem); overflow-wrap: break-word; } }
+@media (min-width: 1024px) { .table-wrap--wide .cell-name { display: inline-block; max-width: 10rem; overflow-wrap: break-word; } }
 
 /* Every table stacks below 900 px. A table with `wide` (many columns of short values) stacks below 1024 px instead.
    The `wide` block repeats the stacked rules of the table; table.test.ts keeps the two in step. */
