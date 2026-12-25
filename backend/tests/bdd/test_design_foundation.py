@@ -39,6 +39,10 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("amounts", '<main><table><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td>-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
     # The click on a row's action lands on the action, not on a panel lying over it.
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><section style="position:absolute;top:0;left:0;width:100%;height:100%;background:white">Umsatzakte</section></main>'),
+    # An amount with a direction is the word and the unsigned amount, in a number column.
+    ("direction", '<main><table><tbody><tr><td>-600,00 € (Guthaben)</td></tr></tbody></table></main>'),
+    ("direction", '<main><table><tbody><tr><td>Guthaben -144,60 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td>Guthaben 144,60 €</td></tr></tbody></table></main>'),
     # The line under a heading's title is a line of its own, at a step of the scale from the title.
     ("headings", '<main><h2 style="font-size:20px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("headings", '<main><h2 style="font-size:20px;display:grid;gap:3px">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
@@ -112,6 +116,9 @@ async def probe(page, name, markup):
     ("amounts", '<main><table><tbody><tr><th scope="row">Betrag</th><td>850,00 €</td></tr></tbody></table></main>'),
     ("headings", '<main><h2 style="font-size:20px;display:grid;gap:8px;margin:0">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("headings", '<main><h1 style="font-size:24px">Zahlung <span class="badge" style="font-size:14px">Entwurf</span></h1></main>'),
+    # A direction is the word and the unsigned amount; a neutral amount keeps its sign.
+    ("direction", '<main><table><tbody><tr><td>Guthaben 144,60 €</td><td>Rückstand 100,00 €</td><td>-50,00 €</td></tr></tbody></table></main>'),
+    ("amounts", '<main><table style="width:100%"><thead><tr><th style="text-align:right">Saldo</th></tr></thead><tbody><tr><td style="text-align:right;white-space:nowrap">Guthaben 144,60 €</td></tr></tbody></table></main>'),
     # An open dialog lies over the table behind it on purpose.
     ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.

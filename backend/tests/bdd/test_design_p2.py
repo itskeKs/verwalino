@@ -1,5 +1,6 @@
 """Payment, bank and reminder states beyond the initial routes."""
 import hashlib
+import re
 from pathlib import Path
 
 from playwright.async_api import expect
@@ -74,6 +75,25 @@ async def payment_actions(browser_world, names):
     await confirm_in_app(page, "Zuordnung lösen", accept=False)
     await ledger(browser_world)
     await check(page, names, "rent")
+    # An overpaid account: a credit is the word and the unsigned amount, in the balance, the due part and the list.
+    credit = "-144.60"
+
+    async def overpaid(route):
+        body = await (await route.fetch()).json()
+        item = {"period_year": 2026, "period_month": 1, "payment_type": "KALTMIETE", "soll": "0.00", "ist": "144.60",
+                "open_amount": credit, "is_due": True, "due_date": "2026-01-03"}
+        notice = {"id": "00000000-0000-0000-0000-000000000001", "issue_date": "2026-03-02", "level": 1,
+                  "fee_amount": "5.00", "interest_amount": "1.23"}
+        body.update(balance=credit, due_balance=credit, not_yet_due_balance="0.00", open_items=[item, *body["open_items"][1:]],
+                    dunning_notices=[notice])
+        await route.fulfill(json=body)
+
+    await page.route(re.compile(r"/api/payments/mietkonto/lease/"), overpaid)
+    await ledger(browser_world)
+    await expect(page.get_by_text("Guthaben 144,60 €", exact=True)).to_have_count(3)
+    await expect(page.get_by_text("-144,60", exact=False)).to_have_count(0)
+    await check(page, names, "rent-credit")
+    await page.unroute(re.compile(r"/api/payments/mietkonto/lease/"), overpaid)
     await browser_world.visit("/offene-posten")
     await browser_world.scope()
     await fill_date(field(page, "Zeitraum von *"), "2026-01-01")
@@ -81,6 +101,17 @@ async def payment_actions(browser_world, names):
     await button(page, "Offene Posten laden").click()
     await page.locator("tbody tr").first.wait_for()
     await check(page, names, "open-items")
+
+    async def open_credit(route):
+        rows = await (await route.fetch()).json()
+        rows[0]["items"] = [{**rows[0]["items"][0], "ist": "844.60", "open_amount": credit}]
+        await route.fulfill(json=rows)
+
+    await page.route(re.compile(r"/api/payments/open-items\?"), open_credit)
+    await button(page, "Offene Posten laden").click()
+    await expect(page.get_by_text("Zeitraumsaldo: Guthaben 144,60 €", exact=True).first).to_be_visible()
+    await expect(page.get_by_text("-144,60", exact=False)).to_have_count(0)
+    await check(page, names, "open-items-credit")
 
 
 @then(parsers.parse('the reminder selection and confirmation pass "{names}"'))

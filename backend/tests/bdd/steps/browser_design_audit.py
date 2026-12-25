@@ -213,13 +213,13 @@ AUDIT = r"""names => {
       }
     },
     amounts() {
-      // A cell that holds an amount (with at most a word in brackets beside it, „… (Guthaben)“) in a data table (one under a
+      // A cell that holds an amount (with at most a direction word before it, „Guthaben 144,60 €“, or a word in brackets after it) in a data table (one under a
       // header row) sits in a number column: right-aligned under a right-aligned header while the table is laid out in
       // columns (stacked cells read from the start, like their labels), and the number never breaks away from „€“.
       // A key/value table has no header row and no column.
       const amount = /[-\u2212\u2013]?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/g;
       for (const cell of all('table:has(> thead) td')) {
-        if (cell.textContent.replace(amount, '').replace(/\([^)]*\)/g, '').trim()) continue;
+        if (cell.textContent.replace(amount, '').replace(/Guthaben|Rückstand|Nachzahlung/g, '').replace(/\([^)]*\)/g, '').trim()) continue;
         const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
         for (let node; (node = walker.nextNode());) {
           const found = amount.exec(node.textContent);
@@ -236,6 +236,15 @@ AUDIT = r"""names => {
           if (head && !['right', 'end'].includes(style(head).textAlign)) fail(head, 'amount header alignment', style(head).textAlign);
           break;
         }
+      }
+    },
+    direction() {
+      // An amount with a direction is the word and the unsigned amount (owner decision on #1401): „Guthaben 144,60 €“, „Nachzahlung
+      // 2.730,00 €“. A minus beside such a word says the direction twice, and the amount may no longer be read as a credit.
+      const signed = /[-\u2212\u2013]\s?\d{1,3}(?:\.\d{3})*,\d{2}\s*€/;
+      for (const cell of all('td, dd, .amount, output')) {
+        const own = cell.textContent;
+        if (signed.test(own) && /Guthaben|Rückstand|Nachzahlung/.test(own)) fail(cell, 'minus beside a direction word', own.trim().slice(0, 40));
       }
     },
     reach() {
