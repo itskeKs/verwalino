@@ -9,6 +9,7 @@ Feature: Work overview, statements, reports and correspondence
     And the router paths of the "overview" data pass the design checks "frame font colour radius height stretch fits equal groups apierror native overflow tablefit captions words bounds touching textsize codes decimals rhythm"
 
     And the P4 confirmations pass the dialog and footer checks
+    And the P4 context rows and overview tiles keep their states apart
 
     Examples:
       | width | count |

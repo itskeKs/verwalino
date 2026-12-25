@@ -2,6 +2,7 @@
 from datetime import date
 from pathlib import Path
 
+from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then
 
 from tests.bdd.steps.browser_common import browser_step, choose, confirm_in_app, fill_date
@@ -40,6 +41,8 @@ async def check_confirmations(browser_world):
             await dialog.wait_for()
             failures = await audit(page, checks)
             assert not failures, (action, failures)
+            # A title breaks at spaces only: „endgültig“ is never „end-gültig“ (hyphens are computed, not guessed from the width).
+            assert await dialog.locator("h2").first.evaluate("e => getComputedStyle(e).hyphens") == "manual", action
             await confirm_in_app(page, action, accept=False)
 
     await browser_world.visit("/briefe")
@@ -52,3 +55,35 @@ async def check_confirmations(browser_world):
     failures = await audit(page, checks)
     assert not failures, failures
     await confirm_in_app(page, "Jetzt erstellen", accept=False)
+
+
+@then("the P4 context rows and overview tiles keep their states apart")
+@browser_step
+async def check_states(browser_world):
+    page = browser_world.page
+    draft = browser_world.world.data["draft"]["id"]
+    await browser_world.visit(f"/abrechnungen/{draft}")
+    await page.wait_for_load_state("networkidle")
+    # A row of the context list is as high as its text: the 44 px target of the „Objekt“ link is no part of its height.
+    extra = await page.evaluate("""() => [...document.querySelectorAll('.settlement-context dd')].map(dd => {
+      const range = document.createRange();
+      range.selectNodeContents(dd);
+      return [dd.textContent.trim(), dd.getBoundingClientRect().height - range.getBoundingClientRect().height];
+    })""")
+    assert extra and all(height <= 4 for _, height in extra), extra
+
+    await browser_world.visit("/")
+    await page.wait_for_load_state("networkidle")
+    # Walk row U6: „Mietkennzahlen laden“ waits for an object (and an Abrechnungskreis where one is required) and says so.
+    kpis = page.get_by_role("region", name="Mietkennzahlen", exact=True)
+    await expect(kpis.get_by_role("button", name="Mietkennzahlen laden", exact=True)).to_be_disabled()
+    await expect(kpis.get_by_text("Bitte ein Objekt für die Mietkennzahlen auswählen.", exact=True)).to_be_visible()
+    tile = page.locator(".today-totals a").first
+    fill = "e => getComputedStyle(e).backgroundColor"
+    resting = await tile.evaluate(fill)
+    await tile.hover()
+    hovered = await tile.evaluate(fill)
+    await page.mouse.down()
+    pressed = await tile.evaluate(fill)
+    await page.mouse.up()
+    assert len({resting, hovered, pressed}) == 3, (resting, hovered, pressed)
