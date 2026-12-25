@@ -1,6 +1,8 @@
 import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow } from "../lib/utils";
 import { DocumentAddressees } from "../components/DocumentAddressees";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
@@ -99,7 +101,7 @@ export function AssetReportDetailPage() {
   }, [runId]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
 
   /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
@@ -153,7 +155,7 @@ export function AssetReportDetailPage() {
 
   function itemEditor(items: AssetItemIn[], set: (v: AssetItemIn[]) => void, title: string) {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-4 [&>*]:!my-0">
         <h3 className="text-base">{title} <span className="text-sm text-muted-foreground">(Verwalter-Angabe)</span></h3>
         {items.map((it, idx) => (
           <div className="actions" key={idx}>
@@ -169,22 +171,29 @@ export function AssetReportDetailPage() {
     );
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (!run) return <p className="error-text">{error ?? "Vermögensbericht nicht gefunden."}</p>;
+  if (loading) return <ListState loading error={null} empty={null} />;
+  if (!run) return <ListState loading={false} error={error ?? "Vermögensbericht nicht gefunden."} empty={null} />;
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
   return (
-    <div className="weg-page grid gap-6">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
       <p>
         <Link to="/vermoegensberichte" className="link">&larr; Alle Vermögensberichte</Link>
       </p>
-      <h1>
-        Vermögensbericht{" "}
-        <span className={`badge ${STATUS_CSS[run.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
-          {STATUS_LABELS[run.status] ?? run.status}
-        </span>
-      </h1>
+      <div className={headerRow}>
+        <h1>
+          Vermögensbericht{" "}
+          <span className={`badge align-middle ${STATUS_CSS[run.status] ?? ""}`}>
+            {STATUS_LABELS[run.status] ?? run.status}
+          </span>
+        </h1>
+        {isFinalized && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => runId && window.open(assetReportPdfUrl(runId), "_blank")}>PDF herunterladen</button>
+          </div>
+        )}
+      </div>
 
       <WegDraftDelete key={`delete-${run.id}`} run={run} disabled={busy} />
 
@@ -203,7 +212,7 @@ export function AssetReportDetailPage() {
 
       <DocumentAddressees addressees={run.addressees} />
 
-      <div className="card grid gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <DataTable><tbody>
           <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${run.property_id}`} className="link">{propName(run.property_id)}</Link></td></tr>
@@ -216,7 +225,7 @@ export function AssetReportDetailPage() {
       <ReserveLedgerPanel key={`ledger-${run.id}`} runId={run.id} propertyId={run.property_id} status={run.status} disabled={busy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
         onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id)); }} />
       {isDraft && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Vermögenswerte erfassen</h2>
           <p className="text-sm text-muted-foreground">
             Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Der Anfangsbestand kann im ersten Rücklagenjahr mit Begründung importiert werden. Bitte prüfen Sie alle Kontostände zum Stichtag.
@@ -245,7 +254,7 @@ export function AssetReportDetailPage() {
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
-          <div className="form-actions">
+          <div className="actions">
             <button className="btn" disabled={busy} onClick={() => send(computeAssetReport)}>
               {busy ? "Berechnen…" : "Berechnen"}
             </button>
@@ -256,16 +265,10 @@ export function AssetReportDetailPage() {
         </div>
       )}
 
-      {isFinalized && (
-        <div>
-          <button className="btn btn--primary" onClick={() => runId && window.open(assetReportPdfUrl(runId), "_blank")}>PDF herunterladen</button>
-        </div>
-      )}
-
       <FinancialCorrectionControls key={run.id} run={run} />
 
       {run.lines.length > 0 && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Vermögensaufstellung</h2>
           <DataTable>
             <thead><tr><th>Position</th><th className="numeric">Betrag</th></tr></thead>
@@ -277,7 +280,7 @@ export function AssetReportDetailPage() {
                 return (
                   <Fragment key={l.id}>
                     {index === firstReserveIndex && <tr><th colSpan={2}>Erhaltungsrücklage</th></tr>}
-                    <tr style={isClosing ? { fontWeight: 700 } : undefined}>
+                    <tr className={isClosing ? "font-bold" : undefined}>
                       <td>
                         {reserveLabel ?? LINE_LABELS[l.line_type] ?? l.label}
                         {!reserveLabel && l.label && LINE_LABELS[l.line_type] && l.label !== LINE_LABELS[l.line_type]

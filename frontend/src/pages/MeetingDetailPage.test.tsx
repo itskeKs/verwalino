@@ -1,7 +1,7 @@
 import { ConfirmProvider } from "../components/ui/confirm-dialog";
 import { confirmInApp } from "../test/confirm";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MeetingDetailPage } from "./MeetingDetailPage";
 import { AuthCtx } from "../auth/useAuth";
@@ -58,9 +58,8 @@ it("shows the missing owner address as a note instead of a failed Versandhistori
     return json(meeting);
   }));
   mount();
-  const note = await screen.findByText(/Für die Einladung fehlt die Postanschrift von/);
-  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
-  expect(screen.getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/person-1");
+  const note = (await screen.findByText(/Für die Einladung fehlt die Postanschrift von/)).closest("[role=note]") as HTMLElement;
+  expect(within(note).getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/person-1");
   expect(screen.queryByText(/Versandhistorie konnte nicht geladen werden|HTTP 422/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText("E-Mail-Empfänger")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Einladung als PDF" })).toBeEnabled();

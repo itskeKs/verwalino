@@ -1309,28 +1309,29 @@ dialog, .dialog-content {
 .weg-page { min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .weg-page :is(h1, h2) { margin: 0; }
 .weg-page :is(.grid, .actions) > * { min-width: 0; }
-.weg-page > .actions, .weg-page .form-actions,
+.weg-page > .actions,
 .weg-page :is(.grid, .actions) > :is(.actions, .form-grid, label, p, fieldset) { margin-block: 0; }
 .weg-page :is(.planned-cost-category, .planned-cost-amount) { width: 100%; min-width: 0; max-width: none; }
-.weg-page :is(.actions, .form-actions) { align-items: stretch; }
+.weg-page .actions { align-items: stretch; }
 /* A free item of the asset report (label, amount, remove) is an .actions row: its fields fill the line below 900 px
    like its button, and from 900 px the label takes the rest of the line beside a fixed amount. */
 .weg-item-label { flex: 1 1 12rem; min-width: 0; }
 .weg-item-amount { flex: 1 1 12rem; min-width: 0; }
 @media (min-width: 900px) { .weg-item-amount { flex: 0 0 12rem; } }
-.weg-page :is(.actions, .form-actions) > .btn { white-space: normal; }
+.weg-page .actions > .btn { white-space: normal; }
 .weg-owner-balance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .weg-owner-balance > :is(h4, p, dl, ul) { margin: 0; }
 .weg-amount--owed { color: hsl(var(--destructive)); }
 .weg-amount--credit { color: hsl(var(--success-foreground)); }
-:where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid hsl(var(--ui-border)); }
+:where(.weg-owner-balance dl) { display: grid; gap: 8px; }
+:where(.weg-owner-balance dl > div) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 0 0 8px; border-bottom: 1px solid hsl(var(--ui-border)); }
 :where(.weg-owner-balance dt) { flex: 1 1 14rem; }
 :where(.weg-owner-balance dd) { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.weg-owner-balance dl > div:last-child) { font-weight: 700; }
 :where(.reserve-correction-dialog form) { display: flex; flex-direction: column; min-height: 0; }
 :where(.reserve-correction-dialog fieldset) { min-height: 0; overflow-y: auto; padding: 0.5rem; margin: 0; border: 0; }
 .reserve-correction-dialog fieldset :is(:is(input, :where(.ui-select-trigger, .ui-select-carrier)), textarea) { scroll-margin: 8px; }
-.reserve-correction-dialog .form-actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 0.75rem; }
+.reserve-correction-dialog .actions { position: sticky; bottom: 0; flex-shrink: 0; background: hsl(var(--background)); padding-top: 8px; }
 @media (max-width: 899.98px) {
   :where(.settlement-detail .info-table td:first-child) { width: 45%; }
   .settlement-detail .data-table { table-layout: fixed; }

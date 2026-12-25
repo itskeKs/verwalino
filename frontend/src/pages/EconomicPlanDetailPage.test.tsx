@@ -249,8 +249,8 @@ it.each([
   ["lookup failure", new Error("Synthetic lookup failure")],
 ])("keeps stored amounts visible with an explicit unit-label fallback for %s", async (_reason, units) => {
   advanceMocks("finalized", units as object[] | Error); show();
-  const fallback = await screen.findByText("Einheit (Bezeichnung nicht verfügbar; ID: unit-01)", { exact: true });
-  expect(within(fallback.closest("tr")!).getByText("300,00 €", { exact: true })).toBeInTheDocument();
+  const fallbacks = await screen.findAllByText("Einheit (Bezeichnung nicht verfügbar)", { exact: true });
+  expect(fallbacks.some(fallback => within(fallback.closest("tr")!).queryByText("300,00 €", { exact: true }))).toBe(true);
 });
 it("distinguishes an absent unit reference from an unavailable current label", async () => {
   mocks({ ...draft, lines: [{ ...advanceLines[0], unit_id: null }] }); show();

@@ -688,7 +688,7 @@ it.each([
 it("renders a missing input-owner companion read as the same German missing run", async () => {
   install([draft()], () => json({ detail: "WEG-Abrechnung nicht gefunden." }, 404));
   show();
-  expect((await screen.findByRole("alert")).textContent).toBe("WEG-Abrechnung nicht gefunden.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("WEG-Abrechnung nicht gefunden.");
 });
 
 it('prefills every input owner including the buyer absent from the frozen plan', async () => {
@@ -1183,7 +1183,7 @@ it("shows the actual resolution state in the context and labels each table cell"
   expect(screen.queryByRole("link", { name: "Zum Beschluss" })).not.toBeInTheDocument();
   await screen.findByRole("cell", { name: "10,00 €" });
   for (const cell of screen.getAllByRole("cell")) {
-    expect(cell).toHaveAttribute("data-label", expect.stringMatching(/.+/));
+    expect(cell.getAttribute("data-label") ?? cell.getAttribute("data-header")).toMatch(/.+/);
     expect(cell.textContent?.trim()).toBeTruthy();
   }
 });

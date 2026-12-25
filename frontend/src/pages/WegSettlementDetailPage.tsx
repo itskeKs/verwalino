@@ -2,6 +2,8 @@ import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
 import { distributionLabel } from "../lib/domainLabels";
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow, keyTerm, keyValue } from "../lib/utils";
 import { Select } from "../components/ui/select";
 import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
@@ -199,13 +201,13 @@ function StatementResolution({ run, disabled, canWrite, onLink }: { run: WegRun;
     return () => { current = false; };
   }, [run.property_id, linked, canWrite]);
   return (
-    <section id="weg-resolution" tabIndex={-1} className="card grid gap-4 weg-resolution" aria-label="Beschluss der Eigentümerversammlung">
+    <section id="weg-resolution" tabIndex={-1} className="card grid gap-4 weg-resolution [&>*]:!my-0" aria-label="Beschluss der Eigentümerversammlung">
       <h2>Beschluss der Eigentümerversammlung</h2>
       {linked ? <p>Die Abrechnungsspitze ist am {formatDate(run.resolution_date!)} beschlossen.</p> : <>
         <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
         {canWrite && <>
-        {loadError && <p role="alert" className="error-text">{loadError} Bitte laden Sie die Abrechnung erneut.</p>}
-        {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link" to="/versammlungen">Zu den Versammlungen</Link></p>}
+        {loadError && <Notice tone="error">{loadError} Bitte laden Sie die Abrechnung erneut.</Notice>}
+        {choices?.length === 0 && !loadError && <p>Es gibt noch keinen angenommenen Beschluss. Bitte erfassen Sie zuerst einen Beschluss der Eigentümerversammlung. <Link className="link underline" to="/versammlungen">Zu den Versammlungen</Link></p>}
         <label className="select-caption-stack">Beschluss einmalig zuordnen
           <Select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
             onChange={event => setSelected(event.target.value)}>
@@ -470,14 +472,11 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     }
   }
 
-  if (loading || error || !run) return <div className="weg-page grid gap-6 weg-settlement-journey">
+  if (loading || error || !run) return <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
     <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
-    <h1>WEG-Jahresabrechnung</h1>
+    <div className={headerRow}><h1>WEG-Jahresabrechnung</h1></div>
     <WegSettlementContext context={context} status={loading ? "Lade…" : "Nicht verfügbar"} />
-    {loading ? <p>Lade…</p> : <>
-      <p role="alert" className="error-text">{error ?? "WEG-Abrechnung nicht gefunden."}</p>
-      <button className="btn" onClick={() => setGeneration(value => value + 1)}>Erneut laden</button>
-    </>}
+    <ListState loading={loading} error={loading ? null : error ?? "WEG-Abrechnung nicht gefunden."} retry={() => setGeneration(value => value + 1)} empty={null} />
   </div>;
   const editor = build();
 
@@ -500,21 +499,28 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
     return units != null && !ownerLines(oid).some(l => l.line_type === "COST" || l.line_type === "RESERVE_CONTRIBUTION");
   }
   return (
-    <div className="weg-page grid gap-6 weg-settlement-journey">
+    <div className="weg-page grid gap-6 weg-settlement-journey [&>*]:!my-0">
       <p>
         <Link to="/weg-abrechnungen" className="link">&larr; Alle WEG-Abrechnungen</Link>
       </p>
-      <h1 ref={heading} tabIndex={-1}>
-        WEG-Jahresabrechnung{" "}
-        <span className={`badge weg-status ${STATUS_CSS[run.status] ?? ""}`}>
-          {wegStatus(run)}
-        </span>
-      </h1>
+      <div className={headerRow}>
+        <h1 ref={heading} tabIndex={-1}>
+          WEG-Jahresabrechnung{" "}
+          <span className={`badge weg-status ${STATUS_CSS[run.status] ?? ""}`}>
+            {wegStatus(run)}
+          </span>
+        </h1>
+        {isFinalized && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => runId && window.open(wegRunPdfUrl(runId), "_blank")}>PDF herunterladen</button>
+          </div>
+        )}
+      </div>
 
       <WegSettlementContext context={context} status={wegStatus(run)} />
       {isDraft && <p className="settlement-state">{run.lines.length > 0 ? "Die gespeicherte Berechnung steht zur Prüfung bereit." : "Eine Berechnung steht noch aus."}</p>}
       {isFinalized && !run.resolution_date && <section className="settlement-state" aria-label="Beschlussstatus">
-        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig. {canWrite && <a className="link" href="#weg-resolution">Zum Beschluss</a>}</p>
+        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig. {canWrite && <a className="link underline" href="#weg-resolution">Zum Beschluss</a>}</p>
       </section>}
       <p>Die Prüfung der Einzelabrechnung ändert keine gebuchten Zahlungen.</p>
       {actionError && (
@@ -527,15 +533,15 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         </div>
       )}
       {run.lines.length === 0 ? (
-        <p className="empty-hint">{canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."}</p>
+        <div className="card grid gap-4 [&>*]:!my-0"><ListState flush loading={false} error={null} empty={canWrite ? "Noch nicht berechnet. Klicken Sie „Berechnen“." : "Noch nicht berechnet. Bitte lassen Sie die Abrechnung berechnen."} /></div>
       ) : (<div className="weg-review" data-selected={!!selected}>
-        <section className="card grid gap-2 weg-unit-list" aria-label="Einzelabrechnungen">
+        <section className="card grid gap-2 weg-unit-list [&>*]:!my-0" aria-label="Einzelabrechnungen">
           <h2>Einzelabrechnungen</h2>
           {selections.map(item => {
             const key = wegSelectionKey(item);
             const name = ownerName(item.ownerId === "—" ? null : item.ownerId);
             const unit = item.unit ? `Einheit ${item.unit}` : null;
-            return <div key={key} className="grid min-w-0 gap-4">
+            return <div key={key} className="grid min-w-0 gap-4 [&>*]:!my-0">
               {item.ownerId !== "—" && <div className="min-w-0 break-words">{name}</div>}
               <div className="actions">
                 <button ref={element => { if (element) openers.current.set(key, element); else openers.current.delete(key); }}
@@ -546,14 +552,14 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
             </div>;
           })}
         </section>
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-w-0 gap-4 [&>*]:!my-0">
           {selected && <button className="btn" onClick={returnToSelection}>Zurück zur Auswahl</button>}
         {engineVersionAtLeast(run.engine_version, "m4.15.0") && <p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.</p>}
         {ownerIds.filter(oid => !selected || selected.ownerId === oid).map((oid) => (
-          <div className="card grid gap-4 weg-owner-statement" key={oid}>
+          <div className="card grid gap-4 weg-owner-statement [&>*]:!my-0" key={oid}>
             <h3 ref={selected ? reviewHeading : undefined} tabIndex={selected ? -1 : undefined}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
-              <div className="grid gap-4" key={o.owner_profile_id}>
+              <div className="grid gap-4 [&>*]:!my-0" key={o.owner_profile_id}>
               {ownerScope && <p>{o.units == null ? "Der Kostenanteil, die Abrechnungsspitze" : "Die erhaltene Abrechnungsspitze"}, die Hausgeld- und Sonderumlage-Beträge sowie der Zahlbetrag gelten für {context.owner} und alle Einheiten des Eigentümers im Abrechnungsobjekt.</p>}
               {o.units?.filter(u => selected?.unit === u.unit_number).map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
@@ -588,7 +594,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
               </section>
               </div>
             ))}
-            {!ownerBearsNoCost(oid) && <div className="grid gap-4">
+            {!ownerBearsNoCost(oid) && <div className="grid gap-4 [&>*]:!my-0">
             {selected && <div className="actions">
               <button type="button" className="btn" aria-expanded={evidence} ref={evidenceButton} onClick={openEvidence}>Kostenaufstellung ansehen</button>
             </div>}
@@ -607,7 +613,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
                     const isSummary = l.line_type !== "COST" && l.line_type !== "RESERVE_CONTRIBUTION";
                     const isSpitze = l.line_type === "ABRECHNUNGSSPITZE";
                     return (
-                      <tr key={l.id} style={isSummary ? { fontWeight: isSpitze ? 700 : 600 } : undefined}>
+                      <tr key={l.id} className={isSummary ? (isSpitze ? "font-bold" : "font-semibold") : undefined}>
                         <td data-label="Position">
                           {LINE_LABELS[l.line_type] ?? l.label}
                           {l.note ? <div className="text-sm text-muted-foreground italic">{l.note.replace(
@@ -639,22 +645,22 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         </Notice>
       )}
 
-      <div className="card grid gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <dl className="weg-overview">
-          <dt>Objekt</dt><dd><Link to={`/objekte/${run.property_id}`} className="link">{context.property}</Link></dd>
-          <dt>Zeitraum</dt><dd>{context.period}</dd>
-          {run.total_cost != null && <><dt>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className="whitespace-nowrap tabular-nums">{eur(run.total_cost)}</dd></>}
-          {run.balance != null && <><dt>Σ Abrechnungsspitze</dt><dd className="whitespace-nowrap tabular-nums">{eur(run.balance)}</dd></>}
-          <dt>Engine-Version</dt><dd><code>{run.engine_version}</code></dd>
-          {run.finalized_at && <><dt>Finalisiert am</dt><dd>{formatDateTime(run.finalized_at)}</dd></>}
+          <dt className={keyTerm}>Objekt</dt><dd className={keyValue}><Link to={`/objekte/${run.property_id}`} className="link">{context.property}</Link></dd>
+          <dt className={keyTerm}>Zeitraum</dt><dd className={keyValue}>{context.period}</dd>
+          {run.total_cost != null && <><dt className={keyTerm}>Gesamtkosten (Ist, ohne Rücklage)</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.total_cost)}</dd></>}
+          {run.balance != null && <><dt className={keyTerm}>Σ Abrechnungsspitze</dt><dd className={`${keyValue} whitespace-nowrap tabular-nums`}>{eur(run.balance)}</dd></>}
+          <dt className={keyTerm}>Engine-Version</dt><dd className={keyValue}><code>{run.engine_version}</code></dd>
+          {run.finalized_at && <><dt className={keyTerm}>Finalisiert am</dt><dd className={keyValue}>{formatDateTime(run.finalized_at)}</dd></>}
         </dl>
       </div>
 
       <ReserveLedgerPanel key={run.id} runId={run.id} propertyId={run.property_id} status={run.status} formatError={wegReviewError} readOnly={!canWrite} disabled={busy || planBusy} refreshKey={ledgerRefresh} onOpeningLoaded={setCurrentOpening}
         onChanged={() => { setLedgerVersion(v => v + 1); void run_(() => getWegRun(run.id), true); }} />
       {isDraft && canWrite && (
-        <fieldset disabled={busy || planBusy} className="card grid gap-4">
+        <fieldset disabled={busy || planBusy} className="card grid gap-4 [&>*]:!my-0">
           <h2>Berechnung & begründete Rücklagenwerte</h2>
           <p>Zuführungen und Entnahmen werden aus Buchungen abgeleitet; Korrekturen erfolgen mit Bezug im Rücklagenbuch. Den Anfangsbestand können Sie im ersten Rücklagenjahr mit Begründung importieren.</p>
           <p>{run.engine_version === "m4.4.0"
@@ -681,7 +687,7 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
         onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} formatError={wegReviewError} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id), true); }} />}
           <p>Berechnen speichert die Berechnung im Entwurf. Finalisieren speichert sie unveränderbar (GoBD). Gebuchte Zahlungen bleiben unverändert.</p>
-          <div className="form-actions">
+          <div className="actions">
             <button className="btn" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
@@ -695,15 +701,10 @@ function WegSettlementDetail({ runId, storageKey, role }: { runId?: string; stor
       {isDraft && canWrite && <PlanSuccessorSelector key={`plan-${run.id}`} runId={run.id} disabled={busy} onBlockedChange={setPlanBusy} onApplied={() => setGeneration(value => value + 1)} />}
       {canWrite ? <FinancialCorrectionControls key={`correction-${run.id}`} run={run} /> : run.superseded_by_id && <Link className="link" to={`/weg-abrechnungen/${run.superseded_by_id}`}>Korrekturvorgang öffnen</Link>}
 
-      {isFinalized && (
-        <div>
-          <button className="btn btn--primary" onClick={() => runId && window.open(wegRunPdfUrl(runId), "_blank")}>PDF herunterladen</button>
-        </div>
-      )}
       {isFinalized && <StatementResolution key={`resolution-${run.id}`} run={run} canWrite={canWrite} disabled={busy}
         onLink={resolutionId => { void run_(() => linkWegRunResolution(run.id, resolutionId)); }} />}
 
-      {isDraft && !run.economic_plan_id && <p className="error-text">Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten Wirtschaftsplan anlegen. {canWrite && <Link className="link" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link>}</p>}
+      {isDraft && !run.economic_plan_id && <Notice tone="error">Für diese Abrechnung fehlt der Wirtschaftsplan. Bitte zuerst einen finalisierten Wirtschaftsplan anlegen. {canWrite && <Link className="link underline" to="/wirtschaftsplaene">Zu den Wirtschaftsplänen</Link>}</Notice>}
 
     </div>
   );

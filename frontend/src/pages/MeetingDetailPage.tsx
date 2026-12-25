@@ -1,6 +1,8 @@
 import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow } from "../lib/utils";
 import { Select } from "../components/ui/select";
 /**
  * Meeting detail page -- Versammlungs-Detailansicht with:
@@ -480,29 +482,23 @@ export function MeetingDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade…</p>;
-  if (error && !meeting) return <p className="error-text">{error}</p>;
-  if (!meeting) return <p className="error-text">Versammlung nicht gefunden.</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!meeting) return <ListState loading={false} error={error ?? "Versammlung nicht gefunden."} retry={reload} empty={null} />;
 
   return (
-    <div className="weg-page grid gap-6">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
       <p>
         <ListBackLink to="/versammlungen" className="link">
           &larr; Alle Versammlungen
         </ListBackLink>
       </p>
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1>
-          Versammlung {formatDate(meeting.meeting_date)}{" "}
-          <span
-            className={`badge ${STATUS_CSS[meeting.status] ?? ""}`}
-            style={{ verticalAlign: "middle" }}
-          >
-            {STATUS_LABELS[meeting.status] ?? meeting.status}
-          </span>
-        </h1>
-      </div>
+      <h1>
+        Versammlung {formatDate(meeting.meeting_date)}{" "}
+        <span className={`badge align-middle ${STATUS_CSS[meeting.status] ?? ""}`}>
+          {STATUS_LABELS[meeting.status] ?? meeting.status}
+        </span>
+      </h1>
 
       {actionError && (
         <Notice tone="error">
@@ -519,7 +515,7 @@ export function MeetingDetailPage() {
 
       {/* Held notice */}
       {isHeld && (
-        <Notice tone="success">
+        <Notice tone="info">
           Diese Versammlung ist als durchgeführt markiert.
           TOPs und Beschlüsse sind nicht mehr änderbar.
           Nur das Protokoll kann noch bearbeitet werden.
@@ -527,7 +523,7 @@ export function MeetingDetailPage() {
       )}
 
       {/* Overview card */}
-      <div className="card grid gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <DataTable>
           <tbody>
@@ -563,8 +559,8 @@ export function MeetingDetailPage() {
       </div>
 
       {/* Invitation text */}
-      <div className="card grid gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
+        <div className={headerRow}>
           <h2>Einladungstext</h2>
           {isPlanned && !editingInvitation && (
             <button
@@ -579,10 +575,10 @@ export function MeetingDetailPage() {
           )}
         </div>
         {editingInvitation ? (
-          <div className="grid gap-4">
+          <div className="grid gap-4 [&>*]:!my-0">
             <textarea
               rows={5}
-              style={{ width: "100%" }}
+              className="w-full"
               value={invitationDraft}
               onChange={(e) => setInvitationDraft(e.target.value)}
             />
@@ -612,8 +608,8 @@ export function MeetingDetailPage() {
       {meeting.id === meetingId && <MailDispatch kind="invitation" documentId={meeting.id} />}
 
       {/* Protocol text */}
-      <div className="card grid gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
+        <div className={headerRow}>
           <h2>Protokoll (Niederschrift)</h2>
           {!editingProtocol && (
             <button
@@ -628,10 +624,10 @@ export function MeetingDetailPage() {
           )}
         </div>
         {editingProtocol ? (
-          <div className="grid gap-4">
+          <div className="grid gap-4 [&>*]:!my-0">
             <textarea
               rows={8}
-              style={{ width: "100%" }}
+              className="w-full"
               value={protocolDraft}
               onChange={(e) => setProtocolDraft(e.target.value)}
             />
@@ -659,8 +655,8 @@ export function MeetingDetailPage() {
       </div>
 
       {/* Agenda Items (TOPs) */}
-      <div className="card grid gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
+        <div className={headerRow}>
           <h2>Tagesordnungspunkte (TOPs)</h2>
           {isPlanned && (
             <button
@@ -695,7 +691,7 @@ export function MeetingDetailPage() {
                 onChange={(e) => setTopDescription(e.target.value)}
               />
             </label>
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button
                 type="submit"
                 className="btn btn--primary"
@@ -715,9 +711,9 @@ export function MeetingDetailPage() {
         )}
 
         {agendaItems.length === 0 ? (
-          <p className="empty-hint">Noch keine Tagesordnungspunkte angelegt.</p>
+          <ListState flush loading={false} error={null} empty="Keine Tagesordnungspunkte vorhanden." />
         ) : (
-          <div className="grid gap-4">
+          <div className="grid gap-4 [&>*]:!my-0">
             {agendaItems.map((item) => (
               <div
                 key={item.id} className="border-b border-border py-4"
@@ -740,7 +736,7 @@ export function MeetingDetailPage() {
                         onChange={(e) => setEditTopDescription(e.target.value)}
                       />
                     </label>
-                    <div className="form-actions">
+                    <div className="actions form-full-width">
                       <button
                         className="btn btn--primary btn--small"
                         onClick={saveEditTop}
@@ -757,8 +753,8 @@ export function MeetingDetailPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="grid gap-4">
-                    <div className="grid min-w-0 gap-2 break-words">
+                  <div className="grid gap-4 [&>*]:!my-0">
+                    <div className="grid min-w-0 gap-2 break-words [&>*]:!my-0">
                       <div className="min-w-0"><strong>TOP {item.item_number}:</strong> {item.title}</div>
                       {item.description && (
                         <div className="text-sm text-muted-foreground">
@@ -767,10 +763,10 @@ export function MeetingDetailPage() {
                       )}
                       {/* Resolutions under this TOP */}
                       {resolutionsForTop(item.id).length > 0 && (
-                        <div className="grid gap-4">
+                        <div className="grid gap-4 [&>*]:!my-0">
                           {resolutionsForTop(item.id).map((res) => (
                             <div
-                              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words"
+                              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words [&>*]:!my-0"
                             >
                               <div>
                                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
@@ -860,11 +856,11 @@ export function MeetingDetailPage() {
 
       {/* Resolutions without TOP */}
       {resolutionsWithoutTop().length > 0 && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Beschlüsse ohne TOP-Zuordnung</h2>
           {resolutionsWithoutTop().map((res) => (
             <div
-              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words"
+              key={res.id} className="grid gap-2 border border-border p-4 text-sm break-words [&>*]:!my-0"
             >
               <div>
                 <span className={`badge ${RESULT_CSS[res.result] ?? ""}`}>
@@ -907,7 +903,7 @@ export function MeetingDetailPage() {
 
       {/* Resolution creation form */}
       {showResolutionForm && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Neuen Beschluss erfassen</h2>
           <p className="text-sm text-muted-foreground">
             Zu: {getTopTitle(resForm.agenda_item_id ?? null)}
@@ -1080,7 +1076,7 @@ export function MeetingDetailPage() {
               </>
             )}
 
-            <div className="form-actions">
+            <div className="actions form-full-width">
               <button
                 type="submit"
                 className="btn btn--primary"

@@ -1,6 +1,8 @@
 import { useConfirm } from "../components/ui/useConfirm";
 import { DataTable } from "../components/ui/table";
 import { Notice } from "../components/ui/notice";
+import { ListState } from "../components/ui/list-state";
+import { headerRow } from "../lib/utils";
 import { categoryLabel, distributionLabel } from "../lib/domainLabels";
 import { Select } from "../components/ui/select";
 import { DocumentAddressees } from "../components/DocumentAddressees";
@@ -153,19 +155,19 @@ export function EconomicPlanDetailPage() {
   }, [actionError]);
 
   function propName(id: string): string {
-    return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+    return properties.find((p) => p.id === id)?.name ?? "—";
   }
   function ownerName(opId: string | null): string {
     if (!opId) return "—";
     const op = ownerProfiles.find((o) => o.id === opId);
     const per = op ? persons.find((p) => p.id === op.person_id) : undefined;
-    if (!per) return opId.slice(0, 8);
+    if (!per) return "—";
     return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
   }
   function unitLabel(unitId: string | null): string {
     if (!unitId) return "Einheit nicht zugeordnet";
     const unit = units.find(u => u.id === unitId);
-    if (!unit?.number.trim()) return `Einheit (Bezeichnung nicht verfügbar; ID: ${unitId})`;
+    if (!unit?.number.trim()) return "Einheit (Bezeichnung nicht verfügbar)";
     return `Einheit ${unit.number}${unit.location ? ` – ${unit.location}` : ""}`;
   }
 
@@ -273,24 +275,32 @@ export function EconomicPlanDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade…</p>;
-  if (!plan) return <p className="error-text">{error ?? "Wirtschaftsplan nicht gefunden."}</p>;
+  if (loading) return <ListState loading error={null} retry={reload} empty={null} />;
+  if (!plan) return <ListState loading={false} error={error ?? "Wirtschaftsplan nicht gefunden."} retry={reload} empty={null} />;
 
   const editor = buildRequest();
   const ownerLines = plan.lines.filter((l) => l.owner_profile_id);
   const costLines = plan.lines.filter((l) => !l.owner_profile_id);
 
   return (
-    <div className="weg-page grid gap-6">
+    <div className="weg-page grid gap-6 [&>*]:!my-0">
       <p>
         <Link to="/wirtschaftsplaene" className="link">&larr; Alle Wirtschaftspläne</Link>
       </p>
-      <h1>
-        Wirtschaftsplan {plan.plan_year}{" "}
-        <span className={`badge ${STATUS_CSS[plan.status] ?? ""}`} style={{ verticalAlign: "middle" }}>
-          {STATUS_LABELS[plan.status] ?? plan.status}
-        </span>
-      </h1>
+      <div className={headerRow}>
+        <h1>
+          Wirtschaftsplan {plan.plan_year}{" "}
+          <span className={`badge align-middle ${STATUS_CSS[plan.status] ?? ""}`}>
+            {STATUS_LABELS[plan.status] ?? plan.status}
+          </span>
+        </h1>
+        {isFinalized && !plan.superseded_by_id && (
+          <div className="actions">
+            <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
+            <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
+          </div>
+        )}
+      </div>
       <p>{hausgeldDueDayLabel(plan.monthly_due_day)}</p>
       <p className="muted">{HAUSGELD_DUE_DATE_RULE}</p>
 
@@ -318,7 +328,7 @@ export function EconomicPlanDetailPage() {
 
       <DocumentAddressees addressees={plan.addressees} />
 
-      <div className="card grid gap-4">
+      <div className="card grid gap-4 [&>*]:!my-0">
         <h2>Übersicht</h2>
         <DataTable><tbody>
           <tr><th scope="row">Objekt</th><td><Link to={`/objekte/${plan.property_id}`} className="link">{propName(plan.property_id)}</Link></td></tr>
@@ -330,9 +340,9 @@ export function EconomicPlanDetailPage() {
       </div>
 
       {isDraft && canWrite && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Geplante Kosten</h2>
-          <DataTable>
+          {rows.length > 0 && <DataTable>
               <thead><tr><th>Kategorie</th><th>Verteilerschlüssel</th><th>Geplant (Jahr)</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r, idx) => (
@@ -357,7 +367,7 @@ export function EconomicPlanDetailPage() {
                   </tr>
                 ))}
               </tbody>
-            </DataTable>
+            </DataTable>}
           <div>
             <button className="btn btn--small" onClick={addRow}>+ Position</button>
           </div>
@@ -374,8 +384,8 @@ export function EconomicPlanDetailPage() {
           </div>
           {amountError && <p id="economic-plan-amount-error" role="alert" className="error-text">{amountError.message}</p>}
       {plan.status === "draft" && <FinancialCoverageReview kind="economic_plan" subjectId={plan.id} values={editor.request} blocked={editor.refusal?.message} />}
-          {needsRecompute && <p role="status">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</p>}
-          <div className="form-actions">
+          {needsRecompute && <Notice tone="warning">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</Notice>}
+          <div className="actions">
             <button className="btn" disabled={busy} onClick={handleCompute}>
               {busy ? "Berechnen…" : "Berechnen"}
             </button>
@@ -386,17 +396,10 @@ export function EconomicPlanDetailPage() {
         </div>
       )}
 
-      {isFinalized && !plan.superseded_by_id && (
-        <div className="actions">
-          <button className="btn btn--primary" onClick={() => planId && window.open(economicPlanPdfUrl(planId), "_blank")}>PDF herunterladen</button>
-          <button className="btn" disabled={busy} onClick={handleCorrection}>Korrektur erstellen</button>
-        </div>
-      )}
-
       {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} ownerLabel={ownerName} unitLabel={unitLabel} />}
 
       {!needsRecompute && ownerLines.length > 0 && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Hausgeld-Vorschüsse je Eigentümer</h2>
           <DataTable>
               <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th className="numeric">{planAdvanceLabel(plan.period_start, plan.period_end)}</th><th className="numeric">monatlich</th></tr></thead>
@@ -427,7 +430,7 @@ export function EconomicPlanDetailPage() {
       )}
 
       {!needsRecompute && costLines.length > 0 && (
-        <div className="card grid gap-4">
+        <div className="card grid gap-4 [&>*]:!my-0">
           <h2>Geplante Kosten (berechnet)</h2>
           <DataTable>
               <thead><tr><th>Position</th><th>Verteilerschlüssel</th><th className="numeric">Geplant</th></tr></thead>
