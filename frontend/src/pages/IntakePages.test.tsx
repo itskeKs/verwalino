@@ -118,7 +118,7 @@ it('suppresses cached download links when fresh status is unavailable', async ()
   await screen.findByRole('link', { name: 'Original herunterladen' }); offline = true;
   fireEvent.click(screen.getByRole('button', { name: 'Stand aktualisieren' }));
   await screen.findByRole('alert');
-  expect(screen.getByText('invoice.pdf')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'invoice.pdf' })).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Original herunterladen' })).not.toBeInTheDocument();
 });
 
@@ -197,6 +197,7 @@ it('says that a multipage upload waits for the division, that nothing was sent a
   expect(screen.getByText('Aufteilung ausstehend · 3 Beleg(e), 0 zur Sichtung')).toBeInTheDocument();
   expect(tile('Zur Sichtung')).toHaveTextContent('1');
   expect(tile('Gesperrt / fehlgeschlagen')).toHaveTextContent('0');
+  expect(screen.getByText(/^Das Original hat mehr als eine Seite/).closest('[data-tone]')).toHaveAttribute('data-tone', 'info');
   expect(screen.getByRole('link', { name: 'Belege und Vorschläge ansehen' })).toHaveAttribute('href', '/posteingang/belege/ref-1');
   expect(screen.queryByText(/Grund für die Wiederholung/)).not.toBeInTheDocument();
   expect(screen.getByText(/ein Original mit mehreren Seiten erst, wenn Sie unter „Belege und Vorschläge“ bestätigt haben, wie es aufgeteilt ist/)).toBeInTheDocument();
@@ -221,4 +222,26 @@ it('wraps a long original filename on the missing-file selection label', async (
   page('/posteingang/batch-1');
   const input = await screen.findByLabelText(`Fehlende Datei erneut auswählen: ${filename}`);
   expect(input.closest('label')).toHaveClass('intake-filename');
+});
+
+it('shows the download and the retry request of a failed file in one action group below its inputs', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, items: [{ ...item, can_export: true }] })));
+  page('/posteingang/batch-1');
+  const download = await screen.findByRole('link', { name: 'Original herunterladen' });
+  const retry = screen.getByRole('button', { name: 'Prüfung erneut anfordern' });
+  expect(download.parentElement).toBe(retry.parentElement);
+  expect(download.parentElement).toHaveClass('actions');
+  expect(download.parentElement!.parentElement).toBe(screen.getByLabelText('Grund für die Wiederholung').closest('fieldset'));
+});
+
+it('puts the link to the documents of a file and its download in one action group, below the arrow link back to the inbox', async () => {
+  const reviewed = { ...item, status: 'review', stage: 'split', document_ref_id: 'ref-1', logical_counts: { total: 1, processing: 0, review: 1, failed: 0 },
+    error_code: null, can_retry: false, can_export: true };
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, counts: { ...state.counts, review: 1, failed: 0 }, items: [reviewed] })));
+  page('/posteingang/batch-1');
+  const review = await screen.findByRole('link', { name: 'Belege und Vorschläge ansehen' });
+  const download = screen.getByRole('link', { name: 'Original herunterladen' });
+  expect(review.parentElement).toBe(download.parentElement);
+  expect(review.parentElement).toHaveClass('actions');
+  expect(screen.getByRole('link', { name: '← Zum Posteingang' })).toHaveAttribute('href', '/posteingang');
 });

@@ -162,7 +162,7 @@ const bareLinks: Record<string, string> = {
   "InboxPage.tsx /klaerungsfaelle Klärungsfälle öffnen": "Cross-area navigation.",
   "SourceAdmissionReviewsPage.tsx /berechtigungen/pruefungen/quellen Zur Liste der Quellenfreigaben": "Receipt link; no list-row return state.",
   "SourceClassificationsPage.tsx /altquellen Zur Liste der Altquellen": "Receipt link; no list-row return state.",
-  "ExceptionDetailPage.tsx /klaerungsfaelle Alle Klärungsfälle": "Component-state filters require their own conversion.",
+  "ExceptionDetailPage.tsx /klaerungsfaelle &larr; Alle Klärungsfälle": "Component-state filters require their own conversion.",
   "AssetReportDetailPage.tsx /vermoegensberichte &larr; Alle Vermögensberichte": "List has no search or filter.",
   "EconomicPlanDetailPage.tsx /wirtschaftsplaene &larr; Alle Wirtschaftspläne": "List has no search or filter.",
   "WegSettlementDetailPage.tsx /weg-abrechnungen &larr; Alle WEG-Abrechnungen": "List has no search or filter.",

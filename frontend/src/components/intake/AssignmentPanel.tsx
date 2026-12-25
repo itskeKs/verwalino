@@ -1,3 +1,7 @@
+import { headerRow, keyTerm, keyValue } from "../../lib/utils";
+import { ListState } from "../ui/list-state";
+import { managementLabel } from "../../lib/domainLabels";
+import { formatDate } from "../../lib/format";
 import { useEffect, useRef, useState } from 'react';
 import { ContextCandidatesPanel } from './ContextCandidatesPanel';
 import { InvoiceReviewPanel } from './InvoiceReviewPanel';
@@ -7,7 +11,10 @@ import { SearchChoice } from '../SearchChoice';
 
 type Scope = { id: string; label: string; scope_type: string };
 type View = { partition: PartitionState; items: AssignmentProposal[]; more: boolean };
-type Draft = { expected: string | null; partition: string | null; extraction: string | null; scope: Scope | null; reason: string; mappingNote?: string };
+type Draft = { expected: string | null; partition: string | null; extraction: string | null; scope: Scope | null; reason: string; mappingNote?: { id: string; valid_from: string; valid_to: string } };
+function mappingNote(mapping: NonNullable<Draft["mappingNote"]>, date = (value: string) => value) {
+  return `Gespeicherter Hinweis ${mapping.id}, gültig ${date(mapping.valid_from)} bis ${date(mapping.valid_to)}; erneut manuell prüfen.`;
+}
 const fresh = (view: View, extraction: string | null): Draft => ({ expected: view.items[0]?.id ?? null, partition: view.partition.current?.id ?? null, extraction, scope: null, reason: '' });
 const blockers: Record<string, string> = { scope_hint_conflict: 'Upload-Kontext und vorgeschlagener Abrechnungskreis weichen voneinander ab.', unsupported_scope_type: 'Für diese Abrechnungsart ist die finanzielle Übernahme noch nicht verfügbar.' };
 
@@ -36,7 +43,7 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
   const member = !!view?.partition.current?.logical_document_ids.includes(logicalId);
   const blocked = busy || parentBusy || sending;
   const ready = member && evidenceReady && !!extractionId;
-  const submittedReason = [draft?.reason.trim(), draft?.mappingNote].filter(Boolean).join('\n');
+  const submittedReason = [draft?.reason.trim(), draft?.mappingNote && mappingNote(draft.mappingNote)].filter(Boolean).join('\n');
   async function save() {
     if (blocked || !view?.partition.can_review || !draft || (!pending.current && (stale || !ready || !draft.scope || !draft.reason.trim() || submittedReason.length > 1000))) return;
     if (!pending.current && draft.scope && draft.partition && draft.extraction) pending.current = { key: crypto.randomUUID(), expected: draft.expected,
@@ -59,42 +66,41 @@ export function AssignmentPanel({ logicalId, refId, extractionId, evidenceReady,
       } else setError('Keine bestätigte Antwort erhalten. Senden Sie denselben Zuordnungsvorschlag erneut.');
     } finally { if (alive.current) setSending(false); }
   }
-  return <section className="card min-w-0 space-y-4" aria-label="Zuordnungsvorschläge">
-    <div className="flex flex-wrap justify-between gap-3"><h2>Abrechnungskreis vorschlagen</h2>
+  return <section className="card min-w-0 grid gap-4" aria-label="Zuordnungsvorschläge">
+    <div className={headerRow}><h2>Abrechnungskreis vorschlagen</h2>
       <button className="btn" disabled={blocked} onClick={() => { setError(null); setGeneration(value => value + 1); }}>Zuordnung aktualisieren</button></div>
     <p>Wählen Sie den Kontext nach eigener Prüfung. Dieser Vorschlag bestätigt weder Feldwerte noch Kosten und gibt das Original nicht für weitere Personen frei.</p>
-    {busy && <p role="status">Lade Zuordnungsvorschläge…</p>}
-    {error && <p role="alert" className="error-text">{error}</p>}
+    <ListState flush loading={busy} error={error} retry={() => { setError(null); setGeneration(value => value + 1); }}
+      empty={view?.items.length === 0 ? "Kein lesbarer Zuordnungsvorschlag vorhanden." : null} />
     {view && <>
       {!member && <p>Dieser Beleg gehört noch nicht zur aktuellen geprüften Aufteilung.</p>}
       {!evidenceReady && <p>Für einen neuen Vorschlag wird ein verfügbarer Extraktionsstand benötigt.</p>}
       {!view.partition.can_review && <p>Die Zuordnung ist derzeit nur lesbar.</p>}
-      {!view.items.length && <p>Noch kein lesbarer Zuordnungsvorschlag.</p>}
-      {view.items.map((item, index) => <details key={item.id} className="min-w-0 space-y-2" open={index === 0}>
-        <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary>
-        <dl><dt className="font-semibold">Vorgeschlagener Abrechnungskreis</dt><dd className="break-words">{item.scope_label} · {item.scope_type}</dd></dl><p className="break-words">{item.reason}</p>
+      {view.items.map((item, index) => <details key={item.id} className="min-w-0" open={index === 0}>
+        <summary className="cursor-pointer">Manuell vorgeschlagen · Version {item.revision_number}{item.state === 'blocked' ? ' · Klärung erforderlich' : ' · ungeprüft'}</summary><div className="grid min-w-0 gap-4">
+        <dl className="grid gap-1.5"><dt className={keyTerm}>Vorgeschlagener Abrechnungskreis</dt><dd className={`${keyValue} break-words`}>{item.scope_label} · {managementLabel(item.scope_type)}</dd></dl><p className="break-words">{item.reason}</p>
         {item.blockers.map(code => <p key={code}>{blockers[code] ?? 'Dieser Vorschlag benötigt weitere Klärung.'}</p>)}
         {(item.partition_revision_id !== view.partition.current?.id || item.extraction_revision_id !== extractionId) && <p>Dieser Vorschlag bezieht sich auf eine frühere Grundlage. Er wurde nicht automatisch angepasst.</p>}
-      </details>)}
+      </div></details>)}
       {view.more && <p>Hier werden die letzten 20 lesbaren Vorschläge angezeigt.</p>}
       {view.partition.can_review && draft && <>
-        {stale && !submitted && <div className="space-y-2"><p>Die aktuelle Grundlage muss ausdrücklich übernommen werden. Ihre Formulareingaben werden dabei zurückgesetzt.</p>
+        {stale && !submitted && <div className="grid gap-2"><p>Die aktuelle Grundlage muss ausdrücklich übernommen werden. Ihre Formulareingaben werden dabei zurückgesetzt.</p>
           <button className="btn" disabled={blocked} onClick={() => { setDraft(fresh(view, extractionId)); setConflict(false); setError(null); }}>Aktuelle Grundlage übernehmen</button></div>}
-        <ContextCandidatesPanel logicalId={logicalId} partitionId={view.partition.current?.id ?? null} extractionId={extractionId}
+        {evidenceReady && <ContextCandidatesPanel logicalId={logicalId} partitionId={view.partition.current?.id ?? null} extractionId={extractionId}
           disabled={blocked || submitted || stale || !ready} parentGeneration={parentGeneration + generation}
           onPick={candidate => { if (!blocked && !submitted && !stale && ready) setDraft({ ...draft,
             scope: { id: candidate.scope_id, label: candidate.scope_label, scope_type: candidate.scope_type },
-            mappingNote: candidate.mappings?.[0] ? `Gespeicherter Hinweis ${candidate.mappings[0].id}, gültig ${candidate.mappings[0].valid_from} bis ${candidate.mappings[0].valid_to}; erneut manuell prüfen.` : undefined,
-            reason: draft.reason || `Belegangabe auf Seite ${candidate.evidence[0].page_number}: ${candidate.evidence[0].quotation}`.slice(0, 1000) }); }} />
-        <fieldset disabled={blocked || submitted || !ready} className="space-y-3 min-w-0">
+            mappingNote: candidate.mappings?.[0],
+            reason: draft.reason || `Belegangabe auf Seite ${candidate.evidence[0].page_number}: ${candidate.evidence[0].quotation}`.slice(0, 1000) }); }} />}
+        <fieldset disabled={blocked || submitted || !ready} className="grid gap-4 min-w-0">
           <SearchChoice<Scope> label="Vorgeschlagener Abrechnungskreis" endpoint="/api/accounting-scopes/page?capability=prepare&financial_creation=true"
-            value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${scope.scope_type}`} />
-          {draft.scope && <p className="break-words">{draft.scope.label} · {draft.scope.scope_type}</p>}
-          <label className="block" htmlFor="assignment-reason">Begründung des Zuordnungsvorschlags</label>
+            value={draft.scope} onChange={scope => setDraft({ ...draft, scope, mappingNote: undefined })} display={scope => `${scope.label} · ${managementLabel(scope.scope_type)}`} />
+          {draft.scope && <p className="break-words">{draft.scope.label} · {managementLabel(draft.scope.scope_type)}</p>}
+          <div className="select-caption-stack"><label className="block" htmlFor="assignment-reason">Begründung des Zuordnungsvorschlags</label>
           <textarea id="assignment-reason" className="w-full rounded-md border border-input bg-background px-3 py-2 disabled:opacity-60" maxLength={1000}
-            value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
+            value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} /></div>
         </fieldset>
-        {draft.mappingNote && <p className="break-words">Dieser Hinweis wird Ihrer Begründung angefügt: {draft.mappingNote}</p>}
+        {draft.mappingNote && <p className="break-words">Dieser Hinweis wird Ihrer Begründung angefügt: {mappingNote(draft.mappingNote, formatDate)}</p>}
         {submittedReason.length > 1000 && <p role="alert">Bitte die Begründung kürzen. Zusammen mit dem gespeicherten Hinweis sind höchstens 1000 Zeichen möglich.</p>}
         <button className="btn" disabled={blocked || (!submitted && (stale || !ready || !draft.scope || !draft.reason.trim() || submittedReason.length > 1000))} onClick={() => void save()}>
           {submitted ? 'Denselben Zuordnungsvorschlag erneut senden' : 'Zuordnung vorschlagen'}</button>

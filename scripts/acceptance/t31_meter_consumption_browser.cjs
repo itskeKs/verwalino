@@ -381,7 +381,7 @@ async function selectCode(scope, label, code) {
   assert.equal(cost.gross_amount, '100.00');
   await page.waitForURL(base + `/kosten/${cost.id}`);
   await button(page, 'Bearbeiten').click();
-  await selectLabel(page, 'Verteilerschl. Mieter', 'Verbrauch');
+  await selectLabel(page, 'Verteilerschlüssel Mieter', 'Verbrauch');
   const { json: edited } = await observe('PATCH', `/api/cost-entries/${cost.id}`, () => button(page, 'Speichern').click());
   assert.equal(edited.tenant_distribution_key, 'VERBRAUCH');
   assert.equal(edited.tenant_apportionable, 'UMLAGEFAEHIG');

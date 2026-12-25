@@ -67,6 +67,18 @@ scenarios(str(Path(__file__).resolve().parents[3] / "features/design/foundation.
     ("rhythm", '<main><ul style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ul></main>'),
     ("rhythm", '<main><ol style="list-style:none;margin:0;padding:0"><li>A</li><li>B</li></ol></main>'),
     ("footer", '<dialog open><footer><button>Cancel</button></footer></dialog>'),
+    # A table that starts as a key/value table keeps to it: a row without a row header is a defect, not another kind of table.
+    ("keyvalue", '<main><table><tbody><tr style="height:44px"><th scope="row">A</th><td>1</td></tr><tr style="height:44px"><td>B</td><td>2</td></tr></tbody></table></main>'),
+    # The label columns of two key/value tables of a page start and end alike.
+    ("keyvalue", '<main><table style="width:400px"><tbody><tr style="height:44px"><th scope="row" style="width:180px">A</th><td>1</td></tr></tbody></table>'
+                 '<table style="width:400px"><tbody><tr style="height:44px"><th scope="row" style="width:120px">B</th><td>2</td></tr></tbody></table></main>'),
+    ("keyvalue", '<main><table><tbody><tr style="height:44px"><th scope="row">A</th><td style="text-align:right">1</td></tr></tbody></table></main>'),
+    ("lastrule", '<main><ul><li style="border-bottom:1px solid #999">A</li><li style="border-bottom:1px solid #999">B</li></ul></main>'),
+    ("lastrule", '<main><ul><li style="border-top:1px solid #999;border-bottom:1px solid #999">A</li><li style="border-top:1px solid #999;border-bottom:1px solid #999">B</li></ul></main>'),
+    ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><h2>B</h2></div></main>'),
+    # A title that sits in a header row (beside its action) starts a section like a title that stands alone.
+    ("cardinset", '<main><div class="card" style="padding:20px"><h2>A</h2></div><div class="card" style="padding:24px"><div class="header-row"><h2>B</h2><button>Aktion</button></div></div></main>'),
+    ("linkline", '<main><p>Objekt <a href="/objekte" style="display:inline-flex;align-items:center;min-height:44px">öffnen</a> · Kreis</p></main>'),
 ])
 def test_design_foundation_probe(browser_world, name, markup):
     browser_world.run(probe(browser_world.page, name, markup))

@@ -8,6 +8,11 @@
   align-items: center;
   min-height: 44px;
 }
+/* A link in a sentence keeps its 44 px target as a hit area, like a link in a table (ui/table.css), not as a box: a 44 px box makes its
+   line 44 px tall, and the visible text stands 8 px further from its neighbours than the gap of the container. The back link is a
+   paragraph of its own with the box of a target (`.list-back-link`, index.css). */
+.intake-journey p a:not(.btn, .list-back-link) { min-height: 0; position: relative; }
+.intake-journey p a:not(.btn, .list-back-link)::after { content: ""; position: absolute; inset-block: -12px; inset-inline: 0; }
 .intake-journey .intake-filename {
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -48,7 +53,7 @@
 .intake-page-numbers {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   max-height: 12rem;
   overflow: auto;
   padding: 0;
@@ -63,4 +68,65 @@
   background: hsl(var(--accent));
   border-color: hsl(var(--primary));
   font-weight: 600;
+}
+
+.p3-page, .intake-journey {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* One owner per container: its gap spaces the children (6, 8, 16 or 24 px). A child never adds a margin, so
+   neither the `* + .actions` rule nor a heading or paragraph default stacks on the gap. The page root counts.
+   A `legend` is no grid item of its fieldset: its own 8 px bottom margin is its caption gap. */
+:is(.p3-page, .intake-journey):is(.grid, .flex) > :not(legend),
+:is(.p3-page, .intake-journey) :is(.grid, .flex, .actions, .form-actions, .form-grid, form, fieldset):not(.search-choice) > :not(legend) {
+  margin-block: 0;
+}
+/* A heading beside its action takes the free width, so the gap to the action is the container's gap, not the free space. */
+:is(.p3-page, .intake-journey) .actions.justify-between > :first-child { flex: 1 1 14rem; }
+:is(.p3-page, .intake-journey) :is(.grid, .actions, .flex) > * { min-width: 0; }
+:is(.p3-page, .intake-journey) .short-hash { position: relative; }
+.p3-page .actions.items-end { align-items: end; }
+/* The rows of a record list (the history of a case, its duplicate hints, the scope hints of a document) have one rule between
+   neighbours and none after the last row, which would float above the edge of the card. */
+:is(.p3-page, .intake-journey) .record-list { display: grid; gap: 16px; }
+:is(.p3-page, .intake-journey) .record-list > li + li { border-top: 1px solid hsl(var(--ui-border)); padding-top: 16px; }
+/* The full value sits above its chip, 6 px clear of the 3 px focus ring that sits 3 px off the chip, so it covers neither the ring
+   nor the actions that follow the chip in its row. It has the surface of the other floating lists (`--popover`, border and
+   shadow of the select list), which a hovered row (`--accent`) does not swallow. The box is styled on the pseudo-element itself;
+   only hover and focus give it `content`, so it exists only then. */
+:is(.p3-page, .intake-journey) .short-hash::after {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset-block-end: calc(100% + 12px);
+  inset-inline-end: 0;
+  width: min(18rem, 60vw);
+  padding: 8px;
+  border: 1px solid hsl(var(--ui-input));
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 6px 12px hsl(var(--popover-foreground) / .16);
+  overflow-wrap: anywhere;
+}
+:is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after { content: attr(title); }
+.p3-page [data-confidence="success"] { color: hsl(var(--success-foreground)); }
+.p3-page [data-confidence="warning"] { color: hsl(var(--warning-foreground)); }
+.p3-page [data-confidence="error"] { color: hsl(var(--destructive)); }
+
+.intake-journey details[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.intake-journey details[open] > * { margin-block: 0; }
+.intake-journey :is(ol, ul).grid { padding-inline-start: 0; }
+
+.intake-journey :is(ol, ul).grid > li:has(> a) { margin-block-start: 0; }
+.intake-journey [aria-label="Verarbeitungsstand"] .card { padding: 12px; }
+.intake-journey .grid > :is(button, .btn) { justify-self: start; max-width: 100%; }
+
+@media (max-width: 1023px) {
+  :is(.p3-page, .intake-journey) .short-hash:is(:focus, :hover)::after {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
 }
