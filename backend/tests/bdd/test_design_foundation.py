@@ -112,6 +112,8 @@ async def probe(page, name, markup):
     ("amounts", '<main><table><tbody><tr><th scope="row">Betrag</th><td>850,00 €</td></tr></tbody></table></main>'),
     ("headings", '<main><h2 style="font-size:20px;display:grid;gap:8px;margin:0">Erika Mustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
     ("headings", '<main><h1 style="font-size:24px">Zahlung <span class="badge" style="font-size:14px">Entwurf</span></h1></main>'),
+    # An open dialog lies over the table behind it on purpose.
+    ("reach", '<main><table><tbody><tr><td><button>Details</button></td></tr></tbody></table><div role="dialog" style="position:fixed;inset:0;background:white">Passwort ändern</div></main>'),
     # A name that wraps over several lines keeps the same gap under its last line.
     ("headings", '<main style="width:200px"><h2 style="font-size:20px;line-height:28px;display:grid;gap:8px;margin:0;overflow-wrap:anywhere">ErikaMustermannErikaMustermannErikaMustermann<span style="font-size:14px">Seestraße 88 / Einheit 1</span></h2></main>'),
 ])

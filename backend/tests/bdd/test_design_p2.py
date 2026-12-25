@@ -138,6 +138,7 @@ async def bank_review(browser_world, names):
         purpose = unbroken_receipt_texts(browser_world.world)[1]
         dossier = await review_transaction(page, transaction(browser_world, purpose))
         await check(page, names, "review-unbroken")
+        await return_to_transactions(page)
         dossier = await review_transaction(page, transaction(browser_world, "Warmmiete Februar 2026"))
     await button(dossier, "Aufteilen").click()
     await page.get_by_role("dialog").wait_for()

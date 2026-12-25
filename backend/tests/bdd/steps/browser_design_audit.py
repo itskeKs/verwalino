@@ -241,15 +241,23 @@ AUDIT = r"""names => {
     reach() {
       // The action of a table row is where its button is drawn: the centre of the button hits the button (or something inside
       // it). A panel, a card or a neighbouring cell lying over it would take the click.
-      const scrolled = [scrollX, scrollY];
-      for (const action of all('table tbody tr :is(button, a.btn, [role=button])')) {
+      // Bringing an action to the centre scrolls the page and the app's own scroller; both go back where they were, or a check
+      // after this one measures a form that sits above the viewport and scroll anchoring moves it when the check edits the DOM.
+      const offsets = e => e.scrollTop || e.scrollLeft;
+      const scrolled = new Map([...document.querySelectorAll('*')].filter(offsets).map(e => [e, [e.scrollLeft, e.scrollTop]]));
+      const page = [scrollX, scrollY];
+      // A modal dialog covers the page on purpose: only the actions of a table inside the dialog are checked then.
+      const modals = all('dialog:modal, [role=dialog]');
+      for (const action of all('table tbody tr :is(button, a.btn, [role=button])').filter(e => !modals.length || modals.some(m => m.contains(e)))) {
         action.scrollIntoView({block: 'center', inline: 'center'});
         const box = rect(action), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
         if (!hit) fail(action, 'action off screen', [box.left, box.top]);
         else if (hit !== action && !action.contains(hit))
           fail(action, 'action covered', hit.localName + [...hit.classList].map(c => '.' + c).join(''));
       }
-      scrollTo(...scrolled);
+      for (const e of document.querySelectorAll('*')) if (offsets(e) && !scrolled.has(e)) e.scrollTo({left: 0, top: 0, behavior: 'instant'});
+      for (const [e, [left, top]] of scrolled) e.scrollTo({left, top, behavior: 'instant'});
+      scrollTo({left: page[0], top: page[1], behavior: 'instant'});
     },
     headings() {
       // A line under the title of a heading (a property and unit, a contract date: smaller type in the heading) is a line of its
