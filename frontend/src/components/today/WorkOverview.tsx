@@ -305,20 +305,28 @@ export function WorkOverview({
   // from the bottom edge is the room every control keeps clear (`scroll-margin-block-end` in index.css), so a key press
   // never leaves the focused row under the bar.
   const actionShown = !!selected && (!mobile || showingDossier);
+  const actionText = selected?.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand.";
+  // Every commit measures the bar again (its text decides how many lines it has, and the row that is selected can swap the bar
+  // for another), before a key can move the focus; a change of size without a commit (a font that arrives, a resized window) is
+  // seen by the observer.
+  const measureClearance = () => {
+    const root = workRoot.current;
+    const bar = actionBar.current;
+    if (!root) return;
+    if (!bar) { root.style.removeProperty("--sticky-clearance"); return; }
+    let page = bar.parentElement;
+    while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+    const inset = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+    root.style.setProperty("--sticky-clearance", `${bar.offsetHeight + inset + 8}px`);
+  };
+  useLayoutEffect(measureClearance);
   useLayoutEffect(() => {
     const root = workRoot.current;
     const bar = actionBar.current;
-    if (!root || !bar) return;
-    const measure = () => {
-      let page = bar.parentElement;
-      while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
-      const inset = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
-      root.style.setProperty("--sticky-clearance", `${bar.offsetHeight + inset + 8}px`);
-    };
-    measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(bar);
-    return () => { observer?.disconnect(); root.style.removeProperty("--sticky-clearance"); };
+    if (!root || !bar || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measureClearance);
+    observer.observe(bar);
+    return () => { observer.disconnect(); root.style.removeProperty("--sticky-clearance"); };
   }, [actionShown]);
 
   return (
@@ -494,7 +502,7 @@ export function WorkOverview({
         <footer ref={actionBar} className="today-action">
           <div>
             <strong>Nächster Schritt</strong>
-            <p><BreakableText>{selected.task ? (canWrite ? `Die Aufgabe „${selected.task.title}“ wird als erledigt markiert.` : "Die Aufgabenliste zeigt den aktuellen Stand.") : scopeId ? "Im Fristenmonitor den Abrechnungskreis erneut auswählen." : "Der Fristenmonitor zeigt den aktuellen Stand."}</BreakableText></p>
+            <p><BreakableText>{actionText}</BreakableText></p>
           </div>
           {selected.task ? canWrite ? (
             <button type="button" className="btn btn--primary" aria-label={pending ? undefined : `Erledigen: ${selected.task.title}`} disabled={pending || waiting} onClick={() => { if (selected.task) void complete(selected.task); }}>{pending ? "Wird gespeichert…" : "Erledigen"}</button>

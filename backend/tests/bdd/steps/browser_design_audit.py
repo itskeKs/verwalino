@@ -276,7 +276,8 @@ AUDIT = r"""names => {
           if (seen.has(node)) continue;
           seen.add(node);
           const parent = node.parentElement;
-          if (parent.closest('.cell-name')) continue;
+          // An identifier that is meant to break anywhere (a hash with `break-all`) is no word.
+          if (parent.closest('.cell-name,.break-all,code,pre')) continue;
           const control = parent.closest(controls);
           const card = parent.closest('.card,.app-main,[role=dialog]') || document.body;
           const room = card.clientWidth - parseFloat(style(card).paddingLeft) - parseFloat(style(card).paddingRight);
@@ -535,7 +536,7 @@ AUDIT = r"""names => {
           e.focus();
           const a = rect(e), b = rect(bar);
           if (a.bottom > b.top + .5 && a.top < b.bottom - .5 && a.right > b.left && a.left < b.right)
-            fail(e,'under the sticky bar ' + (e.getAttribute('aria-label') || e.innerText).slice(0,40),[a.top,a.bottom,b.top]);
+            fail(e,'under the sticky bar ' + (e.getAttribute('aria-label') || e.innerText).slice(0,40),[a.top,a.bottom,b.top,'margin '+style(e).scrollMarginBottom,'bar '+b.height]);
         }
         pane.scrollTop = top;
         document.activeElement?.blur();

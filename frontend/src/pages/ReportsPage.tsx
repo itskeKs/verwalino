@@ -244,8 +244,8 @@ export function ReportsPage() {
           {report.income.map(row => <tr key={row.payment_type}><td>{REPORT_PAYMENT_TYPE_LABELS[row.payment_type] ?? "Unbekannter Zahlungstyp"}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.income.length ? "Keine Einnahmen vorhanden." : null} />
-      <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Umlagefähigkeit</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
-          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><BreakableText>{row.category_name}</BreakableText></td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
+      <DataTable wide aria-label="Ausgaben"><thead><tr><th scope="col">Kategorie</th><th scope="col">Code</th><th scope="col">Umlagefähigkeit</th><th scope="col">Betrag (EUR)</th></tr></thead><tbody>
+          {report.expenses.map((row, index) => <tr key={`${row.category_id}-${row.tenant_apportionability}-${index}`}><td><BreakableText>{row.category_name}</BreakableText></td><td>{row.category_code}</td><td>{apportionabilityLabel(row.tenant_apportionability)}</td><td>{formatMoney(centsFromDecimal(row.amount))}</td></tr>)}
         </tbody></DataTable>
       <ListState flush loading={false} error={null} empty={!report.expenses.length ? "Keine Ausgaben vorhanden." : null} />
       <dl className="grid grid-cols-2 gap-2 [&>*]:!my-0"><dt className={keyTerm}>Einnahmen</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.income_total))}</dd><dt className={keyTerm}>Ausgaben</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.expense_total))}</dd><dt className={keyTerm}>Saldo</dt><dd className={keyValue}>{formatMoney(centsFromDecimal(report.balance))}</dd></dl>
