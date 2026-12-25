@@ -82,7 +82,7 @@ function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
           {(["Einnahmen", "Werbungskosten"] as const).map(section => <div className="grid gap-2 [&>*]:!my-0" key={section}>
             <h4 className="font-semibold">{section}</h4>
             <DataTable aria-label={`Anlage V ${section}`}>
-              <thead><tr><th scope="col">Zuordnung</th><th scope="col">Betrag</th></tr></thead>
+              <thead><tr><th scope="col">Zuordnung</th><th scope="col" className="numeric">Betrag</th></tr></thead>
               <tbody>{summary.lines.filter(row => row.section === section).map(row => <tr key={row.key}>
                 <th scope="row"><span className="text-sm font-normal normal-case tracking-normal text-foreground"><BreakableText>{row.label}</BreakableText></span><p className="text-sm text-muted-foreground font-normal normal-case tracking-normal whitespace-normal"><BreakableText>{row.note}</BreakableText></p></th>
                 <td className="numeric">{formatMoney(centsFromDecimal(row.amount))}</td>
@@ -100,7 +100,7 @@ function AnlageVPanel({ query }: { query: PropertyYearReportQuery }) {
           </div>
           <DataTable wide aria-label="Abgleich mit der Jahresübersicht">
             <caption className="text-left font-semibold">Abgleich mit der Jahresübersicht</caption>
-            <thead><tr><th scope="col">Bereich</th><th scope="col">Zugeordnet</th><th scope="col">Nicht zugeordnet</th><th scope="col">Jahresübersicht</th><th scope="col">Differenz</th></tr></thead>
+            <thead><tr><th scope="col">Bereich</th><th scope="col" className="numeric">Zugeordnet</th><th scope="col" className="numeric">Nicht zugeordnet</th><th scope="col" className="numeric">Jahresübersicht</th><th scope="col" className="numeric">Differenz</th></tr></thead>
             <tbody>{summary.reconciliation.map(row => <tr key={row.section}><th scope="row">{row.section}</th>
               {[row.mapped_total, row.unmapped_total, row.report_total, row.difference].map((value, index) => <td key={index} className="numeric">{formatMoney(centsFromDecimal(value))}</td>)}
             </tr>)}</tbody>

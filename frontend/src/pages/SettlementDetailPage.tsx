@@ -767,7 +767,7 @@ function SettlementDetail({ runId }: { runId?: string }) {
               <thead>
                 <tr>
                   <th>Kostenart</th>
-                  <th>Gesamtkosten</th>
+                  <th className="numeric">Gesamtkosten</th>
                   <th>Umlageschlüssel</th>
                   <th>Anteilsbasis</th>
                   <th>Zeitanteil</th>

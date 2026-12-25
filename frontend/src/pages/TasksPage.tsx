@@ -200,7 +200,7 @@ function TasksContent() {
     <Dialog open={!!deleting} onOpenChange={open => { if (!open && !lock.current) setDeleting(null); }}>
       <DialogContent onEscapeKeyDown={e => { if (lock.current) e.preventDefault(); }} onPointerDownOutside={e => { if (lock.current) e.preventDefault(); }}>
         <DialogTitle>Aufgabe löschen?</DialogTitle>
-        <DialogDescription>Die Aufgabe „{deleting?.title}“ wird gelöscht.</DialogDescription>
+        <DialogDescription>Die Aufgabe „<BreakableText>{deleting?.title ?? ""}</BreakableText>“ wird gelöscht.</DialogDescription>
         {mutationError && deleting && <Notice tone="error">{mutationError}</Notice>}
         <DialogFooter>
           <button className="btn btn--primary" type="button" disabled={pending} onClick={() => { if (!lock.current) setDeleting(null); }}>Abbrechen</button>
